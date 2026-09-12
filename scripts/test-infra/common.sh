@@ -39,7 +39,7 @@ require_run_id() {
     echo "RUN_ID is required and must be non-empty" >&2
     exit 1
   fi
-  if [[ ! "${RUN_ID}" =~ ^[a-z0-9][a-z0-9._-]{0,48}$ ]]; then
+  if [[ ! "${RUN_ID}" =~ ^[a-z0-9][a-z0-9_-]{0,48}$ ]]; then
     echo "RUN_ID is illegal: ${RUN_ID}" >&2
     exit 1
   fi

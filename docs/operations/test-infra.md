@@ -1,7 +1,7 @@
 # Test infrastructure (PT01-03)
 
 PostgreSQL and RustFS are started only with Compose profile `integration`.
-Commands require a non-empty lowercase `RUN_ID` and map it to the Compose project,
+Commands require a non-empty lowercase `RUN_ID` (`[a-z0-9][a-z0-9_-]*`) and map it to the Compose project,
 ownership labels, database name, bucket `orion2-<RUN_ID>`, and object
 prefix `run/<RUN_ID>`. Credentials stay in repository-root `.env.test`
 (copy `.env.test.example`) and are injected only with Compose `--env-file`;
