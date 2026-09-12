@@ -148,6 +148,8 @@ impl FakeWorker {
 
     pub fn disconnect(&mut self) {
         self.connected = false;
+        self.registered = false;
+        self.assignment = None;
         self.events.push(FakeWorkerEvent::Disconnected);
     }
 

@@ -61,15 +61,25 @@ fn disconnect_and_reconnect() {
         .unwrap();
     worker.disconnect();
     assert!(!worker.is_connected());
+    assert!(!worker.is_registered());
     clock.advance(50);
     worker.reconnect(clock);
     assert!(worker.is_connected());
+    assert!(!worker.is_registered());
+    worker
+        .assign(&ws("ws/task.success.json"))
+        .expect_err("must register again after reconnect");
+    worker
+        .register(&register, &claims, 1_700_000_010, &TEST_JWT_POLICY)
+        .unwrap();
+    assert!(worker.is_registered());
     assert_eq!(
         worker.events(),
         &[
             FakeWorkerEvent::Registered,
             FakeWorkerEvent::Disconnected,
-            FakeWorkerEvent::Reconnected
+            FakeWorkerEvent::Reconnected,
+            FakeWorkerEvent::Registered,
         ]
     );
 }
