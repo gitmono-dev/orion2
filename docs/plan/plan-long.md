@@ -35,7 +35,7 @@
 
 | ID | 能力 | 優先級 | 狀態 | 前置 | 日期計劃承接 |
 |---|---|---:|---|---|---|
-| PT-01 | workspace、契約、CI 與測試拓撲 | P0 | 候選 | 無 | 待建 |
+| PT-01 | workspace、契約、CI 與測試拓撲 | P0 | 已實現 | 無 | [plan-20260912.md](plan-20260912.md) |
 | PT-02 | 新 PostgreSQL schema 與 repository | P0 | 候選 | PT-01 | 待建 |
 | PT-03 | object-storage-only build logs | P0 | 候選 | PT-01/PT-02 | 待建 |
 | PT-04 | orion-server task/build/worker 控制面 | P0 | 候選 | PT-02/PT-03 | 待建 |
@@ -79,6 +79,10 @@
 ### 依賴
 
 無；PT-02 至 PT-10 依賴本階段。
+
+### 實現記錄
+
+2026-09-12 已實現。日期計劃：[plan-20260912.md](plan-20260912.md)。遠端 CI：https://github.com/gitmono-dev/orion2/actions/runs/34702859688 。完成證據：`docs/plan/evidence/pt01/`（PT01-01 至 PT01-05）。PT-02–PT-10 仍為候選。
 
 ## PT-02：全新資料庫與資料層
 

@@ -4,7 +4,7 @@ Date: 2026-09-12
 Owner: orion2 repository maintainer
 Card: PT01-05
 Compatible baseline: `9f4491d7289ce990c67bc70488a5ca30f91c56d1` (PT01-04B evidence commit)
-Source SHA: `d0adfa7bd61ec0edee38f2536884c6b13994f89f` (upload-after-scan; plus `0ad9f9b3b9fc5977a36d3ed2795d7d01c670347a`, `451bc172bec1a9e52f7b4ecf286ce98da19ac45f`)
+Source SHA: `567c4f40514efe4b21dde4aaba76c90012b092c3` (quay.io mc pin; remote CI green). Prior: `0ad9f9b3b9fc5977a36d3ed2795d7d01c670347a`, `451bc172bec1a9e52f7b4ecf286ce98da19ac45f`, `d0adfa7bd61ec0edee38f2536884c6b13994f89f`.
 
 ## Commands
 
@@ -39,8 +39,8 @@ Local export-first run with `RUN_ID=pt01-ci-1000-1572120`:
 
 Artifact path: `artifacts/pt01/pt01-ci-1000-1572120/` (ignored; not committed). Secret scan passed. Fixture/server boundary unchanged: black-box fixture is not an Orion server.
 
-Remote workflow URL: local run recorded `local (GitHub Actions URL not applicable)`. Push/remote CI is the REL-PT01 release point and requires authorization.
+Remote workflow URL: https://github.com/gitmono-dev/orion2/actions/runs/34702859688 (`conclusion=success`, HEAD `567c4f40514efe4b21dde4aaba76c90012b092c3`, artifact `pt01-pt01-ci-34702859688-1`).
 
 ## Review closure
 
-2026-09-12 Codex `codex exec --skip-git-repo-check -s read-only` session `01a09640-17b9-7bc2-9b8e-33b97c237466` (model gpt-5.6-terra) gave **PASS**. No open P0/P1 findings.
+2026-09-12 Codex `codex exec --skip-git-repo-check -s read-only` session `01a09640-17b9-7bc2-9b8e-33b97c237466` (model gpt-5.6-terra) gave **PASS**. Follow-up session `01a09645-5681-7880-a939-0e69cc7acb50` after the quay.io mc pin also gave **PASS**. No open P0/P1 findings.
