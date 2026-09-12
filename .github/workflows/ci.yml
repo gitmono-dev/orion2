@@ -59,14 +59,12 @@ jobs:
         run: scripts/ci/run-integration.sh
 
       - name: Collect evidence
-        if: always()
         run: scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"
 
       - name: Check evidence
         run: scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"
 
       - name: Upload sanitized evidence
-        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: pt01-${{ env.RUN_ID }}
