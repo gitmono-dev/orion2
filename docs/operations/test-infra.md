@@ -44,7 +44,22 @@ scripts/test-infra/isolation-test.sh
 `setup.sh` is the only bootstrap exception: it may start labeled services
 before `endpoints.json` exists, then writes
 `.tmp/test-infra/<RUN_ID>/endpoints.json` (loopback endpoints, no secrets).
-Later scripts must load `.env.test` and that manifest.
+Later scripts and `orion-test-support` harnesses must load `.env.test` and that
+manifest. `cargo test -p orion-test-support --test contract_harness` is
+offline. The ignored `infra_harness` target uses the common integration
+procedure:
+
+```bash
+export RUN_ID="pt01-harness-$(id -u)-$$"
+trap 'scripts/test-infra/teardown.sh' EXIT
+scripts/test-infra/setup.sh || exit 1
+scripts/test-infra/check-ready.sh || exit 1
+scripts/test-infra/assert-empty-db.sh || exit 1
+cargo test -p orion-test-support --test infra_harness -- --ignored || exit 1
+scripts/test-infra/teardown.sh || exit 1
+scripts/test-infra/assert-cleaned.sh || exit 1
+trap - EXIT
+```
 
 `--fail-after postgres` and `--fail-after bucket` exist only for isolation
 failure injection. Teardown verifies `orion2.test.owner=pt01-03` on

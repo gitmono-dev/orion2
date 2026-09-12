@@ -31,6 +31,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "orion-test-support"
+version = "0.1.0"
+dependencies = [
+ "orion-contracts",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"

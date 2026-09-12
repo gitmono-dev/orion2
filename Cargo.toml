@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/orion-contracts"]
+members = ["crates/orion-contracts", "crates/orion-test-support"]
 
 [workspace.package]
 edition = "2024"

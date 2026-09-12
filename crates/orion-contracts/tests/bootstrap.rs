@@ -72,7 +72,7 @@ fn error_envelope_json_roundtrip_has_no_secret_fields() {
 }
 
 #[test]
-fn cargo_metadata_lists_only_orion_contracts() {
+fn cargo_metadata_lists_workspace_packages() {
     let root = workspace_root();
     let output = Command::new("cargo")
         .args(["metadata", "--no-deps", "--format-version", "1"])
@@ -87,11 +87,12 @@ fn cargo_metadata_lists_only_orion_contracts() {
     let metadata: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("metadata json");
     let packages = metadata["packages"].as_array().expect("packages");
-    let names: Vec<&str> = packages
+    let mut names: Vec<&str> = packages
         .iter()
         .map(|package| package["name"].as_str().expect("package name"))
         .collect();
-    assert_eq!(names, vec!["orion-contracts"]);
+    names.sort_unstable();
+    assert_eq!(names, vec!["orion-contracts", "orion-test-support"]);
 }
 
 #[test]

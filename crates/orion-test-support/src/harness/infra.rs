@@ -1,0 +1,324 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::Deserialize;
+
+use super::generator::Generator;
+
+/// Failures while talking to the PT01-03 test topology.
+#[derive(Debug, thiserror::Error)]
+pub enum InfraError {
+    #[error("{0}")]
+    Message(String),
+}
+
+impl InfraError {
+    pub fn from_message(text: impl Into<String>) -> Self {
+        Self::Message(text.into())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Manifest {
+    run_id: String,
+    compose_project: String,
+    postgres: PostgresEndpoint,
+    rustfs: RustfsEndpoint,
+}
+
+#[derive(Debug, Deserialize)]
+struct PostgresEndpoint {
+    host: String,
+    port: String,
+    database: String,
+    user: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RustfsEndpoint {
+    bucket: String,
+    prefix: String,
+}
+
+/// Loopback test-infra session. Credentials stay in Compose `--env-file`.
+pub struct InfraSession {
+    root: PathBuf,
+    manifest: Manifest,
+}
+
+impl std::fmt::Debug for InfraSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InfraSession")
+            .field("run_id", &self.manifest.run_id)
+            .field("compose_project", &self.manifest.compose_project)
+            .field("postgres_host", &self.manifest.postgres.host)
+            .field("postgres_port", &self.manifest.postgres.port)
+            .field("postgres_database", &self.manifest.postgres.database)
+            .field("rustfs_bucket", &self.manifest.rustfs.bucket)
+            .field("rustfs_prefix", &self.manifest.rustfs.prefix)
+            .finish()
+    }
+}
+
+/// A scratch object stored under this run's prefix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScratchObject {
+    pub key: String,
+    pub body: String,
+}
+
+impl InfraSession {
+    /// Load `RUN_ID`, `.env.test` key presence, and the derived endpoints manifest.
+    /// There is no fallback to shared databases or guessed ports.
+    pub fn from_env() -> Result<Self, InfraError> {
+        let run_id =
+            std::env::var("RUN_ID").map_err(|_| InfraError::from_message("RUN_ID is required"))?;
+        if run_id.is_empty() {
+            return Err(InfraError::from_message(
+                "RUN_ID is required and must be non-empty",
+            ));
+        }
+        let root = repo_root()?;
+        require_env_test_keys(&root.join(".env.test"))?;
+        let manifest_path = root
+            .join(".tmp/test-infra")
+            .join(&run_id)
+            .join("endpoints.json");
+        let raw = fs::read_to_string(&manifest_path).map_err(|_| {
+            InfraError::from_message(format!(
+                "missing manifest {}; run scripts/test-infra/setup.sh first",
+                manifest_path.display()
+            ))
+        })?;
+        let manifest: Manifest = serde_json::from_str(&raw)
+            .map_err(|_| InfraError::from_message("endpoints.json is not valid JSON"))?;
+        if manifest.run_id != run_id {
+            return Err(InfraError::from_message(
+                "manifest run_id does not match RUN_ID",
+            ));
+        }
+        if manifest.postgres.host != "127.0.0.1" {
+            return Err(InfraError::from_message(
+                "manifest postgres host must be 127.0.0.1",
+            ));
+        }
+        if manifest.rustfs.prefix != format!("run/{run_id}") {
+            return Err(InfraError::from_message(
+                "manifest rustfs prefix must be run/<RUN_ID>",
+            ));
+        }
+        let lowered = raw.to_ascii_lowercase();
+        if lowered.contains("password") || lowered.contains("secret") {
+            return Err(InfraError::from_message(
+                "manifest must not contain credentials",
+            ));
+        }
+        Ok(Self { root, manifest })
+    }
+
+    pub fn run_id(&self) -> &str {
+        &self.manifest.run_id
+    }
+
+    pub fn prefix(&self) -> &str {
+        &self.manifest.rustfs.prefix
+    }
+
+    pub fn assert_fresh_public_schema(&self) -> Result<(), InfraError> {
+        let count = self
+            .psql("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")?
+            .trim()
+            .to_owned();
+        if count != "0" {
+            return Err(InfraError::from_message(format!(
+                "expected empty public schema, found {count} tables"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn with_scratch_table<T>(
+        &self,
+        body: impl FnOnce(&Self) -> Result<T, InfraError>,
+    ) -> Result<T, InfraError> {
+        self.psql("CREATE TABLE orion_test_scratch (id text PRIMARY KEY, payload text NOT NULL)")?;
+        let result = body(self);
+        let drop = self.psql("DROP TABLE IF EXISTS orion_test_scratch");
+        match (result, drop) {
+            (Ok(value), Ok(_)) => Ok(value),
+            (Err(err), _) => {
+                let _ = self.psql("DROP TABLE IF EXISTS orion_test_scratch");
+                Err(err)
+            }
+            (Ok(_), Err(err)) => Err(err),
+        }
+    }
+
+    pub fn insert_scratch_row(&self, payload: &str) -> Result<(), InfraError> {
+        let id = sql_literal(self.run_id());
+        let payload = sql_literal(payload);
+        self.psql(&format!(
+            "INSERT INTO orion_test_scratch (id, payload) VALUES ({id}, {payload})"
+        ))?;
+        Ok(())
+    }
+
+    pub fn scratch_row_count(&self) -> Result<i64, InfraError> {
+        self.psql("SELECT count(*) FROM orion_test_scratch")?
+            .trim()
+            .parse()
+            .map_err(|_| InfraError::from_message("scratch row count is not a number"))
+    }
+
+    fn compose_exec(&self, service: &str, script: &str) -> Result<String, InfraError> {
+        let env_file = self.root.join(".env.test");
+        let compose_file = self.root.join("docker-compose.test.yml");
+        let env_file = env_file
+            .to_str()
+            .ok_or_else(|| InfraError::from_message("repository path is not valid UTF-8"))?;
+        let compose_file = compose_file
+            .to_str()
+            .ok_or_else(|| InfraError::from_message("repository path is not valid UTF-8"))?;
+        let output = Command::new("docker")
+            .current_dir(&self.root)
+            .args([
+                "compose",
+                "-p",
+                &self.manifest.compose_project,
+                "--env-file",
+                env_file,
+                "-f",
+                compose_file,
+                "--profile",
+                "integration",
+                "exec",
+                "-T",
+                service,
+                "/bin/sh",
+                "-c",
+                script,
+            ])
+            .output()
+            .map_err(|err| {
+                InfraError::from_message(format!("docker compose exec failed: {err}"))
+            })?;
+        if !output.status.success() {
+            return Err(InfraError::from_message(format!(
+                "{service} command failed with status {}",
+                output.status
+            )));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+
+    fn psql(&self, sql: &str) -> Result<String, InfraError> {
+        let user = &self.manifest.postgres.user;
+        let database = &self.manifest.postgres.database;
+        self.compose_exec(
+            "postgres",
+            &format!("psql -U {user} -d {database} -Atc {}", sh_single_quote(sql)),
+        )
+    }
+
+    fn mc(&self, script: &str) -> Result<String, InfraError> {
+        self.compose_exec("rustfs-init", script)
+    }
+
+    pub fn put_scratch(
+        &self,
+        generator: Generator,
+        name: &str,
+        body: &str,
+    ) -> Result<ScratchObject, InfraError> {
+        let key = generator.scratch_object_key(&self.manifest.run_id, name);
+        let bucket = &self.manifest.rustfs.bucket;
+        let escaped = body.replace('\'', "");
+        self.mc(&format!(
+            "printf '%s\\n' '{escaped}' | mc pipe rustfs/{bucket}/{key} >/dev/null"
+        ))?;
+        Ok(ScratchObject {
+            key,
+            body: format!("{escaped}\n"),
+        })
+    }
+
+    pub fn get_scratch(&self, key: &str) -> Result<String, InfraError> {
+        let bucket = &self.manifest.rustfs.bucket;
+        self.mc(&format!("mc cat rustfs/{bucket}/{key}"))
+    }
+
+    pub fn delete_scratch(&self, key: &str) -> Result<(), InfraError> {
+        let bucket = &self.manifest.rustfs.bucket;
+        self.mc(&format!("mc rm rustfs/{bucket}/{key} >/dev/null"))?;
+        Ok(())
+    }
+
+    pub fn list_prefix(&self, prefix: &str) -> Result<String, InfraError> {
+        let bucket = &self.manifest.rustfs.bucket;
+        self.mc(&format!("mc ls rustfs/{bucket}/{prefix}/ || true"))
+    }
+
+    pub fn assert_foreign_prefix_empty(&self) -> Result<(), InfraError> {
+        let listed = self.list_prefix("run/foreign-not-this-run")?;
+        if !listed.trim().is_empty() {
+            return Err(InfraError::from_message(
+                "foreign RUN_ID prefix is not isolated from this bucket listing",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn repo_root() -> Result<PathBuf, InfraError> {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .map_err(|err| InfraError::from_message(format!("cannot resolve repository root: {err}")))
+}
+
+fn require_env_test_keys(path: &Path) -> Result<(), InfraError> {
+    if !path.is_file() {
+        return Err(InfraError::from_message(format!(
+            "missing {}; copy .env.test.example",
+            path.display()
+        )));
+    }
+    let text =
+        fs::read_to_string(path).map_err(|_| InfraError::from_message("cannot read .env.test"))?;
+    for key in [
+        "ORION_TEST_PG_PASSWORD",
+        "ORION_TEST_S3_ACCESS_KEY_ID",
+        "ORION_TEST_S3_SECRET_ACCESS_KEY",
+    ] {
+        if env_file_value(&text, key).is_none() {
+            return Err(InfraError::from_message(format!(
+                "missing required key {key} in .env.test"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn env_file_value(text: &str, key: &str) -> Option<String> {
+    for line in text.lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        if name.trim() == key {
+            return Some(value.trim().to_owned());
+        }
+    }
+    None
+}
+
+fn sql_literal(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+fn sh_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\"'\"'"))
+}

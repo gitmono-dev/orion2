@@ -1,0 +1,18 @@
+[package]
+name = "orion-test-support"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Deterministic PT-01 test harness, generators, and later fake adapters"
+readme = false
+
+[dependencies]
+orion-contracts.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
