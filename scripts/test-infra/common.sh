@@ -39,7 +39,7 @@ require_run_id() {
     echo "RUN_ID is required and must be non-empty" >&2
     exit 1
   fi
-  if [[ ! "${RUN_ID}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,48}$ ]]; then
+  if [[ ! "${RUN_ID}" =~ ^[a-z0-9][a-z0-9._-]{0,48}$ ]]; then
     echo "RUN_ID is illegal: ${RUN_ID}" >&2
     exit 1
   fi
@@ -96,41 +96,37 @@ load_manifest() {
   export POSTGRES_HOST POSTGRES_PORT RUSTFS_ENDPOINT ORION_TEST_S3_BUCKET ORION_TEST_S3_PREFIX
 }
 
-owned_ids() {
-  local kind="$1"
-  case "${kind}" in
-    container)
-      docker ps -a --filter "label=orion2.test.run_id=${RUN_ID}" --format '{{.ID}} {{.Label "orion2.test.owner"}}'
-      ;;
-    volume)
-      docker volume ls -q --filter "label=orion2.test.run_id=${RUN_ID}" | while read -r name; do
-        [[ -z "${name}" ]] && continue
-        printf '%s %s\n' "${name}" "$(docker volume inspect -f '{{index .Labels "orion2.test.owner"}}' "${name}")"
-      done
-      ;;
-    network)
-      docker network ls -q --filter "label=orion2.test.run_id=${RUN_ID}" | while read -r id; do
-        [[ -z "${id}" ]] && continue
-        printf '%s %s\n' "${id}" "$(docker network inspect -f '{{index .Labels "orion2.test.owner"}}' "${id}")"
-      done
-      ;;
-  esac
+require_owned() {
+  local kind="$1" id="$2" owner="$3" run="$4"
+  if [[ "${owner}" != "pt01-03" || "${run}" != "${RUN_ID}" ]]; then
+    echo "refusing ${kind} ${id}: owner=${owner:-missing} run_id=${run:-missing} (need owner=pt01-03 run_id=${RUN_ID})" >&2
+    exit 1
+  fi
 }
 
 verify_ownership() {
   derived_names
-  local kind line id owner
-  for kind in container volume network; do
-    while IFS= read -r line; do
-      [[ -z "${line}" ]] && continue
-      id="${line%% *}"
-      owner="${line#* }"
-      if [[ "${owner}" != "pt01-03" ]]; then
-        echo "refusing ${kind} ${id} labeled run_id=${RUN_ID} without orion2.test.owner=pt01-03" >&2
-        exit 1
-      fi
-    done < <(owned_ids "${kind}")
-  done
+  local id owner run
+  while IFS= read -r id; do
+    [[ -z "${id}" ]] && continue
+    owner="$(docker inspect -f '{{index .Config.Labels "orion2.test.owner"}}' "${id}")"
+    run="$(docker inspect -f '{{index .Config.Labels "orion2.test.run_id"}}' "${id}")"
+    require_owned container "${id}" "${owner}" "${run}"
+  done < <({ docker ps -aq --filter "label=orion2.test.run_id=${RUN_ID}"; docker ps -aq --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}"; } | sort -u)
+
+  while IFS= read -r id; do
+    [[ -z "${id}" ]] && continue
+    owner="$(docker volume inspect -f '{{index .Labels "orion2.test.owner"}}' "${id}")"
+    run="$(docker volume inspect -f '{{index .Labels "orion2.test.run_id"}}' "${id}")"
+    require_owned volume "${id}" "${owner}" "${run}"
+  done < <({ docker volume ls -q --filter "label=orion2.test.run_id=${RUN_ID}"; docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}"; } | sort -u)
+
+  while IFS= read -r id; do
+    [[ -z "${id}" ]] && continue
+    owner="$(docker network inspect -f '{{index .Labels "orion2.test.owner"}}' "${id}")"
+    run="$(docker network inspect -f '{{index .Labels "orion2.test.run_id"}}' "${id}")"
+    require_owned network "${id}" "${owner}" "${run}"
+  done < <({ docker network ls -q --filter "label=orion2.test.run_id=${RUN_ID}"; docker network ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}"; } | sort -u)
 }
 
 compose() {
