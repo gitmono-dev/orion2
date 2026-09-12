@@ -29,12 +29,17 @@ CLEAN=0
 
 run_step() {
   local name="$1"
+  local rc=0
   shift
   if (( ORIG != 0 )); then
     return 0
   fi
-  if ! "$@"; then
-    ORIG=$?
+  set +e
+  "$@"
+  rc=$?
+  set -e
+  if (( rc != 0 )); then
+    ORIG="${rc}"
     echo "${name} failed with ${ORIG}" >&2
   fi
 }
