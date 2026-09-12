@@ -11,17 +11,18 @@ fi
 
 load_env_test
 derived_names
+begin_deadline
 export RUN_ID ORION_TEST_PG_DB ORION_TEST_S3_BUCKET
 
 case "${FAIL_AFTER}" in
   postgres)
-    compose up -d postgres
+    compose_up postgres
     wait_for_service_healthy postgres
     echo "injected failure after postgres" >&2
     exit 1
     ;;
   bucket)
-    compose up -d postgres rustfs rustfs-init
+    compose_up postgres rustfs rustfs-init
     wait_for_service_healthy postgres
     wait_for_service_healthy rustfs
     wait_for_service_healthy rustfs-init
@@ -36,7 +37,7 @@ case "${FAIL_AFTER}" in
     ;;
 esac
 
-compose up -d postgres rustfs rustfs-init
+compose_up postgres rustfs rustfs-init
 wait_for_service_healthy postgres
 wait_for_service_healthy rustfs
 wait_for_service_healthy rustfs-init

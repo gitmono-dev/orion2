@@ -6,6 +6,33 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="${ROOT}/.env.test"
 COMPOSE_FILE="${ROOT}/docker-compose.test.yml"
 DEADLINE_SECS="${ORION_TEST_DEADLINE_SECS:-120}"
+DEADLINE_END=""
+
+begin_deadline() {
+  if ! [[ "${DEADLINE_SECS}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ORION_TEST_DEADLINE_SECS must be a positive integer" >&2
+    exit 1
+  fi
+  if (( DEADLINE_SECS > 120 )); then
+    DEADLINE_SECS=120
+  fi
+  DEADLINE_END="$(( $(date +%s) + DEADLINE_SECS ))"
+  export DEADLINE_SECS DEADLINE_END
+}
+
+seconds_left() {
+  local now left
+  if [[ -z "${DEADLINE_END}" ]]; then
+    begin_deadline
+  fi
+  now="$(date +%s)"
+  left=$((DEADLINE_END - now))
+  if (( left < 1 )); then
+    echo 0
+    return
+  fi
+  echo "${left}"
+}
 
 require_run_id() {
   if [[ -z "${RUN_ID:-}" ]]; then
@@ -21,7 +48,7 @@ require_run_id() {
 derived_names() {
   require_run_id
   COMPOSE_PROJECT="orion2-${RUN_ID}"
-  ORION_TEST_PG_DB="orion2_$(printf '%s' "${RUN_ID}" | tr '-' '_')"
+  ORION_TEST_PG_DB="orion2_$(printf '%s' "${RUN_ID}" | tr '.-' '_')"
   ORION_TEST_PG_USER="orion2"
   ORION_TEST_S3_BUCKET="orion2-${RUN_ID}"
   ORION_TEST_S3_PREFIX="run/${RUN_ID}"
@@ -116,13 +143,31 @@ compose() {
     "$@"
 }
 
+compose_up() {
+  local left
+  derived_names
+  left="$(seconds_left)"
+  if (( left < 1 )); then
+    echo "timed out before compose up" >&2
+    return 1
+  fi
+  timeout --signal=TERM "${left}" docker compose \
+    -p "${COMPOSE_PROJECT}" \
+    --env-file "${ENV_FILE}" \
+    -f "${COMPOSE_FILE}" \
+    --profile integration \
+    up -d "$@"
+}
+
 wait_for_service_healthy() {
   local service="$1"
-  local started now container health
-  started="$(date +%s)"
+  local now container health
+  if [[ -z "${DEADLINE_END}" ]]; then
+    begin_deadline
+  fi
   while true; do
     now="$(date +%s)"
-    if (( now - started >= DEADLINE_SECS )); then
+    if (( now >= DEADLINE_END )); then
       echo "timed out waiting for ${service} to become healthy" >&2
       compose ps >&2 || true
       return 1
@@ -158,7 +203,6 @@ doc = {
     },
     "rustfs": {
         "endpoint": f"http://127.0.0.1:{rustfs_port}",
-        "internal_endpoint": "http://rustfs:9000",
         "bucket": bucket,
         "prefix": prefix,
     },

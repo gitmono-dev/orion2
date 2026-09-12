@@ -17,9 +17,13 @@ Pinned in `docker-compose.test.yml`:
 - `minio/mc:RELEASE.2025-04-16T18-13-26Z@sha256:aead63c77f9db9107f1696fb08ecb0faeda23729cde94b0f663edf4fe09728e3` (client only)
 
 Host ports are published on loopback and discovered with
-`docker compose port`. Inside the compose network, RustFS is
-`http://rustfs:9000`. `RUSTFS_UNSAFE_BYPASS_DISK_CHECK=true` is set because
-this profile is a single-volume test topology.
+`docker compose port`. The host-facing manifest records only `127.0.0.1`
+endpoints, the derived DB name (`.` and `-` folded to `_`), bucket, and
+`run/<RUN_ID>` prefix. The in-compose RustFS alias `http://rustfs:9000` is
+used by `rustfs-init` and is not written to the manifest.
+`RUSTFS_UNSAFE_BYPASS_DISK_CHECK=true` is set because this profile is a
+single-volume test topology. `setup.sh` / `check-ready.sh` share a
+hard-capped 120-second deadline that covers `compose up` and health waits.
 
 ## Commands
 
