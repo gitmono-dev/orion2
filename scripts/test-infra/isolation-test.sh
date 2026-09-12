@@ -15,10 +15,13 @@ RUN_B="${BASE_RUN_ID}-b"
 
 refuse_existing() {
   local id="$1"
-  if [[ -n "$(docker ps -a --filter "label=orion2.test.run_id=${id}" --format '{{.ID}}')" ||
-        -n "$(docker volume ls --filter "label=orion2.test.run_id=${id}" --format '{{.Name}}')" ||
-        -n "$(docker network ls --filter "label=orion2.test.run_id=${id}" --format '{{.ID}}')" ]]; then
+  local leftover
+  RUN_ID="${id}"
+  derived_names
+  leftover="$(namespace_lines)"
+  if [[ -n "${leftover}" ]]; then
     echo "refusing to reuse existing namespace ${id}" >&2
+    printf '%s\n' "${leftover}" >&2
     exit 1
   fi
 }

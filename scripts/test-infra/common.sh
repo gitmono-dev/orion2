@@ -129,6 +129,42 @@ verify_ownership() {
   done < <({ docker network ls -q --filter "label=orion2.test.run_id=${RUN_ID}"; docker network ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}"; } | sort -u)
 }
 
+namespace_lines() {
+  derived_names
+  {
+    docker ps -aq --filter "label=orion2.test.run_id=${RUN_ID}" | sed 's/^/container /'
+    docker ps -aq --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" | sed 's/^/container /'
+    docker volume ls -q --filter "label=orion2.test.run_id=${RUN_ID}" | sed 's/^/volume /'
+    docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" | sed 's/^/volume /'
+    docker network ls -q --filter "label=orion2.test.run_id=${RUN_ID}" | sed 's/^/network /'
+    docker network ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" | sed 's/^/network /'
+  } | awk 'NF' | sort -u
+}
+
+namespace_occupied() {
+  [[ -n "$(namespace_lines)" ]]
+}
+
+assert_prefix_absent() {
+  derived_names
+  local init_id listed
+  init_id="$(docker ps -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" --filter "label=com.docker.compose.service=rustfs-init" || true)"
+  if [[ -z "${init_id}" ]]; then
+    return 0
+  fi
+  if [[ ! -f "${MANIFEST_FILE}" ]]; then
+    echo "rustfs-init still running for ${COMPOSE_PROJECT} but manifest is missing; cannot prove prefix empty" >&2
+    exit 1
+  fi
+  load_manifest
+  listed="$(compose exec -T rustfs-init /bin/sh -c "mc ls rustfs/${ORION_TEST_S3_BUCKET}/${ORION_TEST_S3_PREFIX}/" || true)"
+  if [[ -n "$(printf '%s' "${listed}" | tr -d '[:space:]')" ]]; then
+    echo "run prefix still present: ${ORION_TEST_S3_PREFIX}" >&2
+    printf '%s\n' "${listed}" >&2
+    exit 1
+  fi
+}
+
 compose() {
   derived_names
   docker compose \
