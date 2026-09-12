@@ -1,3 +1,21 @@
 # Libra ignore file
 # Uses gitignore-compatible patterns.
 # Add generated files and local-only paths below.
+
+# Rust build output
+target/
+
+# Local test credentials (keep .env.test.example tracked)
+.env.test
+
+# Test-infra scratch endpoints and compose state
+.tmp/test-infra/
+
+# Local/CI run artifacts (durable sanitized evidence lives under docs/plan/evidence/)
+artifacts/pt01/
+
+# Large generated VM/disk images
+*.qcow2
+*.img
+*.iso
+*.vmdk
