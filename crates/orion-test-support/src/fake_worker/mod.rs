@@ -34,6 +34,7 @@ pub enum FakeWorkerEvent {
     TimedOut,
     ForeignAssignmentRejected,
     StaleCompletionRejected,
+    OrderRejected { expected: &'static str },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,16 +43,26 @@ struct Lease {
     attempt_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Phase {
+    NeedRegister,
+    Idle,
+    AwaitingAck(Lease),
+    InProgress {
+        lease: Lease,
+        last_output: Option<u64>,
+    },
+}
+
 /// In-memory worker that consumes frozen WS/JWT types.
 #[derive(Debug, Clone)]
 pub struct FakeWorker {
     worker_id: String,
     environment_id: String,
     connected: bool,
-    registered: bool,
     last_heartbeat_ms: u64,
     heartbeat_timeout_ms: u64,
-    assignment: Option<Lease>,
+    phase: Phase,
     events: Vec<FakeWorkerEvent>,
 }
 
@@ -65,10 +76,9 @@ impl FakeWorker {
             worker_id: worker_id.into(),
             environment_id: environment_id.into(),
             connected: true,
-            registered: false,
             last_heartbeat_ms: clock.now(),
             heartbeat_timeout_ms: 1_000,
-            assignment: None,
+            phase: Phase::NeedRegister,
             events: Vec::new(),
         }
     }
@@ -78,20 +88,23 @@ impl FakeWorker {
     }
 
     pub fn is_registered(&self) -> bool {
-        self.registered
+        !matches!(self.phase, Phase::NeedRegister) && self.connected
     }
 
     pub fn is_connected(&self) -> bool {
         self.connected
     }
 
+    fn reset_session(&mut self) {
+        self.connected = false;
+        self.phase = Phase::NeedRegister;
+    }
+
     pub fn observe(&mut self, clock: VirtualClock) {
         if self.connected
             && clock.now().saturating_sub(self.last_heartbeat_ms) >= self.heartbeat_timeout_ms
         {
-            self.connected = false;
-            self.registered = false;
-            self.assignment = None;
+            self.reset_session();
             self.events.push(FakeWorkerEvent::TimedOut);
         }
     }
@@ -125,8 +138,8 @@ impl FakeWorker {
                         "jwt environment_id does not match worker",
                     ));
                 }
-                self.registered = true;
                 self.connected = true;
+                self.phase = Phase::Idle;
                 self.events.push(FakeWorkerEvent::Registered);
                 Ok(())
             }
@@ -147,26 +160,20 @@ impl FakeWorker {
     }
 
     pub fn disconnect(&mut self) {
-        self.connected = false;
-        self.registered = false;
-        self.assignment = None;
+        self.reset_session();
         self.events.push(FakeWorkerEvent::Disconnected);
     }
 
     pub fn reconnect(&mut self, clock: VirtualClock) {
         self.connected = true;
         self.last_heartbeat_ms = clock.now();
+        self.phase = Phase::NeedRegister;
         self.events.push(FakeWorkerEvent::Reconnected);
     }
 
     pub fn heartbeat(&mut self, clock: VirtualClock, message: &WsMessage) -> Result<()> {
         self.observe(clock);
-        if !self.connected || !self.registered {
-            return Err(orion_contracts::ErrorEnvelope::new(
-                orion_contracts::ErrorEnvelope::INVALID_REQUEST,
-                "worker is not registered",
-            ));
-        }
+        self.require_registered()?;
         message.validate()?;
         match message {
             WsMessage::Heartbeat { worker_id, .. } if worker_id == &self.worker_id => {
@@ -181,10 +188,14 @@ impl FakeWorker {
     }
 
     pub fn assign(&mut self, message: &WsMessage) -> Result<()> {
-        if !self.connected || !self.registered {
+        self.require_registered()?;
+        if !matches!(self.phase, Phase::Idle) {
+            self.events.push(FakeWorkerEvent::OrderRejected {
+                expected: "register then idle before task",
+            });
             return Err(orion_contracts::ErrorEnvelope::new(
                 orion_contracts::ErrorEnvelope::INVALID_REQUEST,
-                "worker is not registered",
+                "task is out of order",
             ));
         }
         message.validate()?;
@@ -196,7 +207,7 @@ impl FakeWorker {
                 attempt_id,
                 ..
             } if worker_id == &self.worker_id && environment_id == &self.environment_id => {
-                self.assignment = Some(Lease {
+                self.phase = Phase::AwaitingAck(Lease {
                     task_id: task_id.clone(),
                     attempt_id: attempt_id.clone(),
                 });
@@ -216,12 +227,112 @@ impl FakeWorker {
         }
     }
 
+    pub fn ack(&mut self, message: &WsMessage) -> Result<()> {
+        self.require_registered()?;
+        let Phase::AwaitingAck(lease) = &self.phase else {
+            self.events.push(FakeWorkerEvent::OrderRejected {
+                expected: "task before ack",
+            });
+            return Err(orion_contracts::ErrorEnvelope::new(
+                orion_contracts::ErrorEnvelope::INVALID_REQUEST,
+                "ack is out of order",
+            ));
+        };
+        message.validate()?;
+        match message {
+            WsMessage::Ack {
+                worker_id,
+                task_id,
+                attempt_id,
+                accepted: true,
+                ..
+            } if worker_id == &self.worker_id
+                && task_id == &lease.task_id
+                && attempt_id == &lease.attempt_id =>
+            {
+                self.phase = Phase::InProgress {
+                    lease: lease.clone(),
+                    last_output: None,
+                };
+                Ok(())
+            }
+            _ => Err(orion_contracts::ErrorEnvelope::new(
+                orion_contracts::ErrorEnvelope::INVALID_REQUEST,
+                "ack does not match the offered task",
+            )),
+        }
+    }
+
+    pub fn output(&mut self, message: &WsMessage) -> Result<()> {
+        self.require_registered()?;
+        let Phase::InProgress { lease, last_output } = &self.phase else {
+            self.events.push(FakeWorkerEvent::OrderRejected {
+                expected: "ack before output",
+            });
+            return Err(orion_contracts::ErrorEnvelope::new(
+                orion_contracts::ErrorEnvelope::INVALID_REQUEST,
+                "output is out of order",
+            ));
+        };
+        message.validate()?;
+        match message {
+            WsMessage::Output {
+                worker_id,
+                task_id,
+                attempt_id,
+                sequence,
+                ..
+            } if worker_id == &self.worker_id
+                && task_id == &lease.task_id
+                && attempt_id == &lease.attempt_id =>
+            {
+                let expected = last_output.map_or(1, |seq| seq + 1);
+                if *sequence != expected {
+                    self.events.push(FakeWorkerEvent::OrderRejected {
+                        expected: "monotonic output sequence",
+                    });
+                    return Err(orion_contracts::ErrorEnvelope::new(
+                        orion_contracts::ErrorEnvelope::INVALID_REQUEST,
+                        "output sequence is out of order",
+                    ));
+                }
+                self.phase = Phase::InProgress {
+                    lease: lease.clone(),
+                    last_output: Some(*sequence),
+                };
+                Ok(())
+            }
+            _ => Err(orion_contracts::ErrorEnvelope::new(
+                orion_contracts::ErrorEnvelope::INVALID_REQUEST,
+                "output does not match the in-progress task",
+            )),
+        }
+    }
+
     pub fn complete(&mut self, message: &WsMessage) -> Result<()> {
-        if !self.connected || !self.registered {
+        if !self.connected || matches!(self.phase, Phase::NeedRegister) {
             self.events.push(FakeWorkerEvent::StaleCompletionRejected);
             return Err(orion_contracts::ErrorEnvelope::new(
                 orion_contracts::ErrorEnvelope::INVALID_REQUEST,
                 "completion is stale",
+            ));
+        }
+        let Phase::InProgress { lease, last_output } = &self.phase else {
+            self.events.push(FakeWorkerEvent::OrderRejected {
+                expected: "ack then output before complete",
+            });
+            return Err(orion_contracts::ErrorEnvelope::new(
+                orion_contracts::ErrorEnvelope::INVALID_REQUEST,
+                "complete is out of order",
+            ));
+        };
+        if last_output.is_none() {
+            self.events.push(FakeWorkerEvent::OrderRejected {
+                expected: "output before complete",
+            });
+            return Err(orion_contracts::ErrorEnvelope::new(
+                orion_contracts::ErrorEnvelope::INVALID_REQUEST,
+                "complete is out of order",
             ));
         }
         message.validate()?;
@@ -232,13 +343,6 @@ impl FakeWorker {
                 attempt_id,
                 ..
             } => {
-                let Some(lease) = &self.assignment else {
-                    self.events.push(FakeWorkerEvent::StaleCompletionRejected);
-                    return Err(orion_contracts::ErrorEnvelope::new(
-                        orion_contracts::ErrorEnvelope::INVALID_REQUEST,
-                        "completion is stale",
-                    ));
-                };
                 if worker_id != &self.worker_id
                     || task_id != &lease.task_id
                     || attempt_id != &lease.attempt_id
@@ -249,7 +353,7 @@ impl FakeWorker {
                         "completion is stale",
                     ));
                 }
-                self.assignment = None;
+                self.phase = Phase::Idle;
                 Ok(())
             }
             _ => Err(orion_contracts::ErrorEnvelope::new(
@@ -257,5 +361,15 @@ impl FakeWorker {
                 "expected complete",
             )),
         }
+    }
+
+    fn require_registered(&self) -> Result<()> {
+        if !self.connected || matches!(self.phase, Phase::NeedRegister) {
+            return Err(orion_contracts::ErrorEnvelope::new(
+                orion_contracts::ErrorEnvelope::INVALID_REQUEST,
+                "worker is not registered",
+            ));
+        }
+        Ok(())
     }
 }

@@ -22,4 +22,7 @@ without a heartbeat past that bound.
 - foreign assignment
 - stale completion
 
-These results prove fake/contract semantics only.
+These results prove fake/contract semantics only. The accepted message
+order after register is `task → ack → output → complete`. Heartbeats are
+allowed after register. A fixed generator seed plus `VirtualClock` makes
+the session reproducible.

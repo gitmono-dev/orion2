@@ -136,6 +136,11 @@ fn stale_completion_is_rejected() {
         .register(&register, &claims, 1_700_000_010, &TEST_JWT_POLICY)
         .unwrap();
     worker.assign(&task).unwrap();
+    worker.ack(&ws("ws/ack.success.json")).unwrap();
+    worker
+        .complete(&complete)
+        .expect_err("complete before output is out of order");
+    worker.output(&ws("ws/output.success.json")).unwrap();
     worker.complete(&stale).expect_err("stale attempt");
     worker.complete(&complete).unwrap();
     worker.complete(&complete).expect_err("already complete");
@@ -143,8 +148,90 @@ fn stale_completion_is_rejected() {
         worker
             .events()
             .iter()
-            .filter(|event| matches!(event, FakeWorkerEvent::StaleCompletionRejected))
-            .count()
-            >= 2
+            .any(|event| matches!(event, FakeWorkerEvent::StaleCompletionRejected))
     );
+    assert!(
+        worker
+            .events()
+            .iter()
+            .any(|event| matches!(event, FakeWorkerEvent::OrderRejected { .. }))
+    );
+}
+
+#[test]
+fn seeded_register_task_ack_output_complete_is_reproducible() {
+    let left = run_seeded_session(42);
+    let right = run_seeded_session(42);
+    assert_eq!(left, right);
+}
+
+fn run_seeded_session(seed: u64) -> Vec<FakeWorkerEvent> {
+    use orion_contracts::{ORION_V1_NAMESPACE, ORION_V1_SCHEMA_VERSION};
+    use orion_test_support::Generator;
+
+    let clock = VirtualClock::new(0);
+    let generator = Generator::new(seed);
+    let run_id = generator.run_id("worker");
+    let contracts = generator.contracts(&run_id);
+    let WsMessage::Register {
+        worker_id,
+        environment_id,
+        ..
+    } = &contracts.ws_register
+    else {
+        panic!("generator must produce register");
+    };
+    let mut jwt = claims("jwt/claims.success.json");
+    jwt.environment_id = environment_id.clone();
+    jwt.sub = format!("runner:{worker_id}");
+    jwt.jti = format!("jti-{worker_id}");
+    let mut worker = FakeWorker::new(worker_id.clone(), environment_id.clone(), clock);
+    worker
+        .register(
+            &contracts.ws_register,
+            &jwt,
+            1_700_000_010,
+            &TEST_JWT_POLICY,
+        )
+        .unwrap();
+    let task = WsMessage::Task {
+        namespace: ORION_V1_NAMESPACE.to_owned(),
+        version: ORION_V1_SCHEMA_VERSION,
+        worker_id: worker_id.clone(),
+        environment_id: environment_id.clone(),
+        task_id: "task01".to_owned(),
+        attempt_id: "att01".to_owned(),
+        targets: vec!["//app:server".to_owned()],
+    };
+    let ack = WsMessage::Ack {
+        namespace: ORION_V1_NAMESPACE.to_owned(),
+        version: ORION_V1_SCHEMA_VERSION,
+        worker_id: worker_id.clone(),
+        task_id: "task01".to_owned(),
+        attempt_id: "att01".to_owned(),
+        accepted: true,
+    };
+    let output = WsMessage::Output {
+        namespace: ORION_V1_NAMESPACE.to_owned(),
+        version: ORION_V1_SCHEMA_VERSION,
+        worker_id: worker_id.clone(),
+        task_id: "task01".to_owned(),
+        attempt_id: "att01".to_owned(),
+        sequence: 1,
+        chunk: "hello".to_owned(),
+    };
+    let complete = WsMessage::Complete {
+        namespace: ORION_V1_NAMESPACE.to_owned(),
+        version: ORION_V1_SCHEMA_VERSION,
+        worker_id: worker_id.clone(),
+        task_id: "task01".to_owned(),
+        attempt_id: "att01".to_owned(),
+        success: true,
+        exit_code: Some(0),
+    };
+    worker.assign(&task).unwrap();
+    worker.ack(&ack).unwrap();
+    worker.output(&output).unwrap();
+    worker.complete(&complete).unwrap();
+    worker.events().to_vec()
 }
