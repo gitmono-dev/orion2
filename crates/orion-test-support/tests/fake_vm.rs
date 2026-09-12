@@ -55,7 +55,7 @@ fn shutdown_failure_and_timeout() {
 
 #[test]
 fn cleanup_releases_fake_resources() {
-    let mut clock = VirtualClock::new(0);
+    let clock = VirtualClock::new(0);
     let mut adapter = FakeVmAdapter::new(6);
     let id = adapter.create("env01", "box");
     adapter.shutdown(&id, clock).unwrap();

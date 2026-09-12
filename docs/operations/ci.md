@@ -1,0 +1,40 @@
+# PT-01 CI
+
+Pinned toolchain is `rust-toolchain.toml` (`channel = "1.98.0"` with `rustfmt`
+and `clippy`). Test images stay digest-pinned in `docker-compose.test.yml`.
+This workflow is not an Orion production server and does not store secrets or
+raw payloads.
+
+## Local export-first sequence
+
+```bash
+export RUN_ID="pt01-ci-$(id -u)-$$"
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --workspace --tests
+cargo test --workspace
+cargo test -p orion-test-support --test blackbox -- --nocapture
+python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml
+cp -n .env.test.example .env.test
+scripts/ci/run-blackbox.sh
+scripts/ci/run-integration.sh
+scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"
+scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"
+```
+
+Missing `RUN_ID`, Docker, readiness, zero-test targets, leftover fixtures, or
+a secret in `artifacts/pt01/<RUN_ID>` all fail non-zero. `run-integration.sh`
+keeps the original failing status and still fails if teardown/assert-cleaned
+fails.
+
+## Remote job
+
+Remote jobs use the same scripts and:
+
+```bash
+export RUN_ID="pt01-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+```
+
+Evidence includes source SHA, per-target case counts, the artifact directory,
+and the GitHub Actions run URL. Black-box uses a 300s overall bound and 30s
+per case, then SIGTERM, 5s wait, process-tree SIGKILL/reap.

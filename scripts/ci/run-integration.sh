@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "${ROOT}"
+
+if [[ -z "${RUN_ID:-}" ]]; then
+  echo "RUN_ID is required and must be exported first" >&2
+  exit 1
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "Docker is unavailable" >&2
+  exit 1
+fi
+if ! docker info >/dev/null 2>&1; then
+  echo "Docker is unavailable" >&2
+  exit 1
+fi
+
+if [[ ! -f "${ROOT}/.env.test" ]]; then
+  cp "${ROOT}/.env.test.example" "${ROOT}/.env.test"
+fi
+
+SCRIPTS="${ROOT}/scripts/test-infra"
+ARTIFACT="${ROOT}/artifacts/pt01/${RUN_ID}"
+mkdir -p "${ARTIFACT}"
+ORIG=0
+CLEAN=0
+
+run_step() {
+  local name="$1"
+  shift
+  if (( ORIG != 0 )); then
+    return 0
+  fi
+  if ! "$@"; then
+    ORIG=$?
+    echo "${name} failed with ${ORIG}" >&2
+  fi
+}
+
+main_cleanup() {
+  set +e
+  "${SCRIPTS}/teardown.sh"
+  local tear=$?
+  "${SCRIPTS}/assert-cleaned.sh"
+  local cleaned=$?
+  set -e
+  if (( tear != 0 || cleaned != 0 )); then
+    CLEAN=1
+  fi
+}
+
+trap main_cleanup EXIT
+
+run_step setup "${SCRIPTS}/setup.sh"
+run_step ready "${SCRIPTS}/check-ready.sh"
+run_step init "${SCRIPTS}/init-bucket.sh"
+run_step empty "${SCRIPTS}/assert-empty-db.sh"
+run_step roundtrip "${SCRIPTS}/object-roundtrip.sh"
+
+INFRA_LOG="${ARTIFACT}/infra_harness.log"
+if (( ORIG == 0 )); then
+  set +e
+  set -o pipefail
+  cargo test -p orion-test-support --test infra_harness -- --ignored --nocapture \
+    2>&1 | tee "${INFRA_LOG}"
+  ORIG=${PIPESTATUS[0]}
+  set +o pipefail
+  set -e
+  if (( ORIG == 0 )); then
+    if ! python3 "${ROOT}/scripts/ci/parse_cargo_counts.py" "${INFRA_LOG}" >/dev/null; then
+      ORIG=1
+    fi
+  fi
+fi
+
+trap - EXIT
+main_cleanup
+
+if [[ -f "${INFRA_LOG}" ]]; then
+  python3 "${ROOT}/scripts/ci/sanitize.py" --root "${ROOT}" "${INFRA_LOG}"
+fi
+
+set +e
+"${SCRIPTS}/isolation-test.sh"
+ISO=$?
+set -e
+if (( ORIG == 0 )); then
+  ORIG="${ISO}"
+fi
+
+if (( ORIG != 0 )); then
+  exit "${ORIG}"
+fi
+if (( CLEAN != 0 )); then
+  echo "cleanup failure" >&2
+  exit 1
+fi
+exit 0

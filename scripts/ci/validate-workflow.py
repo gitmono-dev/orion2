@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Validate the PT01-05 GitHub Actions workflow against the plan card."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+REQUIRED_COMMANDS = (
+    "cargo fmt --all --check",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo build --workspace --tests",
+    "cargo test --workspace",
+    "scripts/ci/run-blackbox.sh",
+    "scripts/ci/run-integration.sh",
+    "scripts/ci/check-evidence.sh",
+    "scripts/ci/collect-evidence.sh",
+    "python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml",
+)
+
+PINNED_ACTION = re.compile(
+    r"uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}\b"
+)
+UNPINNED_ACTION = re.compile(
+    r"uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@(?![0-9a-f]{40}\b)\S+"
+)
+
+
+def fail(message: str) -> None:
+    print(message, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("workflow")
+    args = parser.parse_args()
+    path = Path(args.workflow)
+    if not path.is_file():
+        fail(f"missing workflow {path}")
+    text = path.read_text(encoding="utf-8")
+    if "continue-on-error: true" in text:
+        fail("continue-on-error would allow false success")
+    if re.search(r"(?i)skip.*(integration|black-box|blackbox)", text):
+        fail("workflow must not skip integration or black-box")
+    if "1.98.0" not in text and "rust-toolchain.toml" not in text:
+        fail("workflow must pin the 1.98.0 toolchain")
+    if "RUN_ID" not in text:
+        fail("workflow must use export-first RUN_ID")
+    if "github.run_id" not in text or "github.run_attempt" not in text:
+        fail("remote job must use unique run/attempt ID")
+    for command in REQUIRED_COMMANDS:
+        if command not in text:
+            fail(f"workflow missing required command: {command}")
+    if not PINNED_ACTION.search(text):
+        fail("workflow actions must be pinned to 40-character SHAs")
+    unpinned = UNPINNED_ACTION.findall(text)
+    if unpinned:
+        fail(f"unpinned actions: {unpinned}")
+    if ".env.test.example" not in text:
+        fail("CI must create .env.test from the tracked example, not production secrets")
+    print("workflow ok")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

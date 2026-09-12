@@ -1,0 +1,74 @@
+name: PT-01 CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pt01:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Pinned toolchain
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        with:
+          toolchain: "1.98.0"
+          components: rustfmt, clippy
+
+      - name: Ignore sync
+        run: python3 scripts/check-ignore-sync.py
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build
+        run: cargo build --workspace --tests
+
+      - name: Workspace test
+        run: cargo test --workspace
+
+      - name: Black-box target
+        run: cargo test -p orion-test-support --test blackbox -- --nocapture
+
+      - name: Validate workflow
+        run: python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml
+
+      - name: Export RUN_ID
+        run: echo "RUN_ID=pt01-ci-${{ github.run_id }}-${{ github.run_attempt }}" >> "${GITHUB_ENV}"
+
+      - name: Test credentials from example
+        run: cp .env.test.example .env.test
+
+      - name: Black-box wrapper
+        run: scripts/ci/run-blackbox.sh
+
+      - name: Integration profile
+        run: scripts/ci/run-integration.sh
+
+      - name: Collect evidence
+        if: always()
+        run: scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"
+
+      - name: Check evidence
+        run: scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"
+
+      - name: Upload sanitized evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pt01-${{ env.RUN_ID }}
+          path: artifacts/pt01/${{ env.RUN_ID }}
+          if-no-files-found: error

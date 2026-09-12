@@ -157,6 +157,11 @@ else
   if ! assert_six_cases "${LOG}"; then
     STATUS=1
   fi
+  if [[ -n "${RUN_ID:-}" && -f "${LOG}" ]]; then
+    mkdir -p "${ROOT}/artifacts/pt01/${RUN_ID}"
+    python3 "${ROOT}/scripts/ci/sanitize.py" --root "${ROOT}" < "${LOG}" \
+      > "${ROOT}/artifacts/pt01/${RUN_ID}/blackbox.log"
+  fi
 fi
 
 exit "${STATUS}"
