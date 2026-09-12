@@ -1,0 +1,47 @@
+# Test infrastructure (PT01-03)
+
+PostgreSQL and RustFS are started only with Compose profile `integration`.
+Commands require a non-empty `RUN_ID` and map it to the Compose project,
+ownership labels, database name, bucket `orion2-<RUN_ID>`, and object
+prefix `run/<RUN_ID>`. Credentials stay in repository-root `.env.test`
+(copy `.env.test.example`) and are injected only with Compose `--env-file`;
+scripts never `source` that file into the host shell. There is no fallback
+to shared databases or local files.
+
+## Images
+
+Pinned in `docker-compose.test.yml`:
+
+- `postgres:15-alpine@sha256:fe0737ba566a2c5b2a28f34433c0a423261900ec17b9bf7ad115e1aae7e57f1b`
+- `rustfs/rustfs@sha256:84ce557a0245a06a9aae5516f55ee0f007fca78d41df356f419306fdc0cb168c`
+- `minio/mc:RELEASE.2025-04-16T18-13-26Z@sha256:aead63c77f9db9107f1696fb08ecb0faeda23729cde94b0f663edf4fe09728e3` (client only)
+
+Host ports are published on loopback and discovered with
+`docker compose port`. Inside the compose network, RustFS is
+`http://rustfs:9000`. `RUSTFS_UNSAFE_BYPASS_DISK_CHECK=true` is set because
+this profile is a single-volume test topology.
+
+## Commands
+
+```bash
+cp .env.test.example .env.test   # test-only credentials; file is ignored
+export RUN_ID="pt01-$(id -u)-$$"
+scripts/test-infra/setup.sh
+scripts/test-infra/check-ready.sh
+scripts/test-infra/init-bucket.sh
+scripts/test-infra/assert-empty-db.sh
+scripts/test-infra/object-roundtrip.sh
+scripts/test-infra/teardown.sh
+scripts/test-infra/assert-cleaned.sh
+scripts/test-infra/isolation-test.sh
+```
+
+`setup.sh` is the only bootstrap exception: it may start labeled services
+before `endpoints.json` exists, then writes
+`.tmp/test-infra/<RUN_ID>/endpoints.json` (loopback endpoints, no secrets).
+Later scripts must load `.env.test` and that manifest.
+
+`--fail-after postgres` and `--fail-after bucket` exist only for isolation
+failure injection. Teardown verifies `orion2.test.owner=pt01-03` on
+containers, volumes, and networks for this `RUN_ID` before
+`compose down --volumes`, and does not prune unrelated Docker resources.
