@@ -65,3 +65,10 @@ trap - EXIT
 failure injection. Teardown verifies `orion2.test.owner=pt01-03` on
 containers, volumes, and networks for this `RUN_ID` before
 `compose down --volumes`, and does not prune unrelated Docker resources.
+
+## Black-box fixture (PT01-04B)
+
+`pt01-blackbox-fixture` is a test-only binary. It is not an Orion server.
+`scripts/ci/run-blackbox.sh` runs `cargo test -p orion-test-support --test blackbox`
+with a 300s overall bound and 30s per-case bound. Hang cases send SIGTERM,
+wait up to 5s, then SIGKILL the process group.
