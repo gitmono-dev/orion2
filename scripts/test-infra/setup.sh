@@ -13,6 +13,9 @@ load_env_test
 derived_names
 begin_deadline
 export RUN_ID ORION_TEST_PG_DB ORION_TEST_S3_BUCKET
+if namespace_occupied; then
+  verify_ownership
+fi
 
 case "${FAIL_AFTER}" in
   postgres)
