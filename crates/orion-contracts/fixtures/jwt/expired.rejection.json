@@ -1,0 +1,10 @@
+{
+  "iss": "https://orion.test/issuer",
+  "aud": ["orion.v1.scheduler"],
+  "sub": "runner:worker01",
+  "environment_id": "env01",
+  "scope": "runner.dispatch",
+  "exp": 1699999999,
+  "nbf": 1699999900,
+  "jti": "jti01"
+}

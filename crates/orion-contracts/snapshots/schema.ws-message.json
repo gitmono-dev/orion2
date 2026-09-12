@@ -1,0 +1,257 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "Worker WebSocket frame for the frozen `orion.v1` inventory.",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "environment_id": {
+          "type": "string"
+        },
+        "hostname": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "register"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "worker_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "environment_id",
+        "hostname",
+        "namespace",
+        "type",
+        "version",
+        "worker_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "heartbeat"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "worker_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "namespace",
+        "type",
+        "version",
+        "worker_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "environment_id": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "targets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "task"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "worker_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attempt_id",
+        "environment_id",
+        "namespace",
+        "targets",
+        "task_id",
+        "type",
+        "version",
+        "worker_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "attempt_id": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "ack"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "worker_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "accepted",
+        "attempt_id",
+        "namespace",
+        "task_id",
+        "type",
+        "version",
+        "worker_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "chunk": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "sequence": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "output"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "worker_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attempt_id",
+        "chunk",
+        "namespace",
+        "sequence",
+        "task_id",
+        "type",
+        "version",
+        "worker_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "exit_code": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "complete"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "worker_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attempt_id",
+        "namespace",
+        "success",
+        "task_id",
+        "type",
+        "version",
+        "worker_id"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "WsMessage"
+}

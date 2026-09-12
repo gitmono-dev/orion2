@@ -1,0 +1,189 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{ErrorEnvelope, Result};
+use crate::ids::validate_id;
+use crate::schema::{SchemaVersion, validate_schema_version};
+use crate::sse::validate_sequence;
+
+/// Worker WebSocket frame for the frozen `orion.v1` inventory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WsMessage {
+    Register {
+        namespace: String,
+        version: u32,
+        worker_id: String,
+        hostname: String,
+        environment_id: String,
+    },
+    Heartbeat {
+        namespace: String,
+        version: u32,
+        worker_id: String,
+    },
+    Task {
+        namespace: String,
+        version: u32,
+        worker_id: String,
+        environment_id: String,
+        task_id: String,
+        attempt_id: String,
+        targets: Vec<String>,
+    },
+    Ack {
+        namespace: String,
+        version: u32,
+        worker_id: String,
+        task_id: String,
+        attempt_id: String,
+        accepted: bool,
+    },
+    Output {
+        namespace: String,
+        version: u32,
+        worker_id: String,
+        task_id: String,
+        attempt_id: String,
+        sequence: u64,
+        chunk: String,
+    },
+    Complete {
+        namespace: String,
+        version: u32,
+        worker_id: String,
+        task_id: String,
+        attempt_id: String,
+        success: bool,
+        exit_code: Option<i32>,
+    },
+}
+
+impl WsMessage {
+    fn header(&self) -> SchemaVersion {
+        let (namespace, version) = match self {
+            Self::Register {
+                namespace, version, ..
+            }
+            | Self::Heartbeat {
+                namespace, version, ..
+            }
+            | Self::Task {
+                namespace, version, ..
+            }
+            | Self::Ack {
+                namespace, version, ..
+            }
+            | Self::Output {
+                namespace, version, ..
+            }
+            | Self::Complete {
+                namespace, version, ..
+            } => (namespace.clone(), *version),
+        };
+        SchemaVersion { namespace, version }
+    }
+
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Register { .. } => "register",
+            Self::Heartbeat { .. } => "heartbeat",
+            Self::Task { .. } => "task",
+            Self::Ack { .. } => "ack",
+            Self::Output { .. } => "output",
+            Self::Complete { .. } => "complete",
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        validate_schema_version(&self.header())?;
+        match self {
+            Self::Register {
+                worker_id,
+                hostname,
+                environment_id,
+                ..
+            } => {
+                validate_id("worker_id", worker_id)?;
+                validate_id("hostname", hostname)?;
+                validate_id("environment_id", environment_id)?;
+            }
+            Self::Heartbeat { worker_id, .. } => {
+                validate_id("worker_id", worker_id)?;
+            }
+            Self::Task {
+                worker_id,
+                environment_id,
+                task_id,
+                attempt_id,
+                targets,
+                ..
+            } => {
+                validate_id("worker_id", worker_id)?;
+                validate_id("environment_id", environment_id)?;
+                validate_id("task_id", task_id)?;
+                validate_id("attempt_id", attempt_id)?;
+                if targets.is_empty() {
+                    return Err(ErrorEnvelope::new(
+                        ErrorEnvelope::INVALID_REQUEST,
+                        "task targets must not be empty",
+                    ));
+                }
+            }
+            Self::Ack {
+                worker_id,
+                task_id,
+                attempt_id,
+                ..
+            } => {
+                validate_id("worker_id", worker_id)?;
+                validate_id("task_id", task_id)?;
+                validate_id("attempt_id", attempt_id)?;
+            }
+            Self::Output {
+                worker_id,
+                task_id,
+                attempt_id,
+                sequence,
+                chunk,
+                ..
+            } => {
+                validate_id("worker_id", worker_id)?;
+                validate_id("task_id", task_id)?;
+                validate_id("attempt_id", attempt_id)?;
+                validate_sequence(*sequence)?;
+                if chunk.is_empty() {
+                    return Err(ErrorEnvelope::new(
+                        ErrorEnvelope::INVALID_REQUEST,
+                        "output chunk must not be empty",
+                    ));
+                }
+            }
+            Self::Complete {
+                worker_id,
+                task_id,
+                attempt_id,
+                ..
+            } => {
+                validate_id("worker_id", worker_id)?;
+                validate_id("task_id", task_id)?;
+                validate_id("attempt_id", attempt_id)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Parses a WS frame and fail-closes on unknown `type` before nested field checks.
+pub fn decode_ws_message(value: &serde_json::Value) -> Result<WsMessage> {
+    let type_name = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    match type_name {
+        "register" | "heartbeat" | "task" | "ack" | "output" | "complete" => {}
+        "" => return Err(ErrorEnvelope::malformed("websocket type is required")),
+        other => return Err(ErrorEnvelope::unknown_type(other)),
+    }
+    let message: WsMessage = serde_json::from_value(value.clone())
+        .map_err(|err| ErrorEnvelope::malformed(err.to_string()))?;
+    message.validate()?;
+    Ok(message)
+}

@@ -1,0 +1,97 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "SSE event for build log streaming.",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        },
+        "environment_id": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "sequence": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "log.chunk"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "attempt_id",
+        "cursor",
+        "data",
+        "environment_id",
+        "namespace",
+        "sequence",
+        "type",
+        "version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "environment_id": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "sequence": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "log.complete"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "attempt_id",
+        "cursor",
+        "environment_id",
+        "namespace",
+        "sequence",
+        "type",
+        "version"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "SseEvent"
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "`POST /v1/tasks` request body.",
+  "properties": {
+    "environment_id": {
+      "type": "string"
+    },
+    "namespace": {
+      "type": "string"
+    },
+    "targets": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "version": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "environment_id",
+    "namespace",
+    "targets",
+    "version"
+  ],
+  "title": "TaskCreateRequest",
+  "type": "object"
+}

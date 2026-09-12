@@ -1,0 +1,8 @@
+{
+  "namespace": "orion.v1",
+  "version": 1,
+  "type": "register",
+  "worker_id": "worker01",
+  "hostname": "runner-host",
+  "environment_id": "env01"
+}

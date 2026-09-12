@@ -45,14 +45,14 @@ fn schema_version_rejects_unknown_namespace_and_version() {
         version: ORION_V1_SCHEMA_VERSION,
     };
     let unknown_error = validate_schema_version(&unknown).expect_err("mega namespace");
-    assert_eq!(unknown_error.code, ErrorEnvelope::INVALID_NAMESPACE);
+    assert_eq!(unknown_error.code(), ErrorEnvelope::INVALID_NAMESPACE);
 
     let wrong_version = SchemaVersion {
         namespace: ORION_V1_NAMESPACE.to_owned(),
         version: 99,
     };
     let version_error = validate_schema_version(&wrong_version).expect_err("other version");
-    assert_eq!(version_error.code, ErrorEnvelope::INVALID_SCHEMA_VERSION);
+    assert_eq!(version_error.code(), ErrorEnvelope::INVALID_SCHEMA_VERSION);
 }
 
 #[test]
@@ -60,14 +60,15 @@ fn error_envelope_json_roundtrip_has_no_secret_fields() {
     let envelope = ErrorEnvelope::invalid_namespace("other");
     let json = serde_json::to_value(&envelope).expect("serialize envelope");
     let object = json.as_object().expect("object");
-    assert_eq!(object.len(), 2);
-    assert!(object.contains_key("code"));
-    assert!(object.contains_key("message"));
+    assert!(object.contains_key("namespace"));
+    assert!(object.contains_key("version"));
+    assert!(object.contains_key("error"));
     assert!(!object.contains_key("token"));
     assert!(!object.contains_key("secret"));
     assert!(!object.contains_key("key"));
     let decoded: ErrorEnvelope = serde_json::from_value(json).expect("deserialize envelope");
     assert_eq!(decoded, envelope);
+    envelope.validate().expect("example envelope validates");
 }
 
 #[test]

@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "`POST /v1/tasks` success response body.",
+  "properties": {
+    "attempt_id": {
+      "type": "string"
+    },
+    "namespace": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "version": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "attempt_id",
+    "namespace",
+    "status",
+    "task_id",
+    "version"
+  ],
+  "title": "TaskCreateResponse",
+  "type": "object"
+}

@@ -1,0 +1,32 @@
+# orion.v1 API contract
+
+Owner: `orion-contracts`  
+Schema namespace: `orion.v1`  
+Schema version: `1`  
+Compatibility: **not** Mega `/v2`
+
+This crate is the single source for DTO, JSON Schema, OpenAPI, and fixtures.
+Servers and MegaUI consume these types; they must not fork wire JSON.
+
+| ID | Surface | Success fixture | Rejection fixture | Snapshot | Test target |
+|---|---|---|---|---|---|
+| http.post.v1.tasks | `POST /v1/tasks` | `fixtures/http/task.create.success.json` | `fixtures/http/task.create.rejection.empty-targets.json` | `snapshots/schema.http.task-create-request.json` | `wire_fixtures` |
+| error.envelope | error envelope | `fixtures/error/envelope.success.json` | `fixtures/error/envelope.rejection.missing-code.json` | `snapshots/schema.error-envelope.json` | `schema_snapshot` |
+| ws.register | WS register | `fixtures/ws/register.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
+| ws.heartbeat | WS heartbeat | `fixtures/ws/heartbeat.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
+| ws.task | WS task | `fixtures/ws/task.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
+| ws.ack | WS ack | `fixtures/ws/ack.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
+| ws.output | WS output | `fixtures/ws/output.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
+| ws.complete | WS complete | `fixtures/ws/complete.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
+| sse.log.chunk | SSE `log.chunk` | `fixtures/sse/log.chunk.success.json` | `fixtures/sse/log.chunk.rejection.sequence-zero.json` | `snapshots/schema.sse-event.json` | `wire_fixtures` |
+| sse.log.complete | SSE `log.complete` | `fixtures/sse/log.complete.success.json` | `fixtures/sse/resume.rejection.illegal-cursor.json` | `snapshots/schema.sse-event.json` | `wire_fixtures` |
+| jwt.claims | JWT claims | `fixtures/jwt/claims.success.json` | `fixtures/jwt/expired.rejection.json` | `snapshots/schema.jwt-claims.json` | `rejection_cases` |
+| object_key.log | `environment/{id}/build/{attempt}/log/{sequence}.json` | `fixtures/object-key/log.success.json` | `fixtures/object-key/traversal.rejection.json` | `snapshots/schema.object-key.json` | `rejection_cases` |
+
+OpenAPI snapshot: `crates/orion-contracts/snapshots/openapi-orion-v1.json`.
+
+JWT fixtures are claims JSON only. They use the test issuer `https://orion.test/issuer` and must not include signing keys. Service tokens are short-lived (`exp - nbf <= 900`).
+
+SSE resume: the event `cursor` equals the decimal `sequence`. Clients resume with that cursor; `01`, empty, and non-digits are rejected.
+
+Object keys reject `..`, absolute prefixes, extra segments, leading-zero sequences, and environment-boundary mismatch.

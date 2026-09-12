@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "Grammar: `environment/{id}/build/{attempt}/log/{sequence}.json`.",
+  "properties": {
+    "attempt_id": {
+      "type": "string"
+    },
+    "environment_id": {
+      "type": "string"
+    },
+    "sequence": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "attempt_id",
+    "environment_id",
+    "sequence"
+  ],
+  "title": "LogObjectKey",
+  "type": "object"
+}

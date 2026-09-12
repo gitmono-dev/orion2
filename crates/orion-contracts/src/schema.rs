@@ -1,3 +1,4 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ErrorEnvelope, Result};
@@ -9,7 +10,7 @@ pub const ORION_V1_NAMESPACE: &str = "orion.v1";
 pub const ORION_V1_SCHEMA_VERSION: u32 = 1;
 
 /// Namespace plus numeric schema version carried on contract payloads.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SchemaVersion {
     pub namespace: String,

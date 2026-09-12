@@ -1,15 +1,30 @@
-//! Shared `orion.v1` contract helpers.
+//! Shared `orion.v1` contract types, fixtures, and schema snapshots.
 //!
-//! PT01-01 only publishes the schema version helper and error/result envelope.
-//! HTTP, WebSocket, SSE, and JWT wire types belong to later PT-01 cards.
+//! HTTP, WebSocket, SSE, JWT claims, and object-key grammar are frozen here.
+//! This crate does not implement servers, JWT middleware, or persistence.
 
 #![deny(unsafe_code)]
 
 pub mod error;
+pub mod http;
+pub mod ids;
+pub mod inventory;
+pub mod jwt;
+pub mod object_key;
+pub mod openapi;
 pub mod schema;
+pub mod sse;
+pub mod ws;
 
-pub use error::{ErrorEnvelope, Result};
+pub use error::{ErrorBody, ErrorEnvelope, Result};
+pub use http::{TaskCreateRequest, TaskCreateResponse};
+pub use inventory::{INVENTORY, InventoryItem, fixture_path, snapshot_path};
+pub use jwt::{JwtClaims, JwtPolicy, TEST_JWT_POLICY};
+pub use object_key::LogObjectKey;
+pub use openapi::openapi_v1;
 pub use schema::{
     ORION_V1_NAMESPACE, ORION_V1_SCHEMA_VERSION, SchemaVersion, schema_version,
     validate_schema_version,
 };
+pub use sse::{SseEvent, decode_sse_event, parse_resume_cursor};
+pub use ws::{WsMessage, decode_ws_message};

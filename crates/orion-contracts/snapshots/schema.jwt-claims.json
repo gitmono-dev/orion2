@@ -1,0 +1,48 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "Frozen service-JWT claims. Compact JWS transport is out of scope for PT01-02.",
+  "properties": {
+    "aud": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "environment_id": {
+      "type": "string"
+    },
+    "exp": {
+      "format": "int64",
+      "type": "integer"
+    },
+    "iss": {
+      "type": "string"
+    },
+    "jti": {
+      "type": "string"
+    },
+    "nbf": {
+      "format": "int64",
+      "type": "integer"
+    },
+    "scope": {
+      "type": "string"
+    },
+    "sub": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "aud",
+    "environment_id",
+    "exp",
+    "iss",
+    "jti",
+    "nbf",
+    "scope",
+    "sub"
+  ],
+  "title": "JwtClaims",
+  "type": "object"
+}

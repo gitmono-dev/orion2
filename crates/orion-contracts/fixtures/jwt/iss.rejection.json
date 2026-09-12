@@ -1,0 +1,10 @@
+{
+  "iss": "https://mega.example/issuer",
+  "aud": ["orion.v1.scheduler"],
+  "sub": "runner:worker01",
+  "environment_id": "env01",
+  "scope": "runner.dispatch",
+  "exp": 1700000060,
+  "nbf": 1700000000,
+  "jti": "jti01"
+}

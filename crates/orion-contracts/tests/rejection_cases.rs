@@ -1,0 +1,98 @@
+#[path = "support/mod.rs"]
+mod support;
+
+use orion_contracts::{
+    ErrorEnvelope, JwtClaims, LogObjectKey, TEST_JWT_POLICY, TaskCreateRequest, decode_sse_event,
+    decode_ws_message, parse_resume_cursor,
+};
+use serde_json::Value;
+
+use support::{fixture_json, fixture_value};
+
+const NOW: i64 = 1_700_000_000;
+
+#[test]
+fn rejects_malformed_and_unknown_ws_type() {
+    assert!(serde_json::from_str::<Value>("{").is_err());
+
+    let err = decode_ws_message(&serde_json::json!({"namespace":"orion.v1","version":1}))
+        .expect_err("missing type");
+    assert_eq!(err.code(), ErrorEnvelope::MALFORMED);
+
+    let unknown = fixture_json("ws/unknown-type.rejection.json");
+    let err = decode_ws_message(&unknown).expect_err("unknown type");
+    assert_eq!(err.code(), ErrorEnvelope::UNKNOWN_TYPE);
+}
+
+#[test]
+fn rejects_empty_task_targets() {
+    let request: TaskCreateRequest = fixture_value("http/task.create.rejection.empty-targets.json");
+    let err = request.validate().expect_err("empty targets");
+    assert_eq!(err.code(), ErrorEnvelope::INVALID_REQUEST);
+}
+
+#[test]
+fn rejects_illegal_sse_sequence_and_cursor() {
+    let zero = fixture_json("sse/log.chunk.rejection.sequence-zero.json");
+    let err = decode_sse_event(&zero).expect_err("sequence zero");
+    assert_eq!(err.code(), ErrorEnvelope::INVALID_REQUEST);
+
+    let cursor = fixture_json("sse/resume.rejection.illegal-cursor.json");
+    let err = parse_resume_cursor(cursor["cursor"].as_str().expect("cursor"))
+        .expect_err("illegal cursor");
+    assert_eq!(err.code(), ErrorEnvelope::INVALID_REQUEST);
+}
+
+#[test]
+fn rejects_wrong_iss_aud_scope_expired_and_nbf() {
+    let expired: JwtClaims = fixture_value("jwt/expired.rejection.json");
+    assert_eq!(
+        expired.validate(NOW, &TEST_JWT_POLICY).unwrap_err().code(),
+        ErrorEnvelope::INVALID_JWT
+    );
+
+    let nbf: JwtClaims = fixture_value("jwt/nbf.rejection.json");
+    assert_eq!(
+        nbf.validate(NOW, &TEST_JWT_POLICY).unwrap_err().code(),
+        ErrorEnvelope::INVALID_JWT
+    );
+
+    let iss: JwtClaims = fixture_value("jwt/iss.rejection.json");
+    assert_eq!(
+        iss.validate(NOW, &TEST_JWT_POLICY).unwrap_err().code(),
+        ErrorEnvelope::INVALID_JWT
+    );
+
+    let aud: JwtClaims = fixture_value("jwt/aud.rejection.json");
+    assert_eq!(
+        aud.validate(NOW, &TEST_JWT_POLICY).unwrap_err().code(),
+        ErrorEnvelope::INVALID_JWT
+    );
+
+    let scope: JwtClaims = fixture_value("jwt/scope.rejection.json");
+    assert_eq!(
+        scope.validate(NOW, &TEST_JWT_POLICY).unwrap_err().code(),
+        ErrorEnvelope::INVALID_JWT
+    );
+}
+
+#[test]
+fn rejects_illegal_object_key_and_environment_boundary() {
+    let traversal = fixture_json("object-key/traversal.rejection.json");
+    let err = LogObjectKey::parse(traversal["key"].as_str().expect("key")).expect_err("traversal");
+    assert_eq!(err.code(), ErrorEnvelope::ILLEGAL_OBJECT_KEY);
+
+    let boundary = fixture_json("object-key/environment-boundary.rejection.json");
+    let parsed = LogObjectKey::parse(boundary["key"].as_str().expect("key")).expect("parse");
+    let err = parsed
+        .validate_environment_boundary(boundary["expected_environment_id"].as_str().expect("env"))
+        .expect_err("boundary");
+    assert_eq!(err.code(), ErrorEnvelope::ENVIRONMENT_BOUNDARY);
+}
+
+#[test]
+fn rejects_error_envelope_missing_code() {
+    let envelope: ErrorEnvelope = fixture_value("error/envelope.rejection.missing-code.json");
+    let err = envelope.validate().expect_err("missing code");
+    assert_eq!(err.code(), ErrorEnvelope::MALFORMED);
+}

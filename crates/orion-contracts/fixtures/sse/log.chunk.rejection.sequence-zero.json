@@ -1,0 +1,10 @@
+{
+  "namespace": "orion.v1",
+  "version": 1,
+  "type": "log.chunk",
+  "environment_id": "env01",
+  "attempt_id": "att01",
+  "sequence": 0,
+  "cursor": "0",
+  "data": "hello"
+}

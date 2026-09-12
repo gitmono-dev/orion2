@@ -2,16 +2,19 @@
 
 Shared `orion.v1` contract crate for orion2.
 
-This crate is the single source for schema version helpers and the error/result
-envelope. HTTP, WebSocket, SSE, JWT, and object-key wire types are added by
-later PT-01 cards; this crate does not implement services, queues, or adapters.
+This crate is the single source for DTO, error envelope, JSON Schema, OpenAPI,
+and wire fixtures. It does not implement servers, JWT middleware, queues, or
+adapters.
 
-## PT01-01 surface
+## Surfaces
 
-- `orion_contracts::schema_version()` returns the frozen `orion.v1` namespace
-  and schema version.
-- `orion_contracts::ErrorEnvelope` is the shared fail-closed error shape.
-- `orion_contracts::Result<T>` is the crate result alias.
+- Schema helper: `schema_version()` / `validate_schema_version`
+- HTTP: `POST /v1/tasks` request and accepted response
+- Error envelope
+- WS: `register`, `heartbeat`, `task`, `ack`, `output`, `complete`
+- SSE: `log.chunk`, `log.complete` with cursor/sequence
+- JWT claims: `iss`, `aud`, `sub`, `environment_id`, `scope`, `exp`, `nbf`, `jti`
+- Object key: `environment/{id}/build/{attempt}/log/{sequence}.json`
 
-Do not add Mega path dependencies, domain repositories, PostgreSQL, or
-production credentials here.
+Fixtures live in `fixtures/`. JSON Schema and OpenAPI snapshots live in `snapshots/`.
+Inventory metadata is `INVENTORY`. These contracts are not Mega `/v2` compatible.

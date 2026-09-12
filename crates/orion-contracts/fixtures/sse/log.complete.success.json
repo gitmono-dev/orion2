@@ -1,0 +1,9 @@
+{
+  "namespace": "orion.v1",
+  "version": 1,
+  "type": "log.complete",
+  "environment_id": "env01",
+  "attempt_id": "att01",
+  "sequence": 2,
+  "cursor": "2"
+}

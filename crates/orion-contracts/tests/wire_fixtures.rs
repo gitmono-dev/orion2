@@ -1,0 +1,76 @@
+#[path = "support/mod.rs"]
+mod support;
+
+use orion_contracts::{
+    ErrorEnvelope, INVENTORY, JwtClaims, LogObjectKey, TEST_JWT_POLICY, TaskCreateRequest,
+    TaskCreateResponse, decode_sse_event, decode_ws_message, parse_resume_cursor,
+};
+use serde_json::Value;
+
+use support::{fixture_json, fixture_value, read_fixture};
+
+#[test]
+fn inventory_success_fixtures_roundtrip() {
+    for item in INVENTORY {
+        assert_eq!(item.owner, "orion-contracts");
+        assert_eq!(item.version, 1);
+        let raw = read_fixture(item.success_fixture);
+        assert!(!raw.is_empty(), "{} missing success fixture", item.id);
+        match item.id {
+            "http.post.v1.tasks" => {
+                let request: TaskCreateRequest = fixture_value(item.success_fixture);
+                request.validate().expect("task request");
+                let encoded = serde_json::to_value(&request).expect("encode");
+                let decoded: TaskCreateRequest =
+                    serde_json::from_value(encoded).expect("roundtrip");
+                decoded.validate().expect("roundtrip validate");
+            }
+            "error.envelope" => {
+                let envelope: ErrorEnvelope = fixture_value(item.success_fixture);
+                envelope.validate().expect("error envelope");
+            }
+            id if id.starts_with("ws.") => {
+                let value = fixture_json(item.success_fixture);
+                decode_ws_message(&value).expect(id);
+            }
+            id if id.starts_with("sse.") => {
+                let value = fixture_json(item.success_fixture);
+                decode_sse_event(&value).expect(id);
+            }
+            "jwt.claims" => {
+                let claims: JwtClaims = fixture_value(item.success_fixture);
+                claims
+                    .validate(1_700_000_000, &TEST_JWT_POLICY)
+                    .expect("jwt success");
+            }
+            "object_key.log" => {
+                let value = fixture_json(item.success_fixture);
+                let key = value["key"].as_str().expect("key");
+                let parsed = LogObjectKey::parse(key).expect("object key");
+                assert_eq!(parsed.to_key(), key);
+            }
+            other => panic!("unhandled inventory id {other}"),
+        }
+    }
+}
+
+#[test]
+fn inventory_rejection_fixtures_exist() {
+    for item in INVENTORY {
+        let raw = read_fixture(item.rejection_fixture);
+        assert!(!raw.is_empty(), "{} missing rejection fixture", item.id);
+    }
+}
+
+#[test]
+fn http_task_response_example_validates() {
+    let response = TaskCreateResponse::accepted("task01", "att01");
+    response.validate().expect("accepted response");
+}
+
+#[test]
+fn sse_resume_success_cursor_parses() {
+    let value: Value = fixture_json("sse/resume.success.json");
+    let cursor = value["cursor"].as_str().expect("cursor");
+    assert_eq!(parse_resume_cursor(cursor).expect("resume"), 3);
+}

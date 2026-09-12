@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "ErrorBody": {
+      "additionalProperties": false,
+      "description": "Error payload nested under [`ErrorEnvelope`].",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "request_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Shared fail-closed error/result envelope for `orion.v1` surfaces.",
+  "properties": {
+    "error": {
+      "$ref": "#/definitions/ErrorBody"
+    },
+    "namespace": {
+      "type": "string"
+    },
+    "version": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "error",
+    "namespace",
+    "version"
+  ],
+  "title": "ErrorEnvelope",
+  "type": "object"
+}

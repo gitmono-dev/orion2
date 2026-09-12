@@ -1,0 +1,8 @@
+{
+  "namespace": "orion.v1",
+  "version": 1,
+  "error": {
+    "code": "",
+    "message": "missing code"
+  }
+}
