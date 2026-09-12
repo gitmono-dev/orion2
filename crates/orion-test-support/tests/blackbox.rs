@@ -1,8 +1,8 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -67,6 +67,7 @@ impl Fixture {
             .spawn()
             .expect("spawn fixture");
         let pid = child.id();
+        assert!(pid > 1, "fixture pid must be a real subprocess");
         let stdout = child.stdout.take().expect("stdout");
         let mut fixture = Self {
             child: Some(child),
@@ -180,38 +181,65 @@ fn assert_no_residual(pid: u32) {
     );
 }
 
-fn wait_exit(child: &mut Child, until: Instant) -> bool {
+fn inspect_status(status: ExitStatus, pid: u32) -> ExitStatus {
+    assert!(
+        status.code().is_some() || status.signal().is_some(),
+        "fixture pid {pid} produced no exit status"
+    );
+    status
+}
+
+fn wait_exit(child: &mut Child, until: Instant) -> Option<ExitStatus> {
     while Instant::now() < until {
-        if let Ok(Some(_)) = child.try_wait() {
-            return true;
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(err) => panic!("wait fixture: {err}"),
         }
+    }
+    match child.try_wait() {
+        Ok(status) => status,
+        Err(err) => panic!("wait fixture: {err}"),
+    }
+}
+
+fn reap(mut child: Child) -> ExitStatus {
+    let pid = child.id();
+    signal_process_group(pid, "-TERM");
+    let term_deadline = Instant::now() + Duration::from_secs(5);
+    let status = if let Some(status) = wait_exit(&mut child, term_deadline) {
+        status
+    } else {
+        signal_process_group(pid, "-KILL");
+        child.wait().expect("wait fixture after SIGKILL")
+    };
+    inspect_status(status, pid);
+    assert_no_residual(pid);
+    status
+}
+
+fn proc_is_zombie_or_gone(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return true;
+    };
+    let Some(after_comm) = stat.rsplit(')').next() else {
+        return false;
+    };
+    after_comm.split_whitespace().next() == Some("Z")
+}
+
+fn reap_with_output(child: Child) -> Output {
+    let pid = child.id();
+    signal_process_group(pid, "-TERM");
+    let term_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < term_deadline && !proc_is_zombie_or_gone(pid) {
         thread::sleep(Duration::from_millis(50));
     }
-    let _ = child.try_wait();
-    false
-}
-
-fn reap(mut child: Child) {
-    let pid = child.id();
-    signal_process_group(pid, "-TERM");
-    let term_deadline = Instant::now() + Duration::from_secs(5);
-    if wait_exit(&mut child, term_deadline) {
-        assert_no_residual(pid);
-        return;
-    }
-    signal_process_group(pid, "-KILL");
-    let _ = child.wait();
-    assert_no_residual(pid);
-}
-
-fn reap_with_output(mut child: Child) -> Output {
-    let pid = child.id();
-    signal_process_group(pid, "-TERM");
-    let term_deadline = Instant::now() + Duration::from_secs(5);
-    if !wait_exit(&mut child, term_deadline) {
+    if !proc_is_zombie_or_gone(pid) {
         signal_process_group(pid, "-KILL");
     }
     let output = child.wait_with_output().expect("wait fixture output");
+    inspect_status(output.status, pid);
     assert_no_residual(pid);
     output
 }
@@ -263,7 +291,11 @@ fn hang_is_reaped() {
     let mut fixture = Fixture::spawn("hang");
     let pid = fixture.pid;
     assert!(Path::new(&format!("/proc/{pid}")).exists());
-    reap(fixture.take_child());
+    let status = reap(fixture.take_child());
+    assert!(
+        !status.success(),
+        "hang fixture must be signaled, got {status:?}"
+    );
     assert_no_residual(pid);
 }
 
@@ -278,6 +310,8 @@ fn secret_is_redacted() {
         .process_group(0)
         .spawn()
         .expect("spawn");
+    let pid = child.id();
+    assert!(pid > 1, "fixture pid must be a real subprocess");
     struct Guard(Option<Child>);
     impl Drop for Guard {
         fn drop(&mut self) {
@@ -290,6 +324,7 @@ fn secret_is_redacted() {
     thread::sleep(Duration::from_millis(200).min(remaining(deadline)));
     assert_within_deadline(deadline, "secret emit");
     let output = reap_with_output(guard.0.take().expect("child"));
+    inspect_status(output.status, pid);
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),

@@ -9,6 +9,7 @@ export ORION_BLACKBOX_CASE_SECS="${CASE_SECS}"
 OUR_PID="$$"
 CARGO_PID=""
 TIMED_OUT=0
+LOG="$(mktemp)"
 
 fixture_pids() {
   pgrep -u "$(id -u)" -f '[/]pt01-blackbox-fixture' || true
@@ -102,14 +103,36 @@ assert_no_residual() {
   fi
 }
 
+assert_six_cases() {
+  local log="$1"
+  if [[ ! -s "${log}" ]]; then
+    echo "black-box cargo output missing; zero-match is a failure" >&2
+    return 1
+  fi
+  if grep -Eq '^running 0 tests' "${log}"; then
+    echo "zero-match black-box run is a failure" >&2
+    return 1
+  fi
+  if ! grep -Eq '^running 6 tests' "${log}"; then
+    echo "expected exactly 6 black-box cases" >&2
+    return 1
+  fi
+  if ! grep -Eq '^test result: ok\. 6 passed;' "${log}"; then
+    echo "expected 6 passed; forbid false success" >&2
+    return 1
+  fi
+}
+
 cleanup() {
   reap_process_trees
   assert_no_residual
+  rm -f "${LOG}"
 }
 
 trap cleanup EXIT
 
-cargo test -p orion-test-support --test blackbox -- --nocapture --test-threads=1 &
+cargo test -p orion-test-support --test blackbox -- --nocapture --test-threads=1 \
+  > >(tee "${LOG}") 2>&1 &
 CARGO_PID="$!"
 
 start="${SECONDS}"
@@ -131,6 +154,9 @@ else
   STATUS=$?
   set -e
   CARGO_PID=""
+  if ! assert_six_cases "${LOG}"; then
+    STATUS=1
+  fi
 fi
 
 exit "${STATUS}"
