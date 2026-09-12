@@ -84,6 +84,26 @@ impl Fixture {
     }
 }
 
+fn expect_clean_exit(fixture: &mut Fixture) {
+    let pid = fixture.pid;
+    let deadline = fixture.deadline;
+    let mut child = fixture.take_child();
+    match wait_exit(&mut child, deadline) {
+        Some(status) => {
+            inspect_status(status, pid);
+            assert!(
+                status.success(),
+                "fixture pid {pid} must exit 0 after serving, got {status:?}"
+            );
+            assert_no_residual(pid);
+        }
+        None => {
+            let _ = reap(child);
+            panic!("fixture pid {pid} did not exit after serving");
+        }
+    }
+}
+
 fn wait_for_listening(stdout: impl Read + Send + 'static, deadline: Instant) -> String {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -246,24 +266,26 @@ fn reap_with_output(child: Child) -> Output {
 
 #[test]
 fn http_success() {
-    let fixture = Fixture::spawn("http");
+    let mut fixture = Fixture::spawn("http");
     let (status, body) = http_get(&fixture.addr, "/health", fixture.deadline);
     assert_eq!(status, 200);
     assert!(body.contains("fixture-ok"));
+    expect_clean_exit(&mut fixture);
 }
 
 #[test]
 fn http_error_envelope() {
-    let fixture = Fixture::spawn("error");
+    let mut fixture = Fixture::spawn("error");
     let (status, body) = http_get(&fixture.addr, "/error", fixture.deadline);
     assert_eq!(status, 400);
     let envelope: ErrorEnvelope = serde_json::from_str(body.trim()).expect("envelope");
     envelope.validate().expect("validate");
+    expect_clean_exit(&mut fixture);
 }
 
 #[test]
 fn ws_heartbeat() {
-    let fixture = Fixture::spawn("ws");
+    let mut fixture = Fixture::spawn("ws");
     let stream = connect_deadline(&fixture.addr, fixture.deadline);
     let url = format!("ws://{}/", fixture.addr);
     let request = url.into_client_request().expect("ws url");
@@ -272,11 +294,12 @@ fn ws_heartbeat() {
     assert_within_deadline(fixture.deadline, "ws read");
     let text = message.into_text().expect("text");
     decode_ws_message(&serde_json::from_str(&text).expect("json")).expect("ws contract");
+    expect_clean_exit(&mut fixture);
 }
 
 #[test]
 fn sse_log_events() {
-    let fixture = Fixture::spawn("sse");
+    let mut fixture = Fixture::spawn("sse");
     let (_status, body) = http_get(&fixture.addr, "/sse", fixture.deadline);
     assert!(body.contains("log.chunk"));
     for line in body.lines() {
@@ -284,6 +307,7 @@ fn sse_log_events() {
             decode_sse_event(&serde_json::from_str(data).expect("sse json")).expect("sse contract");
         }
     }
+    expect_clean_exit(&mut fixture);
 }
 
 #[test]
