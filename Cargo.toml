@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/orion-contracts", "crates/orion-db", "crates/orion-test-support"]
+members = [
+    "crates/orion-contracts",
+    "crates/orion-db",
+    "crates/orion-logs",
+    "crates/orion-test-support",
+]
 
 [workspace.package]
 edition = "2024"
@@ -11,7 +16,10 @@ version = "0.1.0"
 
 [workspace.dependencies]
 orion-contracts = { path = "crates/orion-contracts" }
+orion-db = { path = "crates/orion-db" }
+orion-logs = { path = "crates/orion-logs" }
 orion-test-support = { path = "crates/orion-test-support" }
+async-trait = "0.1.89"
 chrono = { version = "0.4.42", default-features = false, features = ["clock"] }
 getrandom = "0.2.16"
 schemars = { version = "0.8.22", features = ["derive"] }

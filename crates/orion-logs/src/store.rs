@@ -1,0 +1,75 @@
+//! Object store trait and in-memory test double.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+use orion_contracts::error::{ErrorEnvelope, Result};
+
+/// Outcome of a conditional put that must not overwrite a different body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PutOutcome {
+    Created,
+    Exists,
+}
+
+/// Byte-addressable object storage used for log chunks and manifests.
+#[async_trait]
+pub trait ObjectStore: Send + Sync {
+    async fn put_if_absent(&self, key: &str, body: &[u8]) -> Result<PutOutcome>;
+    async fn get(&self, key: &str) -> Result<Vec<u8>>;
+    async fn delete(&self, key: &str) -> Result<()>;
+}
+
+/// In-memory store for unit and ignored tests. Not a durable truth source.
+pub struct MemoryObjectStore {
+    objects: Mutex<HashMap<String, Vec<u8>>>,
+}
+
+impl MemoryObjectStore {
+    pub fn new() -> Self {
+        Self {
+            objects: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<u8>>> {
+        self.objects
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Default for MemoryObjectStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl ObjectStore for MemoryObjectStore {
+    async fn put_if_absent(&self, key: &str, body: &[u8]) -> Result<PutOutcome> {
+        let mut objects = self.lock();
+        if objects.contains_key(key) {
+            return Ok(PutOutcome::Exists);
+        }
+        objects.insert(key.to_owned(), body.to_vec());
+        Ok(PutOutcome::Created)
+    }
+
+    async fn get(&self, key: &str) -> Result<Vec<u8>> {
+        let objects = self.lock();
+        objects.get(key).cloned().ok_or_else(|| {
+            ErrorEnvelope::new(
+                ErrorEnvelope::NOT_FOUND,
+                "object was not found in memory store",
+            )
+        })
+    }
+
+    async fn delete(&self, key: &str) -> Result<()> {
+        let mut objects = self.lock();
+        objects.remove(key);
+        Ok(())
+    }
+}

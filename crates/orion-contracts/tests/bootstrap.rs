@@ -94,7 +94,12 @@ fn cargo_metadata_lists_workspace_packages() {
     names.sort_unstable();
     assert_eq!(
         names,
-        vec!["orion-contracts", "orion-db", "orion-test-support"]
+        vec![
+            "orion-contracts",
+            "orion-db",
+            "orion-logs",
+            "orion-test-support"
+        ]
     );
 }
 

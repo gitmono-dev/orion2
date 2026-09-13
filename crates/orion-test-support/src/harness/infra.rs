@@ -37,6 +37,7 @@ struct PostgresEndpoint {
 
 #[derive(Debug, Deserialize)]
 struct RustfsEndpoint {
+    endpoint: String,
     bucket: String,
     prefix: String,
 }
@@ -55,6 +56,7 @@ impl std::fmt::Debug for InfraSession {
             .field("postgres_host", &self.manifest.postgres.host)
             .field("postgres_port", &self.manifest.postgres.port)
             .field("postgres_database", &self.manifest.postgres.database)
+            .field("rustfs_endpoint", &self.manifest.rustfs.endpoint)
             .field("rustfs_bucket", &self.manifest.rustfs.bucket)
             .field("rustfs_prefix", &self.manifest.rustfs.prefix)
             .finish()
@@ -108,6 +110,7 @@ impl InfraSession {
                 "manifest rustfs prefix must be run/<RUN_ID>",
             ));
         }
+        validate_loopback_http_endpoint(&manifest.rustfs.endpoint)?;
         let lowered = raw.to_ascii_lowercase();
         if lowered.contains("password") || lowered.contains("secret") {
             return Err(InfraError::from_message(
@@ -148,6 +151,44 @@ impl InfraSession {
             self.postgres_database(),
             self.postgres_user(),
             &self.postgres_password()?,
+        )
+    }
+
+    pub fn rustfs_endpoint(&self) -> Result<String, InfraError> {
+        validate_loopback_http_endpoint(&self.manifest.rustfs.endpoint)?;
+        Ok(self.manifest.rustfs.endpoint.clone())
+    }
+
+    pub fn s3_bucket(&self) -> &str {
+        &self.manifest.rustfs.bucket
+    }
+
+    pub fn s3_access_key_id(&self) -> Result<String, InfraError> {
+        let text = fs::read_to_string(self.root.join(".env.test"))
+            .map_err(|_| InfraError::from_message("cannot read .env.test"))?;
+        env_file_value(&text, "ORION_TEST_S3_ACCESS_KEY_ID").ok_or_else(|| {
+            InfraError::from_message(
+                "missing required key ORION_TEST_S3_ACCESS_KEY_ID in .env.test",
+            )
+        })
+    }
+
+    pub fn s3_secret_access_key(&self) -> Result<String, InfraError> {
+        let text = fs::read_to_string(self.root.join(".env.test"))
+            .map_err(|_| InfraError::from_message("cannot read .env.test"))?;
+        env_file_value(&text, "ORION_TEST_S3_SECRET_ACCESS_KEY").ok_or_else(|| {
+            InfraError::from_message(
+                "missing required key ORION_TEST_S3_SECRET_ACCESS_KEY in .env.test",
+            )
+        })
+    }
+
+    pub fn s3_connect(&self) -> Result<S3Connect, InfraError> {
+        s3_connect(
+            &self.rustfs_endpoint()?,
+            self.s3_bucket(),
+            &self.s3_access_key_id()?,
+            &self.s3_secret_access_key()?,
         )
     }
 
@@ -348,6 +389,95 @@ impl std::fmt::Display for PostgresConnectUrl {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.redacted())
     }
+}
+
+/// Loopback S3-compatible endpoint. `Debug`/`Display` never include the secret.
+#[derive(Clone, PartialEq, Eq)]
+pub struct S3Connect {
+    endpoint: String,
+    bucket: String,
+    access_key_id: String,
+    secret: String,
+}
+
+impl S3Connect {
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    pub fn bucket(&self) -> &str {
+        &self.bucket
+    }
+
+    pub fn access_key_id(&self) -> &str {
+        &self.access_key_id
+    }
+
+    /// Caller must not log this value.
+    pub fn secret(&self) -> &str {
+        &self.secret
+    }
+
+    fn redacted(&self) -> String {
+        format!(
+            "s3://{}:***@{} /{}",
+            self.access_key_id, self.endpoint, self.bucket
+        )
+    }
+}
+
+impl std::fmt::Debug for S3Connect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.redacted())
+    }
+}
+
+impl std::fmt::Display for S3Connect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.redacted())
+    }
+}
+
+/// Build an S3 connect record. Endpoint host must be `127.0.0.1`.
+pub fn s3_connect(
+    endpoint: &str,
+    bucket: &str,
+    access_key_id: &str,
+    secret: &str,
+) -> Result<S3Connect, InfraError> {
+    validate_loopback_http_endpoint(endpoint)?;
+    if bucket.is_empty() || access_key_id.is_empty() || secret.is_empty() {
+        return Err(InfraError::from_message(
+            "s3 bucket, access_key_id, and secret must be non-empty",
+        ));
+    }
+    Ok(S3Connect {
+        endpoint: endpoint.to_owned(),
+        bucket: bucket.to_owned(),
+        access_key_id: access_key_id.to_owned(),
+        secret: secret.to_owned(),
+    })
+}
+
+fn validate_loopback_http_endpoint(endpoint: &str) -> Result<(), InfraError> {
+    const PREFIX: &str = "http://127.0.0.1:";
+    let Some(rest) = endpoint.strip_prefix(PREFIX) else {
+        return Err(InfraError::from_message(
+            "s3 endpoint must be http://127.0.0.1:<port>",
+        ));
+    };
+    if rest.is_empty() || rest.contains('/') || rest.contains('?') || rest.contains('#') {
+        return Err(InfraError::from_message(
+            "s3 endpoint must be http://127.0.0.1:<port>",
+        ));
+    }
+    let port: u16 = rest
+        .parse()
+        .map_err(|_| InfraError::from_message("s3 endpoint port must be a u16"))?;
+    if port == 0 {
+        return Err(InfraError::from_message("s3 endpoint port must be a u16"));
+    }
+    Ok(())
 }
 
 /// Build a connect URL. Host must be `127.0.0.1`.

@@ -11,6 +11,6 @@ pub mod harness;
 pub use fake_vm::{FakeVmAdapter, FakeVmId, FakeVmStatus};
 pub use fake_worker::{FakeWorker, FakeWorkerEvent, VirtualClock};
 pub use harness::{
-    GeneratedContracts, Generator, InfraError, InfraSession, PostgresConnectUrl, ScratchObject,
-    Seed, postgres_connect_url, seed_mix,
+    GeneratedContracts, Generator, InfraError, InfraSession, PostgresConnectUrl, S3Connect,
+    ScratchObject, Seed, postgres_connect_url, s3_connect, seed_mix,
 };

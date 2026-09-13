@@ -157,6 +157,7 @@ fn cargo_metadata_lists_orion_db_without_mega() {
         .map(|package| package["name"].as_str().expect("name"))
         .collect();
     assert!(names.contains(&"orion-db"));
+    assert!(names.contains(&"orion-logs"));
 
     let with_deps = Command::new("cargo")
         .args(["metadata", "--format-version", "1"])
