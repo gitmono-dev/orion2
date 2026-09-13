@@ -36,7 +36,7 @@
 | ID | 能力 | 優先級 | 狀態 | 前置 | 日期計劃承接 |
 |---|---|---:|---|---|---|
 | PT-01 | workspace、契約、CI 與測試拓撲 | P0 | 已實現 | 無 | [plan-20260912.md](plan-20260912.md) |
-| PT-02 | 新 PostgreSQL schema 與 repository | P0 | 候選 | PT-01 | [plan-20260913.md](plan-20260913.md) |
+| PT-02 | 新 PostgreSQL schema 與 repository | P0 | 已實現 | PT-01 | [plan-20260913.md](plan-20260913.md) |
 | PT-03 | object-storage-only build logs | P0 | 候選 | PT-01/PT-02 | 待建 |
 | PT-04 | orion-server task/build/worker 控制面 | P0 | 候選 | PT-02/PT-03 | 待建 |
 | PT-05 | 新 runner agent 與 WS 協議 | P0 | 候選 | PT-01/PT-04 | 待建 |
@@ -100,6 +100,10 @@
 ### 風險
 
 schema 變更不可透過歷史資料回填恢復，採 `forward-only` migration 和新版本前滾。
+
+### 實現記錄
+
+2026-09-13 已實現。日期計劃：[plan-20260913.md](plan-20260913.md)。遠端 CI：https://github.com/gitmono-dev/orion2/actions/runs/34741410087 （`headSha=0d5818ccdc7f2d7f762489756cf4928b497374b2`，`conclusion=success`）。完成證據：`docs/plan/evidence/pt02/`（PT02-01 至 PT02-09）。PT-03–PT-10 仍為候選。
 
 ## PT-03：Object-storage-only logs
 

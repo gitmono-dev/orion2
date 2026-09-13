@@ -71,7 +71,15 @@ orion-db ignored target counts from `counts/<target>.json` (`passed≥1`):
 
 ## Remote CI
 
-Pending at evidence commit. `plan-long.md` PT-02 remains 候選 until `gh run view <id> --repo gitmono-dev/orion2 --json url,conclusion,headSha` shows success. PT-03–PT-10 remain 候選.
+```
+gh run view 34741410087 --repo gitmono-dev/orion2 --json url,conclusion,headSha
+```
+
+```json
+{"conclusion":"success","headSha":"0d5818ccdc7f2d7f762489756cf4928b497374b2","url":"https://github.com/gitmono-dev/orion2/actions/runs/34741410087"}
+```
+
+Workflow name: `orion2 CI`. After this green run, `plan-long.md` PT-02 is 已實現. PT-03–PT-10 remain 候選.
 
 ## Out-of-scope confirmation
 
@@ -79,4 +87,9 @@ No production deploy, KVM, or MegaUI E2E. `.gitignore` / `.libraignore` unchange
 
 ## Review closure
 
-2026-09-13 Codex `codex exec --skip-git-repo-check -s read-only` session `01a0994d-8a11-7db3-ac56-45dcebf16696` (model gpt-5.6-terra) gave **PASS**. No remaining P0/P1 findings.
+2026-09-13 Codex `codex exec --skip-git-repo-check -s read-only`:
+
+- implementation PASS session `01a0994d-8a11-7db3-ac56-45dcebf16696` (model gpt-5.6-terra)
+- close-out PASS session `01a09958-dbc7-70d3-b10c-6457ebdcb84a` (model gpt-5.6-terra)
+
+No remaining P0/P1 findings.
