@@ -4,6 +4,7 @@ Date: 2026-09-14
 Owner: orion2 repository maintainer
 Card: PT03-05
 Compatible baseline: `eb63642bf30446a3aa098db06e880df636b5aa78`
+Source SHA: `c0734bec42cab287490688dca5da347fef919e9b`
 RUN_ID: `pt03-1000-goal`
 
 ## Tool versions
