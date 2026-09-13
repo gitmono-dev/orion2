@@ -10,10 +10,14 @@ readme = false
 
 [dependencies]
 async-trait.workspace = true
+chrono.workspace = true
 orion-contracts.workspace = true
 orion-db.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
 orion-test-support.workspace = true
-serde_json.workspace = true
+sqlx.workspace = true
+

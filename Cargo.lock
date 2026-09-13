@@ -810,10 +810,12 @@ name = "orion-logs"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "orion-contracts",
  "orion-db",
  "orion-test-support",
  "serde_json",
+ "sqlx",
  "tokio",
 ]
 
