@@ -11,6 +11,7 @@ pub mod constants;
 pub mod ids;
 pub mod images;
 pub mod leases;
+pub mod log_cursor;
 pub mod migrate;
 pub mod store;
 pub mod target_status;
