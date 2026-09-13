@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the PT01-05 GitHub Actions workflow against the plan card."""
+"""Validate the GitHub Actions workflow against the plan card."""
 
 from __future__ import annotations
 
@@ -18,6 +18,17 @@ REQUIRED_COMMANDS = (
     "scripts/ci/check-evidence.sh",
     "scripts/ci/collect-evidence.sh",
     "python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml",
+)
+
+ORION_DB_TARGETS = (
+    "migrate",
+    "tasks",
+    "leases",
+    "target_status",
+    "images",
+    "log_cursor",
+    "crash_windows",
+    "forward_upgrade",
 )
 
 PINNED_ACTION = re.compile(
@@ -41,6 +52,8 @@ def main() -> int:
     if not path.is_file():
         fail(f"missing workflow {path}")
     text = path.read_text(encoding="utf-8")
+    if not text.startswith("name: orion2 CI"):
+        fail("workflow display name must be orion2 CI")
     if "continue-on-error: true" in text:
         fail("continue-on-error would allow false success")
     if re.search(r"(?i)skip.*(integration|black-box|blackbox)", text):
@@ -61,6 +74,20 @@ def main() -> int:
         fail(f"unpinned actions: {unpinned}")
     if ".env.test.example" not in text:
         fail("CI must create .env.test from the tracked example, not production secrets")
+
+    integration = path.resolve().parents[2] / "scripts" / "ci" / "run-integration.sh"
+    if not integration.is_file():
+        fail(f"missing {integration}")
+    integration_text = integration.read_text(encoding="utf-8")
+    if 'mkdir -p "${ARTIFACT}/logs"' not in integration_text:
+        fail("run-integration.sh must mkdir the logs directory before orion-db tests")
+    if "sanitize.py" not in integration_text:
+        fail("run-integration.sh must sanitize orion-db logs")
+    for name in ORION_DB_TARGETS:
+        needle = f"cargo test -p orion-db --test {name}"
+        helper = f"run_orion_db_test {name}"
+        if needle not in integration_text and helper not in integration_text:
+            fail(f"run-integration.sh must run cargo test -p orion-db --test {name}")
     print("workflow ok")
     return 0
 

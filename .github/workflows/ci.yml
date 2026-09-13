@@ -1,4 +1,4 @@
-name: PT-01 CI
+name: orion2 CI
 
 on:
   push:

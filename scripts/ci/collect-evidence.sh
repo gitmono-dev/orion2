@@ -81,6 +81,28 @@ else
   STATUS=1
 fi
 
+parse_existing_orion_db_log() {
+  local name="$1"
+  local log="${DIR}/logs/${name}.txt"
+  if [[ ! -f "${log}" ]]; then
+    echo "missing ${log}; run scripts/ci/run-integration.sh first" >&2
+    STATUS=1
+    return 0
+  fi
+  python3 "${ROOT}/scripts/ci/sanitize.py" --root "${ROOT}" "${log}" || STATUS=$?
+  python3 "${ROOT}/scripts/ci/parse_cargo_counts.py" --json --name "${name}" "${log}" \
+    > "${DIR}/counts/${name}.json" || STATUS=$?
+}
+
+parse_existing_orion_db_log migrate
+parse_existing_orion_db_log tasks
+parse_existing_orion_db_log leases
+parse_existing_orion_db_log target_status
+parse_existing_orion_db_log images
+parse_existing_orion_db_log log_cursor
+parse_existing_orion_db_log crash_windows
+parse_existing_orion_db_log forward_upgrade
+
 python3 - "${DIR}/counts" "${DIR}/case_counts.json" <<'PY'
 import json, sys
 from pathlib import Path

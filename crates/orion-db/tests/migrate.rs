@@ -37,18 +37,19 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 fn unique(prefix: &str) -> String {
     let n = NEXT_ID.fetch_add(1, Ordering::SeqCst);
-    format!("{prefix}{n:024}")
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("unix time")
+        .as_nanos();
+    format!("pt02{prefix}{n:06}{nanos}")
 }
 
 async fn ensure_migrated() {
     MIGRATED
         .get_or_init(|| async {
             let session = InfraSession::from_env().expect("test infra must be ready");
-            session
-                .assert_fresh_public_schema()
-                .expect("public schema must be empty before first migrate");
             let pool = open_pool(&session).await;
-            migrate(&pool).await.expect("apply schema v1");
+            migrate(&pool).await.expect("apply schema v1 and v2");
             pool.close().await;
         })
         .await;
@@ -140,17 +141,29 @@ fn schema_sql_does_not_seed_environments_or_create_mega_tables() {
         sql.contains("substr(digest, 8)"),
         "vm_images.object_key CHECK must use substr(digest, 8)"
     );
+    let sql2 = include_str!("../migrations/0002_forward_worker_protocol.sql");
+    let lowered2 = sql2.to_ascii_lowercase();
+    assert!(!lowered2.contains("insert into"), "0002 must not seed rows");
+    assert!(
+        lowered2.contains("add column protocol"),
+        "0002 must add worker_sessions.protocol"
+    );
+    assert!(
+        sql2.contains("idx_lifecycle_events_type_created"),
+        "0002 must add idx_lifecycle_events_type_created"
+    );
 }
 
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
 async fn migrate_applies_to_empty_public_schema() {
     let pool = migrated_pool().await;
-    let version: i64 = sqlx::query_scalar("SELECT version FROM _sqlx_migrations")
-        .fetch_one(&pool)
-        .await
-        .expect("sqlx migration version");
-    assert_eq!(version, 1);
+    let versions: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&pool)
+            .await
+            .expect("sqlx migration versions");
+    assert_eq!(versions, vec![1, 2]);
 }
 
 #[tokio::test]
@@ -193,6 +206,27 @@ async fn inventory_table_set_matches_and_forbidden_names_are_absent() {
     .await
     .expect("circular FK");
     assert_eq!(lease_fk, 1);
+
+    let protocol: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'worker_sessions'
+           AND column_name = 'protocol'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("protocol column");
+    assert_eq!(protocol, 1);
+
+    let index: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_indexes
+         WHERE schemaname = 'public'
+           AND indexname = 'idx_lifecycle_events_type_created'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("lifecycle type index");
+    assert_eq!(index, 1);
 }
 
 #[tokio::test]

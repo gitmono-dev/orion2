@@ -33,10 +33,8 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         validate_id("request_id", &req.request_id)?;
         validate_id("actor", &req.actor)?;
         let digest_hex = parse_digest_hex(&req.digest)?;
-        if let Some(size) = req.size_bytes {
-            if size < 0 {
-                return Err(invalid_request("size_bytes must be >= 0"));
-            }
+        if req.size_bytes.is_some_and(|size| size < 0) {
+            return Err(invalid_request("size_bytes must be >= 0"));
         }
         self.ensure_environment_in_txn(txn, &req.environment_id)
             .await?;
@@ -138,7 +136,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
     ) -> Result<ImageListResult> {
         validate_id("environment_id", environment_id)?;
         let limit = query.limit.unwrap_or(LIST_IMAGES_LIMIT_DEFAULT);
-        if limit < LIST_IMAGES_LIMIT_MIN || limit > LIST_IMAGES_LIMIT_MAX {
+        if !(LIST_IMAGES_LIMIT_MIN..=LIST_IMAGES_LIMIT_MAX).contains(&limit) {
             return Err(invalid_request("image list limit must be 1..=100"));
         }
         let cursor = match query.cursor.as_deref() {

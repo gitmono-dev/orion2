@@ -380,6 +380,7 @@ fn load_task_record(row: sqlx::postgres::PgRow) -> Result<TaskRecord> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn insert_lifecycle(
     txn: &mut PgTxn<'_>,
     event_id: &str,
@@ -410,6 +411,7 @@ pub(crate) async fn insert_lifecycle(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn insert_audit(
     txn: &mut PgTxn<'_>,
     audit_id: &str,

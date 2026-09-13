@@ -205,10 +205,10 @@ pub(crate) fn unique_violation_conflict(
     err: sqlx::Error,
     message: impl Into<String>,
 ) -> orion_contracts::ErrorEnvelope {
-    if let sqlx::Error::Database(db_err) = &err {
-        if db_err.code().as_deref() == Some("23505") {
-            return conflict(message);
-        }
+    if let sqlx::Error::Database(db_err) = &err
+        && db_err.code().as_deref() == Some("23505")
+    {
+        return conflict(message);
     }
     persist_error(err)
 }

@@ -58,6 +58,27 @@ main_cleanup() {
 
 trap main_cleanup EXIT
 
+run_orion_db_test() {
+  local name="$1"
+  local log="${ARTIFACT}/logs/${name}.txt"
+  local rc=0
+  if (( ORIG != 0 )); then
+    return 0
+  fi
+  set +e
+  set -o pipefail
+  cargo test -p orion-db --test "${name}" -- --ignored --nocapture \
+    2>&1 | tee "${log}"
+  rc=${PIPESTATUS[0]}
+  set +o pipefail
+  set -e
+  python3 "${ROOT}/scripts/ci/sanitize.py" --root "${ROOT}" "${log}"
+  if (( rc != 0 )); then
+    ORIG="${rc}"
+    echo "orion-db ${name} failed with ${ORIG}" >&2
+  fi
+}
+
 run_step setup "${SCRIPTS}/setup.sh"
 run_step ready "${SCRIPTS}/check-ready.sh"
 run_step init "${SCRIPTS}/init-bucket.sh"
@@ -79,6 +100,19 @@ if (( ORIG == 0 )); then
     fi
   fi
 fi
+
+run_step empty2 "${SCRIPTS}/assert-empty-db.sh"
+if (( ORIG == 0 )); then
+  mkdir -p "${ARTIFACT}/logs"
+fi
+run_orion_db_test migrate
+run_orion_db_test tasks
+run_orion_db_test leases
+run_orion_db_test target_status
+run_orion_db_test images
+run_orion_db_test log_cursor
+run_orion_db_test crash_windows
+run_orion_db_test forward_upgrade
 
 trap - EXIT
 main_cleanup

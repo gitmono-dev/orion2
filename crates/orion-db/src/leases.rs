@@ -671,7 +671,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         query: ExpireLeasesQuery,
     ) -> Result<ExpireLeasesResult> {
         let limit = query.limit.unwrap_or(EXPIRE_LEASES_LIMIT_DEFAULT);
-        if limit < EXPIRE_LEASES_LIMIT_MIN || limit > EXPIRE_LEASES_LIMIT_MAX {
+        if !(EXPIRE_LEASES_LIMIT_MIN..=EXPIRE_LEASES_LIMIT_MAX).contains(&limit) {
             return Err(invalid_request("expire leases limit must be 1..=100"));
         }
         let fetch_limit = i64::from(limit) + 1;

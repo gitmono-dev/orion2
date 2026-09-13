@@ -60,9 +60,21 @@ if [[ "${object_key_check}" != *"substr(digest, 8)"* ]]; then
 fi
 
 migrations="$(psql_at "SELECT version FROM _sqlx_migrations ORDER BY version;")"
-if [[ "${migrations}" != "1" ]]; then
-  echo "expected sqlx migration version 1, got: ${migrations}" >&2
+if [[ "${migrations}" != $'1\n2' ]]; then
+  echo "expected sqlx migration versions 1 and 2, got: ${migrations}" >&2
   exit 1
 fi
 
-echo "schema v1 confirmed: ${ORION_TEST_PG_DB}"
+protocol="$(psql_at "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'worker_sessions' AND column_name = 'protocol';")"
+if [[ "${protocol}" != "1" ]]; then
+  echo "missing worker_sessions.protocol" >&2
+  exit 1
+fi
+
+idx="$(psql_at "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'idx_lifecycle_events_type_created';")"
+if [[ "${idx}" != "1" ]]; then
+  echo "missing idx_lifecycle_events_type_created" >&2
+  exit 1
+fi
+
+echo "schema v1+v2 confirmed: ${ORION_TEST_PG_DB}"

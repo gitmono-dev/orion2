@@ -1,26 +1,34 @@
-# PT-01 CI
+# orion2 CI
 
 Pinned toolchain is `rust-toolchain.toml` (`channel = "1.98.0"` with `rustfmt`
 and `clippy`). Test images stay digest-pinned in `docker-compose.test.yml`.
 This workflow is not an Orion production server and does not store secrets or
-raw payloads.
+raw payloads. The GitHub Actions display name is `orion2 CI`.
 
 ## Local export-first sequence
 
 ```bash
-export RUN_ID="pt01-ci-$(id -u)-$$"
+export RUN_ID="pt02-ci-$(id -u)-$$"
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --workspace --tests
 cargo test --workspace
 cargo test -p orion-test-support --test blackbox -- --nocapture
 python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml
+python3 scripts/check-ignore-sync.py
 cp -n .env.test.example .env.test
 scripts/ci/run-blackbox.sh
 scripts/ci/run-integration.sh
 scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"
 scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"
 ```
+
+`run-integration.sh` still runs the PT-01 object-roundtrip and infra
+harness, then asserts `public` is empty again, creates
+`artifacts/pt01/${RUN_ID}/logs`, and tees each `orion-db` ignored target
+(`migrate`, `tasks`, `leases`, `target_status`, `images`, `log_cursor`,
+`crash_windows`, `forward_upgrade`) before teardown. `collect-evidence.sh`
+parses those existing logs and does not re-run ignored tests.
 
 Missing `RUN_ID`, Docker, readiness, zero-test targets, leftover fixtures, or
 a secret in `artifacts/pt01/<RUN_ID>` all fail non-zero. `run-integration.sh`

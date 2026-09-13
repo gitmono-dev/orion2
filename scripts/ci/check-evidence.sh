@@ -54,6 +54,14 @@ required_targets = [
     "fake_vm",
     "blackbox",
     "infra_harness",
+    "migrate",
+    "tasks",
+    "leases",
+    "target_status",
+    "images",
+    "log_cursor",
+    "crash_windows",
+    "forward_upgrade",
 ]
 counts = {}
 counts_path = directory / "case_counts.json"
