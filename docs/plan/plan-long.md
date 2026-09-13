@@ -37,7 +37,7 @@
 |---|---|---:|---|---|---|
 | PT-01 | workspace、契約、CI 與測試拓撲 | P0 | 已實現 | 無 | [plan-20260912.md](plan-20260912.md) |
 | PT-02 | 新 PostgreSQL schema 與 repository | P0 | 已實現 | PT-01 | [plan-20260913.md](plan-20260913.md) |
-| PT-03 | object-storage-only build logs | P0 | 候選 | PT-01/PT-02 | [plan-20260914.md](plan-20260914.md) |
+| PT-03 | object-storage-only build logs | P0 | 已實現 | PT-01/PT-02 | [plan-20260914.md](plan-20260914.md) |
 | PT-04 | orion-server task/build/worker 控制面 | P0 | 候選 | PT-02/PT-03 | 待建 |
 | PT-05 | 新 runner agent 與 WS 協議 | P0 | 候選 | PT-01/PT-04 | 待建 |
 | PT-06 | image catalog、digest、presign control API | P0 | 候選 | PT-02 | 待建 |
@@ -117,6 +117,10 @@ schema 變更不可透過歷史資料回填恢復，採 `forward-only` migration
 - SSE 可即時收到 chunk；斷線後用 cursor 補讀且不重複、不遺漏。
 - timeout、5xx、部分 chunk 和 manifest failure 有明確狀態與 bounded retry。
 - sequence assignment、idempotent PUT、committed chunk acknowledgement、broadcast ordering、final manifest 與 build completion ordering 已凍結；storage outage 有 backpressure/上限和可觀測 failure。
+
+### 實現記錄
+
+2026-09-14 已實現。日期計劃：[plan-20260914.md](plan-20260914.md)。遠端 CI：https://github.com/gitmono-dev/orion2/actions/runs/34753339490 （`headSha=5fc5f6e8990d929dc0d84ca96f5b44b600363f36`，`conclusion=success`）。完成證據：`docs/plan/evidence/pt03/`（PT03-01 至 PT03-09）。PT-04–PT-10 仍為候選。
 
 ## PT-04：orion-server 控制面
 

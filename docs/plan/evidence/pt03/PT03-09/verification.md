@@ -70,17 +70,19 @@ orion-db / orion-logs ignored target counts from `counts/<target>.json` (`passed
 
 ## Remote CI
 
-Pending `libra push origin main`. After the green run, record:
-
 ```
-gh run view <id> --repo gitmono-dev/orion2 --json url,conclusion,headSha
+gh run view 34753339490 --repo gitmono-dev/orion2 --json url,conclusion,headSha
 ```
 
-`plan-long.md` PT-03 stays **候選** until that run is `conclusion=success`. PT-04–PT-10 remain **候選**.
+```json
+{"conclusion":"success","headSha":"5fc5f6e8990d929dc0d84ca96f5b44b600363f36","url":"https://github.com/gitmono-dev/orion2/actions/runs/34753339490"}
+```
+
+Workflow name: `orion2 CI`. After this green run, `plan-long.md` PT-03 is 已實現. PT-04–PT-10 remain 候選.
 
 ## Out-of-scope confirmation
 
-No production deploy, KVM, or MegaUI E2E. `.gitignore` / `.libraignore` unchanged (no `artifacts/pt03/` path). `ws.rs` unmodified. `plan-long.md` PT-03 not marked 已實現 in this card's implementation commit.
+No production deploy, KVM, or MegaUI E2E. `.gitignore` / `.libraignore` unchanged (no `artifacts/pt03/` path). `ws.rs` unmodified. `plan-long.md` PT-04–PT-10 remain 候選.
 
 ## Review closure
 
@@ -89,5 +91,6 @@ No production deploy, KVM, or MegaUI E2E. `.gitignore` / `.libraignore` unchange
 - R1 FAIL session `01a09a63-748d-7333-9787-eed9748bd78c` (unindented `timeout-minutes`)
 - R2 FAIL session `01a09a66-3c43-79b1-8bb0-a4b638dca13a` (optional PyYAML fallback)
 - R3 PASS session `01a09a68-b5a4-7b61-b5bc-5c0eb36650ec`
+- close-out PASS session `01a09a7a-22ea-7bc3-baec-6798f7395991`
 
 No remaining P0/P1 findings.
