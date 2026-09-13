@@ -114,7 +114,7 @@ fn source_has_no_unwrap_expect_panic_or_local_log_files() {
 }
 
 #[test]
-fn cargo_metadata_lists_orion_logs_without_mega_or_aws() {
+fn cargo_metadata_lists_orion_logs_without_mega() {
     let root = workspace_root();
     let no_deps = Command::new("cargo")
         .args(["metadata", "--no-deps", "--format-version", "1"])
@@ -155,10 +155,7 @@ fn cargo_metadata_lists_orion_logs_without_mega_or_aws() {
     assert!(!text.contains("callisto"));
     assert!(!text.contains("sea-orm"));
     assert!(!text.contains("/mega/"));
-    assert!(
-        !text.contains("aws-sdk-s3"),
-        "PT03-01 must not add aws-sdk-s3"
-    );
+    assert!(text.contains("aws-sdk-s3"), "PT03-08 must add aws-sdk-s3");
 }
 
 #[test]

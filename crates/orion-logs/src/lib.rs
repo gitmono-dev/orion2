@@ -9,8 +9,10 @@ pub mod append;
 pub mod constants;
 pub mod finalize;
 pub mod hub;
+pub mod purge;
 pub mod reader;
 pub mod retry;
+pub mod s3;
 pub mod store;
 
 use orion_db::OrionDb;
@@ -24,6 +26,7 @@ pub use finalize::{FinalizeLogs, FinalizeResult};
 pub use hub::LogHub;
 pub use reader::{LogPage, LogReadQuery};
 pub use retry::{RetryingStore, STORE_TIMEOUT_MESSAGE, StoreRetryClass, classify_store_retry};
+pub use s3::{AwsS3Config, AwsS3Store};
 pub use store::{MemoryObjectStore, ObjectStore, PutOutcome};
 
 /// Build-log library entry point. PT-04 HTTP servers call this, not ObjectStore directly.
