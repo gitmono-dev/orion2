@@ -1,0 +1,442 @@
+use chrono::{DateTime, Utc};
+use orion_contracts::Result;
+use orion_contracts::ids::{validate_id, validate_target};
+use serde_json::{Value, json};
+use sqlx::{Postgres, Row, Transaction};
+
+use crate::Clock;
+use crate::constants::MAX_TARGETS_PER_TASK;
+use crate::ids::IdGenerator;
+use crate::store::{
+    OrionDb, RetryTask, RetryTaskResult, SubmitTask, SubmitTaskResult, TaskRecord, conflict,
+    invalid_request, not_found, persist_error,
+};
+
+pub type PgTxn<'a> = Transaction<'a, Postgres>;
+
+impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
+    pub async fn ensure_environment(&self, environment_id: &str) -> Result<()> {
+        let mut txn = self.pool.begin().await.map_err(persist_error)?;
+        self.ensure_environment_in_txn(&mut txn, environment_id)
+            .await?;
+        txn.commit().await.map_err(persist_error)
+    }
+
+    pub async fn ensure_environment_in_txn(
+        &self,
+        txn: &mut PgTxn<'_>,
+        environment_id: &str,
+    ) -> Result<()> {
+        validate_id("environment_id", environment_id)?;
+        let now = self.now();
+        sqlx::query(
+            "INSERT INTO environments (environment_id, created_at)
+             VALUES ($1, $2)
+             ON CONFLICT (environment_id) DO NOTHING",
+        )
+        .bind(environment_id)
+        .bind(now)
+        .execute(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        Ok(())
+    }
+
+    pub async fn submit_task(&self, req: SubmitTask) -> Result<SubmitTaskResult> {
+        let mut txn = self.pool.begin().await.map_err(persist_error)?;
+        let result = self.submit_task_in_txn(&mut txn, req).await?;
+        txn.commit().await.map_err(persist_error)?;
+        Ok(result)
+    }
+
+    pub async fn submit_task_in_txn(
+        &self,
+        txn: &mut PgTxn<'_>,
+        req: SubmitTask,
+    ) -> Result<SubmitTaskResult> {
+        validate_id("environment_id", &req.environment_id)?;
+        validate_id("idempotency_key", &req.idempotency_key)?;
+        validate_id("request_id", &req.request_id)?;
+        validate_id("actor", &req.actor)?;
+        let canonical = canonicalize_targets(&req.targets)?;
+        let canonical_json = serde_json::to_string(&canonical)
+            .map_err(|_| invalid_request("canonical targets could not be encoded"))?;
+        let size: i32 = sqlx::query_scalar("SELECT octet_length($1::jsonb::text)")
+            .bind(&canonical_json)
+            .fetch_one(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+        if size > 65536 {
+            return Err(invalid_request(
+                "canonical request_targets exceeds 65536 bytes",
+            ));
+        }
+
+        self.ensure_environment_in_txn(txn, &req.environment_id)
+            .await?;
+
+        let existing = sqlx::query(
+            "SELECT task_id, request_targets::text AS request_targets
+             FROM tasks
+             WHERE environment_id = $1 AND idempotency_key = $2
+             FOR UPDATE",
+        )
+        .bind(&req.environment_id)
+        .bind(&req.idempotency_key)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        if let Some(row) = existing {
+            let task_id: String = row.try_get("task_id").map_err(persist_error)?;
+            let stored_text: String = row.try_get("request_targets").map_err(persist_error)?;
+            let stored: Value = serde_json::from_str(&stored_text)
+                .map_err(|_| invalid_request("stored targets"))?;
+            let expected = Value::Array(
+                canonical
+                    .iter()
+                    .map(|target| Value::String(target.clone()))
+                    .collect(),
+            );
+            if stored != expected {
+                return Err(conflict(
+                    "idempotency key already bound to a different request",
+                ));
+            }
+            let attempt_id: String = sqlx::query_scalar(
+                "SELECT attempt_id FROM build_attempts
+                 WHERE task_id = $1 AND environment_id = $2 AND attempt_number = 1",
+            )
+            .bind(&task_id)
+            .bind(&req.environment_id)
+            .fetch_one(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+            return Ok(SubmitTaskResult {
+                task_id,
+                attempt_id,
+                status: "accepted".to_owned(),
+            });
+        }
+
+        let now = self.now();
+        let task_id = self.next_id("task");
+        let attempt_id = self.next_id("att");
+        sqlx::query(
+            "INSERT INTO tasks (
+                task_id, environment_id, idempotency_key, status, request_targets,
+                created_at, updated_at
+             ) VALUES ($1, $2, $3, 'accepted', $4::jsonb, $5, $5)",
+        )
+        .bind(&task_id)
+        .bind(&req.environment_id)
+        .bind(&req.idempotency_key)
+        .bind(&canonical_json)
+        .bind(now)
+        .execute(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        sqlx::query(
+            "INSERT INTO build_attempts (
+                attempt_id, task_id, environment_id, attempt_number, status,
+                created_at, updated_at
+             ) VALUES ($1, $2, $3, 1, 'pending', $4, $4)",
+        )
+        .bind(&attempt_id)
+        .bind(&task_id)
+        .bind(&req.environment_id)
+        .bind(now)
+        .execute(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        for target_path in &canonical {
+            let target_id = self.next_id("tgt");
+            sqlx::query(
+                "INSERT INTO targets (target_id, task_id, environment_id, target_path)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(&target_id)
+            .bind(&task_id)
+            .bind(&req.environment_id)
+            .bind(target_path)
+            .execute(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+        }
+
+        let lifecycle_payload = json!({
+            "attempt_id": attempt_id,
+            "idempotency_key": req.idempotency_key,
+        });
+        insert_lifecycle(
+            txn,
+            &self.next_id("evt"),
+            &req.environment_id,
+            Some(&task_id),
+            Some(&attempt_id),
+            "task.accepted",
+            &lifecycle_payload,
+            now,
+        )
+        .await?;
+        insert_audit(
+            txn,
+            &self.next_id("aud"),
+            &req.environment_id,
+            &req.request_id,
+            &req.actor,
+            "task.submit",
+            "task",
+            &task_id,
+            now,
+        )
+        .await?;
+
+        Ok(SubmitTaskResult {
+            task_id,
+            attempt_id,
+            status: "accepted".to_owned(),
+        })
+    }
+
+    pub async fn retry_task(&self, req: RetryTask) -> Result<RetryTaskResult> {
+        let mut txn = self.pool.begin().await.map_err(persist_error)?;
+        let result = self.retry_task_in_txn(&mut txn, req).await?;
+        txn.commit().await.map_err(persist_error)?;
+        Ok(result)
+    }
+
+    pub async fn retry_task_in_txn(
+        &self,
+        txn: &mut PgTxn<'_>,
+        req: RetryTask,
+    ) -> Result<RetryTaskResult> {
+        validate_id("environment_id", &req.environment_id)?;
+        validate_id("task_id", &req.task_id)?;
+        validate_id("request_id", &req.request_id)?;
+        validate_id("actor", &req.actor)?;
+
+        let task = sqlx::query(
+            "SELECT status FROM tasks
+             WHERE environment_id = $1 AND task_id = $2
+             FOR UPDATE",
+        )
+        .bind(&req.environment_id)
+        .bind(&req.task_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(task) = task else {
+            return Err(not_found("task was not found in this environment"));
+        };
+        let task_status: String = task.try_get("status").map_err(persist_error)?;
+
+        let latest = sqlx::query(
+            "SELECT attempt_id, attempt_number, status
+             FROM build_attempts
+             WHERE environment_id = $1 AND task_id = $2
+             ORDER BY attempt_number DESC
+             LIMIT 1
+             FOR UPDATE",
+        )
+        .bind(&req.environment_id)
+        .bind(&req.task_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(latest) = latest else {
+            return Err(not_found("task was not found in this environment"));
+        };
+        let old_attempt_id: String = latest.try_get("attempt_id").map_err(persist_error)?;
+        let old_number: i32 = latest.try_get("attempt_number").map_err(persist_error)?;
+        let attempt_status: String = latest.try_get("status").map_err(persist_error)?;
+        if task_status != "failed" || attempt_status != "failed" {
+            return Err(conflict(
+                "retry is only allowed when task and latest attempt are failed",
+            ));
+        }
+
+        let now = self.now();
+        let new_attempt_id = self.next_id("att");
+        sqlx::query(
+            "INSERT INTO build_attempts (
+                attempt_id, task_id, environment_id, attempt_number, status,
+                created_at, updated_at
+             ) VALUES ($1, $2, $3, $4, 'pending', $5, $5)",
+        )
+        .bind(&new_attempt_id)
+        .bind(&req.task_id)
+        .bind(&req.environment_id)
+        .bind(old_number + 1)
+        .bind(now)
+        .execute(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        sqlx::query(
+            "UPDATE tasks SET status = 'accepted', updated_at = $3
+             WHERE environment_id = $1 AND task_id = $2",
+        )
+        .bind(&req.environment_id)
+        .bind(&req.task_id)
+        .bind(now)
+        .execute(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        let lifecycle_payload = json!({
+            "old_attempt_id": old_attempt_id,
+            "new_attempt_id": new_attempt_id,
+        });
+        insert_lifecycle(
+            txn,
+            &self.next_id("evt"),
+            &req.environment_id,
+            Some(&req.task_id),
+            Some(&new_attempt_id),
+            "task.retried",
+            &lifecycle_payload,
+            now,
+        )
+        .await?;
+        insert_audit(
+            txn,
+            &self.next_id("aud"),
+            &req.environment_id,
+            &req.request_id,
+            &req.actor,
+            "task.retry",
+            "task",
+            &req.task_id,
+            now,
+        )
+        .await?;
+
+        Ok(RetryTaskResult {
+            task_id: req.task_id,
+            attempt_id: new_attempt_id,
+        })
+    }
+
+    pub async fn get_task(&self, environment_id: &str, task_id: &str) -> Result<TaskRecord> {
+        validate_id("environment_id", environment_id)?;
+        validate_id("task_id", task_id)?;
+        let row = sqlx::query(
+            "SELECT task_id, environment_id, status, idempotency_key,
+                    request_targets::text AS request_targets, created_at, updated_at
+             FROM tasks
+             WHERE environment_id = $1 AND task_id = $2",
+        )
+        .bind(environment_id)
+        .bind(task_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(persist_error)?;
+        let Some(row) = row else {
+            return Err(not_found("task was not found in this environment"));
+        };
+        load_task_record(row)
+    }
+}
+
+fn canonicalize_targets(targets: &[String]) -> Result<Vec<String>> {
+    if targets.is_empty() {
+        return Err(invalid_request("targets must not be empty"));
+    }
+    let mut seen = Vec::new();
+    let mut canonical = Vec::new();
+    for target in targets {
+        validate_target(target)?;
+        if !seen.iter().any(|existing: &String| existing == target) {
+            seen.push(target.clone());
+            canonical.push(target.clone());
+        }
+    }
+    if canonical.is_empty() {
+        return Err(invalid_request("targets must not be empty"));
+    }
+    if canonical.len() > MAX_TARGETS_PER_TASK as usize {
+        return Err(invalid_request(
+            "unique targets exceed MAX_TARGETS_PER_TASK",
+        ));
+    }
+    Ok(canonical)
+}
+
+fn load_task_record(row: sqlx::postgres::PgRow) -> Result<TaskRecord> {
+    let request_targets_text: String = row.try_get("request_targets").map_err(persist_error)?;
+    let request_targets: Vec<String> = serde_json::from_str(&request_targets_text)
+        .map_err(|_| invalid_request("stored request_targets is not a JSON string array"))?;
+    Ok(TaskRecord {
+        task_id: row.try_get("task_id").map_err(persist_error)?,
+        environment_id: row.try_get("environment_id").map_err(persist_error)?,
+        status: row.try_get("status").map_err(persist_error)?,
+        idempotency_key: row.try_get("idempotency_key").map_err(persist_error)?,
+        request_targets,
+        created_at: row.try_get("created_at").map_err(persist_error)?,
+        updated_at: row.try_get("updated_at").map_err(persist_error)?,
+    })
+}
+
+async fn insert_lifecycle(
+    txn: &mut PgTxn<'_>,
+    event_id: &str,
+    environment_id: &str,
+    task_id: Option<&str>,
+    attempt_id: Option<&str>,
+    event_type: &str,
+    payload: &Value,
+    created_at: DateTime<Utc>,
+) -> Result<()> {
+    let payload = serde_json::to_string(payload)
+        .map_err(|_| invalid_request("lifecycle payload could not be encoded"))?;
+    sqlx::query(
+        "INSERT INTO lifecycle_events (
+            event_id, environment_id, task_id, attempt_id, event_type, payload, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)",
+    )
+    .bind(event_id)
+    .bind(environment_id)
+    .bind(task_id)
+    .bind(attempt_id)
+    .bind(event_type)
+    .bind(payload)
+    .bind(created_at)
+    .execute(&mut **txn)
+    .await
+    .map_err(persist_error)?;
+    Ok(())
+}
+
+async fn insert_audit(
+    txn: &mut PgTxn<'_>,
+    audit_id: &str,
+    environment_id: &str,
+    request_id: &str,
+    actor: &str,
+    action: &str,
+    resource_type: &str,
+    resource_id: &str,
+    created_at: DateTime<Utc>,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO audit_events (
+            audit_id, environment_id, request_id, actor, action, resource_type, resource_id, payload, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, '{}'::jsonb, $8)
+         ON CONFLICT (environment_id, request_id, action, resource_id) DO NOTHING",
+    )
+    .bind(audit_id)
+    .bind(environment_id)
+    .bind(request_id)
+    .bind(actor)
+    .bind(action)
+    .bind(resource_type)
+    .bind(resource_id)
+    .bind(created_at)
+    .execute(&mut **txn)
+    .await
+    .map_err(persist_error)?;
+    Ok(())
+}

@@ -30,6 +30,18 @@ fn inventory_success_fixtures_roundtrip() {
                 let envelope: ErrorEnvelope = fixture_value(item.success_fixture);
                 envelope.validate().expect("error envelope");
             }
+            "error.conflict" | "error.not_found" => {
+                let envelope: ErrorEnvelope = fixture_value(item.success_fixture);
+                envelope.validate().expect(item.id);
+                assert_eq!(
+                    envelope.code(),
+                    match item.id {
+                        "error.conflict" => ErrorEnvelope::CONFLICT,
+                        "error.not_found" => ErrorEnvelope::NOT_FOUND,
+                        other => panic!("unhandled error inventory id {other}"),
+                    }
+                );
+            }
             id if id.starts_with("ws.") => {
                 let value = fixture_json(item.success_fixture);
                 decode_ws_message(&value).expect(id);

@@ -131,6 +131,24 @@ pub const INVENTORY: &[InventoryItem] = &[
         snapshot: "schema.image-object-key.json",
         test_target: "rejection_cases",
     },
+    InventoryItem {
+        id: "error.conflict",
+        owner: "orion-contracts",
+        version: 1,
+        success_fixture: "error/conflict.success.json",
+        rejection_fixture: "error/envelope.rejection.missing-code.json",
+        snapshot: "schema.error-envelope.json",
+        test_target: "rejection_cases",
+    },
+    InventoryItem {
+        id: "error.not_found",
+        owner: "orion-contracts",
+        version: 1,
+        success_fixture: "error/not_found.success.json",
+        rejection_fixture: "error/envelope.rejection.missing-code.json",
+        snapshot: "schema.error-envelope.json",
+        test_target: "rejection_cases",
+    },
 ];
 
 /// Directory containing JSON fixtures shipped with this crate.

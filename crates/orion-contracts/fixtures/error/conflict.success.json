@@ -1,0 +1,8 @@
+{
+  "namespace": "orion.v1",
+  "version": 1,
+  "error": {
+    "code": "conflict",
+    "message": "idempotency key already bound to a different request"
+  }
+}

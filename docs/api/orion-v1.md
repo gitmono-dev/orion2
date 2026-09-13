@@ -12,6 +12,8 @@ Servers and MegaUI consume these types; they must not fork wire JSON.
 |---|---|---|---|---|---|
 | http.post.v1.tasks | `POST /v1/tasks` | `fixtures/http/task.create.success.json` | `fixtures/http/task.create.rejection.empty-targets.json` | `snapshots/schema.http.task-create-request.json` | `wire_fixtures` |
 | error.envelope | error envelope | `fixtures/error/envelope.success.json` | `fixtures/error/envelope.rejection.missing-code.json` | `snapshots/schema.error-envelope.json` | `schema_snapshot` |
+| error.conflict | persistence conflict | `fixtures/error/conflict.success.json` | `fixtures/error/envelope.rejection.missing-code.json` | `snapshots/schema.error-envelope.json` | `rejection_cases` |
+| error.not_found | persistence not found | `fixtures/error/not_found.success.json` | `fixtures/error/envelope.rejection.missing-code.json` | `snapshots/schema.error-envelope.json` | `rejection_cases` |
 | ws.register | WS register | `fixtures/ws/register.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
 | ws.heartbeat | WS heartbeat | `fixtures/ws/heartbeat.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
 | ws.task | WS task | `fixtures/ws/task.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |

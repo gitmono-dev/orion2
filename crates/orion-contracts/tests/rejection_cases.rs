@@ -131,3 +131,14 @@ fn rejects_error_envelope_missing_code() {
     let err = envelope.validate().expect_err("missing code");
     assert_eq!(err.code(), ErrorEnvelope::MALFORMED);
 }
+
+#[test]
+fn persistence_error_codes_are_conflict_and_not_found() {
+    let conflict: ErrorEnvelope = fixture_value("error/conflict.success.json");
+    conflict.validate().expect("conflict envelope");
+    assert_eq!(conflict.code(), ErrorEnvelope::CONFLICT);
+
+    let not_found: ErrorEnvelope = fixture_value("error/not_found.success.json");
+    not_found.validate().expect("not_found envelope");
+    assert_eq!(not_found.code(), ErrorEnvelope::NOT_FOUND);
+}

@@ -36,6 +36,8 @@ impl ErrorEnvelope {
     pub const INVALID_JWT: &'static str = "invalid_jwt";
     pub const ILLEGAL_OBJECT_KEY: &'static str = "illegal_object_key";
     pub const ENVIRONMENT_BOUNDARY: &'static str = "environment_boundary";
+    pub const CONFLICT: &'static str = "conflict";
+    pub const NOT_FOUND: &'static str = "not_found";
 
     pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
