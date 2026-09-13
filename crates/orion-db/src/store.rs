@@ -194,6 +194,24 @@ pub struct ImageListResult {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogCursorRecord {
+    pub latest_committed_sequence: i64,
+    pub manifest_object_key: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct FinalizeLogCursor {
+    pub environment_id: String,
+    pub worker_id: String,
+    pub lease_id: String,
+    pub attempt_id: String,
+    pub manifest_object_key: String,
+    pub expected_last_sequence: i64,
+    pub now: DateTime<Utc>,
+}
+
 pub(crate) fn persist_error(_err: sqlx::Error) -> orion_contracts::ErrorEnvelope {
     orion_contracts::ErrorEnvelope::new(
         orion_contracts::ErrorEnvelope::INVALID_REQUEST,

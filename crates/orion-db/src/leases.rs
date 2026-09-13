@@ -757,6 +757,89 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         }
         Ok(ExpireLeasesResult { expired, has_more })
     }
+
+    pub async fn require_active_lease(
+        &self,
+        environment_id: &str,
+        worker_id: &str,
+        lease_id: &str,
+        attempt_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        let mut txn = self.pool.begin().await.map_err(persist_error)?;
+        self.require_active_lease_in_txn(
+            &mut txn,
+            environment_id,
+            worker_id,
+            lease_id,
+            attempt_id,
+            now,
+        )
+        .await?;
+        txn.commit().await.map_err(persist_error)
+    }
+
+    pub async fn require_active_lease_in_txn(
+        &self,
+        txn: &mut PgTxn<'_>,
+        environment_id: &str,
+        worker_id: &str,
+        lease_id: &str,
+        attempt_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        validate_id("environment_id", environment_id)?;
+        validate_id("worker_id", worker_id)?;
+        validate_id("lease_id", lease_id)?;
+        validate_id("attempt_id", attempt_id)?;
+        let lease = sqlx::query(
+            "SELECT worker_id, attempt_id, status, expires_at FROM dispatch_leases
+             WHERE lease_id = $1 AND environment_id = $2
+             FOR UPDATE",
+        )
+        .bind(lease_id)
+        .bind(environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(lease) = lease else {
+            return Err(stale_lease("lease was not found"));
+        };
+        let lease_worker: String = lease.try_get("worker_id").map_err(persist_error)?;
+        let lease_attempt: String = lease.try_get("attempt_id").map_err(persist_error)?;
+        let lease_status: String = lease.try_get("status").map_err(persist_error)?;
+        let expires_at: DateTime<Utc> = lease.try_get("expires_at").map_err(persist_error)?;
+        if lease_worker != worker_id {
+            return Err(stale_lease("lease worker does not match"));
+        }
+        if lease_attempt != attempt_id {
+            return Err(stale_lease("lease attempt does not match"));
+        }
+        if lease_status != "claimed" && lease_status != "acked" {
+            return Err(stale_lease("lease is not the current active lease"));
+        }
+        if expires_at <= now {
+            return Err(stale_lease("lease has expired"));
+        }
+        let attempt = sqlx::query(
+            "SELECT lease_id FROM build_attempts
+             WHERE attempt_id = $1 AND environment_id = $2
+             FOR UPDATE",
+        )
+        .bind(attempt_id)
+        .bind(environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(attempt) = attempt else {
+            return Err(stale_lease("attempt was not found for this environment"));
+        };
+        let current_lease: Option<String> = attempt.try_get("lease_id").map_err(persist_error)?;
+        if current_lease.as_deref() != Some(lease_id) {
+            return Err(stale_lease("attempt is not bound to this lease"));
+        }
+        Ok(())
+    }
 }
 
 async fn requeue_attempt_if_current(
