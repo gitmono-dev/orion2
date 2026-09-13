@@ -36,7 +36,7 @@
 | ID | 能力 | 優先級 | 狀態 | 前置 | 日期計劃承接 |
 |---|---|---:|---|---|---|
 | PT-01 | workspace、契約、CI 與測試拓撲 | P0 | 已實現 | 無 | [plan-20260912.md](plan-20260912.md) |
-| PT-02 | 新 PostgreSQL schema 與 repository | P0 | 候選 | PT-01 | 待建 |
+| PT-02 | 新 PostgreSQL schema 與 repository | P0 | 候選 | PT-01 | [plan-20260913.md](plan-20260913.md) |
 | PT-03 | object-storage-only build logs | P0 | 候選 | PT-01/PT-02 | 待建 |
 | PT-04 | orion-server task/build/worker 控制面 | P0 | 候選 | PT-02/PT-03 | 待建 |
 | PT-05 | 新 runner agent 與 WS 協議 | P0 | 候選 | PT-01/PT-04 | 待建 |
