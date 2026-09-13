@@ -2,8 +2,9 @@
 mod support;
 
 use orion_contracts::{
-    ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogObjectKey, TEST_JWT_POLICY,
-    TaskCreateRequest, decode_sse_event, decode_ws_message, parse_resume_cursor,
+    ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogManifest, LogManifestObjectKey,
+    LogObjectKey, TEST_JWT_POLICY, TaskCreateRequest, decode_sse_event, decode_ws_message,
+    encode_sse_event, parse_resume_cursor,
 };
 use serde_json::Value;
 
@@ -145,4 +146,61 @@ fn persistence_error_codes_are_conflict_and_not_found() {
     let stale: ErrorEnvelope = fixture_value("error/stale_lease.success.json");
     stale.validate().expect("stale_lease envelope");
     assert_eq!(stale.code(), ErrorEnvelope::STALE_LEASE);
+
+    let unavailable: ErrorEnvelope = fixture_value("error/unavailable.success.json");
+    unavailable.validate().expect("unavailable envelope");
+    assert_eq!(unavailable.code(), ErrorEnvelope::UNAVAILABLE);
+}
+
+#[test]
+fn rejects_illegal_manifest_object_key_and_environment_boundary() {
+    let traversal = fixture_json("object-key/log.manifest.traversal.rejection.json");
+    let err = LogManifestObjectKey::parse(traversal["key"].as_str().expect("key"))
+        .expect_err("manifest traversal");
+    assert_eq!(err.code(), ErrorEnvelope::ILLEGAL_OBJECT_KEY);
+
+    let absolute = fixture_json("object-key/log.manifest.absolute.rejection.json");
+    let err = LogManifestObjectKey::parse(absolute["key"].as_str().expect("key"))
+        .expect_err("manifest absolute");
+    assert_eq!(err.code(), ErrorEnvelope::ILLEGAL_OBJECT_KEY);
+
+    let boundary = fixture_json("object-key/log.manifest.environment-boundary.rejection.json");
+    let parsed =
+        LogManifestObjectKey::parse(boundary["key"].as_str().expect("key")).expect("parse");
+    let err = parsed
+        .validate_environment_boundary(boundary["expected_environment_id"].as_str().expect("env"))
+        .expect_err("manifest boundary");
+    assert_eq!(err.code(), ErrorEnvelope::ENVIRONMENT_BOUNDARY);
+}
+
+#[test]
+fn log_manifest_rejects_zero_last_sequence_and_success_validates() {
+    let success: LogManifest = fixture_value("log/manifest.success.json");
+    success.validate().expect("manifest success");
+    assert_eq!(success.last_sequence, 1);
+
+    let zero: LogManifest = fixture_value("log/manifest.rejection.sequence-zero.json");
+    let err = zero.validate().expect_err("zero last_sequence");
+    assert_eq!(err.code(), ErrorEnvelope::INVALID_REQUEST);
+}
+
+#[test]
+fn encode_sse_event_writes_id_event_data_frame() {
+    let value = fixture_json("sse/log.chunk.success.json");
+    let event = decode_sse_event(&value).expect("chunk");
+    let frame = encode_sse_event(&event);
+    assert!(frame.starts_with("id: 1\nevent: log.chunk\ndata: "));
+    assert!(frame.contains("\"type\":\"log.chunk\""));
+    assert!(frame.ends_with("\n\n"));
+
+    let complete_value = fixture_json("sse/log.complete.success.json");
+    let complete = decode_sse_event(&complete_value).expect("complete");
+    let complete_frame = encode_sse_event(&complete);
+    assert!(complete_frame.starts_with("id: 2\nevent: log.complete\ndata: "));
+    assert!(complete_frame.contains("\"type\":\"log.complete\""));
+    assert!(complete_frame.ends_with("\n\n"));
+
+    let zero = fixture_json("sse/log.chunk.rejection.sequence-zero.json");
+    let err = decode_sse_event(&zero).expect_err("zero");
+    assert_eq!(err.code(), ErrorEnvelope::INVALID_REQUEST);
 }

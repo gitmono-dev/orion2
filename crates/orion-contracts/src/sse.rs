@@ -131,3 +131,17 @@ pub fn decode_sse_event(value: &serde_json::Value) -> Result<SseEvent> {
     event.validate()?;
     Ok(event)
 }
+
+/// Encodes one SSE frame: `id`/`event`/`data` with compact JSON and a trailing blank line.
+///
+/// ADR-PT03-02 freezes this as `encode_sse_event(event) -> String`. `SseEvent` only
+/// contains strings and integers, so compact JSON encoding cannot fail; if it did,
+/// the data line would be an empty object rather than panicking.
+pub fn encode_sse_event(event: &SseEvent) -> String {
+    let (cursor, event_type) = match event {
+        SseEvent::LogChunk { cursor, .. } => (cursor.as_str(), "log.chunk"),
+        SseEvent::LogComplete { cursor, .. } => (cursor.as_str(), "log.complete"),
+    };
+    let data = serde_json::to_string(event).unwrap_or_else(|_| "{}".to_owned());
+    format!("id: {cursor}\nevent: {event_type}\ndata: {data}\n\n")
+}

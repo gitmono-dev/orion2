@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use crate::error::ErrorEnvelope;
 use crate::http::{TaskCreateRequest, TaskCreateResponse};
 use crate::jwt::JwtClaims;
-use crate::object_key::{ImageObjectKey, LogObjectKey};
+use crate::object_key::{ImageObjectKey, LogManifest, LogManifestObjectKey, LogObjectKey};
 use crate::sse::SseEvent;
 use crate::ws::WsMessage;
 
@@ -62,6 +62,8 @@ pub fn openapi_v1() -> Value {
                 "SseEvent": schema_for::<SseEvent>(),
                 "JwtClaims": schema_for::<JwtClaims>(),
                 "LogObjectKey": schema_for::<LogObjectKey>(),
+                "LogManifestObjectKey": schema_for::<LogManifestObjectKey>(),
+                "LogManifest": schema_for::<LogManifest>(),
                 "ImageObjectKey": schema_for::<ImageObjectKey>()
             }
         }

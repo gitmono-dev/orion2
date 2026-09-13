@@ -158,6 +158,42 @@ pub const INVENTORY: &[InventoryItem] = &[
         snapshot: "schema.error-envelope.json",
         test_target: "rejection_cases",
     },
+    InventoryItem {
+        id: "error.unavailable",
+        owner: "orion-contracts",
+        version: 1,
+        success_fixture: "error/unavailable.success.json",
+        rejection_fixture: "error/envelope.rejection.missing-code.json",
+        snapshot: "schema.error-envelope.json",
+        test_target: "rejection_cases",
+    },
+    InventoryItem {
+        id: "object_key.log.manifest",
+        owner: "orion-contracts",
+        version: 1,
+        success_fixture: "object-key/log.manifest.success.json",
+        rejection_fixture: "object-key/log.manifest.traversal.rejection.json",
+        snapshot: "schema.log-manifest-object-key.json",
+        test_target: "rejection_cases",
+    },
+    InventoryItem {
+        id: "log.manifest",
+        owner: "orion-contracts",
+        version: 1,
+        success_fixture: "log/manifest.success.json",
+        rejection_fixture: "log/manifest.rejection.sequence-zero.json",
+        snapshot: "schema.log-manifest.json",
+        test_target: "rejection_cases",
+    },
+    InventoryItem {
+        id: "sse.encode",
+        owner: "orion-contracts",
+        version: 1,
+        success_fixture: "sse/log.chunk.success.json",
+        rejection_fixture: "sse/log.chunk.rejection.sequence-zero.json",
+        snapshot: "schema.sse-event.json",
+        test_target: "wire_fixtures",
+    },
 ];
 
 /// Directory containing JSON fixtures shipped with this crate.

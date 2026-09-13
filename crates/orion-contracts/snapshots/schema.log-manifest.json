@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "Compact manifest object body. Does not embed chunk key lists.",
+  "properties": {
+    "attempt_id": {
+      "type": "string"
+    },
+    "environment_id": {
+      "type": "string"
+    },
+    "last_sequence": {
+      "format": "uint64",
+      "minimum": 1.0,
+      "type": "integer"
+    },
+    "namespace": {
+      "type": "string"
+    },
+    "version": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "attempt_id",
+    "environment_id",
+    "last_sequence",
+    "namespace",
+    "version"
+  ],
+  "title": "LogManifest",
+  "type": "object"
+}

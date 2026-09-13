@@ -1,0 +1,4 @@
+{
+  "key": "environment/env01/build/att01/log/manifest.json",
+  "expected_environment_id": "env02"
+}

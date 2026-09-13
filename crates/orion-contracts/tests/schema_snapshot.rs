@@ -1,8 +1,9 @@
 use std::fs;
 
 use orion_contracts::{
-    ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogObjectKey, SseEvent, TaskCreateRequest,
-    TaskCreateResponse, WsMessage, openapi_v1, snapshot_path,
+    ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogManifest, LogManifestObjectKey,
+    LogObjectKey, SseEvent, TaskCreateRequest, TaskCreateResponse, WsMessage, openapi_v1,
+    snapshot_path,
 };
 use serde_json::Value;
 
@@ -47,6 +48,11 @@ fn json_schema_snapshots_match_generated_types() {
     assert_snapshot("schema.sse-event.json", schema_for::<SseEvent>());
     assert_snapshot("schema.jwt-claims.json", schema_for::<JwtClaims>());
     assert_snapshot("schema.object-key.json", schema_for::<LogObjectKey>());
+    assert_snapshot(
+        "schema.log-manifest-object-key.json",
+        schema_for::<LogManifestObjectKey>(),
+    );
+    assert_snapshot("schema.log-manifest.json", schema_for::<LogManifest>());
     assert_snapshot(
         "schema.image-object-key.json",
         schema_for::<ImageObjectKey>(),

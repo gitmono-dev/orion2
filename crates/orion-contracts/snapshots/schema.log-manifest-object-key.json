@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "Grammar: `environment/{environment_id}/build/{attempt_id}/log/manifest.json`.",
+  "properties": {
+    "attempt_id": {
+      "type": "string"
+    },
+    "environment_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "attempt_id",
+    "environment_id"
+  ],
+  "title": "LogManifestObjectKey",
+  "type": "object"
+}

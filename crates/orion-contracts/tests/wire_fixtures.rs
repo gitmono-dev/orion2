@@ -2,9 +2,9 @@
 mod support;
 
 use orion_contracts::{
-    ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogObjectKey, TEST_JWT_POLICY,
-    TaskCreateRequest, TaskCreateResponse, decode_sse_event, decode_ws_message,
-    parse_resume_cursor,
+    ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogManifest, LogManifestObjectKey,
+    LogObjectKey, TEST_JWT_POLICY, TaskCreateRequest, TaskCreateResponse, decode_sse_event,
+    decode_ws_message, encode_sse_event, parse_resume_cursor,
 };
 use serde_json::Value;
 
@@ -30,7 +30,7 @@ fn inventory_success_fixtures_roundtrip() {
                 let envelope: ErrorEnvelope = fixture_value(item.success_fixture);
                 envelope.validate().expect("error envelope");
             }
-            "error.conflict" | "error.not_found" | "error.stale_lease" => {
+            "error.conflict" | "error.not_found" | "error.stale_lease" | "error.unavailable" => {
                 let envelope: ErrorEnvelope = fixture_value(item.success_fixture);
                 envelope.validate().expect(item.id);
                 assert_eq!(
@@ -39,6 +39,7 @@ fn inventory_success_fixtures_roundtrip() {
                         "error.conflict" => ErrorEnvelope::CONFLICT,
                         "error.not_found" => ErrorEnvelope::NOT_FOUND,
                         "error.stale_lease" => ErrorEnvelope::STALE_LEASE,
+                        "error.unavailable" => ErrorEnvelope::UNAVAILABLE,
                         other => panic!("unhandled error inventory id {other}"),
                     }
                 );
@@ -46,6 +47,15 @@ fn inventory_success_fixtures_roundtrip() {
             id if id.starts_with("ws.") => {
                 let value = fixture_json(item.success_fixture);
                 decode_ws_message(&value).expect(id);
+            }
+            "sse.encode" => {
+                let value = fixture_json(item.success_fixture);
+                let event = decode_sse_event(&value).expect("encode source event");
+                let frame = encode_sse_event(&event);
+                assert!(frame.contains("id: 1\n"), "{frame}");
+                assert!(frame.contains("event: log.chunk\n"), "{frame}");
+                assert!(frame.contains("data: {"), "{frame}");
+                assert!(frame.ends_with("\n\n"), "{frame}");
             }
             id if id.starts_with("sse.") => {
                 let value = fixture_json(item.success_fixture);
@@ -62,6 +72,25 @@ fn inventory_success_fixtures_roundtrip() {
                 let key = value["key"].as_str().expect("key");
                 let parsed = LogObjectKey::parse(key).expect("object key");
                 assert_eq!(parsed.to_key(), key);
+            }
+            "object_key.log.manifest" => {
+                let value = fixture_json(item.success_fixture);
+                let key = value["key"].as_str().expect("key");
+                let parsed = LogManifestObjectKey::parse(key).expect("manifest object key");
+                assert_eq!(parsed.to_key(), key);
+            }
+            "log.manifest" => {
+                let manifest: LogManifest = fixture_value(item.success_fixture);
+                manifest.validate().expect("log.manifest");
+                assert_eq!(manifest.last_sequence, 1);
+                assert!(
+                    !serde_json::to_value(&manifest)
+                        .expect("manifest json")
+                        .as_object()
+                        .expect("object")
+                        .contains_key("keys"),
+                    "manifest must not embed a chunk key list"
+                );
             }
             "object_key.image" => {
                 let value = fixture_json(item.success_fixture);
