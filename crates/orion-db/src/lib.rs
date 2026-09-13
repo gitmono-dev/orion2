@@ -9,6 +9,7 @@ pub mod clock;
 pub mod connect;
 pub mod constants;
 pub mod ids;
+pub mod images;
 pub mod leases;
 pub mod migrate;
 pub mod store;
@@ -24,7 +25,8 @@ pub use constants::{
 pub use ids::{IdGenerator, RandomIdGenerator, SeqIdGenerator};
 pub use migrate::migrate;
 pub use store::{
-    ClaimResult, CompleteAttempt, ExpireLeasesQuery, ExpireLeasesResult, OrionDb, RegisterSession,
+    ClaimResult, CompleteAttempt, ExpireLeasesQuery, ExpireLeasesResult, ImageListQuery,
+    ImageListResult, ImageRecord, OrionDb, RegisterImage, RegisterImageResult, RegisterSession,
     RetryTask, RetryTaskResult, SubmitTask, SubmitTaskResult, TargetStatusRecord, TaskRecord,
     UpsertTargetStatus,
 };

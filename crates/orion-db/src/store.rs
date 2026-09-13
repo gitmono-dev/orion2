@@ -156,6 +156,44 @@ pub struct TargetStatusRecord {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone)]
+pub struct RegisterImage {
+    pub environment_id: String,
+    pub digest: String,
+    pub size_bytes: Option<i64>,
+    pub request_id: String,
+    pub actor: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisterImageResult {
+    pub image_id: String,
+    pub object_key: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImageListQuery {
+    pub limit: Option<u32>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageRecord {
+    pub image_id: String,
+    pub environment_id: String,
+    pub digest: String,
+    pub object_key: String,
+    pub size_bytes: Option<i64>,
+    pub enabled: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageListResult {
+    pub items: Vec<ImageRecord>,
+    pub next_cursor: Option<String>,
+}
+
 pub(crate) fn persist_error(_err: sqlx::Error) -> orion_contracts::ErrorEnvelope {
     orion_contracts::ErrorEnvelope::new(
         orion_contracts::ErrorEnvelope::INVALID_REQUEST,
