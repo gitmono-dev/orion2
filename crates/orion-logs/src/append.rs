@@ -113,6 +113,19 @@ impl<C: Clock, G: IdGenerator, S: ObjectStore> LogService<C, G, S> {
             )
             .await?;
         txn.commit().await.map_err(persist_txn)?;
+        self.hub.publish(
+            &req.environment_id,
+            &req.attempt_id,
+            SseEvent::LogChunk {
+                namespace: ORION_V1_NAMESPACE.to_owned(),
+                version: ORION_V1_SCHEMA_VERSION,
+                environment_id: req.environment_id.clone(),
+                attempt_id: req.attempt_id.clone(),
+                sequence: req.sequence,
+                cursor: req.sequence.to_string(),
+                data: req.chunk.clone(),
+            },
+        );
         Ok(Appended {
             sequence: req.sequence,
             cursor: req.sequence.to_string(),

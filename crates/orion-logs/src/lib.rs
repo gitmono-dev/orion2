@@ -8,6 +8,7 @@
 pub mod append;
 pub mod constants;
 pub mod finalize;
+pub mod hub;
 pub mod store;
 
 use orion_db::OrionDb;
@@ -18,17 +19,23 @@ pub use constants::{
     MAX_CHUNKS_PER_ATTEMPT, PUT_TIMEOUT_MS, RETRY_BACKOFF_MS, RETRY_MAX,
 };
 pub use finalize::{FinalizeLogs, FinalizeResult};
+pub use hub::LogHub;
 pub use store::{MemoryObjectStore, ObjectStore, PutOutcome};
 
 /// Build-log library entry point. PT-04 HTTP servers call this, not ObjectStore directly.
 pub struct LogService<C, G, S> {
     pub(crate) db: OrionDb<C, G>,
     pub(crate) store: S,
+    pub(crate) hub: LogHub,
 }
 
 impl<C, G, S> LogService<C, G, S> {
     pub fn new(db: OrionDb<C, G>, store: S) -> Self {
-        Self { db, store }
+        Self {
+            db,
+            store,
+            hub: LogHub::new(),
+        }
     }
 
     pub fn db(&self) -> &OrionDb<C, G> {
@@ -37,5 +44,9 @@ impl<C, G, S> LogService<C, G, S> {
 
     pub fn store(&self) -> &S {
         &self.store
+    }
+
+    pub fn hub(&self) -> &LogHub {
+        &self.hub
     }
 }

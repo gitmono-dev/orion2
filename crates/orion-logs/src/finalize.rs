@@ -3,6 +3,7 @@
 use chrono::{DateTime, Utc};
 use orion_contracts::error::{ErrorEnvelope, Result};
 use orion_contracts::ids::validate_id;
+use orion_contracts::sse::SseEvent;
 use orion_contracts::{
     LogManifest, LogManifestObjectKey, ORION_V1_NAMESPACE, ORION_V1_SCHEMA_VERSION,
 };
@@ -89,6 +90,8 @@ impl<C: Clock, G: IdGenerator, S: ObjectStore> LogService<C, G, S> {
                 }
             }
         }
+        let environment_id = req.environment_id.clone();
+        let attempt_id = req.attempt_id.clone();
         self.db
             .finalize_log_cursor_in_txn(
                 &mut txn,
@@ -109,6 +112,18 @@ impl<C: Clock, G: IdGenerator, S: ObjectStore> LogService<C, G, S> {
                 "persistence operation failed",
             )
         })?;
+        self.hub.publish(
+            &environment_id,
+            &attempt_id,
+            SseEvent::LogComplete {
+                namespace: ORION_V1_NAMESPACE.to_owned(),
+                version: ORION_V1_SCHEMA_VERSION,
+                environment_id: environment_id.clone(),
+                attempt_id: attempt_id.clone(),
+                sequence: last_sequence,
+                cursor: last_sequence.to_string(),
+            },
+        );
         Ok(FinalizeResult {
             manifest_object_key: key,
             last_sequence,
