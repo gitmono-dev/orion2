@@ -51,4 +51,6 @@ lease FK `build_attempts_lease_fk`, `_sqlx_migrations` versions `{1,2}`,
 ## Logs
 
 Build log bytes are not stored in PostgreSQL. `build_log_cursors` holds only
-sequence and optional manifest object-key metadata.
+sequence and optional manifest object-key metadata. `orion-logs` never issues
+SQL against `build_log_cursors`; chunk and manifest bytes live in object
+storage only.

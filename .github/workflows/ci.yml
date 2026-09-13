@@ -12,7 +12,7 @@ permissions:
 jobs:
   pt01:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       CARGO_TERM_COLOR: never
     steps:
@@ -42,6 +42,9 @@ jobs:
 
       - name: Black-box target
         run: cargo test -p orion-test-support --test blackbox -- --nocapture
+
+      - name: Install PyYAML
+        run: python3 -m pip install --user --break-system-packages 'pyyaml==6.0.3'
 
       - name: Validate workflow
         run: python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml

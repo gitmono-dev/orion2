@@ -29,6 +29,14 @@ ORION_DB_TARGETS = (
     "log_cursor",
     "crash_windows",
     "forward_upgrade",
+    "log_lease",
+)
+
+ORION_LOGS_TARGETS = (
+    "append",
+    "hub",
+    "resume",
+    "rustfs",
 )
 
 PINNED_ACTION = re.compile(
@@ -37,11 +45,55 @@ PINNED_ACTION = re.compile(
 UNPINNED_ACTION = re.compile(
     r"uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@(?![0-9a-f]{40}\b)\S+"
 )
+WORKFLOW_TOP_LEVEL_KEYS = frozenset({"name", "on", "permissions", "jobs"})
 
 
 def fail(message: str) -> None:
     print(message, file=sys.stderr)
     raise SystemExit(1)
+
+
+def assert_workflow_yaml(text: str) -> None:
+    """Reject invalid GitHub Actions YAML. PyYAML is required."""
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if raw.startswith("\t"):
+            fail(f"workflow must use spaces, not tabs (line {lineno})")
+        if raw[0] in " \t":
+            continue
+        if ":" not in raw:
+            fail(f"workflow line {lineno} is not a mapping entry")
+        key = raw.split(":", 1)[0]
+        if key not in WORKFLOW_TOP_LEVEL_KEYS:
+            fail(
+                f"workflow line {lineno} has invalid top-level key {key!r}; "
+                "job fields such as timeout-minutes must be indented under jobs.<id>"
+            )
+    try:
+        import yaml
+    except ImportError:
+        fail("PyYAML is required to validate workflow YAML; install pyyaml")
+    try:
+        loaded = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        fail(f"workflow is not valid YAML: {exc}")
+    if not isinstance(loaded, dict):
+        fail("workflow YAML must be a mapping")
+    # PyYAML 1.1 parses GitHub's `on:` key as boolean True; do not compare keys to
+    # WORKFLOW_TOP_LEVEL_KEYS here. The line scan above already rejected stray
+    # top-level fields such as unindented timeout-minutes.
+    jobs = loaded.get("jobs")
+    if not isinstance(jobs, dict) or "pt01" not in jobs:
+        fail("workflow YAML must define jobs.pt01")
+    job = jobs["pt01"]
+    if not isinstance(job, dict):
+        fail("jobs.pt01 must be a mapping")
+    if "timeout-minutes" in loaded:
+        fail("timeout-minutes must not be a top-level workflow key")
+    timeout = job.get("timeout-minutes")
+    if timeout is not None and not isinstance(timeout, int):
+        fail("jobs.pt01.timeout-minutes must be an integer")
 
 
 def main() -> int:
@@ -52,6 +104,7 @@ def main() -> int:
     if not path.is_file():
         fail(f"missing workflow {path}")
     text = path.read_text(encoding="utf-8")
+    assert_workflow_yaml(text)
     if not text.startswith("name: orion2 CI"):
         fail("workflow display name must be orion2 CI")
     if "continue-on-error: true" in text:
@@ -88,6 +141,11 @@ def main() -> int:
         helper = f"run_orion_db_test {name}"
         if needle not in integration_text and helper not in integration_text:
             fail(f"run-integration.sh must run cargo test -p orion-db --test {name}")
+    for name in ORION_LOGS_TARGETS:
+        needle = f"cargo test -p orion-logs --test {name}"
+        helper = f"run_orion_logs_test {name}"
+        if needle not in integration_text and helper not in integration_text:
+            fail(f"run-integration.sh must run cargo test -p orion-logs --test {name}")
     print("workflow ok")
     return 0
 

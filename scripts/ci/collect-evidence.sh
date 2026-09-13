@@ -102,6 +102,11 @@ parse_existing_orion_db_log images
 parse_existing_orion_db_log log_cursor
 parse_existing_orion_db_log crash_windows
 parse_existing_orion_db_log forward_upgrade
+parse_existing_orion_db_log log_lease
+parse_existing_orion_db_log append
+parse_existing_orion_db_log hub
+parse_existing_orion_db_log resume
+parse_existing_orion_db_log rustfs
 
 python3 - "${DIR}/counts" "${DIR}/case_counts.json" <<'PY'
 import json, sys

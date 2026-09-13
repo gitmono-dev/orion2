@@ -62,6 +62,11 @@ required_targets = [
     "log_cursor",
     "crash_windows",
     "forward_upgrade",
+    "log_lease",
+    "append",
+    "hub",
+    "resume",
+    "rustfs",
 ]
 counts = {}
 counts_path = directory / "case_counts.json"

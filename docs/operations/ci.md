@@ -3,12 +3,16 @@
 Pinned toolchain is `rust-toolchain.toml` (`channel = "1.98.0"` with `rustfmt`
 and `clippy`). Test images stay digest-pinned in `docker-compose.test.yml`.
 This workflow is not an Orion production server and does not store secrets or
-raw payloads. The GitHub Actions display name is `orion2 CI`.
+raw payloads. The GitHub Actions display name is `orion2 CI`. Job `pt01` sets
+`timeout-minutes: 75` (aws-lc compile). `validate-workflow.py` parses the
+workflow as YAML with PyYAML (`pyyaml==6.0.3`); missing PyYAML is a
+validation failure. Remote CI installs that package before the validator
+runs.
 
 ## Local export-first sequence
 
 ```bash
-export RUN_ID="pt02-ci-$(id -u)-$$"
+export RUN_ID="pt03-ci-$(id -u)-$$"
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --workspace --tests
@@ -27,8 +31,10 @@ scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"
 harness, then asserts `public` is empty again, creates
 `artifacts/pt01/${RUN_ID}/logs`, and tees each `orion-db` ignored target
 (`migrate`, `tasks`, `leases`, `target_status`, `images`, `log_cursor`,
-`crash_windows`, `forward_upgrade`) before teardown. `collect-evidence.sh`
-parses those existing logs and does not re-run ignored tests.
+`crash_windows`, `forward_upgrade`, `log_lease`) plus `orion-logs`
+ignored targets (`append`, `hub`, `resume`, `rustfs`) before teardown.
+`collect-evidence.sh` parses those existing logs and does not re-run
+ignored tests.
 
 Missing `RUN_ID`, Docker, readiness, zero-test targets, leftover fixtures, or
 a secret in `artifacts/pt01/<RUN_ID>` all fail non-zero. `run-integration.sh`
