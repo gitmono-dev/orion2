@@ -149,6 +149,15 @@ pub const INVENTORY: &[InventoryItem] = &[
         snapshot: "schema.error-envelope.json",
         test_target: "rejection_cases",
     },
+    InventoryItem {
+        id: "error.stale_lease",
+        owner: "orion-contracts",
+        version: 1,
+        success_fixture: "error/stale_lease.success.json",
+        rejection_fixture: "error/envelope.rejection.missing-code.json",
+        snapshot: "schema.error-envelope.json",
+        test_target: "rejection_cases",
+    },
 ];
 
 /// Directory containing JSON fixtures shipped with this crate.

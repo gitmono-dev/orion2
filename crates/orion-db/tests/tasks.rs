@@ -2,9 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{TimeDelta, TimeZone, Utc};
 use orion_contracts::ErrorEnvelope;
-use orion_db::{
-    FrozenClock, OrionDb, RandomIdGenerator, RetryTask, SubmitTask, connect, migrate,
-};
+use orion_db::{FrozenClock, OrionDb, RandomIdGenerator, RetryTask, SubmitTask, connect, migrate};
 use orion_test_support::InfraSession;
 use sqlx::PgPool;
 use tokio::sync::OnceCell;

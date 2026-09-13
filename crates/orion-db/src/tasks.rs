@@ -380,7 +380,7 @@ fn load_task_record(row: sqlx::postgres::PgRow) -> Result<TaskRecord> {
     })
 }
 
-async fn insert_lifecycle(
+pub(crate) async fn insert_lifecycle(
     txn: &mut PgTxn<'_>,
     event_id: &str,
     environment_id: &str,
@@ -410,7 +410,7 @@ async fn insert_lifecycle(
     Ok(())
 }
 
-async fn insert_audit(
+pub(crate) async fn insert_audit(
     txn: &mut PgTxn<'_>,
     audit_id: &str,
     environment_id: &str,

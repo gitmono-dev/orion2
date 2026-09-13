@@ -82,11 +82,63 @@ pub struct TaskRecord {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone)]
+pub struct RegisterSession {
+    pub environment_id: String,
+    pub worker_id: String,
+    pub hostname: String,
+    pub credential_id: String,
+    pub request_id: String,
+    pub actor: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct CompleteAttempt {
+    pub environment_id: String,
+    pub worker_id: String,
+    pub lease_id: String,
+    pub success: bool,
+    pub exit_code: Option<i32>,
+    pub request_id: String,
+    pub actor: String,
+    pub now: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExpireLeasesQuery {
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimResult {
+    pub attempt_id: String,
+    pub lease_id: String,
+    pub task_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExpireLeasesResult {
+    pub expired: u64,
+    pub has_more: bool,
+}
+
 pub(crate) fn persist_error(_err: sqlx::Error) -> orion_contracts::ErrorEnvelope {
     orion_contracts::ErrorEnvelope::new(
         orion_contracts::ErrorEnvelope::INVALID_REQUEST,
         "persistence operation failed",
     )
+}
+
+pub(crate) fn unique_violation_conflict(
+    err: sqlx::Error,
+    message: impl Into<String>,
+) -> orion_contracts::ErrorEnvelope {
+    if let sqlx::Error::Database(db_err) = &err {
+        if db_err.code().as_deref() == Some("23505") {
+            return conflict(message);
+        }
+    }
+    persist_error(err)
 }
 
 pub(crate) fn conflict(message: impl Into<String>) -> orion_contracts::ErrorEnvelope {
@@ -95,6 +147,10 @@ pub(crate) fn conflict(message: impl Into<String>) -> orion_contracts::ErrorEnve
 
 pub(crate) fn not_found(message: impl Into<String>) -> orion_contracts::ErrorEnvelope {
     orion_contracts::ErrorEnvelope::new(orion_contracts::ErrorEnvelope::NOT_FOUND, message)
+}
+
+pub(crate) fn stale_lease(message: impl Into<String>) -> orion_contracts::ErrorEnvelope {
+    orion_contracts::ErrorEnvelope::new(orion_contracts::ErrorEnvelope::STALE_LEASE, message)
 }
 
 pub(crate) fn invalid_request(message: impl Into<String>) -> orion_contracts::ErrorEnvelope {

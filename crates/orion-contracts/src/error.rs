@@ -38,6 +38,7 @@ impl ErrorEnvelope {
     pub const ENVIRONMENT_BOUNDARY: &'static str = "environment_boundary";
     pub const CONFLICT: &'static str = "conflict";
     pub const NOT_FOUND: &'static str = "not_found";
+    pub const STALE_LEASE: &'static str = "stale_lease";
 
     pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {

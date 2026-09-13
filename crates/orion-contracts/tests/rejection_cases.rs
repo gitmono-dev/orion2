@@ -141,4 +141,8 @@ fn persistence_error_codes_are_conflict_and_not_found() {
     let not_found: ErrorEnvelope = fixture_value("error/not_found.success.json");
     not_found.validate().expect("not_found envelope");
     assert_eq!(not_found.code(), ErrorEnvelope::NOT_FOUND);
+
+    let stale: ErrorEnvelope = fixture_value("error/stale_lease.success.json");
+    stale.validate().expect("stale_lease envelope");
+    assert_eq!(stale.code(), ErrorEnvelope::STALE_LEASE);
 }
