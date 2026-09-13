@@ -1,0 +1,412 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use chrono::{TimeDelta, TimeZone, Utc};
+use orion_contracts::ErrorEnvelope;
+use orion_db::{
+    Clock, ExpireLeasesQuery, FrozenClock, LEASE_TTL_SECS, OrionDb, RandomIdGenerator,
+    RegisterSession, SubmitTask, UpsertTargetStatus, connect, migrate,
+};
+use orion_test_support::InfraSession;
+use sqlx::PgPool;
+use tokio::sync::{Mutex, OnceCell};
+
+static MIGRATED: OnceCell<()> = OnceCell::const_new();
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+static TEST_LOCK: Mutex<()> = Mutex::const_new(());
+
+struct Fixture {
+    _guard: tokio::sync::MutexGuard<'static, ()>,
+    db: OrionDb<FrozenClock, RandomIdGenerator>,
+}
+
+fn unique(prefix: &str) -> String {
+    let n = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("unix time")
+        .as_nanos();
+    format!("pt05{prefix}{n:06}{nanos}")
+}
+
+async fn ensure_migrated() {
+    MIGRATED
+        .get_or_init(|| async {
+            let session = InfraSession::from_env().expect("test infra must be ready");
+            let pool = open_pool(&session).await;
+            migrate(&pool).await.expect("apply schema v1");
+            pool.close().await;
+        })
+        .await;
+}
+
+async fn open_pool(session: &InfraSession) -> PgPool {
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres connect url");
+    connect(&url.as_url())
+        .await
+        .expect("connect to test postgres")
+}
+
+fn make_db(pool: PgPool) -> OrionDb<FrozenClock, RandomIdGenerator> {
+    let clock = FrozenClock::new(
+        Utc.with_ymd_and_hms(2026, 9, 13, 12, 0, 0)
+            .single()
+            .expect("fixed time"),
+    );
+    OrionDb::new(pool, clock, RandomIdGenerator)
+}
+
+async fn store() -> Fixture {
+    let guard = TEST_LOCK.lock().await;
+    ensure_migrated().await;
+    let session = InfraSession::from_env().expect("test infra must be ready");
+    Fixture {
+        _guard: guard,
+        db: make_db(open_pool(&session).await),
+    }
+}
+
+async fn claimed(
+    db: &OrionDb<FrozenClock, RandomIdGenerator>,
+    environment_id: &str,
+    worker_id: &str,
+) -> orion_db::ClaimResult {
+    db.submit_task(SubmitTask {
+        environment_id: environment_id.to_owned(),
+        idempotency_key: unique("idem"),
+        targets: vec!["//app:lib".to_owned()],
+        request_id: unique("req"),
+        actor: unique("actor"),
+    })
+    .await
+    .expect("submit");
+    db.register_session(RegisterSession {
+        environment_id: environment_id.to_owned(),
+        worker_id: worker_id.to_owned(),
+        hostname: unique("host"),
+        credential_id: unique("cred"),
+        request_id: unique("req"),
+        actor: unique("actor"),
+    })
+    .await
+    .expect("register");
+    db.claim_next_pending_attempt(environment_id, worker_id, db.clock().now())
+        .await
+        .expect("claim")
+        .expect("work")
+}
+
+fn upsert(
+    environment_id: &str,
+    claimed: &orion_db::ClaimResult,
+    worker_id: &str,
+    target_path: &str,
+    status: &str,
+) -> UpsertTargetStatus {
+    UpsertTargetStatus {
+        environment_id: environment_id.to_owned(),
+        attempt_id: claimed.attempt_id.clone(),
+        lease_id: claimed.lease_id.clone(),
+        worker_id: worker_id.to_owned(),
+        target_path: target_path.to_owned(),
+        target_package: "//app".to_owned(),
+        target_name: "lib".to_owned(),
+        target_configuration: String::new(),
+        category: "compile".to_owned(),
+        identifier: "app:lib".to_owned(),
+        action: "build".to_owned(),
+        status: status.to_owned(),
+    }
+}
+
+async fn drain_expired_leases(db: &OrionDb<FrozenClock, RandomIdGenerator>) {
+    let far_future = Utc
+        .with_ymd_and_hms(2099, 1, 1, 0, 0, 0)
+        .single()
+        .expect("drain time");
+    loop {
+        let result = db
+            .expire_leases(far_future, ExpireLeasesQuery { limit: Some(100) })
+            .await
+            .expect("drain");
+        if result.expired == 0 && !result.has_more {
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn upsert_after_claim_writes_submit_target() {
+    let fx = store().await;
+    let db = &fx.db;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let claimed = claimed(db, &environment_id, &worker_id).await;
+    db.upsert_target_status(upsert(
+        &environment_id,
+        &claimed,
+        &worker_id,
+        "//app:lib",
+        "running",
+    ))
+    .await
+    .expect("upsert");
+    let row = db
+        .get_target_status(
+            &environment_id,
+            &claimed.attempt_id,
+            "//app:lib",
+            "compile",
+            "app:lib",
+            "build",
+        )
+        .await
+        .expect("get")
+        .expect("row");
+    assert_eq!(row.task_id, claimed.task_id);
+    assert_eq!(row.status, "running");
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn unknown_target_path_is_not_found() {
+    let fx = store().await;
+    let db = &fx.db;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let claimed = claimed(db, &environment_id, &worker_id).await;
+    let err = db
+        .upsert_target_status(upsert(
+            &environment_id,
+            &claimed,
+            &worker_id,
+            "//app:missing",
+            "running",
+        ))
+        .await
+        .expect_err("unknown path");
+    assert_eq!(err.code(), ErrorEnvelope::NOT_FOUND);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn same_identity_upsert_updates_status() {
+    let fx = store().await;
+    let db = &fx.db;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let claimed = claimed(db, &environment_id, &worker_id).await;
+    db.upsert_target_status(upsert(
+        &environment_id,
+        &claimed,
+        &worker_id,
+        "//app:lib",
+        "pending",
+    ))
+    .await
+    .expect("first");
+    let first = db
+        .get_target_status(
+            &environment_id,
+            &claimed.attempt_id,
+            "//app:lib",
+            "compile",
+            "app:lib",
+            "build",
+        )
+        .await
+        .expect("get1")
+        .expect("row");
+    db.clock().advance(TimeDelta::seconds(1));
+    let mut again = upsert(
+        &environment_id,
+        &claimed,
+        &worker_id,
+        "//app:lib",
+        "success",
+    );
+    again.target_package = "//app/lib".to_owned();
+    again.target_name = "lib_success".to_owned();
+    again.target_configuration = "opt".to_owned();
+    db.upsert_target_status(again).await.expect("second");
+    let second = db
+        .get_target_status(
+            &environment_id,
+            &claimed.attempt_id,
+            "//app:lib",
+            "compile",
+            "app:lib",
+            "build",
+        )
+        .await
+        .expect("get2")
+        .expect("row");
+    assert_eq!(second.status_id, first.status_id);
+    assert_eq!(second.status, "success");
+    assert_eq!(second.target_package, "//app/lib");
+    assert_eq!(second.target_name, "lib_success");
+    assert_eq!(second.target_configuration, "opt");
+    assert!(second.updated_at > first.updated_at);
+    assert_eq!(second.created_at, first.created_at);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn get_is_environment_isolated() {
+    let fx = store().await;
+    let db = &fx.db;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let claimed = claimed(db, &environment_id, &worker_id).await;
+    db.upsert_target_status(upsert(
+        &environment_id,
+        &claimed,
+        &worker_id,
+        "//app:lib",
+        "running",
+    ))
+    .await
+    .expect("upsert");
+    let other = unique("env");
+    db.ensure_environment(&other).await.expect("other env");
+    let err = db
+        .get_target_status(
+            &other,
+            &claimed.attempt_id,
+            "//app:lib",
+            "compile",
+            "app:lib",
+            "build",
+        )
+        .await
+        .expect_err("cross env");
+    assert_eq!(err.code(), ErrorEnvelope::NOT_FOUND);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn wrong_and_expired_lease_are_stale_and_leave_row() {
+    let fx = store().await;
+    let db = &fx.db;
+    drain_expired_leases(db).await;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let claimed = claimed(db, &environment_id, &worker_id).await;
+    db.upsert_target_status(upsert(
+        &environment_id,
+        &claimed,
+        &worker_id,
+        "//app:lib",
+        "running",
+    ))
+    .await
+    .expect("upsert");
+    let mut wrong = upsert(&environment_id, &claimed, &worker_id, "//app:lib", "failed");
+    wrong.lease_id = unique("lease");
+    let err = db
+        .upsert_target_status(wrong)
+        .await
+        .expect_err("wrong lease");
+    assert_eq!(err.code(), ErrorEnvelope::STALE_LEASE);
+    db.clock().advance(TimeDelta::seconds(LEASE_TTL_SECS + 1));
+    db.expire_leases(db.clock().now(), ExpireLeasesQuery { limit: Some(10) })
+        .await
+        .expect("expire");
+    let err = db
+        .upsert_target_status(upsert(
+            &environment_id,
+            &claimed,
+            &worker_id,
+            "//app:lib",
+            "failed",
+        ))
+        .await
+        .expect_err("expired lease");
+    assert_eq!(err.code(), ErrorEnvelope::STALE_LEASE);
+    let row = db
+        .get_target_status(
+            &environment_id,
+            &claimed.attempt_id,
+            "//app:lib",
+            "compile",
+            "app:lib",
+            "build",
+        )
+        .await
+        .expect("get")
+        .expect("row");
+    assert_eq!(row.status, "running");
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn upsert_in_txn_rollback_leaves_no_row() {
+    let fx = store().await;
+    let db = &fx.db;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let claimed = claimed(db, &environment_id, &worker_id).await;
+    let mut txn = db.begin().await.expect("begin");
+    db.upsert_target_status_in_txn(
+        &mut txn,
+        upsert(
+            &environment_id,
+            &claimed,
+            &worker_id,
+            "//app:lib",
+            "running",
+        ),
+    )
+    .await
+    .expect("in txn");
+    txn.rollback().await.expect("rollback");
+    let missing = db
+        .get_target_status(
+            &environment_id,
+            &claimed.attempt_id,
+            "//app:lib",
+            "compile",
+            "app:lib",
+            "build",
+        )
+        .await
+        .expect("get");
+    assert!(missing.is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn upsert_is_visible_on_a_new_pool() {
+    let fx = store().await;
+    let db = &fx.db;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let claimed = claimed(db, &environment_id, &worker_id).await;
+    db.upsert_target_status(upsert(
+        &environment_id,
+        &claimed,
+        &worker_id,
+        "//app:lib",
+        "running",
+    ))
+    .await
+    .expect("upsert");
+    let session = InfraSession::from_env().expect("test infra must be ready");
+    let reconnect = make_db(open_pool(&session).await);
+    let row = reconnect
+        .get_target_status(
+            &environment_id,
+            &claimed.attempt_id,
+            "//app:lib",
+            "compile",
+            "app:lib",
+            "build",
+        )
+        .await
+        .expect("reconnect")
+        .expect("row");
+    assert_eq!(row.task_id, claimed.task_id);
+    assert_eq!(row.status, "running");
+}

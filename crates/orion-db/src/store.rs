@@ -122,6 +122,40 @@ pub struct ExpireLeasesResult {
     pub has_more: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct UpsertTargetStatus {
+    pub environment_id: String,
+    pub attempt_id: String,
+    pub lease_id: String,
+    pub worker_id: String,
+    pub target_path: String,
+    pub target_package: String,
+    pub target_name: String,
+    pub target_configuration: String,
+    pub category: String,
+    pub identifier: String,
+    pub action: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetStatusRecord {
+    pub status_id: String,
+    pub attempt_id: String,
+    pub task_id: String,
+    pub environment_id: String,
+    pub target_path: String,
+    pub target_package: String,
+    pub target_name: String,
+    pub target_configuration: String,
+    pub category: String,
+    pub identifier: String,
+    pub action: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
 pub(crate) fn persist_error(_err: sqlx::Error) -> orion_contracts::ErrorEnvelope {
     orion_contracts::ErrorEnvelope::new(
         orion_contracts::ErrorEnvelope::INVALID_REQUEST,

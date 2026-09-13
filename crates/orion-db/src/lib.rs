@@ -12,6 +12,7 @@ pub mod ids;
 pub mod leases;
 pub mod migrate;
 pub mod store;
+pub mod target_status;
 pub mod tasks;
 
 pub use clock::{Clock, FrozenClock, SystemClock};
@@ -24,5 +25,6 @@ pub use ids::{IdGenerator, RandomIdGenerator, SeqIdGenerator};
 pub use migrate::migrate;
 pub use store::{
     ClaimResult, CompleteAttempt, ExpireLeasesQuery, ExpireLeasesResult, OrionDb, RegisterSession,
-    RetryTask, RetryTaskResult, SubmitTask, SubmitTaskResult, TaskRecord,
+    RetryTask, RetryTaskResult, SubmitTask, SubmitTaskResult, TargetStatusRecord, TaskRecord,
+    UpsertTargetStatus,
 };
