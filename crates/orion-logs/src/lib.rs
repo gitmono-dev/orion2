@@ -9,6 +9,7 @@ pub mod append;
 pub mod constants;
 pub mod finalize;
 pub mod hub;
+pub mod reader;
 pub mod store;
 
 use orion_db::OrionDb;
@@ -20,6 +21,7 @@ pub use constants::{
 };
 pub use finalize::{FinalizeLogs, FinalizeResult};
 pub use hub::LogHub;
+pub use reader::{LogPage, LogReadQuery};
 pub use store::{MemoryObjectStore, ObjectStore, PutOutcome};
 
 /// Build-log library entry point. PT-04 HTTP servers call this, not ObjectStore directly.
