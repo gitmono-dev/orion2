@@ -3,7 +3,7 @@
 Date: 2026-09-14
 Owner: orion2 repository maintainer
 Card: PT03-01
-Compatible baseline (pre-card HEAD): `c319252931598bdb21731c808f5f51ec4ad92833`
+Source SHA: `f35d4145cb077d02bbde2bc50dbcd16f6053c23e`
 
 ## Tool versions
 
