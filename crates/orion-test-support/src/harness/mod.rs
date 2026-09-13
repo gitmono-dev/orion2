@@ -4,4 +4,6 @@ mod generator;
 mod infra;
 
 pub use generator::{GeneratedContracts, Generator, Seed, seed_mix};
-pub use infra::{InfraError, InfraSession, ScratchObject};
+pub use infra::{
+    InfraError, InfraSession, PostgresConnectUrl, ScratchObject, postgres_connect_url,
+};

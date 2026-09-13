@@ -1,0 +1,19 @@
+//! Persistence crate for orion2 domain state.
+//!
+//! This crate does not implement HTTP/WS/SSE servers, JWT middleware, or
+//! Mega adapters. PT02-01 does not embed SQL migrations.
+
+#![deny(unsafe_code)]
+
+pub mod clock;
+pub mod connect;
+pub mod constants;
+pub mod ids;
+
+pub use clock::{Clock, FrozenClock, SystemClock};
+pub use connect::connect;
+pub use constants::{
+    EXPIRE_LEASES_LIMIT_DEFAULT, EXPIRE_LEASES_LIMIT_MAX, EXPIRE_LEASES_LIMIT_MIN, ID_PREFIXES,
+    LEASE_TTL_SECS, MAX_ACTIVE_LEASES_PER_WORKER, MAX_TARGETS_PER_TASK,
+};
+pub use ids::{IdGenerator, RandomIdGenerator, SeqIdGenerator};

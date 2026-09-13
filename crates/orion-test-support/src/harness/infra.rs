@@ -117,6 +117,40 @@ impl InfraSession {
         Ok(Self { root, manifest })
     }
 
+    pub fn postgres_host(&self) -> &str {
+        &self.manifest.postgres.host
+    }
+
+    pub fn postgres_port(&self) -> &str {
+        &self.manifest.postgres.port
+    }
+
+    pub fn postgres_database(&self) -> &str {
+        &self.manifest.postgres.database
+    }
+
+    pub fn postgres_user(&self) -> &str {
+        &self.manifest.postgres.user
+    }
+
+    pub fn postgres_password(&self) -> Result<String, InfraError> {
+        let text = fs::read_to_string(self.root.join(".env.test"))
+            .map_err(|_| InfraError::from_message("cannot read .env.test"))?;
+        env_file_value(&text, "ORION_TEST_PG_PASSWORD").ok_or_else(|| {
+            InfraError::from_message("missing required key ORION_TEST_PG_PASSWORD in .env.test")
+        })
+    }
+
+    pub fn postgres_connect_url(&self) -> Result<PostgresConnectUrl, InfraError> {
+        connect_url_from_parts(
+            self.postgres_host(),
+            self.postgres_port(),
+            self.postgres_database(),
+            self.postgres_user(),
+            &self.postgres_password()?,
+        )
+    }
+
     pub fn run_id(&self) -> &str {
         &self.manifest.run_id
     }
@@ -268,6 +302,113 @@ impl InfraSession {
         }
         Ok(())
     }
+}
+
+/// Loopback PostgreSQL URL. `Debug`/`Display` never include the password.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PostgresConnectUrl {
+    user: String,
+    password: String,
+    host: String,
+    port: u16,
+    database: String,
+}
+
+impl PostgresConnectUrl {
+    /// Full URL for sqlx. Callers must not log this value.
+    pub fn as_url(&self) -> String {
+        format!(
+            "postgres://{}:{}@{}:{}/{}",
+            encode_userinfo(&self.user),
+            encode_userinfo(&self.password),
+            self.host,
+            self.port,
+            encode_path_segment(&self.database)
+        )
+    }
+
+    fn redacted(&self) -> String {
+        format!(
+            "postgres://{}:***@{}:{}/{}",
+            encode_userinfo(&self.user),
+            self.host,
+            self.port,
+            encode_path_segment(&self.database)
+        )
+    }
+}
+
+impl std::fmt::Debug for PostgresConnectUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.redacted())
+    }
+}
+
+impl std::fmt::Display for PostgresConnectUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.redacted())
+    }
+}
+
+/// Build a connect URL. Host must be `127.0.0.1`.
+pub fn postgres_connect_url(
+    host: &str,
+    port: &str,
+    database: &str,
+    user: &str,
+    password: &str,
+) -> Result<PostgresConnectUrl, InfraError> {
+    connect_url_from_parts(host, port, database, user, password)
+}
+
+fn connect_url_from_parts(
+    host: &str,
+    port: &str,
+    database: &str,
+    user: &str,
+    password: &str,
+) -> Result<PostgresConnectUrl, InfraError> {
+    if host != "127.0.0.1" {
+        return Err(InfraError::from_message(
+            "postgres connect URL host must be 127.0.0.1",
+        ));
+    }
+    if user.is_empty() || database.is_empty() || password.is_empty() {
+        return Err(InfraError::from_message(
+            "postgres user, database, and password must be non-empty",
+        ));
+    }
+    let port: u16 = port
+        .parse()
+        .map_err(|_| InfraError::from_message("postgres port must be a u16"))?;
+    Ok(PostgresConnectUrl {
+        user: user.to_owned(),
+        password: password.to_owned(),
+        host: host.to_owned(),
+        port,
+        database: database.to_owned(),
+    })
+}
+
+fn encode_userinfo(value: &str) -> String {
+    encode_percent(value)
+}
+
+fn encode_path_segment(value: &str) -> String {
+    encode_percent(value)
+}
+
+fn encode_percent(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(char::from(byte));
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 fn repo_root() -> Result<PathBuf, InfraError> {

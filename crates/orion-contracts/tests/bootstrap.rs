@@ -92,7 +92,10 @@ fn cargo_metadata_lists_workspace_packages() {
         .map(|package| package["name"].as_str().expect("package name"))
         .collect();
     names.sort_unstable();
-    assert_eq!(names, vec!["orion-contracts", "orion-test-support"]);
+    assert_eq!(
+        names,
+        vec!["orion-contracts", "orion-db", "orion-test-support"]
+    );
 }
 
 #[test]
@@ -116,13 +119,6 @@ fn manifests_have_no_mega_postgres_qlean_or_credentials() {
             path.display()
         );
         assert!(
-            !text.contains("postgres")
-                && !text.contains("sqlx")
-                && !text.contains("tokio-postgres"),
-            "{} must not pull PostgreSQL",
-            path.display()
-        );
-        assert!(
             !text.contains("aws_secret")
                 && !text.contains("private_key")
                 && !text.contains("begin rsa"),
@@ -130,6 +126,13 @@ fn manifests_have_no_mega_postgres_qlean_or_credentials() {
             path.display()
         );
     }
+    let contracts_manifest = read(&root.join("crates/orion-contracts/Cargo.toml")).to_lowercase();
+    assert!(
+        !contracts_manifest.contains("postgres")
+            && !contracts_manifest.contains("sqlx")
+            && !contracts_manifest.contains("tokio-postgres"),
+        "orion-contracts must not pull PostgreSQL"
+    );
 }
 
 #[test]
