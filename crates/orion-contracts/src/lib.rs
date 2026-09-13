@@ -20,7 +20,7 @@ pub use error::{ErrorBody, ErrorEnvelope, Result};
 pub use http::{TaskCreateRequest, TaskCreateResponse};
 pub use inventory::{INVENTORY, InventoryItem, fixture_path, snapshot_path};
 pub use jwt::{JwtClaims, JwtPolicy, TEST_JWT_POLICY};
-pub use object_key::LogObjectKey;
+pub use object_key::{ImageObjectKey, LogObjectKey};
 pub use openapi::openapi_v1;
 pub use schema::{
     ORION_V1_NAMESPACE, ORION_V1_SCHEMA_VERSION, SchemaVersion, schema_version,

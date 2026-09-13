@@ -2,8 +2,9 @@
 mod support;
 
 use orion_contracts::{
-    ErrorEnvelope, INVENTORY, JwtClaims, LogObjectKey, TEST_JWT_POLICY, TaskCreateRequest,
-    TaskCreateResponse, decode_sse_event, decode_ws_message, parse_resume_cursor,
+    ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogObjectKey, TEST_JWT_POLICY,
+    TaskCreateRequest, TaskCreateResponse, decode_sse_event, decode_ws_message,
+    parse_resume_cursor,
 };
 use serde_json::Value;
 
@@ -48,6 +49,13 @@ fn inventory_success_fixtures_roundtrip() {
                 let key = value["key"].as_str().expect("key");
                 let parsed = LogObjectKey::parse(key).expect("object key");
                 assert_eq!(parsed.to_key(), key);
+            }
+            "object_key.image" => {
+                let value = fixture_json(item.success_fixture);
+                let key = value["key"].as_str().expect("key");
+                let parsed = ImageObjectKey::parse(key).expect("image object key");
+                assert_eq!(parsed.to_key(), key);
+                assert_eq!(parsed.digest(), format!("sha256:{}", parsed.digest_hex));
             }
             other => panic!("unhandled inventory id {other}"),
         }

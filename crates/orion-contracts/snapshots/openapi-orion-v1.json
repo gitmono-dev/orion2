@@ -53,6 +53,29 @@
         "title": "ErrorEnvelope",
         "type": "object"
       },
+      "ImageObjectKey": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Grammar: `environment/{environment_id}/image/{image_id}/sha256/{hex64}`.",
+        "properties": {
+          "digest_hex": {
+            "type": "string"
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "image_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest_hex",
+          "environment_id",
+          "image_id"
+        ],
+        "title": "ImageObjectKey",
+        "type": "object"
+      },
       "JwtClaims": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,

@@ -2,8 +2,8 @@
 mod support;
 
 use orion_contracts::{
-    ErrorEnvelope, JwtClaims, LogObjectKey, TEST_JWT_POLICY, TaskCreateRequest, decode_sse_event,
-    decode_ws_message, parse_resume_cursor,
+    ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogObjectKey, TEST_JWT_POLICY,
+    TaskCreateRequest, decode_sse_event, decode_ws_message, parse_resume_cursor,
 };
 use serde_json::Value;
 
@@ -87,6 +87,41 @@ fn rejects_illegal_object_key_and_environment_boundary() {
     let err = parsed
         .validate_environment_boundary(boundary["expected_environment_id"].as_str().expect("env"))
         .expect_err("boundary");
+    assert_eq!(err.code(), ErrorEnvelope::ENVIRONMENT_BOUNDARY);
+}
+
+#[test]
+fn image_object_key_success_fixture_roundtrips_from_inventory() {
+    let item = INVENTORY
+        .iter()
+        .find(|item| item.id == "object_key.image")
+        .expect("object_key.image inventory");
+    assert_eq!(item.test_target, "rejection_cases");
+    let value = fixture_json(item.success_fixture);
+    let key = value["key"].as_str().expect("key");
+    let parsed = ImageObjectKey::parse(key).expect("image success fixture");
+    assert_eq!(parsed.to_key(), key);
+    assert_eq!(parsed.digest(), format!("sha256:{}", parsed.digest_hex));
+}
+
+#[test]
+fn rejects_illegal_image_object_key_and_environment_boundary() {
+    let traversal = fixture_json("object-key/image.traversal.rejection.json");
+    let err = ImageObjectKey::parse(traversal["key"].as_str().expect("key"))
+        .expect_err("image traversal");
+    assert_eq!(err.code(), ErrorEnvelope::ILLEGAL_OBJECT_KEY);
+
+    let non_sha = fixture_json("object-key/image.non-sha256.rejection.json");
+    let err = ImageObjectKey::parse(non_sha["key"].as_str().expect("key"))
+        .expect_err("non-sha256 image key");
+    assert_eq!(err.code(), ErrorEnvelope::ILLEGAL_OBJECT_KEY);
+
+    let boundary = fixture_json("object-key/image.environment-boundary.rejection.json");
+    let parsed =
+        ImageObjectKey::parse(boundary["key"].as_str().expect("key")).expect("parse image key");
+    let err = parsed
+        .validate_environment_boundary(boundary["expected_environment_id"].as_str().expect("env"))
+        .expect_err("image boundary");
     assert_eq!(err.code(), ErrorEnvelope::ENVIRONMENT_BOUNDARY);
 }
 

@@ -22,6 +22,7 @@ Servers and MegaUI consume these types; they must not fork wire JSON.
 | sse.log.complete | SSE `log.complete` | `fixtures/sse/log.complete.success.json` | `fixtures/sse/resume.rejection.illegal-cursor.json` | `snapshots/schema.sse-event.json` | `wire_fixtures` |
 | jwt.claims | JWT claims | `fixtures/jwt/claims.success.json` | `fixtures/jwt/expired.rejection.json` | `snapshots/schema.jwt-claims.json` | `rejection_cases` |
 | object_key.log | `environment/{id}/build/{attempt}/log/{sequence}.json` | `fixtures/object-key/log.success.json` | `fixtures/object-key/traversal.rejection.json` | `snapshots/schema.object-key.json` | `rejection_cases` |
+| object_key.image | `environment/{environment_id}/image/{image_id}/sha256/{hex64}` | `fixtures/object-key/image.success.json` | `fixtures/object-key/image.traversal.rejection.json` | `snapshots/schema.image-object-key.json` | `rejection_cases` |
 
 OpenAPI snapshot: `crates/orion-contracts/snapshots/openapi-orion-v1.json`.
 
@@ -29,4 +30,4 @@ JWT fixtures are claims JSON only. They use the test issuer `https://orion.test/
 
 SSE resume: the event `cursor` equals the decimal `sequence`. Clients resume with that cursor; `01`, empty, and non-digits are rejected.
 
-Object keys reject `..`, absolute prefixes, extra segments, leading-zero sequences, and environment-boundary mismatch.
+Object keys reject `..`, absolute prefixes, extra segments, leading-zero sequences, environment-boundary mismatch, and image keys that are not `sha256/{hex64}`.

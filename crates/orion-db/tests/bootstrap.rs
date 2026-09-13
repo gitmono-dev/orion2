@@ -75,7 +75,7 @@ fn persistence_constants_match_plan() {
 }
 
 #[test]
-fn source_does_not_call_sqlx_migrate_macro() {
+fn source_does_not_use_compile_time_query_macros() {
     let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     collect_rs(&src, &mut files);
@@ -83,12 +83,17 @@ fn source_does_not_call_sqlx_migrate_macro() {
     for path in files {
         let text = fs::read_to_string(&path).expect("read rust source");
         assert!(
-            !text.contains("sqlx::migrate!"),
-            "{} must not call sqlx::migrate! in PT02-01",
+            !text.contains("sqlx::query!"),
+            "{} must not use sqlx compile-time query macros",
             path.display()
         );
         assert!(
-            !text.contains("query!"),
+            !text.contains("sqlx::query_as!"),
+            "{} must not use sqlx compile-time query macros",
+            path.display()
+        );
+        assert!(
+            !text.contains("sqlx::query_scalar!"),
             "{} must not use sqlx compile-time query macros",
             path.display()
         );

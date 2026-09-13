@@ -15,6 +15,7 @@ adapters.
 - SSE: `log.chunk`, `log.complete` with cursor/sequence
 - JWT claims: `iss`, `aud`, `sub`, `environment_id`, `scope`, `exp`, `nbf`, `jti`
 - Object key: `environment/{id}/build/{attempt}/log/{sequence}.json`
+- Image object key: `environment/{environment_id}/image/{image_id}/sha256/{hex64}`
 
 Fixtures live in `fixtures/`. JSON Schema and OpenAPI snapshots live in `snapshots/`.
 Inventory metadata is `INVENTORY`. These contracts are not Mega `/v2` compatible.

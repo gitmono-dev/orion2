@@ -1,7 +1,7 @@
 //! Persistence crate for orion2 domain state.
 //!
 //! This crate does not implement HTTP/WS/SSE servers, JWT middleware, or
-//! Mega adapters. PT02-01 does not embed SQL migrations.
+//! Mega adapters. Schema is applied with `sqlx::migrate!` from `./migrations`.
 
 #![deny(unsafe_code)]
 
@@ -9,6 +9,7 @@ pub mod clock;
 pub mod connect;
 pub mod constants;
 pub mod ids;
+pub mod migrate;
 
 pub use clock::{Clock, FrozenClock, SystemClock};
 pub use connect::connect;
@@ -17,3 +18,4 @@ pub use constants::{
     LEASE_TTL_SECS, MAX_ACTIVE_LEASES_PER_WORKER, MAX_TARGETS_PER_TASK,
 };
 pub use ids::{IdGenerator, RandomIdGenerator, SeqIdGenerator};
+pub use migrate::migrate;

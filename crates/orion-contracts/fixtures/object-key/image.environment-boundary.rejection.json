@@ -1,0 +1,4 @@
+{
+  "key": "environment/env01/image/img01/sha256/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "expected_environment_id": "env99"
+}

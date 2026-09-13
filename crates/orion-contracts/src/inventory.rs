@@ -122,6 +122,15 @@ pub const INVENTORY: &[InventoryItem] = &[
         snapshot: "schema.object-key.json",
         test_target: "rejection_cases",
     },
+    InventoryItem {
+        id: "object_key.image",
+        owner: "orion-contracts",
+        version: 1,
+        success_fixture: "object-key/image.success.json",
+        rejection_fixture: "object-key/image.traversal.rejection.json",
+        snapshot: "schema.image-object-key.json",
+        test_target: "rejection_cases",
+    },
 ];
 
 /// Directory containing JSON fixtures shipped with this crate.
