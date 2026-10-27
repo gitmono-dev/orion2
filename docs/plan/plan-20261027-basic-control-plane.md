@@ -2658,7 +2658,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / locally-accepted
 
 **Description:** 解析 ADR 列出的进程环境变量。缺任一必填变量或 HMAC 短于 32 字节时不 bind。region 是否出现由 PT04-55 验收。
 
@@ -2672,18 +2672,18 @@
 
 **Acceptance criteria:**
 
-- [ ] 缺少 `ORION_DATABASE_URL` 时进程不 bind。
-- [ ] 缺少 `ORION_JWT_HMAC_SECRET` 时进程不 bind。
-- [ ] `ORION_JWT_HMAC_SECRET` 短于 32 字节时进程不 bind。
-- [ ] 缺少 `ORION_S3_ENDPOINT` 时进程不 bind。
-- [ ] 缺少 `ORION_S3_BUCKET` 时进程不 bind。
-- [ ] 缺少 `ORION_S3_ACCESS_KEY_ID` 时进程不 bind。
-- [ ] 缺少 `ORION_S3_SECRET_ACCESS_KEY` 时进程不 bind。
-- [ ] 缺少 `ORION_LISTEN` 时进程不 bind。
+- [x] 缺少 `ORION_DATABASE_URL` 时进程不 bind。
+- [x] 缺少 `ORION_JWT_HMAC_SECRET` 时进程不 bind。
+- [x] `ORION_JWT_HMAC_SECRET` 短于 32 字节时进程不 bind。
+- [x] 缺少 `ORION_S3_ENDPOINT` 时进程不 bind。
+- [x] 缺少 `ORION_S3_BUCKET` 时进程不 bind。
+- [x] 缺少 `ORION_S3_ACCESS_KEY_ID` 时进程不 bind。
+- [x] 缺少 `ORION_S3_SECRET_ACCESS_KEY` 时进程不 bind。
+- [x] 缺少 `ORION_LISTEN` 时进程不 bind。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --lib` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --lib` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4326,7 +4326,8 @@
 | 时间 | 任务 | 命令或 CI | 结果 | 备注 |
 |---|---|---|---|---|
 | 2026-10-27 06:13:27 UTC | 成稿 | 未运行产品测试 | 未执行 | 只落文档 |
-| 2026-10-27 10:35:37 UTC | PT04-01 | `cargo test -p orion-server --lib`；`cargo test -p orion-contracts --test bootstrap`；`cargo test -p orion-logs --test bootstrap`；`cargo test -p orion-test-support --test jwt_helper`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。server lib 1 passed；contracts bootstrap 10 passed；logs bootstrap 6 passed；jwt_helper 3 passed。全量无失败 | 本机，未推送。Acceptance 停在 locally-accepted |
+| 2026-10-27 10:35:37 UTC | PT04-01 | `cargo test -p orion-server --lib`；`cargo test -p orion-contracts --test bootstrap`；`cargo test -p orion-logs --test bootstrap`；`cargo test -p orion-test-support --test jwt_helper`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。server lib 1 passed；contracts bootstrap 10 passed；logs bootstrap 6 passed；jwt_helper 3 passed。全量无失败 | 已推送 `0848778`。Acceptance 停在 locally-accepted |
+| 2026-10-27 10:51:21 UTC | PT04-40 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 9 passed | 本机，未推送。Acceptance 停在 locally-accepted |
 
 ## 完成判据
 

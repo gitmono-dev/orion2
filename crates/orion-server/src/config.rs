@@ -1,0 +1,135 @@
+//! Process environment for the control-plane binary.
+//!
+//! A missing required variable, or an HMAC secret shorter than 32 bytes,
+//! returns before any socket bind.
+
+use std::fmt;
+
+const REQUIRED: [&str; 7] = [
+    "ORION_LISTEN",
+    "ORION_DATABASE_URL",
+    "ORION_JWT_HMAC_SECRET",
+    "ORION_S3_ENDPOINT",
+    "ORION_S3_BUCKET",
+    "ORION_S3_ACCESS_KEY_ID",
+    "ORION_S3_SECRET_ACCESS_KEY",
+];
+
+/// Loaded process configuration. Secrets stay out of `Debug`.
+pub struct ServerConfig {
+    listen: String,
+    database_url: String,
+    jwt_hmac_secret: String,
+    s3_endpoint: String,
+    s3_bucket: String,
+    s3_access_key_id: String,
+    s3_secret_access_key: String,
+}
+
+impl ServerConfig {
+    pub fn listen(&self) -> &str {
+        &self.listen
+    }
+
+    fn is_complete(&self) -> bool {
+        !self.listen.is_empty()
+            && !self.database_url.is_empty()
+            && self.jwt_hmac_secret.len() >= 32
+            && !self.s3_endpoint.is_empty()
+            && !self.s3_bucket.is_empty()
+            && !self.s3_access_key_id.is_empty()
+            && !self.s3_secret_access_key.is_empty()
+    }
+}
+
+impl fmt::Debug for ServerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ServerConfig")
+            .field("listen", &self.listen)
+            .field("database_url", &"***")
+            .field("jwt_hmac_secret", &"***")
+            .field("s3_endpoint", &self.s3_endpoint)
+            .field("s3_bucket", &self.s3_bucket)
+            .field("s3_access_key_id", &"***")
+            .field("s3_secret_access_key", &"***")
+            .finish()
+    }
+}
+
+/// Why the process must not bind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigError {
+    message: String,
+}
+
+impl ConfigError {
+    fn missing(name: &str) -> Self {
+        Self {
+            message: format!("missing required environment variable {name}"),
+        }
+    }
+
+    fn short_hmac() -> Self {
+        Self {
+            message: "ORION_JWT_HMAC_SECRET must be at least 32 bytes".to_owned(),
+        }
+    }
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// Read the seven required variables. Does not bind a socket.
+pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig, ConfigError> {
+    let mut values = Vec::with_capacity(REQUIRED.len());
+    for name in REQUIRED {
+        match get(name).filter(|value| !value.is_empty()) {
+            Some(value) => values.push(value),
+            None => return Err(ConfigError::missing(name)),
+        }
+    }
+    let jwt_hmac_secret = values[2].clone();
+    if jwt_hmac_secret.len() < 32 {
+        return Err(ConfigError::short_hmac());
+    }
+    Ok(ServerConfig {
+        listen: values[0].clone(),
+        database_url: values[1].clone(),
+        jwt_hmac_secret,
+        s3_endpoint: values[3].clone(),
+        s3_bucket: values[4].clone(),
+        s3_access_key_id: values[5].clone(),
+        s3_secret_access_key: values[6].clone(),
+    })
+}
+
+/// Load configuration, then bind. The bind callback is not called on error.
+pub fn boot_with(
+    get: impl Fn(&str) -> Option<String>,
+    mut bind: impl FnMut(&ServerConfig),
+) -> Result<(), ConfigError> {
+    let config = load_config(get)?;
+    if !config.is_complete() {
+        return Err(ConfigError::short_hmac());
+    }
+    bind(&config);
+    Ok(())
+}
+
+/// Load process environment and bind `ORION_LISTEN`.
+///
+/// Returns before `TcpListener::bind` when configuration is rejected.
+pub fn boot_from_process_env() -> Result<std::net::TcpListener, ConfigError> {
+    let config = load_config(|name| std::env::var(name).ok())?;
+    if !config.is_complete() {
+        return Err(ConfigError::short_hmac());
+    }
+    std::net::TcpListener::bind(config.listen()).map_err(|_| ConfigError {
+        message: "failed to bind ORION_LISTEN".to_owned(),
+    })
+}
