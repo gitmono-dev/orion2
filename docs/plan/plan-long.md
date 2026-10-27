@@ -38,7 +38,7 @@
 | PT-01 | workspace、契約、CI 與測試拓撲 | P0 | 已實現 | 無 | [plan-20260912.md](plan-20260912.md) |
 | PT-02 | 新 PostgreSQL schema 與 repository | P0 | 已實現 | PT-01 | [plan-20260913.md](plan-20260913.md) |
 | PT-03 | object-storage-only build logs | P0 | 已實現 | PT-01/PT-02 | [plan-20260914.md](plan-20260914.md) |
-| PT-04 | orion-server task/build/worker 控制面 | P0 | 候選 | PT-02/PT-03 | [plan-20260915.md](plan-20260915.md) |
+| PT-04 | orion-server task/build/worker 控制面 | P0 | 已排期 | PT-02/PT-03 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) |
 | PT-05 | 新 runner agent 與 WS 協議 | P0 | 候選 | PT-01/PT-04 | 待建 |
 | PT-06 | image catalog、digest、presign control API | P0 | 候選 | PT-02 | 待建 |
 | PT-07 | orion-scheduler fake VM 與安全邊界 | P0 | 候選 | PT-06 | 待建 |
@@ -139,6 +139,10 @@ schema 變更不可透過歷史資料回填恢復，採 `forward-only` migration
 
 不支援舊 Worker、舊 `/v2` 兼容路徑或 Mega 歷史任務。
 
+### 日期計劃
+
+2026-10-27 06:13:27 UTC 起，現行日期計劃是 [`plan-20261027-basic-control-plane.md`](plan-20261027-basic-control-plane.md)，狀態為已排期、未實現。[`plan-20260915.md`](plan-20260915.md) 已關閉，不得再派工。
+
 ## PT-05：新 runner agent
 
 ### 目標
@@ -223,7 +227,7 @@ rollback 證據必須針對已建立的新 DB/object namespace，不能以「首
 
 ## 測試與發布門
 
-所有日期計劃依 `docs/plan/plan-template.md` 的 ER-01 至 ER-07 執行。完整門包括：
+2026-10-27 起，新建日期計劃依 `docs/plan/plan-template.md` `v2.14-orion` 的 ER-01 至 ER-14。v1 已完成計劃仍按成稿時的 ER-01 至 ER-07 理解。完整門包括：
 
 - Rust：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`。
 - Server integration：PostgreSQL + RustFS/S3-compatible storage + fake worker。
