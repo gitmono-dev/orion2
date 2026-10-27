@@ -3273,7 +3273,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / locally-accepted
 
 **Description:** 只验收 listen host。缺变量由 PT04-40 承接。
 
@@ -3287,14 +3287,14 @@
 
 **Acceptance criteria:**
 
-- [ ] 必填变量合法时，`load_config` 返回 Ok。
-- [ ] 返回的 listen host 是 `127.0.0.1`。
-- [ ] listen host 不是 `127.0.0.1` 时进程不 bind。
-- [ ] `load_config` 的 Ok 值没有 region 字段。
+- [x] 必填变量合法时，`load_config` 返回 Ok。
+- [x] 返回的 listen host 是 `127.0.0.1`。
+- [x] listen host 不是 `127.0.0.1` 时进程不 bind。
+- [x] `load_config` 的 Ok 值没有 region 字段。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --lib` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --lib` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4327,7 +4327,8 @@
 |---|---|---|---|---|
 | 2026-10-27 06:13:27 UTC | 成稿 | 未运行产品测试 | 未执行 | 只落文档 |
 | 2026-10-27 10:35:37 UTC | PT04-01 | `cargo test -p orion-server --lib`；`cargo test -p orion-contracts --test bootstrap`；`cargo test -p orion-logs --test bootstrap`；`cargo test -p orion-test-support --test jwt_helper`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。server lib 1 passed；contracts bootstrap 10 passed；logs bootstrap 6 passed；jwt_helper 3 passed。全量无失败 | 已推送 `0848778`。Acceptance 停在 locally-accepted |
-| 2026-10-27 10:51:21 UTC | PT04-40 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 9 passed | 本机，未推送。Acceptance 停在 locally-accepted |
+| 2026-10-27 10:51:21 UTC | PT04-40 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 9 passed | 已推送 `d5d5ef2`。Acceptance 停在 locally-accepted |
+| 2026-10-27 10:56:25 UTC | PT04-55 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 12 passed | 本机，未推送。Acceptance 停在 locally-accepted |
 
 ## 完成判据
 

@@ -31,6 +31,13 @@ impl ServerConfig {
         &self.listen
     }
 
+    pub fn listen_host(&self) -> &str {
+        self.listen
+            .split_once(':')
+            .map(|(host, _)| host)
+            .unwrap_or("")
+    }
+
     fn is_complete(&self) -> bool {
         !self.listen.is_empty()
             && !self.database_url.is_empty()
@@ -74,6 +81,26 @@ impl ConfigError {
             message: "ORION_JWT_HMAC_SECRET must be at least 32 bytes".to_owned(),
         }
     }
+
+    fn listen_host() -> Self {
+        Self {
+            message: "ORION_LISTEN host must be 127.0.0.1".to_owned(),
+        }
+    }
+}
+
+fn parse_loopback_listen(listen: &str) -> Result<(), ConfigError> {
+    let Some((host, port)) = listen.rsplit_once(':') else {
+        return Err(ConfigError::listen_host());
+    };
+    if host != "127.0.0.1" {
+        return Err(ConfigError::listen_host());
+    }
+    let port: u16 = port.parse().map_err(|_| ConfigError::listen_host())?;
+    if port == 0 {
+        return Err(ConfigError::listen_host());
+    }
+    Ok(())
 }
 
 impl fmt::Display for ConfigError {
@@ -97,6 +124,7 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
     if jwt_hmac_secret.len() < 32 {
         return Err(ConfigError::short_hmac());
     }
+    parse_loopback_listen(&values[0])?;
     Ok(ServerConfig {
         listen: values[0].clone(),
         database_url: values[1].clone(),
@@ -132,4 +160,69 @@ pub fn boot_from_process_env() -> Result<std::net::TcpListener, ConfigError> {
     std::net::TcpListener::bind(config.listen()).map_err(|_| ConfigError {
         message: "failed to bind ORION_LISTEN".to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::{boot_with, load_config};
+
+    fn legal_env() -> HashMap<String, String> {
+        HashMap::from([
+            ("ORION_LISTEN".to_owned(), "127.0.0.1:9".to_owned()),
+            (
+                "ORION_DATABASE_URL".to_owned(),
+                "postgres://127.0.0.1/orion2".to_owned(),
+            ),
+            (
+                "ORION_JWT_HMAC_SECRET".to_owned(),
+                "orion2-test-only-jwt-hmac-secret-32b".to_owned(),
+            ),
+            (
+                "ORION_S3_ENDPOINT".to_owned(),
+                "http://127.0.0.1:9000".to_owned(),
+            ),
+            ("ORION_S3_BUCKET".to_owned(), "orion2-test".to_owned()),
+            ("ORION_S3_ACCESS_KEY_ID".to_owned(), "access".to_owned()),
+            (
+                "ORION_S3_SECRET_ACCESS_KEY".to_owned(),
+                "secret-value".to_owned(),
+            ),
+        ])
+    }
+
+    #[test]
+    fn legal_required_variables_return_ok_on_loopback() {
+        let env = legal_env();
+        let config = load_config(|key| env.get(key).cloned()).expect("legal config");
+        assert_eq!(config.listen_host(), "127.0.0.1");
+    }
+
+    #[test]
+    fn non_loopback_listen_does_not_bind() {
+        let mut env = legal_env();
+        env.insert("ORION_LISTEN".to_owned(), "0.0.0.0:9".to_owned());
+        let mut bound = false;
+        let err = boot_with(|key| env.get(key).cloned(), |_| bound = true).expect_err("host");
+        assert!(!bound, "process bound despite {err}");
+    }
+
+    #[test]
+    fn ok_config_has_no_region_field() {
+        let env = legal_env();
+        let config = load_config(|key| env.get(key).cloned()).expect("legal config");
+        let source = include_str!("config.rs");
+        let struct_body = source
+            .split("pub struct ServerConfig")
+            .nth(1)
+            .expect("struct")
+            .split("impl ServerConfig")
+            .next()
+            .expect("struct body");
+        let needle = ["re", "gion"].concat();
+        assert!(!struct_body.contains(&needle));
+        let debug = format!("{config:?}");
+        assert!(!debug.contains(&needle));
+    }
 }
