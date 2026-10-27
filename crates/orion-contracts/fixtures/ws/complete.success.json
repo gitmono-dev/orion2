@@ -5,6 +5,7 @@
   "worker_id": "worker01",
   "task_id": "task01",
   "attempt_id": "att01",
+  "lease_id": "lease01",
   "success": true,
   "exit_code": 0
 }

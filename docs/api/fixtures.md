@@ -7,7 +7,7 @@ Tests load them with `CARGO_MANIFEST_DIR`; do not copy JSON into other crates.
 
 - `http/` — `POST /v1/tasks`
 - `error/` — error envelope
-- `ws/` — worker WebSocket frames
+- `ws/` — worker WebSocket frames, including `target_status`
 - `sse/` — log SSE events and resume cursors
 - `jwt/` — service JWT claims (no compact JWS, no signing keys)
 - `object-key/` — log, log-manifest, and image object key strings

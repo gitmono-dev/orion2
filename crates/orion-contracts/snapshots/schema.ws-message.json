@@ -77,6 +77,9 @@
         "environment_id": {
           "type": "string"
         },
+        "lease_id": {
+          "type": "string"
+        },
         "namespace": {
           "type": "string"
         },
@@ -107,6 +110,7 @@
       "required": [
         "attempt_id",
         "environment_id",
+        "lease_id",
         "namespace",
         "targets",
         "task_id",
@@ -123,6 +127,9 @@
           "type": "boolean"
         },
         "attempt_id": {
+          "type": "string"
+        },
+        "lease_id": {
           "type": "string"
         },
         "namespace": {
@@ -149,6 +156,7 @@
       "required": [
         "accepted",
         "attempt_id",
+        "lease_id",
         "namespace",
         "task_id",
         "type",
@@ -164,6 +172,9 @@
           "type": "string"
         },
         "chunk": {
+          "type": "string"
+        },
+        "lease_id": {
           "type": "string"
         },
         "namespace": {
@@ -195,6 +206,7 @@
       "required": [
         "attempt_id",
         "chunk",
+        "lease_id",
         "namespace",
         "sequence",
         "task_id",
@@ -216,6 +228,9 @@
             "integer",
             "null"
           ]
+        },
+        "lease_id": {
+          "type": "string"
         },
         "namespace": {
           "type": "string"
@@ -243,8 +258,82 @@
       },
       "required": [
         "attempt_id",
+        "lease_id",
         "namespace",
         "success",
+        "task_id",
+        "type",
+        "version",
+        "worker_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "attempt_id": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "identifier": {
+          "type": "string"
+        },
+        "lease_id": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "target_configuration": {
+          "type": "string"
+        },
+        "target_name": {
+          "type": "string"
+        },
+        "target_package": {
+          "type": "string"
+        },
+        "target_path": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "target_status"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "worker_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "attempt_id",
+        "category",
+        "identifier",
+        "lease_id",
+        "namespace",
+        "status",
+        "target_configuration",
+        "target_name",
+        "target_package",
+        "target_path",
         "task_id",
         "type",
         "version",

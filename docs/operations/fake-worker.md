@@ -20,7 +20,7 @@ without a heartbeat past that bound.
 - disconnect / reconnect
 - virtual-clock timeout
 - foreign assignment
-- stale completion
+- stale completion, including a `lease_id` that does not match the assigned task
 
 These results prove fake/contract semantics only. The accepted message
 order after register is `task → ack → output → complete`. Heartbeats are

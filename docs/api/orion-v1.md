@@ -22,6 +22,7 @@ Servers and MegaUI consume these types; they must not fork wire JSON.
 | ws.ack | WS ack | `fixtures/ws/ack.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
 | ws.output | WS output | `fixtures/ws/output.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
 | ws.complete | WS complete | `fixtures/ws/complete.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
+| ws.target_status | WS target status | `fixtures/ws/target-status.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
 | sse.log.chunk | SSE `log.chunk` | `fixtures/sse/log.chunk.success.json` | `fixtures/sse/log.chunk.rejection.sequence-zero.json` | `snapshots/schema.sse-event.json` | `wire_fixtures` |
 | sse.log.complete | SSE `log.complete` | `fixtures/sse/log.complete.success.json` | `fixtures/sse/resume.rejection.illegal-cursor.json` | `snapshots/schema.sse-event.json` | `wire_fixtures` |
 | jwt.claims | JWT claims | `fixtures/jwt/claims.success.json` | `fixtures/jwt/expired.rejection.json` | `snapshots/schema.jwt-claims.json` | `rejection_cases` |
@@ -30,6 +31,15 @@ Servers and MegaUI consume these types; they must not fork wire JSON.
 | log.manifest | compact log manifest JSON | `fixtures/log/manifest.success.json` | `fixtures/log/manifest.rejection.sequence-zero.json` | `snapshots/schema.log-manifest.json` | `rejection_cases` |
 | sse.encode | SSE `id`/`event`/`data` frame | `fixtures/sse/log.chunk.success.json` | `fixtures/sse/log.chunk.rejection.sequence-zero.json` | `snapshots/schema.sse-event.json` | `wire_fixtures` |
 | object_key.image | `environment/{environment_id}/image/{image_id}/sha256/{hex64}` | `fixtures/object-key/image.success.json` | `fixtures/object-key/image.traversal.rejection.json` | `snapshots/schema.image-object-key.json` | `rejection_cases` |
+
+## WebSocket
+
+`Task`, `Ack`, `Output`, `Complete`, and `TargetStatus` require `lease_id`.
+`Register` and `Heartbeat` do not.
+
+`TargetStatus` fields: `namespace`, `version`, `worker_id`, `task_id`,
+`attempt_id`, `lease_id`, `target_path`, `target_package`, `target_name`,
+`target_configuration`, `category`, `identifier`, `action`, `status`.
 
 OpenAPI snapshot: `crates/orion-contracts/snapshots/openapi-orion-v1.json`.
 

@@ -26,6 +26,25 @@ fn rejects_malformed_and_unknown_ws_type() {
 }
 
 #[test]
+fn lease_id_is_required_on_task_ack_output_complete_and_target_status() {
+    let required = [
+        "ws/task.success.json",
+        "ws/ack.success.json",
+        "ws/output.success.json",
+        "ws/complete.success.json",
+        "ws/target-status.success.json",
+    ];
+    for path in required {
+        let mut value = fixture_json(path);
+        value.as_object_mut().expect("object").remove("lease_id");
+        decode_ws_message(&value).expect_err(path);
+    }
+    decode_ws_message(&fixture_json("ws/register.success.json")).expect("register");
+    decode_ws_message(&fixture_json("ws/heartbeat.success.json")).expect("heartbeat");
+    decode_ws_message(&fixture_json("ws/target-status.success.json")).expect("target status");
+}
+
+#[test]
 fn rejects_empty_task_targets() {
     let request: TaskCreateRequest = fixture_value("http/task.create.rejection.empty-targets.json");
     let err = request.validate().expect_err("empty targets");

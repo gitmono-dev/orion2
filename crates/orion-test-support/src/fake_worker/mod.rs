@@ -41,6 +41,7 @@ pub enum FakeWorkerEvent {
 struct Lease {
     task_id: String,
     attempt_id: String,
+    lease_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,11 +206,13 @@ impl FakeWorker {
                 environment_id,
                 task_id,
                 attempt_id,
+                lease_id,
                 ..
             } if worker_id == &self.worker_id && environment_id == &self.environment_id => {
                 self.phase = Phase::AwaitingAck(Lease {
                     task_id: task_id.clone(),
                     attempt_id: attempt_id.clone(),
+                    lease_id: lease_id.clone(),
                 });
                 Ok(())
             }
@@ -341,11 +344,13 @@ impl FakeWorker {
                 worker_id,
                 task_id,
                 attempt_id,
+                lease_id,
                 ..
             } => {
                 if worker_id != &self.worker_id
                     || task_id != &lease.task_id
                     || attempt_id != &lease.attempt_id
+                    || lease_id != &lease.lease_id
                 {
                     self.events.push(FakeWorkerEvent::StaleCompletionRejected);
                     return Err(orion_contracts::ErrorEnvelope::new(

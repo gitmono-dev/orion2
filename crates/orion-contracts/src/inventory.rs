@@ -87,6 +87,15 @@ pub const INVENTORY: &[InventoryItem] = &[
         test_target: "wire_fixtures",
     },
     InventoryItem {
+        id: "ws.target_status",
+        owner: "orion-contracts",
+        version: 1,
+        success_fixture: "ws/target-status.success.json",
+        rejection_fixture: "ws/unknown-type.rejection.json",
+        snapshot: "schema.ws-message.json",
+        test_target: "wire_fixtures",
+    },
+    InventoryItem {
         id: "sse.log.chunk",
         owner: "orion-contracts",
         version: 1,

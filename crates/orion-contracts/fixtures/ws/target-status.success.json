@@ -1,0 +1,17 @@
+{
+  "namespace": "orion.v1",
+  "version": 1,
+  "type": "target_status",
+  "worker_id": "worker01",
+  "task_id": "task01",
+  "attempt_id": "att01",
+  "lease_id": "lease01",
+  "target_path": "//app:server",
+  "target_package": "app",
+  "target_name": "server",
+  "target_configuration": "fastbuild",
+  "category": "action",
+  "identifier": "CppCompile",
+  "action": "compiling",
+  "status": "running"
+}

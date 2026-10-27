@@ -11,7 +11,7 @@ adapters.
 - Schema helper: `schema_version()` / `validate_schema_version`
 - HTTP: `POST /v1/tasks` request and accepted response
 - Error envelope
-- WS: `register`, `heartbeat`, `task`, `ack`, `output`, `complete`
+- WS: `register`, `heartbeat`, `task`, `ack`, `output`, `complete`, `target_status`
 - SSE: `log.chunk`, `log.complete` with cursor/sequence
 - JWT claims: `iss`, `aud`, `sub`, `environment_id`, `scope`, `exp`, `nbf`, `jti`
 - Object key: `environment/{id}/build/{attempt}/log/{sequence}.json`

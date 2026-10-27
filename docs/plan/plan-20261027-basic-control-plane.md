@@ -451,7 +451,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / locally-accepted
 
 **Description:** 按 ADR-BCP-04 修改 `WsMessage`。FakeWorker 用现有事件表达 lease 不匹配。同时更新会被 `WsMessage` schema 嵌入的 OpenAPI 快照。
 
@@ -466,20 +466,20 @@
 
 **Acceptance criteria:**
 
-- [ ] `Task` 缺 `lease_id` 时 `decode_ws_message` 返回错误。
-- [ ] 字段齐全的 `target_status` 能被解码。
-- [ ] 未知 `type` 被拒绝。
-- [ ] 对其他 worker 的 `assign` 记录 `ForeignAssignmentRejected`。
-- [ ] complete 的 `lease_id` 与已分配任务不同时记录 `StaleCompletionRejected`。
-- [ ] `docs/api/orion-v1.md` 的 WS 节列出 TargetStatus 的字段名。
-- [ ] 必填 `lease_id` 的消息类型集合等于 `Task`、`Ack`、`Output`、`Complete`、`TargetStatus`。
+- [x] `Task` 缺 `lease_id` 时 `decode_ws_message` 返回错误。
+- [x] 字段齐全的 `target_status` 能被解码。
+- [x] 未知 `type` 被拒绝。
+- [x] 对其他 worker 的 `assign` 记录 `ForeignAssignmentRejected`。
+- [x] complete 的 `lease_id` 与已分配任务不同时记录 `StaleCompletionRejected`。
+- [x] `docs/api/orion-v1.md` 的 WS 节列出 TargetStatus 的字段名。
+- [x] 必填 `lease_id` 的消息类型集合等于 `Task`、`Ack`、`Output`、`Complete`、`TargetStatus`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-contracts --test wire_fixtures` 退出码是 0，摘要 passed 大于 0。
-- [ ] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
-- [ ] `cargo test -p orion-contracts --test rejection_cases` 退出码是 0，摘要 passed 大于 0。
-- [ ] `cargo test -p orion-test-support --test fake_worker` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test wire_fixtures` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test rejection_cases` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-test-support --test fake_worker` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-1: 公开 WS 类型变化`
 
@@ -4328,7 +4328,8 @@
 | 2026-10-27 06:13:27 UTC | 成稿 | 未运行产品测试 | 未执行 | 只落文档 |
 | 2026-10-27 10:35:37 UTC | PT04-01 | `cargo test -p orion-server --lib`；`cargo test -p orion-contracts --test bootstrap`；`cargo test -p orion-logs --test bootstrap`；`cargo test -p orion-test-support --test jwt_helper`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。server lib 1 passed；contracts bootstrap 10 passed；logs bootstrap 6 passed；jwt_helper 3 passed。全量无失败 | 已推送 `0848778`。Acceptance 停在 locally-accepted |
 | 2026-10-27 10:51:21 UTC | PT04-40 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 9 passed | 已推送 `d5d5ef2`。Acceptance 停在 locally-accepted |
-| 2026-10-27 10:56:25 UTC | PT04-55 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 12 passed | 本机，未推送。Acceptance 停在 locally-accepted |
+| 2026-10-27 10:56:25 UTC | PT04-55 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 12 passed | 已推送 `cad5560`。Acceptance 停在 locally-accepted |
+| 2026-10-27 11:02:44 UTC | PT04-02 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test -p orion-test-support --test fake_worker`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。wire_fixtures 4 passed；schema_snapshot 2 passed；rejection_cases 13 passed；fake_worker 8 passed。全量无失败 | 本机，未推送。Acceptance 停在 locally-accepted |
 
 ## 完成判据
 

@@ -159,6 +159,28 @@ fn stale_completion_is_rejected() {
 }
 
 #[test]
+fn complete_with_a_different_lease_id_is_stale() {
+    let clock = VirtualClock::new(0);
+    let register = ws("ws/register.success.json");
+    let claims = claims("jwt/claims.success.json");
+    let mut worker = FakeWorker::new("worker01", "env01", clock);
+    worker
+        .register(&register, &claims, 1_700_000_010, &TEST_JWT_POLICY)
+        .unwrap();
+    worker.assign(&ws("ws/task.success.json")).unwrap();
+    worker.ack(&ws("ws/ack.success.json")).unwrap();
+    worker.output(&ws("ws/output.success.json")).unwrap();
+    let mut stale = fixture("ws/complete.success.json");
+    stale["lease_id"] = serde_json::json!("lease99");
+    let stale = decode_ws_message(&stale).expect("other lease");
+    worker.complete(&stale).expect_err("other lease");
+    assert_eq!(
+        worker.events().last(),
+        Some(&FakeWorkerEvent::StaleCompletionRejected)
+    );
+}
+
+#[test]
 fn seeded_register_task_ack_output_complete_is_reproducible() {
     let left = run_seeded_session(42);
     let right = run_seeded_session(42);
@@ -201,6 +223,7 @@ fn run_seeded_session(seed: u64) -> Vec<FakeWorkerEvent> {
         environment_id: environment_id.clone(),
         task_id: "task01".to_owned(),
         attempt_id: "att01".to_owned(),
+        lease_id: "lease01".to_owned(),
         targets: vec!["//app:server".to_owned()],
     };
     let ack = WsMessage::Ack {
@@ -209,6 +232,7 @@ fn run_seeded_session(seed: u64) -> Vec<FakeWorkerEvent> {
         worker_id: worker_id.clone(),
         task_id: "task01".to_owned(),
         attempt_id: "att01".to_owned(),
+        lease_id: "lease01".to_owned(),
         accepted: true,
     };
     let output = WsMessage::Output {
@@ -217,6 +241,7 @@ fn run_seeded_session(seed: u64) -> Vec<FakeWorkerEvent> {
         worker_id: worker_id.clone(),
         task_id: "task01".to_owned(),
         attempt_id: "att01".to_owned(),
+        lease_id: "lease01".to_owned(),
         sequence: 1,
         chunk: "hello".to_owned(),
     };
@@ -226,6 +251,7 @@ fn run_seeded_session(seed: u64) -> Vec<FakeWorkerEvent> {
         worker_id: worker_id.clone(),
         task_id: "task01".to_owned(),
         attempt_id: "att01".to_owned(),
+        lease_id: "lease01".to_owned(),
         success: true,
         exit_code: Some(0),
     };

@@ -29,6 +29,7 @@ pub enum WsMessage {
         environment_id: String,
         task_id: String,
         attempt_id: String,
+        lease_id: String,
         targets: Vec<String>,
     },
     Ack {
@@ -37,6 +38,7 @@ pub enum WsMessage {
         worker_id: String,
         task_id: String,
         attempt_id: String,
+        lease_id: String,
         accepted: bool,
     },
     Output {
@@ -45,6 +47,7 @@ pub enum WsMessage {
         worker_id: String,
         task_id: String,
         attempt_id: String,
+        lease_id: String,
         sequence: u64,
         chunk: String,
     },
@@ -54,8 +57,25 @@ pub enum WsMessage {
         worker_id: String,
         task_id: String,
         attempt_id: String,
+        lease_id: String,
         success: bool,
         exit_code: Option<i32>,
+    },
+    TargetStatus {
+        namespace: String,
+        version: u32,
+        worker_id: String,
+        task_id: String,
+        attempt_id: String,
+        lease_id: String,
+        target_path: String,
+        target_package: String,
+        target_name: String,
+        target_configuration: String,
+        category: String,
+        identifier: String,
+        action: String,
+        status: String,
     },
 }
 
@@ -79,6 +99,9 @@ impl WsMessage {
             }
             | Self::Complete {
                 namespace, version, ..
+            }
+            | Self::TargetStatus {
+                namespace, version, ..
             } => (namespace.clone(), *version),
         };
         SchemaVersion { namespace, version }
@@ -92,6 +115,7 @@ impl WsMessage {
             Self::Ack { .. } => "ack",
             Self::Output { .. } => "output",
             Self::Complete { .. } => "complete",
+            Self::TargetStatus { .. } => "target_status",
         }
     }
 
@@ -116,6 +140,7 @@ impl WsMessage {
                 environment_id,
                 task_id,
                 attempt_id,
+                lease_id,
                 targets,
                 ..
             } => {
@@ -123,6 +148,7 @@ impl WsMessage {
                 validate_id("environment_id", environment_id)?;
                 validate_id("task_id", task_id)?;
                 validate_id("attempt_id", attempt_id)?;
+                validate_id("lease_id", lease_id)?;
                 if targets.is_empty() {
                     return Err(ErrorEnvelope::new(
                         ErrorEnvelope::INVALID_REQUEST,
@@ -134,16 +160,19 @@ impl WsMessage {
                 worker_id,
                 task_id,
                 attempt_id,
+                lease_id,
                 ..
             } => {
                 validate_id("worker_id", worker_id)?;
                 validate_id("task_id", task_id)?;
                 validate_id("attempt_id", attempt_id)?;
+                validate_id("lease_id", lease_id)?;
             }
             Self::Output {
                 worker_id,
                 task_id,
                 attempt_id,
+                lease_id,
                 sequence,
                 chunk,
                 ..
@@ -151,6 +180,7 @@ impl WsMessage {
                 validate_id("worker_id", worker_id)?;
                 validate_id("task_id", task_id)?;
                 validate_id("attempt_id", attempt_id)?;
+                validate_id("lease_id", lease_id)?;
                 validate_sequence(*sequence)?;
                 if chunk.is_empty() {
                     return Err(ErrorEnvelope::new(
@@ -163,11 +193,42 @@ impl WsMessage {
                 worker_id,
                 task_id,
                 attempt_id,
+                lease_id,
                 ..
             } => {
                 validate_id("worker_id", worker_id)?;
                 validate_id("task_id", task_id)?;
                 validate_id("attempt_id", attempt_id)?;
+                validate_id("lease_id", lease_id)?;
+            }
+            Self::TargetStatus {
+                worker_id,
+                task_id,
+                attempt_id,
+                lease_id,
+                target_path,
+                status,
+                ..
+            } => {
+                validate_id("worker_id", worker_id)?;
+                validate_id("task_id", task_id)?;
+                validate_id("attempt_id", attempt_id)?;
+                validate_id("lease_id", lease_id)?;
+                if !target_path.starts_with("//") || target_path.contains("..") {
+                    return Err(ErrorEnvelope::new(
+                        ErrorEnvelope::INVALID_REQUEST,
+                        "target_path is illegal",
+                    ));
+                }
+                if !matches!(
+                    status.as_str(),
+                    "pending" | "running" | "success" | "failed"
+                ) {
+                    return Err(ErrorEnvelope::new(
+                        ErrorEnvelope::INVALID_REQUEST,
+                        "target status is illegal",
+                    ));
+                }
             }
         }
         Ok(())
@@ -178,7 +239,7 @@ impl WsMessage {
 pub fn decode_ws_message(value: &serde_json::Value) -> Result<WsMessage> {
     let type_name = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
     match type_name {
-        "register" | "heartbeat" | "task" | "ack" | "output" | "complete" => {}
+        "register" | "heartbeat" | "task" | "ack" | "output" | "complete" | "target_status" => {}
         "" => return Err(ErrorEnvelope::malformed("websocket type is required")),
         other => return Err(ErrorEnvelope::unknown_type(other)),
     }
