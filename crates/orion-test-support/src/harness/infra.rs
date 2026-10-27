@@ -46,6 +46,7 @@ struct RustfsEndpoint {
 pub struct InfraSession {
     root: PathBuf,
     manifest: Manifest,
+    jwt_hmac_secret: String,
 }
 
 impl std::fmt::Debug for InfraSession {
@@ -117,7 +118,52 @@ impl InfraSession {
                 "manifest must not contain credentials",
             ));
         }
-        Ok(Self { root, manifest })
+        let env_text = fs::read_to_string(root.join(".env.test"))
+            .map_err(|_| InfraError::from_message("cannot read .env.test"))?;
+        let jwt_hmac_secret =
+            env_file_value(&env_text, "ORION_TEST_JWT_HMAC_SECRET").ok_or_else(|| {
+                InfraError::from_message(
+                    "missing required key ORION_TEST_JWT_HMAC_SECRET in .env.test",
+                )
+            })?;
+        if jwt_hmac_secret.len() < 32 {
+            return Err(InfraError::from_message(
+                "jwt hmac secret must be at least 32 bytes",
+            ));
+        }
+        Ok(Self {
+            root,
+            manifest,
+            jwt_hmac_secret,
+        })
+    }
+
+    /// Session value used to prove `Debug` omits the HMAC secret.
+    #[doc(hidden)]
+    pub fn holding_hmac_secret(secret: impl Into<String>) -> Self {
+        Self {
+            root: PathBuf::from("."),
+            manifest: Manifest {
+                run_id: "probe".to_owned(),
+                compose_project: "probe".to_owned(),
+                postgres: PostgresEndpoint {
+                    host: "127.0.0.1".to_owned(),
+                    port: "1".to_owned(),
+                    database: "db".to_owned(),
+                    user: "user".to_owned(),
+                },
+                rustfs: RustfsEndpoint {
+                    endpoint: "http://127.0.0.1:1".to_owned(),
+                    bucket: "bucket".to_owned(),
+                    prefix: "run/probe".to_owned(),
+                },
+            },
+            jwt_hmac_secret: secret.into(),
+        }
+    }
+
+    pub fn jwt_hmac_secret(&self) -> &str {
+        &self.jwt_hmac_secret
     }
 
     pub fn postgres_host(&self) -> &str {
@@ -561,6 +607,7 @@ fn require_env_test_keys(path: &Path) -> Result<(), InfraError> {
         "ORION_TEST_PG_PASSWORD",
         "ORION_TEST_S3_ACCESS_KEY_ID",
         "ORION_TEST_S3_SECRET_ACCESS_KEY",
+        "ORION_TEST_JWT_HMAC_SECRET",
     ] {
         if env_file_value(&text, key).is_none() {
             return Err(InfraError::from_message(format!(

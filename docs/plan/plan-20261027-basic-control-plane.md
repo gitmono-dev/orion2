@@ -385,7 +385,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / locally-accepted
 
 **Description:** 新增 `orion-server` 骨架。workspace 增加 `axum`、`jsonwebtoken`，并把 tokio 的 `net` feature 打开。`encode_test_jwt` 放在 `orion-test-support`。本卡不提供业务路由。
 
@@ -400,20 +400,20 @@
 
 **Acceptance criteria:**
 
-- [ ] `cargo metadata --no-deps` 的包名集合等于 `orion-contracts`、`orion-db`、`orion-logs`、`orion-server`、`orion-test-support`。
-- [ ] `encode_test_jwt` 的返回值是 HS256 compact JWS。
-- [ ] `crates/orion-server/Cargo.toml` 为 axum 启用 `ws` feature。
-- [ ] `InfraSession` 的 Debug 文本不含 HMAC 密钥。
-- [ ] workspace.dependencies 含 `axum`。
-- [ ] workspace.dependencies 含 `jsonwebtoken`。
-- [ ] tokio 的 workspace features 含 `net`。
+- [x] `cargo metadata --no-deps` 的包名集合等于 `orion-contracts`、`orion-db`、`orion-logs`、`orion-server`、`orion-test-support`。
+- [x] `encode_test_jwt` 的返回值是 HS256 compact JWS。
+- [x] `crates/orion-server/Cargo.toml` 为 axum 启用 `ws` feature。
+- [x] `InfraSession` 的 Debug 文本不含 HMAC 密钥。
+- [x] workspace.dependencies 含 `axum`。
+- [x] workspace.dependencies 含 `jsonwebtoken`。
+- [x] tokio 的 workspace features 含 `net`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --lib` 退出码是 0，摘要 passed 大于 0。
-- [ ] `cargo test -p orion-contracts --test bootstrap` 退出码是 0，摘要 passed 大于 0。
-- [ ] `cargo test -p orion-logs --test bootstrap` 退出码是 0，摘要 passed 大于 0。
-- [ ] `cargo test -p orion-test-support --test jwt_helper` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --lib` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test bootstrap` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-logs --test bootstrap` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-test-support --test jwt_helper` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-1: 修改 workspace Cargo.toml`
 
@@ -4326,6 +4326,7 @@
 | 时间 | 任务 | 命令或 CI | 结果 | 备注 |
 |---|---|---|---|---|
 | 2026-10-27 06:13:27 UTC | 成稿 | 未运行产品测试 | 未执行 | 只落文档 |
+| 2026-10-27 10:35:37 UTC | PT04-01 | `cargo test -p orion-server --lib`；`cargo test -p orion-contracts --test bootstrap`；`cargo test -p orion-logs --test bootstrap`；`cargo test -p orion-test-support --test jwt_helper`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。server lib 1 passed；contracts bootstrap 10 passed；logs bootstrap 6 passed；jwt_helper 3 passed。全量无失败 | 本机，未推送。Acceptance 停在 locally-accepted |
 
 ## 完成判据
 

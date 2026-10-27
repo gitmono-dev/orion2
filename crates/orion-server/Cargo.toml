@@ -1,0 +1,12 @@
+[package]
+name = "orion-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Loopback orion.v1 control-plane process"
+readme = false
+
+[dependencies]
+axum = { workspace = true, features = ["ws"] }

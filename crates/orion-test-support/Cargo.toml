@@ -10,6 +10,7 @@ readme = false
 
 [dependencies]
 orion-contracts.workspace = true
+jsonwebtoken.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

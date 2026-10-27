@@ -4,6 +4,7 @@ members = [
     "crates/orion-contracts",
     "crates/orion-db",
     "crates/orion-logs",
+    "crates/orion-server",
     "crates/orion-test-support",
 ]
 
@@ -20,8 +21,10 @@ orion-db = { path = "crates/orion-db" }
 orion-logs = { path = "crates/orion-logs" }
 orion-test-support = { path = "crates/orion-test-support" }
 async-trait = "0.1.89"
+axum = "0.8.6"
 chrono = { version = "0.4.42", default-features = false, features = ["clock"] }
 getrandom = "0.2.16"
+jsonwebtoken = "9.3.1"
 schemars = { version = "0.8.22", features = ["derive"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
@@ -35,6 +38,7 @@ sqlx = { version = "0.8.6", default-features = false, features = [
 thiserror = "2.0.17"
 tokio = { version = "1.47.1", default-features = false, features = [
     "macros",
+    "net",
     "rt-multi-thread",
     "time",
 ] }

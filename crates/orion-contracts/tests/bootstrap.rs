@@ -98,8 +98,32 @@ fn cargo_metadata_lists_workspace_packages() {
             "orion-contracts",
             "orion-db",
             "orion-logs",
+            "orion-server",
             "orion-test-support"
         ]
+    );
+    assert_workspace_server_dependencies(&read(&root.join("Cargo.toml")));
+}
+
+fn assert_workspace_server_dependencies(text: &str) {
+    assert!(
+        text.contains("axum ="),
+        "workspace.dependencies must contain axum"
+    );
+    assert!(
+        text.contains("jsonwebtoken ="),
+        "workspace.dependencies must contain jsonwebtoken"
+    );
+    let Some(tokio) = text.split("tokio =").nth(1) else {
+        panic!("workspace.dependencies must contain tokio");
+    };
+    let Some(features) = tokio.split("features = [").nth(1) else {
+        panic!("tokio dependency must list features");
+    };
+    let block = features.split(']').next().expect("tokio feature list");
+    assert!(
+        block.contains("\"net\""),
+        "tokio features must contain net: {block}"
     );
 }
 

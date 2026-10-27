@@ -141,9 +141,20 @@ fn cargo_metadata_lists_orion_logs_without_mega() {
             "orion-contracts",
             "orion-db",
             "orion-logs",
+            "orion-server",
             "orion-test-support"
         ]
     );
+    let workspace = fs::read_to_string(root.join("Cargo.toml")).expect("workspace Cargo.toml");
+    assert!(workspace.contains("axum ="));
+    assert!(workspace.contains("jsonwebtoken ="));
+    let tokio = workspace
+        .split("tokio =")
+        .nth(1)
+        .expect("tokio workspace dependency");
+    let features = tokio.split("features = [").nth(1).expect("tokio features");
+    let block = features.split(']').next().expect("feature list");
+    assert!(block.contains("\"net\""));
 
     let with_deps = Command::new("cargo")
         .args(["metadata", "--format-version", "1"])
