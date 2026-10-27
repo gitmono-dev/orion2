@@ -1,0 +1,7 @@
+{
+  "namespace": "orion.v1",
+  "version": 1,
+  "task_id": "task01",
+  "attempt_id": "att02",
+  "status": "accepted"
+}

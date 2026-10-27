@@ -32,6 +32,22 @@ Servers and MegaUI consume these types; they must not fork wire JSON.
 | sse.encode | SSE `id`/`event`/`data` frame | `fixtures/sse/log.chunk.success.json` | `fixtures/sse/log.chunk.rejection.sequence-zero.json` | `snapshots/schema.sse-event.json` | `wire_fixtures` |
 | object_key.image | `environment/{environment_id}/image/{image_id}/sha256/{hex64}` | `fixtures/object-key/image.success.json` | `fixtures/object-key/image.traversal.rejection.json` | `snapshots/schema.image-object-key.json` | `rejection_cases` |
 
+## HTTP DTOs
+
+`HealthResponse` fields: `namespace`, `version`, `status`.
+
+`TaskGetResponse` fields: `namespace`, `version`, `task_id`, `attempt_id`, `status`, `targets`, `created_at`, `updated_at`.
+
+`RetryRequest` fields: `namespace`, `version`.
+
+`RetryResponse` fields: `namespace`, `version`, `task_id`, `attempt_id`, `status`.
+
+`TargetStatusListResponse` fields: `namespace`, `version`, `items`, `next_cursor`.
+
+`TargetStatusItem` fields: `namespace`, `version`, `status_id`, `attempt_id`, `task_id`, `target_path`, `target_package`, `target_name`, `target_configuration`, `category`, `identifier`, `action`, `status`, `created_at`, `updated_at`.
+
+Timestamps are RFC3339 strings. `orion-contracts` does not depend on `chrono`.
+
 ## WebSocket
 
 `Task`, `Ack`, `Output`, `Complete`, and `TargetStatus` require `lease_id`.

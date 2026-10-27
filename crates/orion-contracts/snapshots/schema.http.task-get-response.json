@@ -1,0 +1,48 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "`GET /v1/tasks/{task_id}` response body.",
+  "properties": {
+    "attempt_id": {
+      "type": "string"
+    },
+    "created_at": {
+      "type": "string"
+    },
+    "namespace": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    },
+    "targets": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "updated_at": {
+      "type": "string"
+    },
+    "version": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "attempt_id",
+    "created_at",
+    "namespace",
+    "status",
+    "targets",
+    "task_id",
+    "updated_at",
+    "version"
+  ],
+  "title": "TaskGetResponse",
+  "type": "object"
+}

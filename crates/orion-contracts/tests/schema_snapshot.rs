@@ -1,9 +1,12 @@
 use std::fs;
 
+use std::collections::BTreeSet;
+
 use orion_contracts::{
-    ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogManifest, LogManifestObjectKey,
-    LogObjectKey, SseEvent, TaskCreateRequest, TaskCreateResponse, WsMessage, openapi_v1,
-    snapshot_path,
+    ErrorEnvelope, HealthResponse, INVENTORY, ImageObjectKey, JwtClaims, LogManifest,
+    LogManifestObjectKey, LogObjectKey, RetryRequest, RetryResponse, SseEvent, TargetStatusItem,
+    TargetStatusListResponse, TaskCreateRequest, TaskCreateResponse, TaskGetResponse, WsMessage,
+    openapi_v1, snapshot_path,
 };
 use serde_json::Value;
 
@@ -43,6 +46,30 @@ fn json_schema_snapshots_match_generated_types() {
         "schema.http.task-create-response.json",
         schema_for::<TaskCreateResponse>(),
     );
+    assert_snapshot(
+        "schema.http.health-response.json",
+        schema_for::<HealthResponse>(),
+    );
+    assert_snapshot(
+        "schema.http.task-get-response.json",
+        schema_for::<TaskGetResponse>(),
+    );
+    assert_snapshot(
+        "schema.http.retry-request.json",
+        schema_for::<RetryRequest>(),
+    );
+    assert_snapshot(
+        "schema.http.retry-response.json",
+        schema_for::<RetryResponse>(),
+    );
+    assert_snapshot(
+        "schema.http.target-status-list-response.json",
+        schema_for::<TargetStatusListResponse>(),
+    );
+    assert_snapshot(
+        "schema.http.target-status-item.json",
+        schema_for::<TargetStatusItem>(),
+    );
     assert_snapshot("schema.error-envelope.json", schema_for::<ErrorEnvelope>());
     assert_snapshot("schema.ws-message.json", schema_for::<WsMessage>());
     assert_snapshot("schema.sse-event.json", schema_for::<SseEvent>());
@@ -58,6 +85,71 @@ fn json_schema_snapshots_match_generated_types() {
         schema_for::<ImageObjectKey>(),
     );
     assert_snapshot("openapi-orion-v1.json", openapi_v1());
+}
+
+#[test]
+fn http_dto_schema_field_sets_match_adr() {
+    assert_fields(
+        "schema.http.health-response.json",
+        &["namespace", "status", "version"],
+    );
+    assert_fields(
+        "schema.http.task-get-response.json",
+        &[
+            "attempt_id",
+            "created_at",
+            "namespace",
+            "status",
+            "targets",
+            "task_id",
+            "updated_at",
+            "version",
+        ],
+    );
+    assert_fields("schema.http.retry-request.json", &["namespace", "version"]);
+    assert_fields(
+        "schema.http.retry-response.json",
+        &["attempt_id", "namespace", "status", "task_id", "version"],
+    );
+    assert_fields(
+        "schema.http.target-status-list-response.json",
+        &["items", "namespace", "next_cursor", "version"],
+    );
+    assert_fields(
+        "schema.http.target-status-item.json",
+        &[
+            "action",
+            "attempt_id",
+            "category",
+            "created_at",
+            "identifier",
+            "namespace",
+            "status",
+            "status_id",
+            "target_configuration",
+            "target_name",
+            "target_package",
+            "target_path",
+            "task_id",
+            "updated_at",
+            "version",
+        ],
+    );
+}
+
+fn assert_fields(name: &str, expected: &[&str]) {
+    let path = snapshot_path(name);
+    let text =
+        fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+    let value: Value = serde_json::from_str(&text).expect("snapshot json");
+    let fields: BTreeSet<&str> = value["properties"]
+        .as_object()
+        .expect("properties")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let expected: BTreeSet<&str> = expected.iter().copied().collect();
+    assert_eq!(fields, expected, "{name}");
 }
 
 #[test]

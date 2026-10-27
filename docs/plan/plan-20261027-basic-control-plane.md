@@ -2224,7 +2224,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / locally-accepted
 
 **Description:** 增加 ADR-BCP-04 的 HTTP DTO，并为每个 DTO 写一份 schema 快照。不改 JWT policy。
 
@@ -2238,16 +2238,16 @@
 
 **Acceptance criteria:**
 
-- [ ] `schema.http.health-response.json` 的字段集合等于 ADR-BCP-04 的 HealthResponse。
-- [ ] `schema.http.task-get-response.json` 的字段集合等于 ADR-BCP-04 的 TaskGetResponse。
-- [ ] `schema.http.retry-request.json` 的字段集合等于 ADR-BCP-04 的 RetryRequest。
-- [ ] `schema.http.retry-response.json` 的字段集合等于 ADR-BCP-04 的 RetryResponse。
-- [ ] `schema.http.target-status-list-response.json` 的字段集合等于 ADR-BCP-04 的 TargetStatusListResponse。
-- [ ] `schema.http.target-status-item.json` 的字段集合等于 ADR-BCP-04 的 TargetStatusItem。
+- [x] `schema.http.health-response.json` 的字段集合等于 ADR-BCP-04 的 HealthResponse。
+- [x] `schema.http.task-get-response.json` 的字段集合等于 ADR-BCP-04 的 TaskGetResponse。
+- [x] `schema.http.retry-request.json` 的字段集合等于 ADR-BCP-04 的 RetryRequest。
+- [x] `schema.http.retry-response.json` 的字段集合等于 ADR-BCP-04 的 RetryResponse。
+- [x] `schema.http.target-status-list-response.json` 的字段集合等于 ADR-BCP-04 的 TargetStatusListResponse。
+- [x] `schema.http.target-status-item.json` 的字段集合等于 ADR-BCP-04 的 TargetStatusItem。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-1: 公开 HTTP DTO`
 
@@ -4329,7 +4329,8 @@
 | 2026-10-27 10:35:37 UTC | PT04-01 | `cargo test -p orion-server --lib`；`cargo test -p orion-contracts --test bootstrap`；`cargo test -p orion-logs --test bootstrap`；`cargo test -p orion-test-support --test jwt_helper`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。server lib 1 passed；contracts bootstrap 10 passed；logs bootstrap 6 passed；jwt_helper 3 passed。全量无失败 | 已推送 `0848778`。Acceptance 停在 locally-accepted |
 | 2026-10-27 10:51:21 UTC | PT04-40 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 9 passed | 已推送 `d5d5ef2`。Acceptance 停在 locally-accepted |
 | 2026-10-27 10:56:25 UTC | PT04-55 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 12 passed | 已推送 `cad5560`。Acceptance 停在 locally-accepted |
-| 2026-10-27 11:02:44 UTC | PT04-02 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test -p orion-test-support --test fake_worker`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。wire_fixtures 4 passed；schema_snapshot 2 passed；rejection_cases 13 passed；fake_worker 8 passed。全量无失败 | 本机，未推送。Acceptance 停在 locally-accepted |
+| 2026-10-27 11:02:44 UTC | PT04-02 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test -p orion-test-support --test fake_worker`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。wire_fixtures 4 passed；schema_snapshot 2 passed；rejection_cases 13 passed；fake_worker 8 passed。全量无失败 | 已推送 `cca9202`。Acceptance 停在 locally-accepted |
+| 2026-10-27 11:11:18 UTC | PT04-33 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。schema_snapshot 3 passed。全量无失败 | 本机，未推送。Acceptance 停在 locally-accepted |
 
 ## 完成判据
 

@@ -87,3 +87,220 @@ impl TaskCreateResponse {
         Ok(())
     }
 }
+
+fn require_schema(namespace: &str, version: u32) -> Result<()> {
+    validate_schema_version(&SchemaVersion {
+        namespace: namespace.to_owned(),
+        version,
+    })
+}
+
+fn require_timestamp(field: &str, value: &str) -> Result<()> {
+    if value.len() < 20 || !value.contains('T') {
+        return Err(ErrorEnvelope::new(
+            ErrorEnvelope::INVALID_REQUEST,
+            format!("{field} must be an RFC3339 timestamp"),
+        ));
+    }
+    Ok(())
+}
+
+/// `GET /v1/health` response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HealthResponse {
+    pub namespace: String,
+    pub version: u32,
+    pub status: String,
+}
+
+impl HealthResponse {
+    pub fn ok() -> Self {
+        let version = schema_version();
+        Self {
+            namespace: version.namespace,
+            version: version.version,
+            status: "ok".to_owned(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        require_schema(&self.namespace, self.version)?;
+        if self.status != "ok" {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "health status must be 'ok'",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// `GET /v1/tasks/{task_id}` response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaskGetResponse {
+    pub namespace: String,
+    pub version: u32,
+    pub task_id: String,
+    pub attempt_id: String,
+    pub status: String,
+    pub targets: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl TaskGetResponse {
+    pub fn validate(&self) -> Result<()> {
+        require_schema(&self.namespace, self.version)?;
+        validate_id("task_id", &self.task_id)?;
+        validate_id("attempt_id", &self.attempt_id)?;
+        if self.status.is_empty() {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "task status must not be empty",
+            ));
+        }
+        if self.targets.is_empty() {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "targets must not be empty",
+            ));
+        }
+        for target in &self.targets {
+            validate_target(target)?;
+        }
+        require_timestamp("created_at", &self.created_at)?;
+        require_timestamp("updated_at", &self.updated_at)?;
+        Ok(())
+    }
+}
+
+/// `POST /v1/tasks/{task_id}/retry` request body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RetryRequest {
+    pub namespace: String,
+    pub version: u32,
+}
+
+impl RetryRequest {
+    pub fn example() -> Self {
+        Self {
+            namespace: ORION_V1_NAMESPACE.to_owned(),
+            version: ORION_V1_SCHEMA_VERSION,
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        require_schema(&self.namespace, self.version)
+    }
+}
+
+/// `POST /v1/tasks/{task_id}/retry` success response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RetryResponse {
+    pub namespace: String,
+    pub version: u32,
+    pub task_id: String,
+    pub attempt_id: String,
+    pub status: String,
+}
+
+impl RetryResponse {
+    pub fn accepted(task_id: impl Into<String>, attempt_id: impl Into<String>) -> Self {
+        let version = schema_version();
+        Self {
+            namespace: version.namespace,
+            version: version.version,
+            task_id: task_id.into(),
+            attempt_id: attempt_id.into(),
+            status: "accepted".to_owned(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        require_schema(&self.namespace, self.version)?;
+        validate_id("task_id", &self.task_id)?;
+        validate_id("attempt_id", &self.attempt_id)?;
+        if self.status != "accepted" {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "retry status must be 'accepted'",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// One row of `GET /v1/attempts/{attempt_id}/targets`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetStatusItem {
+    pub namespace: String,
+    pub version: u32,
+    pub status_id: String,
+    pub attempt_id: String,
+    pub task_id: String,
+    pub target_path: String,
+    pub target_package: String,
+    pub target_name: String,
+    pub target_configuration: String,
+    pub category: String,
+    pub identifier: String,
+    pub action: String,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl TargetStatusItem {
+    pub fn validate(&self) -> Result<()> {
+        require_schema(&self.namespace, self.version)?;
+        validate_id("status_id", &self.status_id)?;
+        validate_id("attempt_id", &self.attempt_id)?;
+        validate_id("task_id", &self.task_id)?;
+        validate_target(&self.target_path)?;
+        if !matches!(
+            self.status.as_str(),
+            "pending" | "running" | "success" | "failed"
+        ) {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "target status is illegal",
+            ));
+        }
+        require_timestamp("created_at", &self.created_at)?;
+        require_timestamp("updated_at", &self.updated_at)?;
+        Ok(())
+    }
+}
+
+/// `GET /v1/attempts/{attempt_id}/targets` response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetStatusListResponse {
+    pub namespace: String,
+    pub version: u32,
+    pub items: Vec<TargetStatusItem>,
+    pub next_cursor: Option<String>,
+}
+
+impl TargetStatusListResponse {
+    pub fn validate(&self) -> Result<()> {
+        require_schema(&self.namespace, self.version)?;
+        for item in &self.items {
+            item.validate()?;
+        }
+        if let Some(cursor) = &self.next_cursor
+            && cursor.is_empty()
+        {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "next_cursor must not be empty",
+            ));
+        }
+        Ok(())
+    }
+}

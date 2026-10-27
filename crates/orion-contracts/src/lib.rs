@@ -17,7 +17,10 @@ pub mod sse;
 pub mod ws;
 
 pub use error::{ErrorBody, ErrorEnvelope, Result};
-pub use http::{TaskCreateRequest, TaskCreateResponse};
+pub use http::{
+    HealthResponse, RetryRequest, RetryResponse, TargetStatusItem, TargetStatusListResponse,
+    TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
+};
 pub use inventory::{INVENTORY, InventoryItem, fixture_path, snapshot_path};
 pub use jwt::{JwtClaims, JwtPolicy, TEST_JWT_POLICY};
 pub use object_key::{ImageObjectKey, LogManifest, LogManifestObjectKey, LogObjectKey};
