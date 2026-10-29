@@ -2285,7 +2285,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** create 对错误签名、错误 alg、错误 iss、错误 aud 同时验收 401 和不插入 task。exp、nbf 和冒号 sub 由 PT04-35 承接。缺 Bearer、ttl 和非法 header 由 PT04-48 承接。
 
@@ -2295,23 +2295,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| JwtClaims::validate 检查 iss、aud、exp、nbf | `crates/orion-contracts/src/jwt.rs` |
-| validate_id 拒绝冒号 | `crates/orion-contracts/src/ids.rs` |
+| 錯誤簽名、HS384、錯誤 iss/aud 均返回 401 且不寫庫；http 12 passed、0 failed | 本文件 PT04-34 執行證據；`RUN_ID=pt04-34-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] 错误签名的 create 返回 401。
-- [ ] 错误签名的 create 不增加 tasks 行数。
-- [ ] alg 不是 HS256 的 create 返回 401。
-- [ ] alg 不是 HS256 的 create 不增加 tasks 行数。
-- [ ] iss 不匹配的 create 返回 401。
-- [ ] iss 不匹配的 create 不增加 tasks 行数。
-- [ ] aud 不匹配的 create 返回 401。
-- [ ] aud 不匹配的 create 不增加 tasks 行数。
+- [x] 错误签名的 create 返回 401。
+- [x] 错误签名的 create 不增加 tasks 行数。
+- [x] alg 不是 HS256 的 create 返回 401。
+- [x] alg 不是 HS256 的 create 不增加 tasks 行数。
+- [x] iss 不匹配的 create 返回 401。
+- [x] iss 不匹配的 create 不增加 tasks 行数。
+- [x] aud 不匹配的 create 返回 401。
+- [x] aud 不匹配的 create 不增加 tasks 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4350,6 +4349,7 @@
 | 2026-10-29 21:37:33 UTC | PT04-51 | `RUN_ID=pt04-51-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40957941163 -R gitmono-dev/orion2` | 全部退出码 0。错 scope 401、缺 request id 400、environment 不匹配 404、cap 503，各请求均未新增 task；http 8 passed、0 failed；全量无失败；遠端 `completed / success`，headSha `df3501b9d84c26023dacb77a6255d3ebb3f7f814`；测试资源已清理 | 已推送 `df3501b`；Codex review `01a1898b-0996-7983-b2f5-87123a98b107` PASS，无 P0/P1；done/complete |
 | 2026-10-29 21:31:05 UTC | PT04-48 | `RUN_ID=pt04-48-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出码 0。缺 Bearer 與畸形 Bearer 均為 401，ttl 大於 900 為 401，非法 request id 為 400，均未新增 task；http 10 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18992-b108-7170-bc65-291b8d475a1b` PASS，無 P0/P1；Acceptance 為 remote-pending |
 | 2026-10-29 21:37:33 UTC | PT04-53 | `RUN_ID=pt04-53-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。非法 environment_id 與 jti 的已簽章 JWT 均返回 401，且未新增 task；http 11 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18998-9cd4-73f3-94a6-01cf7b9a75f8` PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-29 21:44:41 UTC | PT04-34 | `RUN_ID=pt04-34-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。錯誤簽名、HS384、錯誤 iss 與 aud 均返回 401，且未新增 task；http 12 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a1899f-24f9-7c01-ad55-57f826f360a5` PASS，無 P0/P1；Acceptance 為 remote-pending |
 
 ## 完成判据
 

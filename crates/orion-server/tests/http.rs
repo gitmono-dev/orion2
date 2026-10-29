@@ -675,3 +675,54 @@ async fn create_invalid_jwt_id_claims_do_not_insert_tasks() {
         .await;
     }
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_invalid_signature_algorithm_issuer_and_audience_do_not_insert_tasks() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    for prefix in ["wrong-signature", "wrong-alg", "wrong-iss", "wrong-aud"] {
+        let suffix = unique(prefix);
+        let environment_id = format!("env-{suffix}");
+        let mut claims = valid_claims(&suffix, &environment_id, "task.write");
+        let token = match prefix {
+            "wrong-signature" => {
+                encode_test_jwt("orion-test-wrong-secret-012345678901234567890", &claims)
+                    .expect("wrongly signed jwt")
+            }
+            "wrong-alg" => jsonwebtoken::encode(
+                &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS384),
+                &claims,
+                &jsonwebtoken::EncodingKey::from_secret(session.jwt_hmac_secret().as_bytes()),
+            )
+            .expect("HS384 jwt"),
+            "wrong-iss" => {
+                claims.iss = "https://orion.test/wrong-issuer".to_owned();
+                encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt")
+            }
+            "wrong-aud" => {
+                claims.aud = vec!["orion.v1.wrong-audience".to_owned()];
+                encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt")
+            }
+            _ => unreachable!(),
+        };
+        let authorization = format!("Bearer {token}");
+        let (create, request_id, idempotency_key) = create_request(&suffix, &environment_id);
+        assert_raw_create_rejected_without_task(
+            &session,
+            &pool,
+            Some(&authorization),
+            Some(&request_id),
+            &create,
+            &idempotency_key,
+            "HTTP/1.1 401 Unauthorized",
+        )
+        .await;
+    }
+}
