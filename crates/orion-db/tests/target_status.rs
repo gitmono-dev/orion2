@@ -550,3 +550,74 @@ async fn list_is_attempt_and_environment_isolated() {
         .expect_err("cross environment attempt");
     assert_eq!(err.code(), ErrorEnvelope::NOT_FOUND);
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn list_orders_by_time_then_status_id_and_cursor_points_to_next_row() {
+    let fx = store().await;
+    let db = &fx.db;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let claimed = claimed(db, &environment_id, &worker_id).await;
+    for index in 0..4 {
+        let mut request = upsert(
+            &environment_id,
+            &claimed,
+            &worker_id,
+            "//app:lib",
+            "running",
+        );
+        request.identifier = format!("app:lib:{index}");
+        db.upsert_target_status(request).await.expect("seed status");
+        if index == 1 {
+            db.clock().advance(TimeDelta::milliseconds(1));
+        }
+    }
+
+    let first = db
+        .list_target_statuses(
+            &environment_id,
+            &claimed.attempt_id,
+            TargetStatusListQuery {
+                limit: Some(2),
+                cursor: None,
+            },
+        )
+        .await
+        .expect("first page");
+    assert_eq!(first.items.len(), 2);
+    assert_eq!(first.items[0].updated_at, first.items[1].updated_at);
+    assert!(first.items[0].status_id <= first.items[1].status_id);
+
+    let second = db
+        .list_target_statuses(
+            &environment_id,
+            &claimed.attempt_id,
+            TargetStatusListQuery {
+                limit: Some(2),
+                cursor: first.next_cursor.clone(),
+            },
+        )
+        .await
+        .expect("second page");
+    assert_eq!(second.items.len(), 2);
+    assert_eq!(second.next_cursor, None);
+    assert_eq!(second.items[0].updated_at, second.items[1].updated_at);
+    assert!(second.items[0].status_id <= second.items[1].status_id);
+    let expected_cursor = format!(
+        "{}|{}",
+        second.items[0]
+            .updated_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+        second.items[0].status_id
+    );
+    assert_eq!(first.next_cursor, Some(expected_cursor));
+
+    let rows: Vec<_> = first.items.iter().chain(second.items.iter()).collect();
+    for pair in rows.windows(2) {
+        assert!(pair[0].updated_at <= pair[1].updated_at);
+        if pair[0].updated_at == pair[1].updated_at {
+            assert!(pair[0].status_id <= pair[1].status_id);
+        }
+    }
+}
