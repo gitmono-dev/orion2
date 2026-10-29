@@ -195,15 +195,13 @@ async fn assert_create_rejected_without_task(
     assert_eq!(after, before);
 }
 
-async fn assert_raw_create_rejected_without_task(
+async fn post_create_headers(
     session: &InfraSession,
-    pool: &sqlx::PgPool,
     authorization: Option<&str>,
     request_id: Option<&str>,
+    idempotency_key: Option<&str>,
     create: &TaskCreateRequest,
-    idempotency_key: &str,
-    expected_status: &str,
-) {
+) -> String {
     let body = serde_json::to_string(create).expect("request JSON");
     let authorization = authorization
         .map(|value| format!("authorization: {value}\r\n"))
@@ -211,18 +209,16 @@ async fn assert_raw_create_rejected_without_task(
     let request_id = request_id
         .map(|value| format!("x-request-id: {value}\r\n"))
         .unwrap_or_default();
+    let idempotency_key = idempotency_key
+        .map(|value| format!("idempotency-key: {value}\r\n"))
+        .unwrap_or_default();
     let headers = format!(
-        "content-type: application/json\r\ncontent-length: {}\r\n{}{}idempotency-key: {}\r\n",
+        "content-type: application/json\r\ncontent-length: {}\r\n{}{}{}",
         body.len(),
         authorization,
         request_id,
         idempotency_key
     );
-    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE idempotency_key = $1")
-        .bind(idempotency_key)
-        .fetch_one(pool)
-        .await
-        .expect("task count before rejection");
     let url = session
         .postgres_connect_url()
         .expect("postgres url")
@@ -233,6 +229,31 @@ async fn assert_raw_create_rejected_without_task(
     let (address, server) = spawn_app(state).await;
     let response = request(address, "POST", "/v1/tasks", &headers, &body).await;
     server.abort();
+    response
+}
+
+async fn assert_raw_create_rejected_without_task(
+    session: &InfraSession,
+    pool: &sqlx::PgPool,
+    authorization: Option<&str>,
+    request_id: Option<&str>,
+    create: &TaskCreateRequest,
+    idempotency_key: &str,
+    expected_status: &str,
+) {
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE idempotency_key = $1")
+        .bind(idempotency_key)
+        .fetch_one(pool)
+        .await
+        .expect("task count before rejection");
+    let response = post_create_headers(
+        session,
+        authorization,
+        request_id,
+        Some(idempotency_key),
+        create,
+    )
+    .await;
     assert!(response.starts_with(expected_status), "{response}");
     let after: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE idempotency_key = $1")
         .bind(idempotency_key)
@@ -765,4 +786,93 @@ async fn create_invalid_jwt_time_and_subject_do_not_insert_tasks() {
         )
         .await;
     }
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_missing_and_invalid_idempotency_key_do_not_insert_tasks() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    for (prefix, idempotency_key) in [
+        ("missing-idempotency-key", None),
+        ("invalid-idempotency-key", Some("bad..key")),
+    ] {
+        let suffix = unique(prefix);
+        let environment_id = format!("env-{suffix}");
+        let claims = valid_claims(&suffix, &environment_id, "task.write");
+        let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+        let authorization = format!("Bearer {token}");
+        let (create, request_id, _) = create_request(&suffix, &environment_id);
+        let before: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM tasks WHERE environment_id = $1")
+                .bind(&environment_id)
+                .fetch_one(&pool)
+                .await
+                .expect("task count before request");
+        let response = post_create_headers(
+            &session,
+            Some(&authorization),
+            Some(&request_id),
+            idempotency_key,
+            &create,
+        )
+        .await;
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request"),
+            "{response}"
+        );
+        let after: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE environment_id = $1")
+            .bind(&environment_id)
+            .fetch_one(&pool)
+            .await
+            .expect("task count after request");
+        assert_eq!(after, before);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_idempotency_replay_and_conflict_keep_one_task() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+    let suffix = unique("idempotency-replay");
+    let environment_id = format!("env-{suffix}");
+    let claims = valid_claims(&suffix, &environment_id, "task.write");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let (mut create, request_id, idempotency_key) = create_request(&suffix, &environment_id);
+    let body = serde_json::to_string(&create).expect("request JSON");
+
+    let first = post_create(&session, &token, Some(&request_id), &idempotency_key, &body).await;
+    assert!(first.starts_with("HTTP/1.1 200 OK"), "{first}");
+    let replay = post_create(&session, &token, Some(&request_id), &idempotency_key, &body).await;
+    assert!(replay.starts_with("HTTP/1.1 200 OK"), "{replay}");
+    assert_eq!(response_body(&first), response_body(&replay));
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE idempotency_key = $1")
+        .bind(&idempotency_key)
+        .fetch_one(&pool)
+        .await
+        .expect("task count after replay");
+    assert_eq!(count, 1);
+
+    create.targets = vec!["//app:different".to_owned()];
+    let body = serde_json::to_string(&create).expect("different request JSON");
+    let conflict = post_create(&session, &token, Some(&request_id), &idempotency_key, &body).await;
+    assert!(conflict.starts_with("HTTP/1.1 409 Conflict"), "{conflict}");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE idempotency_key = $1")
+        .bind(&idempotency_key)
+        .fetch_one(&pool)
+        .await
+        .expect("task count after conflict");
+    assert_eq!(count, 1);
 }
