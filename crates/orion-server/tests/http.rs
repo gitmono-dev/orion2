@@ -195,6 +195,53 @@ async fn assert_create_rejected_without_task(
     assert_eq!(after, before);
 }
 
+async fn assert_raw_create_rejected_without_task(
+    session: &InfraSession,
+    pool: &sqlx::PgPool,
+    authorization: Option<&str>,
+    request_id: Option<&str>,
+    create: &TaskCreateRequest,
+    idempotency_key: &str,
+    expected_status: &str,
+) {
+    let body = serde_json::to_string(create).expect("request JSON");
+    let authorization = authorization
+        .map(|value| format!("authorization: {value}\r\n"))
+        .unwrap_or_default();
+    let request_id = request_id
+        .map(|value| format!("x-request-id: {value}\r\n"))
+        .unwrap_or_default();
+    let headers = format!(
+        "content-type: application/json\r\ncontent-length: {}\r\n{}{}idempotency-key: {}\r\n",
+        body.len(),
+        authorization,
+        request_id,
+        idempotency_key
+    );
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE idempotency_key = $1")
+        .bind(idempotency_key)
+        .fetch_one(pool)
+        .await
+        .expect("task count before rejection");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let state = AppState::connect(&url, session.jwt_hmac_secret())
+        .await
+        .expect("app state");
+    let (address, server) = spawn_app(state).await;
+    let response = request(address, "POST", "/v1/tasks", &headers, &body).await;
+    server.abort();
+    assert!(response.starts_with(expected_status), "{response}");
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE idempotency_key = $1")
+        .bind(idempotency_key)
+        .fetch_one(pool)
+        .await
+        .expect("task count after rejection");
+    assert_eq!(after, before);
+}
+
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
 async fn health_is_public_and_returns_orion_v1_ok() {
@@ -508,6 +555,84 @@ async fn create_cap_503_does_not_insert_task() {
         "task.write",
         true,
         "HTTP/1.1 503 Service Unavailable",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_missing_and_malformed_bearer_do_not_insert_tasks() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    for (prefix, authorization) in [
+        ("missing-bearer", None),
+        ("malformed-bearer", Some("Bearer not-a-compact-jws")),
+    ] {
+        let suffix = unique(prefix);
+        let environment_id = format!("env-{suffix}");
+        let (create, request_id, idempotency_key) = create_request(&suffix, &environment_id);
+        assert_raw_create_rejected_without_task(
+            &session,
+            &pool,
+            authorization,
+            Some(&request_id),
+            &create,
+            &idempotency_key,
+            "HTTP/1.1 401 Unauthorized",
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_excessive_ttl_and_invalid_request_id_do_not_insert_tasks() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    let suffix = unique("excessive-ttl");
+    let environment_id = format!("env-{suffix}");
+    let mut claims = valid_claims(&suffix, &environment_id, "task.write");
+    claims.exp = claims.nbf + 901;
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let authorization = format!("Bearer {token}");
+    let (create, request_id, idempotency_key) = create_request(&suffix, &environment_id);
+    assert_raw_create_rejected_without_task(
+        &session,
+        &pool,
+        Some(&authorization),
+        Some(&request_id),
+        &create,
+        &idempotency_key,
+        "HTTP/1.1 401 Unauthorized",
+    )
+    .await;
+
+    let suffix = unique("invalid-request-id");
+    let environment_id = format!("env-{suffix}");
+    let claims = valid_claims(&suffix, &environment_id, "task.write");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let authorization = format!("Bearer {token}");
+    let (create, _, idempotency_key) = create_request(&suffix, &environment_id);
+    assert_raw_create_rejected_without_task(
+        &session,
+        &pool,
+        Some(&authorization),
+        Some("invalid..request"),
+        &create,
+        &idempotency_key,
+        "HTTP/1.1 400 Bad Request",
     )
     .await;
 }
