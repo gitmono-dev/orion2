@@ -385,7 +385,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 新增 `orion-server` 骨架。workspace 增加 `axum`、`jsonwebtoken`，并把 tokio 的 `net` feature 打开。`encode_test_jwt` 放在 `orion-test-support`。本卡不提供业务路由。
 
@@ -451,7 +451,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 按 ADR-BCP-04 修改 `WsMessage`。FakeWorker 用现有事件表达 lease 不匹配。同时更新会被 `WsMessage` schema 嵌入的 OpenAPI 快照。
 
@@ -2224,7 +2224,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 增加 ADR-BCP-04 的 HTTP DTO，并为每个 DTO 写一份 schema 快照。不改 JWT policy。
 
@@ -2658,7 +2658,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 解析 ADR 列出的进程环境变量。缺任一必填变量或 HMAC 短于 32 字节时不 bind。region 是否出现由 PT04-55 验收。
 
@@ -3273,7 +3273,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只验收 listen host。缺变量由 PT04-40 承接。
 
@@ -4330,7 +4330,8 @@
 | 2026-10-27 10:51:21 UTC | PT04-40 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 9 passed | 已推送 `d5d5ef2`。Acceptance 停在 locally-accepted |
 | 2026-10-27 10:56:25 UTC | PT04-55 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 12 passed | 已推送 `cad5560`。Acceptance 停在 locally-accepted |
 | 2026-10-27 11:02:44 UTC | PT04-02 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test -p orion-test-support --test fake_worker`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。wire_fixtures 4 passed；schema_snapshot 2 passed；rejection_cases 13 passed；fake_worker 8 passed。全量无失败 | 已推送 `cca9202`。Acceptance 停在 locally-accepted |
-| 2026-10-27 11:11:18 UTC | PT04-33 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。schema_snapshot 3 passed。全量无失败 | 本机，未推送。Acceptance 停在 locally-accepted |
+| 2026-10-27 11:11:18 UTC | PT04-33 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。schema_snapshot 3 passed。全量无失败 | 已推送 `d432999`。本地验收时为 locally-accepted |
+| 2026-10-29 15:51:21 UTC | CI 修复与 PT04-01、PT04-40、PT04-55、PT04-02、PT04-33 D 组 | `gh run view 40903424121 -R gitmono-dev/orion2`；https://github.com/gitmono-dev/orion2/actions/runs/40903424121 | `completed / success`，headSha `bdde6a4b5bc16f0c60b07ac6bb645da4918787f2`。Integration、Collect evidence、Check evidence、Upload sanitized evidence 全部成功；五卡回填 done/complete | CI 修复提交 `bdde6a4` 已推送；Codex review `01a1884c-96e7-7851-99b1-ff2eb681d180` PASS，无 P0/P1 |
 
 ## 完成判据
 

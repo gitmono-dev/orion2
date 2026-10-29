@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-10-27 11:11:18 UTC。
+最新同步：2026-10-29 15:51:21 UTC。
 
 ## 计划一览
 
@@ -20,11 +20,11 @@
 
 | 任务 | 计划 | Lifecycle | Acceptance | 阻塞 |
 |---|---|---|---|---|
-| PT04-01 | plan-20261027-basic-control-plane | in-progress | locally-accepted | 无 |
-| PT04-40 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-01 |
-| PT04-55 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-40 |
-| PT04-02 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-55 |
-| PT04-33 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-02 |
+| PT04-01 | plan-20261027-basic-control-plane | done | complete | 无 |
+| PT04-40 | plan-20261027-basic-control-plane | done | complete | PT04-01 |
+| PT04-55 | plan-20261027-basic-control-plane | done | complete | PT04-40 |
+| PT04-02 | plan-20261027-basic-control-plane | done | complete | PT04-55 |
+| PT04-33 | plan-20261027-basic-control-plane | done | complete | PT04-02 |
 | PT04-10 | plan-20261027-basic-control-plane | pending | 空 | PT04-33 |
 | PT04-42 | plan-20261027-basic-control-plane | pending | 空 | PT04-10 |
 | PT04-45 | plan-20261027-basic-control-plane | pending | 空 | PT04-42 |
