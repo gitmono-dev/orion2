@@ -969,3 +969,83 @@ async fn get_task_returns_latest_attempt_canonical_targets_and_task_timestamps()
     assert_eq!(fetched.created_at, task.created_at.to_rfc3339());
     assert_eq!(fetched.updated_at, task.updated_at.to_rfc3339());
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn get_task_rejects_wrong_scope_environment_and_request_id() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+    let db = orion_db::OrionDb::new(pool, orion_db::SystemClock, orion_db::RandomIdGenerator);
+    let suffix = unique("get-rejections");
+    let environment_id = format!("env-{suffix}");
+    let other_environment_id = format!("env-other-{suffix}");
+    let created = db
+        .submit_task(orion_db::SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: format!("idem-{suffix}"),
+            targets: vec!["//app:server".to_owned()],
+            request_id: format!("req-{suffix}"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("seed task");
+    let path = format!("/v1/tasks/{}", created.task_id);
+
+    for (prefix, scope, cross_environment, request_id_kind, expected_status) in [
+        (
+            "wrong-scope",
+            "log.read",
+            false,
+            0,
+            "HTTP/1.1 401 Unauthorized",
+        ),
+        (
+            "cross-environment",
+            "task.read",
+            true,
+            0,
+            "HTTP/1.1 404 Not Found",
+        ),
+        (
+            "missing-request-id",
+            "task.read",
+            false,
+            1,
+            "HTTP/1.1 400 Bad Request",
+        ),
+        (
+            "invalid-request-id",
+            "task.read",
+            false,
+            2,
+            "HTTP/1.1 400 Bad Request",
+        ),
+    ] {
+        let claims = valid_claims(
+            &format!("{prefix}-{suffix}"),
+            if cross_environment {
+                &other_environment_id
+            } else {
+                &environment_id
+            },
+            scope,
+        );
+        let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+        let request_id = match request_id_kind {
+            0 => format!("x-request-id: req-{prefix}-{suffix}\r\n"),
+            1 => String::new(),
+            2 => "x-request-id: bad..request\r\n".to_owned(),
+            _ => unreachable!(),
+        };
+        let headers = format!("authorization: Bearer {token}\r\n{request_id}");
+        let (address, server) = spawn_app(app_state().await).await;
+        let response = request(address, "GET", &path, &headers, "").await;
+        server.abort();
+        assert!(response.starts_with(expected_status), "{response}");
+    }
+}
