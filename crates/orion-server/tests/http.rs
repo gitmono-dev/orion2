@@ -1502,3 +1502,78 @@ async fn retry_invalid_claim_ids_and_request_id_do_not_add_attempts() {
     )
     .await;
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn retry_missing_malformed_and_excessive_ttl_credentials_do_not_add_attempts() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    for prefix in [
+        "retry-missing-bearer",
+        "retry-malformed-bearer",
+        "retry-excessive-ttl",
+    ] {
+        let suffix = unique(prefix);
+        let environment_id = format!("env-{suffix}");
+        let created = seed_failed_task(&pool, &environment_id, &suffix).await;
+        let request_id = format!("req-retry-{suffix}");
+        match prefix {
+            "retry-missing-bearer" => {
+                let body = serde_json::to_string(&orion_contracts::RetryRequest::example())
+                    .expect("retry JSON");
+                let headers = format!(
+                    "content-type: application/json\r\ncontent-length: {}\r\nx-request-id: {}\r\n",
+                    body.len(),
+                    request_id
+                );
+                let path = format!("/v1/tasks/{}/retry", created.task_id);
+                let (address, server) = spawn_app(app_state().await).await;
+                let response = request(address, "POST", &path, &headers, &body).await;
+                server.abort();
+                assert!(
+                    response.starts_with("HTTP/1.1 401 Unauthorized"),
+                    "{response}"
+                );
+                let count: i64 =
+                    sqlx::query_scalar("SELECT count(*) FROM build_attempts WHERE task_id = $1")
+                        .bind(&created.task_id)
+                        .fetch_one(&pool)
+                        .await
+                        .expect("attempt count after missing bearer");
+                assert_eq!(count, 1);
+            }
+            "retry-malformed-bearer" => {
+                assert_retry_rejected_without_attempt(
+                    &session,
+                    &pool,
+                    &created.task_id,
+                    "not-a-compact-jws",
+                    Some(&request_id),
+                    "HTTP/1.1 401 Unauthorized",
+                )
+                .await;
+            }
+            "retry-excessive-ttl" => {
+                let mut claims = valid_claims(&suffix, &environment_id, "task.write");
+                claims.exp = claims.nbf + 901;
+                let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+                assert_retry_rejected_without_attempt(
+                    &session,
+                    &pool,
+                    &created.task_id,
+                    &token,
+                    Some(&request_id),
+                    "HTTP/1.1 401 Unauthorized",
+                )
+                .await;
+            }
+            _ => unreachable!(),
+        }
+    }
+}
