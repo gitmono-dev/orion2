@@ -8,7 +8,7 @@ mod config;
 mod http;
 
 pub use config::{ConfigError, ServerConfig, boot_from_process_env, boot_with, load_config};
-pub use http::router;
+pub use http::{AppState, router};
 
 #[cfg(test)]
 mod tests {

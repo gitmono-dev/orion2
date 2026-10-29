@@ -1,45 +1,170 @@
 use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::time::Duration;
+use std::net::{SocketAddr, TcpStream};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use orion_contracts::HealthResponse;
+use orion_contracts::{
+    HealthResponse, JwtClaims, SERVER_HTTP_JWT_POLICY, TaskCreateRequest, TaskCreateResponse,
+};
+use orion_server::AppState;
+use orion_test_support::{InfraSession, encode_test_jwt};
 
-#[tokio::test]
-#[ignore = "requires test infrastructure"]
-async fn health_is_public_and_returns_orion_v1_ok() {
+async fn app_state() -> AppState {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    AppState::connect(&url, session.jwt_hmac_secret())
+        .await
+        .expect("app state")
+}
+
+async fn spawn_app(state: AppState) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind loopback");
     let address = listener.local_addr().expect("local address");
     let server = tokio::spawn(async move {
-        axum::serve(listener, orion_server::router())
+        axum::serve(listener, orion_server::router(state))
             .await
-            .expect("serve health");
+            .expect("serve app");
     });
-    let response = tokio::time::timeout(
+    (address, server)
+}
+
+async fn request(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &str,
+    body: &str,
+) -> String {
+    let method = method.to_owned();
+    let path = path.to_owned();
+    let headers = headers.to_owned();
+    let body = body.to_owned();
+    tokio::time::timeout(
         Duration::from_secs(5),
         tokio::task::spawn_blocking(move || {
-            let mut stream = TcpStream::connect(address).expect("connect health");
-            stream
-                .write_all(
-                    b"GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
-                )
-                .expect("write request");
+            let mut stream = TcpStream::connect(address).expect("connect app");
+            let request = format!(
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n{headers}\r\n{body}"
+            );
+            stream.write_all(request.as_bytes()).expect("write request");
             let mut response = String::new();
             stream.read_to_string(&mut response).expect("read response");
             response
         }),
     )
     .await
-    .expect("health timeout")
-    .expect("join client");
+    .expect("request timeout")
+    .expect("join client")
+}
+
+fn response_body(response: &str) -> &str {
+    response.split_once("\r\n\r\n").expect("HTTP body").1
+}
+
+fn unique(prefix: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("unix time")
+        .as_nanos();
+    format!("{prefix}{nanos}")
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn health_is_public_and_returns_orion_v1_ok() {
+    let (address, server) = spawn_app(app_state().await).await;
+    let response = request(address, "GET", "/v1/health", "", "").await;
     server.abort();
 
     assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-    let body = response.split_once("\r\n\r\n").expect("HTTP body").1;
-    let health: HealthResponse = serde_json::from_str(body).expect("health JSON");
+    let health: HealthResponse =
+        serde_json::from_str(response_body(&response)).expect("health JSON");
     health.validate().expect("valid health response");
     assert_eq!(health.status, "ok");
     assert_eq!(health.namespace, "orion.v1");
     assert_eq!(health.version, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_inserts_task_attempt_and_audit() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    let suffix = unique("create");
+    let environment_id = format!("env-{suffix}");
+    let request_id = format!("req-{suffix}");
+    let idempotency_key = format!("idem-{suffix}");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("unix time")
+        .as_secs() as i64;
+    let claims = JwtClaims {
+        iss: SERVER_HTTP_JWT_POLICY.iss.to_owned(),
+        aud: vec![SERVER_HTTP_JWT_POLICY.aud.to_owned()],
+        sub: "service01".to_owned(),
+        environment_id: environment_id.clone(),
+        scope: "task.write".to_owned(),
+        exp: now + 60,
+        nbf: now,
+        jti: format!("jti-{suffix}"),
+    };
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let create = TaskCreateRequest {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        environment_id: environment_id.clone(),
+        targets: vec!["//app:server".to_owned()],
+    };
+    let body = serde_json::to_string(&create).expect("request JSON");
+    let headers = format!(
+        "content-type: application/json\r\ncontent-length: {}\r\nauthorization: Bearer {}\r\nx-request-id: {}\r\nidempotency-key: {}\r\n",
+        body.len(),
+        token,
+        request_id,
+        idempotency_key
+    );
+    let (address, server) = spawn_app(app_state().await).await;
+    let response = request(address, "POST", "/v1/tasks", &headers, &body).await;
+    server.abort();
+
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    let created: TaskCreateResponse =
+        serde_json::from_str(response_body(&response)).expect("create JSON");
+    created.validate().expect("valid create response");
+    assert_eq!(created.status, "accepted");
+    assert_eq!(created.namespace, "orion.v1");
+    assert_eq!(created.version, 1);
+
+    let task_status: String = sqlx::query_scalar("SELECT status FROM tasks WHERE task_id = $1")
+        .bind(&created.task_id)
+        .fetch_one(&pool)
+        .await
+        .expect("task row");
+    assert_eq!(task_status, "accepted");
+    let attempt_status: String =
+        sqlx::query_scalar("SELECT status FROM build_attempts WHERE attempt_id = $1")
+            .bind(&created.attempt_id)
+            .fetch_one(&pool)
+            .await
+            .expect("attempt row");
+    assert_eq!(attempt_status, "pending");
+    let audit: (String, String) = sqlx::query_as(
+        "SELECT request_id, actor FROM audit_events WHERE action = 'task.submit' AND resource_id = $1",
+    )
+    .bind(&created.task_id)
+    .fetch_one(&pool)
+    .await
+    .expect("audit row");
+    assert_eq!(audit.0, request_id);
+    assert_eq!(audit.1, claims.sub);
 }

@@ -1,10 +1,211 @@
-use axum::{Json, Router, routing::get};
-use orion_contracts::HealthResponse;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn router() -> Router {
-    Router::new().route("/v1/health", get(health))
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{
+    Json, Router,
+    extract::State,
+    routing::{get, post},
+};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+use orion_contracts::ids::validate_id;
+use orion_contracts::{
+    ErrorEnvelope, HealthResponse, JwtClaims, SERVER_HTTP_JWT_POLICY, TaskCreateRequest,
+    TaskCreateResponse,
+};
+use orion_db::{OrionDb, RandomIdGenerator, SubmitTask, SystemClock};
+
+#[derive(Clone)]
+pub struct AppState {
+    db: Arc<OrionDb<SystemClock, RandomIdGenerator>>,
+    jwt_hmac_secret: Arc<str>,
+}
+
+impl AppState {
+    pub async fn connect(database_url: &str, jwt_hmac_secret: &str) -> Result<Self, ErrorEnvelope> {
+        let pool = orion_db::connect(database_url).await.map_err(|_| {
+            ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "database connection failed")
+        })?;
+        Ok(Self {
+            db: Arc::new(OrionDb::new(pool, SystemClock, RandomIdGenerator)),
+            jwt_hmac_secret: Arc::from(jwt_hmac_secret.to_owned()),
+        })
+    }
+
+    fn db(&self) -> &OrionDb<SystemClock, RandomIdGenerator> {
+        &self.db
+    }
+
+    fn jwt_hmac_secret(&self) -> &str {
+        &self.jwt_hmac_secret
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/v1/health", get(health))
+        .route("/v1/tasks", post(create_task))
+        .with_state(state)
+}
+
+struct ApiError(Box<Response>);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        *self.0
+    }
 }
 
 async fn health() -> Json<HealthResponse> {
     Json(HealthResponse::ok())
+}
+
+async fn create_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<TaskCreateRequest>,
+) -> Result<Json<TaskCreateResponse>, ApiError> {
+    let (claims, request_id) = authorize(&state, &headers, "task.write")?;
+    let idempotency_key = required_id_header(&headers, "idempotency-key", &request_id)?;
+    if claims.environment_id != request.environment_id {
+        return Err(error_response(
+            StatusCode::NOT_FOUND,
+            ErrorEnvelope::NOT_FOUND,
+            "task was not found in this environment",
+            &request_id,
+        ));
+    }
+    validate_id("actor", &claims.sub).map_err(|err| jwt_error(err, &request_id))?;
+    request
+        .validate()
+        .map_err(|err| request_error(err, &request_id))?;
+    let result = state
+        .db()
+        .submit_task(SubmitTask {
+            environment_id: request.environment_id,
+            idempotency_key: idempotency_key.to_owned(),
+            targets: request.targets,
+            request_id: request_id.clone(),
+            actor: claims.sub,
+        })
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+    Ok(Json(TaskCreateResponse::accepted(
+        result.task_id,
+        result.attempt_id,
+    )))
+}
+
+fn authorize(
+    state: &AppState,
+    headers: &HeaderMap,
+    scope: &str,
+) -> Result<(JwtClaims, String), ApiError> {
+    let request_id = required_id_header(headers, "x-request-id", "")?;
+    let token = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or_else(|| {
+            error_response(
+                StatusCode::UNAUTHORIZED,
+                ErrorEnvelope::INVALID_JWT,
+                "missing bearer token",
+                request_id,
+            )
+        })?;
+    let mut validation = Validation::new(Algorithm::HS256);
+    validation.required_spec_claims.clear();
+    validation.validate_exp = false;
+    validation.validate_nbf = false;
+    validation.validate_aud = false;
+    let claims = decode::<JwtClaims>(
+        token,
+        &DecodingKey::from_secret(state.jwt_hmac_secret().as_bytes()),
+        &validation,
+    )
+    .map_err(|err| jwt_error(err, request_id))?
+    .claims;
+    claims
+        .validate(unix_now(), &SERVER_HTTP_JWT_POLICY)
+        .map_err(|err| jwt_error(err, request_id))?;
+    if claims.scope != scope {
+        return Err(error_response(
+            StatusCode::UNAUTHORIZED,
+            ErrorEnvelope::INVALID_JWT,
+            "jwt scope is not allowed for this operation",
+            request_id,
+        ));
+    }
+    Ok((claims, request_id.to_owned()))
+}
+
+fn required_id_header<'a>(
+    headers: &'a HeaderMap,
+    name: &str,
+    request_id: &str,
+) -> Result<&'a str, ApiError> {
+    let value = headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| {
+            error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorEnvelope::INVALID_REQUEST,
+                format!("missing required header {name}"),
+                request_id,
+            )
+        })?;
+    validate_id(name, value).map_err(|err| request_error(err, request_id))?;
+    Ok(value)
+}
+
+fn request_error(err: ErrorEnvelope, request_id: &str) -> ApiError {
+    error_response(
+        StatusCode::BAD_REQUEST,
+        err.code().to_owned(),
+        err.error.message,
+        request_id,
+    )
+}
+
+fn jwt_error(err: impl std::fmt::Display, request_id: &str) -> ApiError {
+    let _ = err;
+    error_response(
+        StatusCode::UNAUTHORIZED,
+        ErrorEnvelope::INVALID_JWT,
+        "jwt validation failed",
+        request_id,
+    )
+}
+
+fn submit_error(err: ErrorEnvelope, request_id: &str) -> ApiError {
+    let status = match err.code() {
+        ErrorEnvelope::CONFLICT => StatusCode::CONFLICT,
+        ErrorEnvelope::NOT_FOUND => StatusCode::NOT_FOUND,
+        ErrorEnvelope::UNAVAILABLE => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    error_response(status, err.code().to_owned(), err.error.message, request_id)
+}
+
+fn error_response(
+    status: StatusCode,
+    code: impl Into<String>,
+    message: impl Into<String>,
+    request_id: &str,
+) -> ApiError {
+    let mut envelope = ErrorEnvelope::new(code, message);
+    if !request_id.is_empty() {
+        envelope.error.request_id = Some(request_id.to_owned());
+    }
+    ApiError(Box::new((status, Json(envelope)).into_response()))
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
 }

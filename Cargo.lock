@@ -1796,8 +1796,12 @@ name = "orion-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "jsonwebtoken",
  "orion-contracts",
+ "orion-db",
+ "orion-test-support",
  "serde_json",
+ "sqlx",
  "tokio",
 ]
 

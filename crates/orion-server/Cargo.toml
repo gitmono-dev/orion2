@@ -10,8 +10,12 @@ readme = false
 
 [dependencies]
 axum = { workspace = true, features = ["ws"] }
+jsonwebtoken = { workspace = true }
 orion-contracts = { workspace = true }
+orion-db = { workspace = true }
 
 [dev-dependencies]
+orion-test-support = { workspace = true }
 serde_json = { workspace = true }
+sqlx = { workspace = true }
 tokio = { workspace = true }

@@ -698,7 +698,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** 只实现 `POST /v1/tasks`。health 由 PT04-18 承接。GET 由 PT04-19 承接。本卡复用 PT04-18 已注册的 `http` target。
 
@@ -708,22 +708,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| required_targets 尚无 http | `scripts/ci/check-evidence.sh` |
+| 真实 loopback create 写入 task、attempt 与 audit；http 2 passed、0 failed | 本文件 PT04-04 执行证据；`RUN_ID=pt04-04-20261029-b` |
 
 **Acceptance criteria:**
 
-- [ ] 首次 create 返回 200。
-- [ ] 响应 `status` 等于 `accepted`。
-- [ ] 响应 `task_id` 等于新插入的 task。
-- [ ] 响应 `attempt_id` 等于新插入的 attempt。
-- [ ] 响应 `namespace` 等于 `orion.v1` 的 namespace。
-- [ ] 响应 `version` 等于当前 schema version。
-- [ ] 成功 create 的 `audit_events.request_id` 等于该请求的 `X-Request-Id`。
-- [ ] 成功 create 的 `audit_events.actor` 等于 JWT `sub`。
+- [x] 首次 create 返回 200。
+- [x] 响应 `status` 等于 `accepted`。
+- [x] 响应 `task_id` 等于新插入的 task。
+- [x] 响应 `attempt_id` 等于新插入的 attempt。
+- [x] 响应 `namespace` 等于 `orion.v1` 的 namespace。
+- [x] 响应 `version` 等于当前 schema version。
+- [x] 成功 create 的 `audit_events.request_id` 等于该请求的 `X-Request-Id`。
+- [x] 成功 create 的 `audit_events.actor` 等于 JWT `sub`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -731,7 +731,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-server/src/http.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/tests/http.rs`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `crates/orion-server/Cargo.toml`、`Cargo.lock`、`crates/orion-server/src/http.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/tests/http.rs`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -1504,7 +1504,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只实现 `GET /v1/health`。本卡把 `http` ignored target 加入四份 CI 脚本。
 
@@ -1514,7 +1514,7 @@
 
 | 事实 | 证据 |
 |---|---|
-| required_targets 尚无 http | `scripts/ci/check-evidence.sh` |
+| 远端 CI 全绿，health 与 create 的 http 测试通过 | `gh run view 40948350193 -R gitmono-dev/orion2`；本文件 PT04-18、PT04-04 执行证据 |
 
 **Acceptance criteria:**
 
@@ -4343,7 +4343,8 @@
 | 2026-10-29 19:06:18 UTC | PT04-31 | `RUN_ID=pt04-31-20261029-a cargo test -p orion-db --test leases -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40937771551 -R gitmono-dev/orion2` | 本地退出码 0。leases 22 passed；全量无失败。遠端 `completed / success`，headSha `fdb3c8d264945cba702456c57a4334cecb3d6930` | 已推送 `fdb3c8d`；Codex review `01a18910-ab8f-7f12-aa84-277e77db6c96` PASS，无 P0/P1；done/complete |
 | 2026-10-29 19:29:24 UTC | PT04-17 | `RUN_ID=pt04-17-20261029-a cargo test -p orion-db --test target_status -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40941277932 -R gitmono-dev/orion2` | 本地退出码 0。target_status 10 passed。遠端 `completed / success`，headSha `db4b9b174dff508cbadeb922904fb31901598ce5` | 已推送 `db4b9b1`；Codex review `01a18925-3f75-7d92-a4f0-e7b08dcf51c4` PASS，无 P0/P1；done/complete |
 | 2026-10-29 19:49:10 UTC | PT04-68 | `RUN_ID=pt04-68-20261029-a cargo test -p orion-db --test target_status -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40944246436 -R gitmono-dev/orion2` | 本地退出码 0。target_status 11 passed。遠端 `completed / success`，headSha `0185db23e5637659528f9a8f833703432658f289` | 已推送 `0185db2`；Codex review `01a18936-b81e-7bf3-95fa-1f71b542cfc1` PASS，无 P0/P1；done/complete |
-| 2026-10-29 20:16:48 UTC | PT04-18 | `RUN_ID=pt04-18-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh` | 全部退出码 0。真实 loopback GET /v1/health 为 200，status=ok、namespace=orion.v1、version=1；integration evidence http passed=1、failed=0，evidence ok；测试资源已清理 | Codex review `01a1894f-b7b3-7c62-9a2e-6a26957d487c` PASS，无 P0/P1；Acceptance 为 remote-pending |
+| 2026-10-29 20:55:50 UTC | PT04-18 | `RUN_ID=pt04-18-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 40948350193 -R gitmono-dev/orion2` | 全部退出码 0。真实 loopback GET /v1/health 为 200，status=ok、namespace=orion.v1、version=1；integration evidence http passed=1、failed=0，evidence ok；遠端 `completed / success`，headSha `f8cd895492797c4bceb02b3f936491285423ce91`；测试资源已清理 | 已推送 `f8cd895`；Codex review `01a1894f-b7b3-7c62-9a2e-6a26957d487c` PASS，无 P0/P1；done/complete |
+| 2026-10-29 20:55:50 UTC | PT04-04 | `RUN_ID=pt04-04-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`RUN_ID=pt04-04-20261029-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh` | 全部退出码 0。真实 loopback POST /v1/tasks 返回 200 accepted；响应关联新 task、attempt；audit request_id 与 actor 正确；http 2 passed、0 failed；integration evidence ok；测试资源已清理 | Codex review `01a1896d-5459-7380-8d00-d381f23bd5ac` PASS，无 P0/P1；Acceptance 为 remote-pending |
 
 ## 完成判据
 
