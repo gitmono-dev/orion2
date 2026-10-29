@@ -1441,7 +1441,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 只增加 target-status 列表。顺序按 ADR-BCP-04。
 
@@ -1455,18 +1455,18 @@
 
 **Acceptance criteria:**
 
-- [ ] 省略 limit 时返回至多 50 行。
-- [ ] limit 为 0 时返回 invalid_request。
-- [ ] limit 为 101 时返回 invalid_request。
-- [ ] cursor 无法解析时返回 invalid_request。
-- [ ] 第二页的 status_id 不出现在第一页。
-- [ ] 按 cursor 翻到没有下一页之后，见到的 status_id 集合等于全量。
-- [ ] 不存在的 attempt 让列表函数返回 not_found。
-- [ ] 其他 environment 的 attempt 让列表函数返回 not_found。
+- [x] 省略 limit 时返回至多 50 行。
+- [x] limit 为 0 时返回 invalid_request。
+- [x] limit 为 101 时返回 invalid_request。
+- [x] cursor 无法解析时返回 invalid_request。
+- [x] 第二页的 status_id 不出现在第一页。
+- [x] 按 cursor 翻到没有下一页之后，见到的 status_id 集合等于全量。
+- [x] 不存在的 attempt 让列表函数返回 not_found。
+- [x] 其他 environment 的 attempt 让列表函数返回 not_found。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-db --test target_status -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-db --test target_status -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -2109,7 +2109,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只改 `heartbeat`。已经到期的 lease 不被延长。尚未到期的 claimed lease 与 acked lease 仍被延长。
 
@@ -4340,7 +4340,8 @@
 | 2026-10-29 18:03:52 UTC | PT04-15 | `RUN_ID=pt04-15-20261029-a cargo test -p orion-db --test leases -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40927790816 -R gitmono-dev/orion2` | 本地退出码 0。leases 17 passed。遠端 `completed / success`，headSha `5c42d23c3d45b9b5b4b9c980259530db6bebee32` | 已推送 `5c42d23`；Codex review `01a188d6-613a-7380-8844-87ffbac5f571` PASS，无 P0/P1；done/complete |
 | 2026-10-29 18:24:09 UTC | PT04-11 | `RUN_ID=pt04-11-20261029-a cargo test -p orion-db --test tasks -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40931208243 -R gitmono-dev/orion2` | 本地退出码 0。tasks 18 passed；全量无失败。遠端 `completed / success`，headSha `b7d84a216cf2f3203d963b6d77eaa5a309eef294` | 已推送 `b7d84a2`；Codex review `01a188ea-0b27-7b22-8e05-53610cc4fcff` PASS，无 P0/P1；done/complete |
 | 2026-10-29 18:46:35 UTC | PT04-16 | `RUN_ID=pt04-16-20261029-a cargo test -p orion-db --test leases -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40934521824 -R gitmono-dev/orion2` | 本地退出码 0。leases 20 passed。遠端 `completed / success`，headSha `c44593fec7537e6dffe048ce0ffe4a880f0a8737` | 已推送 `c44593f`；Codex review `01a188fd-56cb-7000-bb84-84d5d0fc434b` PASS，无 P0/P1；done/complete |
-| 2026-10-29 19:06:18 UTC | PT04-31 | `RUN_ID=pt04-31-20261029-a cargo test -p orion-db --test leases -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。leases 22 passed；到期 claimed/acked 不延长，未到期 claimed/acked 均延长；全量无失败；测试资源已 teardown 并 assert-cleaned | Codex review `01a18910-ab8f-7f12-aa84-277e77db6c96` PASS，无 P0/P1；Acceptance 为 remote-pending |
+| 2026-10-29 19:06:18 UTC | PT04-31 | `RUN_ID=pt04-31-20261029-a cargo test -p orion-db --test leases -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40937771551 -R gitmono-dev/orion2` | 本地退出码 0。leases 22 passed；全量无失败。遠端 `completed / success`，headSha `fdb3c8d264945cba702456c57a4334cecb3d6930` | 已推送 `fdb3c8d`；Codex review `01a18910-ab8f-7f12-aa84-277e77db6c96` PASS，无 P0/P1；done/complete |
+| 2026-10-29 19:29:24 UTC | PT04-17 | `RUN_ID=pt04-17-20261029-a cargo test -p orion-db --test target_status -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。target_status 10 passed；默认 50+5 读完 55 行且页间不重叠；limit、cursor、attempt 与 environment 拒绝均通过；测试资源已 teardown 并 assert-cleaned | Codex review `01a18925-3f75-7d92-a4f0-e7b08dcf51c4` PASS，无 P0/P1；Acceptance 为 remote-pending |
 
 ## 完成判据
 

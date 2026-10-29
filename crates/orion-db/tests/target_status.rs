@@ -4,7 +4,7 @@ use chrono::{TimeDelta, TimeZone, Utc};
 use orion_contracts::ErrorEnvelope;
 use orion_db::{
     Clock, ExpireLeasesQuery, FrozenClock, LEASE_TTL_SECS, OrionDb, RandomIdGenerator,
-    RegisterSession, SubmitTask, UpsertTargetStatus, connect, migrate,
+    RegisterSession, SubmitTask, TargetStatusListQuery, UpsertTargetStatus, connect, migrate,
 };
 use orion_test_support::InfraSession;
 use sqlx::PgPool;
@@ -409,4 +409,144 @@ async fn upsert_is_visible_on_a_new_pool() {
         .expect("row");
     assert_eq!(row.task_id, claimed.task_id);
     assert_eq!(row.status, "running");
+}
+
+async fn seed_statuses(
+    db: &OrionDb<FrozenClock, RandomIdGenerator>,
+    environment_id: &str,
+    claimed: &orion_db::ClaimResult,
+    worker_id: &str,
+    count: usize,
+) {
+    for index in 0..count {
+        let mut request = upsert(environment_id, claimed, worker_id, "//app:lib", "running");
+        request.identifier = format!("app:lib:{index}");
+        db.upsert_target_status(request).await.expect("seed status");
+        db.clock().advance(TimeDelta::milliseconds(1));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn list_defaults_to_50_and_cursor_reads_every_status_without_overlap() {
+    let fx = store().await;
+    let db = &fx.db;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let claimed = claimed(db, &environment_id, &worker_id).await;
+    seed_statuses(db, &environment_id, &claimed, &worker_id, 55).await;
+
+    let first = db
+        .list_target_statuses(
+            &environment_id,
+            &claimed.attempt_id,
+            TargetStatusListQuery {
+                limit: None,
+                cursor: None,
+            },
+        )
+        .await
+        .expect("first page");
+    assert_eq!(first.items.len(), 50);
+    assert!(first.next_cursor.is_some());
+    let first_ids: std::collections::BTreeSet<String> = first
+        .items
+        .iter()
+        .map(|item| item.status_id.clone())
+        .collect();
+
+    let second = db
+        .list_target_statuses(
+            &environment_id,
+            &claimed.attempt_id,
+            TargetStatusListQuery {
+                limit: None,
+                cursor: first.next_cursor.clone(),
+            },
+        )
+        .await
+        .expect("second page");
+    assert_eq!(second.items.len(), 5);
+    assert_eq!(second.next_cursor, None);
+    let second_ids: std::collections::BTreeSet<String> = second
+        .items
+        .iter()
+        .map(|item| item.status_id.clone())
+        .collect();
+    assert!(first_ids.is_disjoint(&second_ids));
+    let seen: std::collections::BTreeSet<String> = first_ids
+        .into_iter()
+        .chain(second_ids.into_iter())
+        .collect();
+    assert_eq!(seen.len(), 55);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn list_rejects_invalid_limit_and_cursor() {
+    let fx = store().await;
+    let db = &fx.db;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let claimed = claimed(db, &environment_id, &worker_id).await;
+    for limit in [0, 101] {
+        let err = db
+            .list_target_statuses(
+                &environment_id,
+                &claimed.attempt_id,
+                TargetStatusListQuery {
+                    limit: Some(limit),
+                    cursor: None,
+                },
+            )
+            .await
+            .expect_err("invalid limit");
+        assert_eq!(err.code(), ErrorEnvelope::INVALID_REQUEST);
+    }
+    let err = db
+        .list_target_statuses(
+            &environment_id,
+            &claimed.attempt_id,
+            TargetStatusListQuery {
+                limit: None,
+                cursor: Some("not-a-cursor".to_owned()),
+            },
+        )
+        .await
+        .expect_err("invalid cursor");
+    assert_eq!(err.code(), ErrorEnvelope::INVALID_REQUEST);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn list_is_attempt_and_environment_isolated() {
+    let fx = store().await;
+    let db = &fx.db;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let claimed = claimed(db, &environment_id, &worker_id).await;
+    let err = db
+        .list_target_statuses(
+            &environment_id,
+            &unique("att"),
+            TargetStatusListQuery {
+                limit: None,
+                cursor: None,
+            },
+        )
+        .await
+        .expect_err("missing attempt");
+    assert_eq!(err.code(), ErrorEnvelope::NOT_FOUND);
+    let err = db
+        .list_target_statuses(
+            &unique("env"),
+            &claimed.attempt_id,
+            TargetStatusListQuery {
+                limit: None,
+                cursor: None,
+            },
+        )
+        .await
+        .expect_err("cross environment attempt");
+    assert_eq!(err.code(), ErrorEnvelope::NOT_FOUND);
 }

@@ -186,6 +186,18 @@ pub struct TargetStatusRecord {
 }
 
 #[derive(Debug, Clone)]
+pub struct TargetStatusListQuery {
+    pub limit: Option<u32>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetStatusListResult {
+    pub items: Vec<TargetStatusRecord>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct RegisterImage {
     pub environment_id: String,
     pub digest: String,

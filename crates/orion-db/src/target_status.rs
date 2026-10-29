@@ -1,3 +1,4 @@
+use chrono::{DateTime, SecondsFormat, Utc};
 use orion_contracts::Result;
 use orion_contracts::ids::{validate_id, validate_target};
 use sqlx::Row;
@@ -5,8 +6,8 @@ use sqlx::Row;
 use crate::Clock;
 use crate::ids::IdGenerator;
 use crate::store::{
-    OrionDb, TargetStatusRecord, UpsertTargetStatus, invalid_request, not_found, persist_error,
-    stale_lease,
+    OrionDb, TargetStatusListQuery, TargetStatusListResult, TargetStatusRecord, UpsertTargetStatus,
+    invalid_request, not_found, persist_error, stale_lease,
 };
 use crate::tasks::PgTxn;
 
@@ -128,6 +129,85 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         Ok(())
     }
 
+    pub async fn list_target_statuses(
+        &self,
+        environment_id: &str,
+        attempt_id: &str,
+        query: TargetStatusListQuery,
+    ) -> Result<TargetStatusListResult> {
+        validate_id("environment_id", environment_id)?;
+        validate_id("attempt_id", attempt_id)?;
+        let limit = query.limit.unwrap_or(50);
+        if !(1..=100).contains(&limit) {
+            return Err(invalid_request("target status list limit must be 1..=100"));
+        }
+        let cursor = match query.cursor.as_deref() {
+            Some(raw) => Some(parse_target_status_cursor(raw)?),
+            None => None,
+        };
+        let exists: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM build_attempts WHERE attempt_id = $1 AND environment_id = $2",
+        )
+        .bind(attempt_id)
+        .bind(environment_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(persist_error)?;
+        if exists == 0 {
+            return Err(not_found("attempt was not found for this environment"));
+        }
+
+        let fetch_limit = i64::from(limit) + 1;
+        let rows = match cursor {
+            Some((updated_at, status_id)) => sqlx::query(
+                "SELECT status_id, attempt_id, task_id, environment_id, target_path,
+                        target_package, target_name, target_configuration, category, identifier,
+                        action, status, created_at, updated_at
+                 FROM target_statuses
+                 WHERE environment_id = $1 AND attempt_id = $2
+                   AND (updated_at, status_id) >= ($3, $4)
+                 ORDER BY updated_at ASC, status_id ASC
+                 LIMIT $5",
+            )
+            .bind(environment_id)
+            .bind(attempt_id)
+            .bind(updated_at)
+            .bind(status_id)
+            .bind(fetch_limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(persist_error)?,
+            None => sqlx::query(
+                "SELECT status_id, attempt_id, task_id, environment_id, target_path,
+                        target_package, target_name, target_configuration, category, identifier,
+                        action, status, created_at, updated_at
+                 FROM target_statuses
+                 WHERE environment_id = $1 AND attempt_id = $2
+                 ORDER BY updated_at ASC, status_id ASC
+                 LIMIT $3",
+            )
+            .bind(environment_id)
+            .bind(attempt_id)
+            .bind(fetch_limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(persist_error)?,
+        };
+        let has_more = rows.len() as u32 > limit;
+        let next_cursor = if has_more {
+            let next = target_status_record(&rows[limit as usize])?;
+            Some(encode_target_status_cursor(&next))
+        } else {
+            None
+        };
+        let take = usize::min(rows.len(), limit as usize);
+        let mut items = Vec::with_capacity(take);
+        for row in rows.into_iter().take(take) {
+            items.push(target_status_record(&row)?);
+        }
+        Ok(TargetStatusListResult { items, next_cursor })
+    }
+
     pub async fn get_target_status(
         &self,
         environment_id: &str,
@@ -189,6 +269,46 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             updated_at: row.try_get("updated_at").map_err(persist_error)?,
         }))
     }
+}
+
+fn parse_target_status_cursor(raw: &str) -> Result<(DateTime<Utc>, String)> {
+    let Some((time_raw, status_id)) = raw.split_once('|') else {
+        return Err(invalid_request("target status list cursor is malformed"));
+    };
+    if time_raw.is_empty() || status_id.contains('|') {
+        return Err(invalid_request("target status list cursor is malformed"));
+    }
+    validate_id("status_id", status_id)?;
+    let parsed = DateTime::parse_from_rfc3339(time_raw)
+        .map_err(|_| invalid_request("target status list cursor timestamp is illegal"))?;
+    Ok((parsed.with_timezone(&Utc), status_id.to_owned()))
+}
+
+fn encode_target_status_cursor(item: &TargetStatusRecord) -> String {
+    format!(
+        "{}|{}",
+        item.updated_at.to_rfc3339_opts(SecondsFormat::Nanos, true),
+        item.status_id
+    )
+}
+
+fn target_status_record(row: &sqlx::postgres::PgRow) -> Result<TargetStatusRecord> {
+    Ok(TargetStatusRecord {
+        status_id: row.try_get("status_id").map_err(persist_error)?,
+        attempt_id: row.try_get("attempt_id").map_err(persist_error)?,
+        task_id: row.try_get("task_id").map_err(persist_error)?,
+        environment_id: row.try_get("environment_id").map_err(persist_error)?,
+        target_path: row.try_get("target_path").map_err(persist_error)?,
+        target_package: row.try_get("target_package").map_err(persist_error)?,
+        target_name: row.try_get("target_name").map_err(persist_error)?,
+        target_configuration: row.try_get("target_configuration").map_err(persist_error)?,
+        category: row.try_get("category").map_err(persist_error)?,
+        identifier: row.try_get("identifier").map_err(persist_error)?,
+        action: row.try_get("action").map_err(persist_error)?,
+        status: row.try_get("status").map_err(persist_error)?,
+        created_at: row.try_get("created_at").map_err(persist_error)?,
+        updated_at: row.try_get("updated_at").map_err(persist_error)?,
+    })
 }
 
 fn validate_status_field(field: &str, value: &str, min_chars: usize) -> Result<()> {
