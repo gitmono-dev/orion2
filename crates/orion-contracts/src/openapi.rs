@@ -11,6 +11,44 @@ fn schema_for<T: schemars::JsonSchema>() -> Value {
     serde_json::to_value(schemars::schema_for!(T)).expect("json schema value")
 }
 
+fn request_id_parameter() -> Value {
+    json!({
+        "name": "X-Request-Id",
+        "in": "header",
+        "required": true,
+        "schema": { "type": "string" }
+    })
+}
+
+fn idempotency_key_parameter() -> Value {
+    json!({
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": { "type": "string" }
+    })
+}
+
+fn path_parameter(name: &str) -> Value {
+    json!({
+        "name": name,
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string" }
+    })
+}
+
+fn unauthorized_response() -> Value {
+    json!({
+        "description": "JWT or scope rejected",
+        "content": {
+            "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+            }
+        }
+    })
+}
+
 /// OpenAPI 3.1 document generated from the same Rust types as the JSON Schema snapshots.
 pub fn openapi_v1() -> Value {
     json!({
@@ -21,9 +59,18 @@ pub fn openapi_v1() -> Value {
             "description": "Frozen orion.v1 wire contracts. Not compatible with Mega /v2."
         },
         "paths": {
+            "/v1/health": {
+                "get": {
+                    "operationId": "getHealth",
+                    "responses": {
+                        "200": { "description": "Server healthy" }
+                    }
+                }
+            },
             "/v1/tasks": {
                 "post": {
                     "operationId": "createTask",
+                    "parameters": [request_id_parameter(), idempotency_key_parameter()],
                     "requestBody": {
                         "required": true,
                         "content": {
@@ -48,7 +95,65 @@ pub fn openapi_v1() -> Value {
                                     "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
                                 }
                             }
-                        }
+                        },
+                        "401": unauthorized_response()
+                    }
+                }
+            },
+            "/v1/tasks/{task_id}": {
+                "get": {
+                    "operationId": "getTask",
+                    "parameters": [path_parameter("task_id"), request_id_parameter()],
+                    "responses": {
+                        "200": { "description": "Current task and latest attempt" },
+                        "401": unauthorized_response()
+                    }
+                }
+            },
+            "/v1/tasks/{task_id}/retry": {
+                "post": {
+                    "operationId": "retryTask",
+                    "parameters": [path_parameter("task_id"), request_id_parameter()],
+                    "requestBody": {
+                        "required": true,
+                        "content": { "application/json": {} }
+                    },
+                    "responses": {
+                        "200": { "description": "Retry accepted" },
+                        "401": unauthorized_response()
+                    }
+                }
+            },
+            "/v1/attempts/{attempt_id}/logs": {
+                "get": {
+                    "operationId": "getAttemptLogs",
+                    "parameters": [path_parameter("attempt_id"), request_id_parameter()],
+                    "responses": {
+                        "200": {
+                            "description": "Log event stream",
+                            "content": { "text/event-stream": {} }
+                        },
+                        "401": unauthorized_response()
+                    }
+                }
+            },
+            "/v1/attempts/{attempt_id}/targets": {
+                "get": {
+                    "operationId": "getAttemptTargets",
+                    "parameters": [path_parameter("attempt_id"), request_id_parameter()],
+                    "responses": {
+                        "200": { "description": "Target status page" },
+                        "401": unauthorized_response()
+                    }
+                }
+            },
+            "/v1/workers": {
+                "get": {
+                    "operationId": "connectWorker",
+                    "parameters": [request_id_parameter()],
+                    "responses": {
+                        "101": { "description": "WebSocket upgrade" },
+                        "401": unauthorized_response()
                     }
                 }
             }

@@ -3,8 +3,8 @@ mod support;
 
 use orion_contracts::{
     ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogManifest, LogManifestObjectKey,
-    LogObjectKey, TEST_JWT_POLICY, TaskCreateRequest, decode_sse_event, decode_ws_message,
-    encode_sse_event, parse_resume_cursor,
+    LogObjectKey, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, TEST_JWT_POLICY,
+    TaskCreateRequest, decode_sse_event, decode_ws_message, encode_sse_event, parse_resume_cursor,
 };
 use serde_json::Value;
 
@@ -94,6 +94,26 @@ fn rejects_wrong_iss_aud_scope_expired_and_nbf() {
         scope.validate(NOW, &TEST_JWT_POLICY).unwrap_err().code(),
         ErrorEnvelope::INVALID_JWT
     );
+}
+
+#[test]
+fn server_jwt_policies_match_adr_and_reject_scheduler_claims() {
+    assert_eq!(TEST_JWT_POLICY.aud, "orion.v1.scheduler");
+    assert_eq!(
+        SERVER_HTTP_JWT_POLICY.allowed_scopes,
+        ["task.write", "task.read", "log.read"]
+    );
+    assert_eq!(SERVER_RUNNER_JWT_POLICY.allowed_scopes, ["runner.connect"]);
+    for policy in [SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY] {
+        assert_eq!(policy.iss, "https://orion.test/issuer");
+        assert_eq!(policy.aud, "orion.v1.server");
+        assert_eq!(policy.max_ttl_secs, 900);
+        let claims: JwtClaims = fixture_value("jwt/scope.rejection.json");
+        assert_eq!(
+            claims.validate(NOW, &policy).unwrap_err().code(),
+            ErrorEnvelope::INVALID_JWT
+        );
+    }
 }
 
 #[test]

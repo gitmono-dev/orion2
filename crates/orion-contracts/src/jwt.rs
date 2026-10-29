@@ -35,6 +35,20 @@ pub const TEST_JWT_POLICY: JwtPolicy = JwtPolicy {
     max_ttl_secs: 900,
 };
 
+pub const SERVER_HTTP_JWT_POLICY: JwtPolicy = JwtPolicy {
+    iss: "https://orion.test/issuer",
+    aud: "orion.v1.server",
+    allowed_scopes: &["task.write", "task.read", "log.read"],
+    max_ttl_secs: 900,
+};
+
+pub const SERVER_RUNNER_JWT_POLICY: JwtPolicy = JwtPolicy {
+    iss: "https://orion.test/issuer",
+    aud: "orion.v1.server",
+    allowed_scopes: &["runner.connect"],
+    max_ttl_secs: 900,
+};
+
 impl JwtClaims {
     pub fn example(now: i64) -> Self {
         Self {

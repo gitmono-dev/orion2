@@ -153,6 +153,64 @@ fn assert_fields(name: &str, expected: &[&str]) {
 }
 
 #[test]
+fn openapi_http_contract_matches_adr() {
+    let document = openapi_v1();
+    let paths = document["paths"].as_object().expect("paths object");
+    let actual: BTreeSet<&str> = paths.keys().map(String::as_str).collect();
+    let expected: BTreeSet<&str> = [
+        "/v1/health",
+        "/v1/tasks",
+        "/v1/tasks/{task_id}",
+        "/v1/tasks/{task_id}/retry",
+        "/v1/attempts/{attempt_id}/logs",
+        "/v1/attempts/{attempt_id}/targets",
+        "/v1/workers",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(actual, expected);
+
+    let protected = [
+        ("/v1/tasks", "post"),
+        ("/v1/tasks/{task_id}", "get"),
+        ("/v1/tasks/{task_id}/retry", "post"),
+        ("/v1/attempts/{attempt_id}/logs", "get"),
+        ("/v1/attempts/{attempt_id}/targets", "get"),
+        ("/v1/workers", "get"),
+    ];
+    for (path, method) in protected {
+        let operation = &document["paths"][path][method];
+        assert!(operation["responses"].get("401").is_some(), "{path} 401");
+        assert!(
+            operation["parameters"]
+                .as_array()
+                .expect("parameters")
+                .iter()
+                .any(|parameter| parameter["name"] == "X-Request-Id"
+                    && parameter["in"] == "header"
+                    && parameter["required"] == true),
+            "{path} X-Request-Id"
+        );
+    }
+
+    assert!(
+        document["paths"]["/v1/tasks"]["post"]["parameters"]
+            .as_array()
+            .expect("create parameters")
+            .iter()
+            .any(|parameter| parameter["name"] == "Idempotency-Key"
+                && parameter["in"] == "header"
+                && parameter["required"] == true)
+    );
+    assert!(
+        document["paths"]["/v1/attempts/{attempt_id}/logs"]["get"]["responses"]["200"]["content"]
+            .as_object()
+            .expect("log content")
+            .contains_key("text/event-stream")
+    );
+}
+
+#[test]
 fn inventory_snapshot_paths_are_present() {
     for item in INVENTORY {
         let path = snapshot_path(item.snapshot);

@@ -3,8 +3,9 @@ mod support;
 
 use orion_contracts::{
     ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogManifest, LogManifestObjectKey,
-    LogObjectKey, TEST_JWT_POLICY, TaskCreateRequest, TaskCreateResponse, decode_sse_event,
-    decode_ws_message, encode_sse_event, parse_resume_cursor,
+    LogObjectKey, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, TEST_JWT_POLICY,
+    TaskCreateRequest, TaskCreateResponse, decode_sse_event, decode_ws_message, encode_sse_event,
+    parse_resume_cursor,
 };
 use serde_json::Value;
 
@@ -66,6 +67,18 @@ fn inventory_success_fixtures_roundtrip() {
                 claims
                     .validate(1_700_000_000, &TEST_JWT_POLICY)
                     .expect("jwt success");
+            }
+            "jwt.server_http" => {
+                let claims: JwtClaims = fixture_value(item.success_fixture);
+                claims
+                    .validate(1_700_000_000, &SERVER_HTTP_JWT_POLICY)
+                    .expect("server HTTP jwt");
+            }
+            "jwt.server_runner" => {
+                let claims: JwtClaims = fixture_value(item.success_fixture);
+                claims
+                    .validate(1_700_000_000, &SERVER_RUNNER_JWT_POLICY)
+                    .expect("server runner jwt");
             }
             "object_key.log" => {
                 let value = fixture_json(item.success_fixture);
