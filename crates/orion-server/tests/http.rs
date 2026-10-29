@@ -726,3 +726,43 @@ async fn create_invalid_signature_algorithm_issuer_and_audience_do_not_insert_ta
         .await;
     }
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_invalid_jwt_time_and_subject_do_not_insert_tasks() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    for prefix in ["expired", "future-nbf", "colon-sub"] {
+        let suffix = unique(prefix);
+        let environment_id = format!("env-{suffix}");
+        let mut claims = valid_claims(&suffix, &environment_id, "task.write");
+        match prefix {
+            "expired" => claims.exp = claims.nbf,
+            "future-nbf" => {
+                claims.nbf += 60;
+                claims.exp += 60;
+            }
+            "colon-sub" => claims.sub = "service:worker01".to_owned(),
+            _ => unreachable!(),
+        }
+        let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+        let authorization = format!("Bearer {token}");
+        let (create, request_id, idempotency_key) = create_request(&suffix, &environment_id);
+        assert_raw_create_rejected_without_task(
+            &session,
+            &pool,
+            Some(&authorization),
+            Some(&request_id),
+            &create,
+            &idempotency_key,
+            "HTTP/1.1 401 Unauthorized",
+        )
+        .await;
+    }
+}
