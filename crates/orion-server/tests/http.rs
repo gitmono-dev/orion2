@@ -181,6 +181,62 @@ fn response_error(response: &str) -> orion_contracts::ErrorEnvelope {
     envelope
 }
 
+async fn seed_failed_task(
+    pool: &sqlx::PgPool,
+    environment_id: &str,
+    suffix: &str,
+) -> orion_db::SubmitTaskResult {
+    let db = orion_db::OrionDb::new(
+        pool.clone(),
+        orion_db::SystemClock,
+        orion_db::RandomIdGenerator,
+    );
+    let created = db
+        .submit_task(orion_db::SubmitTask {
+            environment_id: environment_id.to_owned(),
+            idempotency_key: format!("idem-{suffix}"),
+            targets: vec!["//app:server".to_owned()],
+            request_id: format!("req-seed-{suffix}"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("seed task");
+    sqlx::query("UPDATE tasks SET status = 'failed' WHERE task_id = $1")
+        .bind(&created.task_id)
+        .execute(pool)
+        .await
+        .expect("fail task");
+    sqlx::query("UPDATE build_attempts SET status = 'failed' WHERE attempt_id = $1")
+        .bind(&created.attempt_id)
+        .execute(pool)
+        .await
+        .expect("fail attempt");
+    created
+}
+
+async fn assert_retry_rejected_without_attempt(
+    session: &InfraSession,
+    pool: &sqlx::PgPool,
+    task_id: &str,
+    token: &str,
+    request_id: Option<&str>,
+    expected_status: &str,
+) {
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM build_attempts WHERE task_id = $1")
+        .bind(task_id)
+        .fetch_one(pool)
+        .await
+        .expect("attempt count before rejection");
+    let response = post_retry(session, task_id, token, request_id).await;
+    assert!(response.starts_with(expected_status), "{response}");
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM build_attempts WHERE task_id = $1")
+        .bind(task_id)
+        .fetch_one(pool)
+        .await
+        .expect("attempt count after rejection");
+    assert_eq!(after, before);
+}
+
 async fn fill_pending_cap(pool: &sqlx::PgPool, environment_id: &str, suffix: &str) {
     let db = orion_db::OrionDb::new(
         pool.clone(),
@@ -1297,5 +1353,60 @@ async fn create_and_retry_validate_dto_before_writing() {
                 .await
                 .expect("attempt count after invalid DTO");
         assert_eq!(after, before);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn retry_invalid_signature_algorithm_issuer_and_audience_do_not_add_attempts() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    for prefix in [
+        "retry-wrong-signature",
+        "retry-wrong-alg",
+        "retry-wrong-iss",
+        "retry-wrong-aud",
+    ] {
+        let suffix = unique(prefix);
+        let environment_id = format!("env-{suffix}");
+        let created = seed_failed_task(&pool, &environment_id, &suffix).await;
+        let mut claims = valid_claims(&suffix, &environment_id, "task.write");
+        let token = match prefix {
+            "retry-wrong-signature" => {
+                encode_test_jwt("orion-test-wrong-secret-012345678901234567890", &claims)
+                    .expect("wrongly signed jwt")
+            }
+            "retry-wrong-alg" => jsonwebtoken::encode(
+                &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS384),
+                &claims,
+                &jsonwebtoken::EncodingKey::from_secret(session.jwt_hmac_secret().as_bytes()),
+            )
+            .expect("HS384 jwt"),
+            "retry-wrong-iss" => {
+                claims.iss = "https://orion.test/wrong-issuer".to_owned();
+                encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt")
+            }
+            "retry-wrong-aud" => {
+                claims.aud = vec!["orion.v1.wrong-audience".to_owned()];
+                encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt")
+            }
+            _ => unreachable!(),
+        };
+        let request_id = format!("req-retry-{suffix}");
+        assert_retry_rejected_without_attempt(
+            &session,
+            &pool,
+            &created.task_id,
+            &token,
+            Some(&request_id),
+            "HTTP/1.1 401 Unauthorized",
+        )
+        .await;
     }
 }
