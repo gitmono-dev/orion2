@@ -1577,3 +1577,65 @@ async fn retry_missing_malformed_and_excessive_ttl_credentials_do_not_add_attemp
         }
     }
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn retry_missing_cross_environment_and_cap_rejections_do_not_add_attempts() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    let suffix = unique("retry-missing");
+    let environment_id = format!("env-{suffix}");
+    let claims = valid_claims(&suffix, &environment_id, "task.write");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let request_id = format!("req-retry-{suffix}");
+    let missing_task_id = unique("task-missing-");
+    assert_retry_rejected_without_attempt(
+        &session,
+        &pool,
+        &missing_task_id,
+        &token,
+        Some(&request_id),
+        "HTTP/1.1 404 Not Found",
+    )
+    .await;
+
+    let suffix = unique("retry-cross-environment");
+    let environment_id = format!("env-{suffix}");
+    let other_environment_id = format!("env-other-{suffix}");
+    let created = seed_failed_task(&pool, &environment_id, &suffix).await;
+    let claims = valid_claims(&suffix, &other_environment_id, "task.write");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let request_id = format!("req-retry-{suffix}");
+    assert_retry_rejected_without_attempt(
+        &session,
+        &pool,
+        &created.task_id,
+        &token,
+        Some(&request_id),
+        "HTTP/1.1 404 Not Found",
+    )
+    .await;
+
+    let suffix = unique("retry-cap");
+    let environment_id = format!("env-{suffix}");
+    let created = seed_failed_task(&pool, &environment_id, &suffix).await;
+    fill_pending_cap(&pool, &environment_id, &suffix).await;
+    let claims = valid_claims(&suffix, &environment_id, "task.write");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let request_id = format!("req-retry-{suffix}");
+    assert_retry_rejected_without_attempt(
+        &session,
+        &pool,
+        &created.task_id,
+        &token,
+        Some(&request_id),
+        "HTTP/1.1 503 Service Unavailable",
+    )
+    .await;
+}
