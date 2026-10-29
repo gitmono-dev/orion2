@@ -1410,3 +1410,42 @@ async fn retry_invalid_signature_algorithm_issuer_and_audience_do_not_add_attemp
         .await;
     }
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn retry_invalid_jwt_time_and_subject_do_not_add_attempts() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    for prefix in ["retry-expired", "retry-future-nbf", "retry-colon-sub"] {
+        let suffix = unique(prefix);
+        let environment_id = format!("env-{suffix}");
+        let created = seed_failed_task(&pool, &environment_id, &suffix).await;
+        let mut claims = valid_claims(&suffix, &environment_id, "task.write");
+        match prefix {
+            "retry-expired" => claims.exp = claims.nbf,
+            "retry-future-nbf" => {
+                claims.nbf += 60;
+                claims.exp += 60;
+            }
+            "retry-colon-sub" => claims.sub = "service:worker01".to_owned(),
+            _ => unreachable!(),
+        }
+        let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+        let request_id = format!("req-retry-{suffix}");
+        assert_retry_rejected_without_attempt(
+            &session,
+            &pool,
+            &created.task_id,
+            &token,
+            Some(&request_id),
+            "HTTP/1.1 401 Unauthorized",
+        )
+        .await;
+    }
+}
