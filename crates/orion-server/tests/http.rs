@@ -73,6 +73,92 @@ fn unique(prefix: &str) -> String {
     format!("{prefix}{nanos}")
 }
 
+fn valid_claims(suffix: &str, environment_id: &str, scope: &str) -> JwtClaims {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("unix time")
+        .as_secs() as i64;
+    JwtClaims {
+        iss: SERVER_HTTP_JWT_POLICY.iss.to_owned(),
+        aud: vec![SERVER_HTTP_JWT_POLICY.aud.to_owned()],
+        sub: "service01".to_owned(),
+        environment_id: environment_id.to_owned(),
+        scope: scope.to_owned(),
+        exp: now + 60,
+        nbf: now,
+        jti: format!("jti-{suffix}"),
+    }
+}
+
+fn create_request(suffix: &str, environment_id: &str) -> (TaskCreateRequest, String, String) {
+    (
+        TaskCreateRequest {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            environment_id: environment_id.to_owned(),
+            targets: vec!["//app:server".to_owned()],
+        },
+        format!("req-{suffix}"),
+        format!("idem-{suffix}"),
+    )
+}
+
+async fn post_create(
+    session: &InfraSession,
+    token: &str,
+    request_id: Option<&str>,
+    idempotency_key: &str,
+    body: &str,
+) -> String {
+    let request_id = request_id
+        .map(|value| format!("x-request-id: {value}\r\n"))
+        .unwrap_or_default();
+    let headers = format!(
+        "content-type: application/json\r\ncontent-length: {}\r\nauthorization: Bearer {}\r\n{}idempotency-key: {}\r\n",
+        body.len(),
+        token,
+        request_id,
+        idempotency_key
+    );
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let state = AppState::connect(&url, session.jwt_hmac_secret())
+        .await
+        .expect("app state");
+    let (address, server) = spawn_app(state).await;
+    let response = request(address, "POST", "/v1/tasks", &headers, body).await;
+    server.abort();
+    response
+}
+
+fn response_error(response: &str) -> orion_contracts::ErrorEnvelope {
+    let envelope: orion_contracts::ErrorEnvelope =
+        serde_json::from_str(response_body(response)).expect("error JSON");
+    envelope.validate().expect("valid error response");
+    envelope
+}
+
+async fn fill_pending_cap(pool: &sqlx::PgPool, environment_id: &str, suffix: &str) {
+    let db = orion_db::OrionDb::new(
+        pool.clone(),
+        orion_db::SystemClock,
+        orion_db::RandomIdGenerator,
+    );
+    for index in 0..100 {
+        db.submit_task(orion_db::SubmitTask {
+            environment_id: environment_id.to_owned(),
+            idempotency_key: format!("seed-{suffix}-{index}"),
+            targets: vec!["//seed:target".to_owned()],
+            request_id: format!("req-{suffix}-{index}"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("seed pending attempt");
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
 async fn health_is_public_and_returns_orion_v1_ok() {
@@ -233,4 +319,79 @@ async fn create_rejects_oversized_body_without_inserting_task() {
         .await
         .expect("task count after request");
     assert_eq!(after, before);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_missing_request_id_has_invalid_request_envelope() {
+    let session = InfraSession::from_env().expect("test infra");
+    let suffix = unique("missing-request-id");
+    let environment_id = format!("env-{suffix}");
+    let claims = valid_claims(&suffix, &environment_id, "task.write");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let (create, _, idempotency_key) = create_request(&suffix, &environment_id);
+    let body = serde_json::to_string(&create).expect("request JSON");
+
+    let response = post_create(&session, &token, None, &idempotency_key, &body).await;
+
+    assert!(
+        response.starts_with("HTTP/1.1 400 Bad Request"),
+        "{response}"
+    );
+    let envelope = response_error(&response);
+    assert_eq!(envelope.code(), "invalid_request");
+    assert_eq!(envelope.error.request_id, None);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_wrong_scope_has_invalid_jwt_envelope_with_request_id() {
+    let session = InfraSession::from_env().expect("test infra");
+    let suffix = unique("wrong-scope-envelope");
+    let environment_id = format!("env-{suffix}");
+    let claims = valid_claims(&suffix, &environment_id, "task.read");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let (create, request_id, idempotency_key) = create_request(&suffix, &environment_id);
+    let body = serde_json::to_string(&create).expect("request JSON");
+
+    let response = post_create(&session, &token, Some(&request_id), &idempotency_key, &body).await;
+
+    assert!(
+        response.starts_with("HTTP/1.1 401 Unauthorized"),
+        "{response}"
+    );
+    let envelope = response_error(&response);
+    assert_eq!(envelope.code(), "invalid_jwt");
+    assert_eq!(
+        envelope.error.request_id.as_deref(),
+        Some(request_id.as_str())
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_cap_rejection_has_unavailable_envelope() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+    let suffix = unique("cap-envelope");
+    let environment_id = format!("env-{suffix}");
+    fill_pending_cap(&pool, &environment_id, &suffix).await;
+    let claims = valid_claims(&suffix, &environment_id, "task.write");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let (create, request_id, idempotency_key) = create_request(&suffix, &environment_id);
+    let body = serde_json::to_string(&create).expect("request JSON");
+
+    let response = post_create(&session, &token, Some(&request_id), &idempotency_key, &body).await;
+
+    assert!(
+        response.starts_with("HTTP/1.1 503 Service Unavailable"),
+        "{response}"
+    );
+    let envelope = response_error(&response);
+    assert_eq!(envelope.code(), "unavailable");
 }
