@@ -141,6 +141,16 @@ async fn post_retry(
 ) -> String {
     let body = serde_json::to_string(&orion_contracts::RetryRequest::example())
         .expect("retry request JSON");
+    post_retry_body(session, task_id, token, request_id, &body).await
+}
+
+async fn post_retry_body(
+    session: &InfraSession,
+    task_id: &str,
+    token: &str,
+    request_id: Option<&str>,
+    body: &str,
+) -> String {
     let request_id = request_id
         .map(|value| format!("x-request-id: {value}\r\n"))
         .unwrap_or_default();
@@ -159,7 +169,7 @@ async fn post_retry(
         .await
         .expect("app state");
     let (address, server) = spawn_app(state).await;
-    let response = request(address, "POST", &path, &headers, &body).await;
+    let response = request(address, "POST", &path, &headers, body).await;
     server.abort();
     response
 }
@@ -1180,4 +1190,112 @@ async fn retry_enforces_failed_status_and_creates_audited_attempt() {
         response.starts_with("HTTP/1.1 401 Unauthorized"),
         "{response}"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_and_retry_validate_dto_before_writing() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    for wrong_namespace in [true, false] {
+        let suffix = unique(if wrong_namespace {
+            "create-namespace"
+        } else {
+            "create-version"
+        });
+        let environment_id = format!("env-{suffix}");
+        let claims = valid_claims(&suffix, &environment_id, "task.write");
+        let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+        let (mut create, request_id, idempotency_key) = create_request(&suffix, &environment_id);
+        if wrong_namespace {
+            create.namespace = "wrong.namespace".to_owned();
+        } else {
+            create.version = 2;
+        }
+        let body = serde_json::to_string(&create).expect("request JSON");
+        let before: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM tasks WHERE environment_id = $1")
+                .bind(&environment_id)
+                .fetch_one(&pool)
+                .await
+                .expect("task count before invalid DTO");
+        let response =
+            post_create(&session, &token, Some(&request_id), &idempotency_key, &body).await;
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request"),
+            "{response}"
+        );
+        let after: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE environment_id = $1")
+            .bind(&environment_id)
+            .fetch_one(&pool)
+            .await
+            .expect("task count after invalid DTO");
+        assert_eq!(after, before);
+    }
+
+    let db = orion_db::OrionDb::new(
+        pool.clone(),
+        orion_db::SystemClock,
+        orion_db::RandomIdGenerator,
+    );
+    let suffix = unique("retry-dto");
+    let environment_id = format!("env-{suffix}");
+    let created = db
+        .submit_task(orion_db::SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: format!("idem-{suffix}"),
+            targets: vec!["//app:server".to_owned()],
+            request_id: format!("req-seed-{suffix}"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("seed task");
+    sqlx::query("UPDATE tasks SET status = 'failed' WHERE task_id = $1")
+        .bind(&created.task_id)
+        .execute(&pool)
+        .await
+        .expect("fail task");
+    sqlx::query("UPDATE build_attempts SET status = 'failed' WHERE attempt_id = $1")
+        .bind(&created.attempt_id)
+        .execute(&pool)
+        .await
+        .expect("fail attempt");
+    let claims = valid_claims(&suffix, &environment_id, "task.write");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let request_id = format!("req-retry-{suffix}");
+
+    for wrong_namespace in [true, false] {
+        let mut request = orion_contracts::RetryRequest::example();
+        if wrong_namespace {
+            request.namespace = "wrong.namespace".to_owned();
+        } else {
+            request.version = 2;
+        }
+        let body = serde_json::to_string(&request).expect("retry JSON");
+        let before: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM build_attempts WHERE task_id = $1")
+                .bind(&created.task_id)
+                .fetch_one(&pool)
+                .await
+                .expect("attempt count before invalid DTO");
+        let response =
+            post_retry_body(&session, &created.task_id, &token, Some(&request_id), &body).await;
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request"),
+            "{response}"
+        );
+        let after: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM build_attempts WHERE task_id = $1")
+                .bind(&created.task_id)
+                .fetch_one(&pool)
+                .await
+                .expect("attempt count after invalid DTO");
+        assert_eq!(after, before);
+    }
 }
