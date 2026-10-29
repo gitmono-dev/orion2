@@ -5,7 +5,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
     routing::{get, post},
 };
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
@@ -46,6 +46,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/v1/health", get(health))
         .route("/v1/tasks", post(create_task))
+        .layer(DefaultBodyLimit::max(65536))
         .with_state(state)
 }
 
@@ -64,8 +65,22 @@ async fn health() -> Json<HealthResponse> {
 async fn create_task(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(request): Json<TaskCreateRequest>,
+    body: Result<Json<TaskCreateRequest>, JsonRejection>,
 ) -> Result<Json<TaskCreateResponse>, ApiError> {
+    let request_id = headers
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| validate_id("request_id", value).is_ok())
+        .unwrap_or("");
+    let Json(request) = body.map_err(|_| {
+        request_error(
+            ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "request body must be valid JSON and at most 65536 bytes",
+            ),
+            request_id,
+        )
+    })?;
     let (claims, request_id) = authorize(&state, &headers, "task.write")?;
     let idempotency_key = required_id_header(&headers, "idempotency-key", &request_id)?;
     if claims.environment_id != request.environment_id {

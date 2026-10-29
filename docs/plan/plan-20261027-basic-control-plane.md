@@ -3512,7 +3512,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** HTTP body 超过 65536 字节时拒绝，并且不插入 task。
 
@@ -3522,16 +3522,16 @@
 
 | 事实 | 证据 |
 |---|---|
-| 上限写在 ADR-BCP-04 | 本文件 ADR-BCP-04 |
+| 带合法 JWT 的超限 JSON 返回 400，且该 idempotency key 未写入 task；http 3 passed、0 failed | 本文件 PT04-59 执行证据；`RUN_ID=pt04-59-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] body 超过 65536 字节时 create 返回 400。
-- [ ] 该请求不增加 tasks 行数。
+- [x] body 超过 65536 字节时 create 返回 400。
+- [x] 该请求不增加 tasks 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4345,6 +4345,7 @@
 | 2026-10-29 19:49:10 UTC | PT04-68 | `RUN_ID=pt04-68-20261029-a cargo test -p orion-db --test target_status -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40944246436 -R gitmono-dev/orion2` | 本地退出码 0。target_status 11 passed。遠端 `completed / success`，headSha `0185db23e5637659528f9a8f833703432658f289` | 已推送 `0185db2`；Codex review `01a18936-b81e-7bf3-95fa-1f71b542cfc1` PASS，无 P0/P1；done/complete |
 | 2026-10-29 20:55:50 UTC | PT04-18 | `RUN_ID=pt04-18-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 40948350193 -R gitmono-dev/orion2` | 全部退出码 0。真实 loopback GET /v1/health 为 200，status=ok、namespace=orion.v1、version=1；integration evidence http passed=1、failed=0，evidence ok；遠端 `completed / success`，headSha `f8cd895492797c4bceb02b3f936491285423ce91`；测试资源已清理 | 已推送 `f8cd895`；Codex review `01a1894f-b7b3-7c62-9a2e-6a26957d487c` PASS，无 P0/P1；done/complete |
 | 2026-10-29 20:55:50 UTC | PT04-04 | `RUN_ID=pt04-04-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`RUN_ID=pt04-04-20261029-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh` | 全部退出码 0。真实 loopback POST /v1/tasks 返回 200 accepted；响应关联新 task、attempt；audit request_id 与 actor 正确；http 2 passed、0 failed；integration evidence ok；测试资源已清理 | Codex review `01a1896d-5459-7380-8d00-d381f23bd5ac` PASS，无 P0/P1；Acceptance 为 remote-pending |
+| 2026-10-29 21:05:22 UTC | PT04-59 | `RUN_ID=pt04-59-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出码 0。带合法 JWT 的超限 JSON 返回 400，同一 idempotency key 的 task 数保持为零；http 3 passed、0 failed；全量无失败；测试资源已清理 | Codex review `01a1897b-24b6-72d1-853e-1d17b4555dd0` PASS，无 P0/P1；Acceptance 为 remote-pending |
 
 ## 完成判据
 

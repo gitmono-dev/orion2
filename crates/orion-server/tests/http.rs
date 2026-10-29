@@ -168,3 +168,69 @@ async fn create_inserts_task_attempt_and_audit() {
     assert_eq!(audit.0, request_id);
     assert_eq!(audit.1, claims.sub);
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_rejects_oversized_body_without_inserting_task() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    let suffix = unique("oversize");
+    let environment_id = format!("env-{suffix}");
+    let idempotency_key = format!("idem-{suffix}");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("unix time")
+        .as_secs() as i64;
+    let claims = JwtClaims {
+        iss: SERVER_HTTP_JWT_POLICY.iss.to_owned(),
+        aud: vec![SERVER_HTTP_JWT_POLICY.aud.to_owned()],
+        sub: "service01".to_owned(),
+        environment_id: environment_id.clone(),
+        scope: "task.write".to_owned(),
+        exp: now + 60,
+        nbf: now,
+        jti: format!("jti-{suffix}"),
+    };
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let create = TaskCreateRequest {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        environment_id,
+        targets: vec!["//app:server".to_owned()],
+    };
+    let body = format!(
+        "{}{}",
+        serde_json::to_string(&create).expect("request JSON"),
+        " ".repeat(65537)
+    );
+    let headers = format!(
+        "content-type: application/json\r\ncontent-length: {}\r\nauthorization: Bearer {}\r\nx-request-id: req-{suffix}\r\nidempotency-key: {idempotency_key}\r\n",
+        body.len(),
+        token
+    );
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE idempotency_key = $1")
+        .bind(&idempotency_key)
+        .fetch_one(&pool)
+        .await
+        .expect("task count before request");
+    let (address, server) = spawn_app(app_state().await).await;
+    let response = request(address, "POST", "/v1/tasks", &headers, &body).await;
+    server.abort();
+
+    assert!(
+        response.starts_with("HTTP/1.1 400 Bad Request"),
+        "{response}"
+    );
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE idempotency_key = $1")
+        .bind(&idempotency_key)
+        .fetch_one(&pool)
+        .await
+        .expect("task count after request");
+    assert_eq!(after, before);
+}
