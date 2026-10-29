@@ -296,6 +296,42 @@ fn openapi_security_matches_adr() {
 }
 
 #[test]
+fn openapi_error_status_sets_match_adr() {
+    let document = openapi_v1();
+    let cases: [(&str, &str, &[&str]); 5] = [
+        ("/v1/tasks", "post", &["400", "401", "404", "409", "503"]),
+        ("/v1/tasks/{task_id}", "get", &["400", "401", "404"]),
+        (
+            "/v1/tasks/{task_id}/retry",
+            "post",
+            &["400", "401", "404", "409", "503"],
+        ),
+        (
+            "/v1/attempts/{attempt_id}/logs",
+            "get",
+            &["400", "401", "404"],
+        ),
+        (
+            "/v1/attempts/{attempt_id}/targets",
+            "get",
+            &["400", "401", "404"],
+        ),
+    ];
+    for (path, method, expected) in cases {
+        let responses = document["paths"][path][method]["responses"]
+            .as_object()
+            .expect("responses object");
+        let actual: BTreeSet<&str> = responses
+            .keys()
+            .map(String::as_str)
+            .filter(|status| *status != "200")
+            .collect();
+        let expected: BTreeSet<&str> = expected.iter().copied().collect();
+        assert_eq!(actual, expected, "{path} {method}");
+    }
+}
+
+#[test]
 fn inventory_snapshot_paths_are_present() {
     for item in INVENTORY {
         let path = snapshot_path(item.snapshot);

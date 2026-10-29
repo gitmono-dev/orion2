@@ -52,15 +52,19 @@ fn path_parameter(name: &str) -> Value {
     })
 }
 
-fn unauthorized_response() -> Value {
+fn error_response(description: &str) -> Value {
     json!({
-        "description": "JWT or scope rejected",
+        "description": description,
         "content": {
             "application/json": {
                 "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
             }
         }
     })
+}
+
+fn unauthorized_response() -> Value {
+    error_response("JWT or scope rejected")
 }
 
 fn bearer_security() -> Value {
@@ -114,15 +118,11 @@ pub fn openapi_v1() -> Value {
                                 }
                             }
                         },
-                        "400": {
-                            "description": "Fail-closed contract error",
-                            "content": {
-                                "application/json": {
-                                    "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
-                                }
-                            }
-                        },
-                        "401": unauthorized_response()
+                        "400": error_response("Fail-closed contract error"),
+                        "401": unauthorized_response(),
+                        "404": error_response("Task environment was not found"),
+                        "409": error_response("Idempotency key conflict"),
+                        "503": error_response("Pending attempt queue is full")
                     }
                 }
             },
@@ -140,7 +140,9 @@ pub fn openapi_v1() -> Value {
                                 }
                             }
                         },
-                        "401": unauthorized_response()
+                        "400": error_response("Invalid task query"),
+                        "401": unauthorized_response(),
+                        "404": error_response("Task was not found in this environment")
                     }
                 }
             },
@@ -166,7 +168,11 @@ pub fn openapi_v1() -> Value {
                                 }
                             }
                         },
-                        "401": unauthorized_response()
+                        "400": error_response("Invalid retry request"),
+                        "401": unauthorized_response(),
+                        "404": error_response("Task was not found in this environment"),
+                        "409": error_response("Task and latest attempt must both be failed"),
+                        "503": error_response("Pending attempt queue is full")
                     }
                 }
             },
@@ -180,7 +186,9 @@ pub fn openapi_v1() -> Value {
                             "description": "Log event stream",
                             "content": { "text/event-stream": {} }
                         },
-                        "401": unauthorized_response()
+                        "400": error_response("Invalid log cursor"),
+                        "401": unauthorized_response(),
+                        "404": error_response("Attempt was not found in this environment")
                     }
                 }
             },
@@ -198,7 +206,9 @@ pub fn openapi_v1() -> Value {
                                 }
                             }
                         },
-                        "401": unauthorized_response()
+                        "400": error_response("Invalid target status query"),
+                        "401": unauthorized_response(),
+                        "404": error_response("Attempt was not found in this environment")
                     }
                 }
             },

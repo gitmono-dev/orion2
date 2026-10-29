@@ -990,6 +990,16 @@
             },
             "description": "Log event stream"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid log cursor"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -999,6 +1009,16 @@
               }
             },
             "description": "JWT or scope rejected"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Attempt was not found in this environment"
           }
         },
         "security": [
@@ -1040,6 +1060,16 @@
             },
             "description": "Target status page"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid target status query"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1049,6 +1079,16 @@
               }
             },
             "description": "JWT or scope rejected"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Attempt was not found in this environment"
           }
         },
         "security": [
@@ -1136,6 +1176,36 @@
               }
             },
             "description": "JWT or scope rejected"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Task environment was not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Idempotency key conflict"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Pending attempt queue is full"
           }
         },
         "security": [
@@ -1177,6 +1247,16 @@
             },
             "description": "Current task and latest attempt"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid task query"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1186,6 +1266,16 @@
               }
             },
             "description": "JWT or scope rejected"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Task was not found in this environment"
           }
         },
         "security": [
@@ -1237,6 +1327,16 @@
             },
             "description": "Retry accepted"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid retry request"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1246,6 +1346,36 @@
               }
             },
             "description": "JWT or scope rejected"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Task was not found in this environment"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Task and latest attempt must both be failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Pending attempt queue is full"
           }
         },
         "security": [

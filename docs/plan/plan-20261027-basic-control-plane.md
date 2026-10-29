@@ -2784,7 +2784,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 每个成功响应或请求体引用 ADR 中的 DTO。
 
@@ -2846,7 +2846,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 每个 operation 的错误状态集合等于 ADR-BCP-04 为该路径列出的集合。一条验收是一次集合相等。
 
@@ -2860,15 +2860,15 @@
 
 **Acceptance criteria:**
 
-- [ ] `POST /v1/tasks` 的错误状态集合等于 ADR 为该路径列出的集合。
-- [ ] `GET /v1/tasks/{task_id}` 的错误状态集合等于 ADR 为该路径列出的集合。
-- [ ] retry 的错误状态集合等于 ADR 为该路径列出的集合。
-- [ ] logs GET 的错误状态集合等于 ADR 为该路径列出的集合。
-- [ ] targets GET 的错误状态集合等于 ADR 为该路径列出的集合。
+- [x] `POST /v1/tasks` 的错误状态集合等于 ADR 为该路径列出的集合。
+- [x] `GET /v1/tasks/{task_id}` 的错误状态集合等于 ADR 为该路径列出的集合。
+- [x] retry 的错误状态集合等于 ADR 为该路径列出的集合。
+- [x] logs GET 的错误状态集合等于 ADR 为该路径列出的集合。
+- [x] targets GET 的错误状态集合等于 ADR 为该路径列出的集合。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4334,7 +4334,8 @@
 | 2026-10-29 15:51:21 UTC | CI 修复与 PT04-01、PT04-40、PT04-55、PT04-02、PT04-33 D 组 | `gh run view 40903424121 -R gitmono-dev/orion2`；https://github.com/gitmono-dev/orion2/actions/runs/40903424121 | `completed / success`，headSha `bdde6a4b5bc16f0c60b07ac6bb645da4918787f2`。Integration、Collect evidence、Check evidence、Upload sanitized evidence 全部成功；五卡回填 done/complete | CI 修复提交 `bdde6a4` 已推送；Codex review `01a1884c-96e7-7851-99b1-ff2eb681d180` PASS，无 P0/P1 |
 | 2026-10-29 16:02:31 UTC | PT04-10 | `cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40908849402 -R gitmono-dev/orion2` | 本地退出码 0。wire_fixtures 4 passed；schema_snapshot 4 passed；rejection_cases 14 passed。遠端 `completed / success`，headSha `4263d743e0ce7f56271dd2f943eaead8311e84ed` | 已推送 `4263d74`；Codex review `01a18866-fad3-7710-830e-20a757227f68` PASS，无 P0/P1；done/complete |
 | 2026-10-29 16:29:33 UTC | PT04-42 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40912593263 -R gitmono-dev/orion2` | 本地退出码 0。schema_snapshot 5 passed。全量无失败。遠端 `completed / success`，headSha `55ee230b9f7c345946c06502d798b61ada097265` | 已推送 `55ee230`；Codex review `01a1887f-5ba8-7d10-aecb-5796471f0335` PASS，无 P0/P1；done/complete |
-| 2026-10-29 16:56:31 UTC | PT04-45 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。schema_snapshot 6 passed；八個 DTO component 的巢狀 `$ref` 均可從文件根解析 | Codex review `01a18892-4032-78e1-9ff2-b229fbd967fa` 的 TargetStatusItem P1 已修復並於同 session 複審 PASS；Acceptance 为 remote-pending |
+| 2026-10-29 16:56:31 UTC | PT04-45 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40916612373 -R gitmono-dev/orion2` | 本地退出码 0。schema_snapshot 6 passed；八個 DTO component 的巢狀 `$ref` 均可從文件根解析。遠端 `completed / success`，headSha `f5da1cbc652ae14465691964b2b4a0369e6be79b` | 已推送 `f5da1cb`；Codex review `01a18892-4032-78e1-9ff2-b229fbd967fa` 的 TargetStatusItem P1 已修復並於同 session 複審 PASS；done/complete |
+| 2026-10-29 17:13:42 UTC | PT04-46 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。schema_snapshot 7 passed；五個 operation 的錯誤狀態集合均與 ADR 相等 | Codex review `01a188a8-1ff9-7f60-8893-5f9706bfc047` PASS，无 P0/P1；Acceptance 为 remote-pending |
 
 ## 完成判据
 
