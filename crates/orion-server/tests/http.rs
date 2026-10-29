@@ -876,3 +876,96 @@ async fn create_idempotency_replay_and_conflict_keep_one_task() {
         .expect("task count after conflict");
     assert_eq!(count, 1);
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn get_task_returns_latest_attempt_canonical_targets_and_task_timestamps() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+    let suffix = unique("get-task");
+    let environment_id = format!("env-{suffix}");
+    let claims = valid_claims(&suffix, &environment_id, "task.write");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let (mut create, request_id, idempotency_key) = create_request(&suffix, &environment_id);
+    create.targets = vec![
+        "//app:server".to_owned(),
+        "//app:lib".to_owned(),
+        "//app:server".to_owned(),
+    ];
+    let body = serde_json::to_string(&create).expect("request JSON");
+    let created_response =
+        post_create(&session, &token, Some(&request_id), &idempotency_key, &body).await;
+    assert!(
+        created_response.starts_with("HTTP/1.1 200 OK"),
+        "{created_response}"
+    );
+    let created: TaskCreateResponse =
+        serde_json::from_str(response_body(&created_response)).expect("create JSON");
+
+    sqlx::query(
+        "UPDATE build_attempts
+         SET status = 'failed', completed_at = NOW(), updated_at = NOW()
+         WHERE attempt_id = $1",
+    )
+    .bind(&created.attempt_id)
+    .execute(&pool)
+    .await
+    .expect("fail first attempt");
+    sqlx::query("UPDATE tasks SET status = 'failed', updated_at = NOW() WHERE task_id = $1")
+        .bind(&created.task_id)
+        .execute(&pool)
+        .await
+        .expect("fail task");
+    let db = orion_db::OrionDb::new(
+        pool.clone(),
+        orion_db::SystemClock,
+        orion_db::RandomIdGenerator,
+    );
+    db.retry_task(orion_db::RetryTask {
+        environment_id: environment_id.clone(),
+        task_id: created.task_id.clone(),
+        request_id: format!("req-retry-{suffix}"),
+        actor: "service01".to_owned(),
+    })
+    .await
+    .expect("seed second attempt");
+    let task = db
+        .get_task(&environment_id, &created.task_id)
+        .await
+        .expect("task record");
+    let attempt = db
+        .get_latest_attempt(&environment_id, &created.task_id)
+        .await
+        .expect("latest attempt");
+    assert_ne!(attempt.attempt_id, created.attempt_id);
+
+    let read_claims = valid_claims(&format!("read-{suffix}"), &environment_id, "task.read");
+    let read_token = encode_test_jwt(session.jwt_hmac_secret(), &read_claims).expect("read jwt");
+    let headers =
+        format!("authorization: Bearer {read_token}\r\nx-request-id: req-read-{suffix}\r\n");
+    let path = format!("/v1/tasks/{}", created.task_id);
+    let (address, server) = spawn_app(app_state().await).await;
+    let response = request(address, "GET", &path, &headers, "").await;
+    server.abort();
+
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    let fetched: orion_contracts::TaskGetResponse =
+        serde_json::from_str(response_body(&response)).expect("get JSON");
+    fetched.validate().expect("valid get response");
+    assert_eq!(fetched.task_id, created.task_id);
+    assert_eq!(fetched.attempt_id, attempt.attempt_id);
+    assert_eq!(fetched.status, attempt.status);
+    assert_eq!(
+        fetched.targets,
+        vec!["//app:server".to_owned(), "//app:lib".to_owned()]
+    );
+    assert_eq!(fetched.namespace, "orion.v1");
+    assert_eq!(fetched.version, 1);
+    assert_eq!(fetched.created_at, task.created_at.to_rfc3339());
+    assert_eq!(fetched.updated_at, task.updated_at.to_rfc3339());
+}

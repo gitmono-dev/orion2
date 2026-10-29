@@ -5,14 +5,14 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, Path, State, rejection::JsonRejection},
     routing::{get, post},
 };
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use orion_contracts::ids::validate_id;
 use orion_contracts::{
     ErrorEnvelope, HealthResponse, JwtClaims, SERVER_HTTP_JWT_POLICY, TaskCreateRequest,
-    TaskCreateResponse,
+    TaskCreateResponse, TaskGetResponse,
 };
 use orion_db::{OrionDb, RandomIdGenerator, SubmitTask, SystemClock};
 
@@ -46,6 +46,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/v1/health", get(health))
         .route("/v1/tasks", post(create_task))
+        .route("/v1/tasks/{task_id}", get(get_task))
         .layer(DefaultBodyLimit::max(65536))
         .with_state(state)
 }
@@ -60,6 +61,35 @@ impl IntoResponse for ApiError {
 
 async fn health() -> Json<HealthResponse> {
     Json(HealthResponse::ok())
+}
+
+async fn get_task(
+    State(state): State<AppState>,
+    Path(task_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<TaskGetResponse>, ApiError> {
+    let (claims, request_id) = authorize(&state, &headers, "task.read")?;
+    validate_id("task_id", &task_id).map_err(|err| request_error(err, &request_id))?;
+    let task = state
+        .db()
+        .get_task(&claims.environment_id, &task_id)
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+    let attempt = state
+        .db()
+        .get_latest_attempt(&claims.environment_id, &task_id)
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+    Ok(Json(TaskGetResponse {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        task_id: task.task_id,
+        attempt_id: attempt.attempt_id,
+        status: attempt.status,
+        targets: task.request_targets,
+        created_at: task.created_at.to_rfc3339(),
+        updated_at: task.updated_at.to_rfc3339(),
+    }))
 }
 
 async fn create_task(
