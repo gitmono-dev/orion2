@@ -68,6 +68,7 @@ required_targets = [
     "resume",
     "rustfs",
     "http",
+    "ws",
 ]
 counts = {}
 counts_path = directory / "case_counts.json"

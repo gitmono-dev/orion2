@@ -824,7 +824,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** 只实现 register 鉴权。本卡新增 ignored target `ws` 并写入 CI 脚本。dispatch 由 PT04-14 承接。
 
@@ -834,22 +834,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| 尚无 WebSocket 路由 | `Cargo.toml` |
+| runner 註冊、重複 session、首幀超時與 audit 均通過真實 WS 驗證；ws 4 passed、0 failed | 本文件 PT04-05 執行證據；`RUN_ID=pt04-05-20261029-b` |
 
 **Acceptance criteria:**
 
-- [ ] scope 不是 `runner.connect` 时升级被拒绝。
-- [ ] `sub` 不等于 `worker_id` 时 register 被拒绝。
-- [ ] JWT environment 不等于 register environment 时被拒绝。
-- [ ] 第二个 connected session 被拒绝。
-- [ ] 5 秒内没有合法 register 时不插入 connected session。
-- [ ] register 成功的 audit `request_id` 通过 `validate_id`。
-- [ ] 该 `request_id` 不等于同一 audit 行的 session target id。
-- [ ] register 成功后，session 的 `credential_id` 等于 `worker_id`。
+- [x] scope 不是 `runner.connect` 时升级被拒绝。
+- [x] `sub` 不等于 `worker_id` 时 register 被拒绝。
+- [x] JWT environment 不等于 register environment 时被拒绝。
+- [x] 第二个 connected session 被拒绝。
+- [x] 5 秒内没有合法 register 时不插入 connected session。
+- [x] register 成功的 audit `request_id` 通过 `validate_id`。
+- [x] 该 `request_id` 不等于同一 audit 行的 session target id。
+- [x] register 成功后，session 的 `credential_id` 等于 `worker_id`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target ws`
 
@@ -857,7 +857,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-server/src/ws.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/tests/ws.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/api/orion-v1.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `Cargo.toml`、`Cargo.lock`、`crates/orion-server/Cargo.toml`、`crates/orion-server/src/http.rs`、`crates/orion-server/src/ws.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/tests/ws.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/api/orion-v1.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -3331,7 +3331,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** done / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** retry 对缺少 Bearer、畸形 Bearer 和 ttl 大于 900 同时验收 401 和不增加 attempt。
 
@@ -4360,8 +4360,9 @@
 | 2026-10-29 23:10:06 UTC | PT04-37 | `RUN_ID=pt04-37-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40969241122 -R gitmono-dev/orion2` | 全部退出碼 0。錯誤簽名、HS384、錯誤 iss 與 aud 的 retry 均為 401，且不新增 attempt；http 20 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `473496be038af3dfec6761cd45240f087784806f`；測試資源已清理 | 已推送 `473496b`；Codex review `01a189da-3451-72b0-9780-5ba3338090d7` PASS，無 P0/P1；done/complete |
 | 2026-10-29 23:18:09 UTC | PT04-38 | `RUN_ID=pt04-38-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40970153517 -R gitmono-dev/orion2` | 全部退出碼 0。過期、未生效與含冒號 sub 的 retry 均為 401，且不新增 attempt；http 21 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `6f1b8f4a55f1857649787c7637befffc01c8ea2d`；測試資源已清理 | 已推送 `6f1b8f4`；Codex review `01a189e0-0e0d-74a3-93da-31c5d8035efc` PASS，無 P0/P1；done/complete |
 | 2026-10-29 23:18:09 UTC | PT04-54 | `RUN_ID=pt04-54-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40970968738 -R gitmono-dev/orion2` | 全部退出碼 0。非法 environment/jti 為 401、非法 request id 為 400，均不新增 attempt；http 22 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `193d0d393cebbc478d657767149fe5cfcd6efb2e`；測試資源已清理 | 已推送 `193d0d3`；Codex review `01a189e7-1c08-7580-9a78-568b5a3aea73` PASS，無 P0/P1；done/complete |
-| 2026-10-29 23:10:06 UTC | PT04-56 | `RUN_ID=pt04-56-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。缺 Bearer、畸形 Bearer 與超長 TTL 的 retry 均為 401，且不新增 attempt；http 23 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a189ed-584b-7d72-82d9-0b14ceb63b12` PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-29 23:43:19 UTC | PT04-56 | `RUN_ID=pt04-56-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40971837614 -R gitmono-dev/orion2` | 全部退出碼 0。缺 Bearer、畸形 Bearer 與超長 TTL 的 retry 均為 401，且不新增 attempt；http 23 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `e01ceccf01bd1665db273bc05a6fdf65bbabcfe1`；測試資源已清理 | 已推送 `e01cecc`；Codex review `01a189ed-584b-7d72-82d9-0b14ceb63b12` PASS，無 P0/P1；done/complete |
 | 2026-10-29 23:18:09 UTC | PT04-66 | `RUN_ID=pt04-66-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。不存在 task 與跨 environment task 為 404，pending 滿載為 503，均不新增 attempt；http 24 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a189f4-b8af-7301-afac-29d9c74e48ac` PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-29 23:43:19 UTC | PT04-05 | `RUN_ID=pt04-05-20261029-a cargo test -p orion-server --test ws -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-05-20261029-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh` | 全部退出碼 0。runner.connect 升級、worker/environment 綁定、重複 session、5 秒首幀與 audit/credential 均通過；ws 4 passed、0 failed；integration evidence ok；測試資源已清理 | Codex review `01a18a06-27f3-7720-a9ac-0b3d99a5282d` PASS，無 P0/P1；Acceptance 為 remote-pending |
 
 ## 完成判据
 

@@ -33,11 +33,11 @@ impl AppState {
         })
     }
 
-    fn db(&self) -> &OrionDb<SystemClock, RandomIdGenerator> {
+    pub(crate) fn db(&self) -> &OrionDb<SystemClock, RandomIdGenerator> {
         &self.db
     }
 
-    fn jwt_hmac_secret(&self) -> &str {
+    pub(crate) fn jwt_hmac_secret(&self) -> &str {
         &self.jwt_hmac_secret
     }
 }
@@ -48,11 +48,12 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tasks", post(create_task))
         .route("/v1/tasks/{task_id}", get(get_task))
         .route("/v1/tasks/{task_id}/retry", post(retry_task))
+        .route("/v1/workers", get(crate::ws::workers))
         .layer(DefaultBodyLimit::max(65536))
         .with_state(state)
 }
 
-struct ApiError(Box<Response>);
+pub(crate) struct ApiError(Box<Response>);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -190,6 +191,15 @@ fn authorize(
     headers: &HeaderMap,
     scope: &str,
 ) -> Result<(JwtClaims, String), ApiError> {
+    authorize_with_policy(state, headers, scope, &SERVER_HTTP_JWT_POLICY)
+}
+
+pub(crate) fn authorize_with_policy(
+    state: &AppState,
+    headers: &HeaderMap,
+    scope: &str,
+    policy: &orion_contracts::JwtPolicy,
+) -> Result<(JwtClaims, String), ApiError> {
     let request_id = required_id_header(headers, "x-request-id", "")?;
     let token = headers
         .get("authorization")
@@ -216,7 +226,7 @@ fn authorize(
     .map_err(|err| jwt_error(err, request_id))?
     .claims;
     claims
-        .validate(unix_now(), &SERVER_HTTP_JWT_POLICY)
+        .validate(unix_now(), policy)
         .map_err(|err| jwt_error(err, request_id))?;
     if claims.scope != scope {
         return Err(error_response(

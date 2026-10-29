@@ -6,6 +6,7 @@
 
 mod config;
 mod http;
+mod ws;
 
 pub use config::{ConfigError, ServerConfig, boot_from_process_env, boot_with, load_config};
 pub use http::{AppState, router};

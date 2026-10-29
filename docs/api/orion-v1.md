@@ -74,6 +74,11 @@ Timestamps are RFC3339 strings. `orion-contracts` does not depend on `chrono`.
 `attempt_id`, `lease_id`, `target_path`, `target_package`, `target_name`,
 `target_configuration`, `category`, `identifier`, `action`, `status`.
 
+The first frame must be a valid register within 5 seconds. Only one connected
+session is allowed per worker and environment; duplicate sessions are rejected.
+The server-generated register audit request ID is distinct from the session ID,
+and `credential_id` equals `worker_id`.
+
 OpenAPI snapshot: `crates/orion-contracts/snapshots/openapi-orion-v1.json`.
 
 JWT fixtures are claims JSON only. They use the test issuer `https://orion.test/issuer` and must not include signing keys. Service tokens are short-lived (`exp - nbf <= 900`).
