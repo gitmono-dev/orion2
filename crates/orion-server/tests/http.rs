@@ -159,6 +159,42 @@ async fn fill_pending_cap(pool: &sqlx::PgPool, environment_id: &str, suffix: &st
     }
 }
 
+async fn assert_create_rejected_without_task(
+    session: &InfraSession,
+    pool: &sqlx::PgPool,
+    jwt_environment_id: &str,
+    body_environment_id: &str,
+    scope: &str,
+    include_request_id: bool,
+    expected_status: &str,
+) {
+    let claims = valid_claims(body_environment_id, jwt_environment_id, scope);
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let (create, request_id, idempotency_key) =
+        create_request(body_environment_id, body_environment_id);
+    let body = serde_json::to_string(&create).expect("request JSON");
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE idempotency_key = $1")
+        .bind(&idempotency_key)
+        .fetch_one(pool)
+        .await
+        .expect("task count before rejection");
+    let response = post_create(
+        session,
+        &token,
+        include_request_id.then_some(request_id.as_str()),
+        &idempotency_key,
+        &body,
+    )
+    .await;
+    assert!(response.starts_with(expected_status), "{response}");
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE idempotency_key = $1")
+        .bind(&idempotency_key)
+        .fetch_one(pool)
+        .await
+        .expect("task count after rejection");
+    assert_eq!(after, before);
+}
+
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
 async fn health_is_public_and_returns_orion_v1_ok() {
@@ -394,4 +430,84 @@ async fn create_cap_rejection_has_unavailable_envelope() {
     );
     let envelope = response_error(&response);
     assert_eq!(envelope.code(), "unavailable");
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_rejection_mappings_do_not_insert_tasks() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    for (prefix, scope, include_request_id, expected_status) in [
+        (
+            "scope-rejection",
+            "task.read",
+            true,
+            "HTTP/1.1 401 Unauthorized",
+        ),
+        (
+            "header-rejection",
+            "task.write",
+            false,
+            "HTTP/1.1 400 Bad Request",
+        ),
+    ] {
+        let suffix = unique(prefix);
+        let environment_id = format!("env-{suffix}");
+        assert_create_rejected_without_task(
+            &session,
+            &pool,
+            &environment_id,
+            &environment_id,
+            scope,
+            include_request_id,
+            expected_status,
+        )
+        .await;
+    }
+
+    let suffix = unique("environment-rejection");
+    let environment_id = format!("env-{suffix}");
+    let other_environment_id = format!("env-other-{suffix}");
+    assert_create_rejected_without_task(
+        &session,
+        &pool,
+        &environment_id,
+        &other_environment_id,
+        "task.write",
+        true,
+        "HTTP/1.1 404 Not Found",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_cap_503_does_not_insert_task() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+    let suffix = unique("cap-rejection");
+    let environment_id = format!("env-{suffix}");
+    fill_pending_cap(&pool, &environment_id, &suffix).await;
+
+    assert_create_rejected_without_task(
+        &session,
+        &pool,
+        &environment_id,
+        &environment_id,
+        "task.write",
+        true,
+        "HTTP/1.1 503 Service Unavailable",
+    )
+    .await;
 }
