@@ -211,6 +211,61 @@ fn openapi_http_contract_matches_adr() {
 }
 
 #[test]
+fn openapi_success_dto_references_match_adr() {
+    let document = openapi_v1();
+    let cases = [
+        (
+            &document["paths"]["/v1/health"]["get"]["responses"]["200"],
+            "HealthResponse",
+        ),
+        (
+            &document["paths"]["/v1/tasks"]["post"]["requestBody"],
+            "TaskCreateRequest",
+        ),
+        (
+            &document["paths"]["/v1/tasks"]["post"]["responses"]["200"],
+            "TaskCreateResponse",
+        ),
+        (
+            &document["paths"]["/v1/tasks/{task_id}"]["get"]["responses"]["200"],
+            "TaskGetResponse",
+        ),
+        (
+            &document["paths"]["/v1/tasks/{task_id}/retry"]["post"]["requestBody"],
+            "RetryRequest",
+        ),
+        (
+            &document["paths"]["/v1/tasks/{task_id}/retry"]["post"]["responses"]["200"],
+            "RetryResponse",
+        ),
+        (
+            &document["paths"]["/v1/attempts/{attempt_id}/targets"]["get"]["responses"]["200"],
+            "TargetStatusListResponse",
+        ),
+    ];
+    for (container, name) in cases {
+        let expected = format!("#/components/schemas/{name}");
+        assert_eq!(
+            container["content"]["application/json"]["schema"]["$ref"],
+            expected
+        );
+        assert!(document["components"]["schemas"].get(name).is_some());
+    }
+    let list = &document["components"]["schemas"]["TargetStatusListResponse"];
+    assert_eq!(
+        list["properties"]["items"]["items"]["$ref"],
+        "#/components/schemas/TargetStatusItem"
+    );
+    assert!(list.get("items").is_none());
+    assert!(list.get("definitions").is_none());
+    assert!(
+        document["components"]["schemas"]
+            .get("TargetStatusItem")
+            .is_some()
+    );
+}
+
+#[test]
 fn openapi_security_matches_adr() {
     let document = openapi_v1();
     let scheme = &document["components"]["securitySchemes"]["bearerAuth"];

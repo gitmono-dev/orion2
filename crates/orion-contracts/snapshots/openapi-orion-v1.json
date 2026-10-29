@@ -53,6 +53,31 @@
         "title": "ErrorEnvelope",
         "type": "object"
       },
+      "HealthResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "`GET /v1/health` response body.",
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "namespace",
+          "status",
+          "version"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
       "ImageObjectKey": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
@@ -203,6 +228,60 @@
         "title": "LogObjectKey",
         "type": "object"
       },
+      "RetryRequest": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "`POST /v1/tasks/{task_id}/retry` request body.",
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "namespace",
+          "version"
+        ],
+        "title": "RetryRequest",
+        "type": "object"
+      },
+      "RetryResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "`POST /v1/tasks/{task_id}/retry` success response body.",
+        "properties": {
+          "attempt_id": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempt_id",
+          "namespace",
+          "status",
+          "task_id",
+          "version"
+        ],
+        "title": "RetryResponse",
+        "type": "object"
+      },
       "SseEvent": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "description": "SSE event for build log streaming.",
@@ -300,6 +379,113 @@
         ],
         "title": "SseEvent"
       },
+      "TargetStatusItem": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "One row of `GET /v1/attempts/{attempt_id}/targets`.",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "attempt_id": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "identifier": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "status_id": {
+            "type": "string"
+          },
+          "target_configuration": {
+            "type": "string"
+          },
+          "target_name": {
+            "type": "string"
+          },
+          "target_package": {
+            "type": "string"
+          },
+          "target_path": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "attempt_id",
+          "category",
+          "created_at",
+          "identifier",
+          "namespace",
+          "status",
+          "status_id",
+          "target_configuration",
+          "target_name",
+          "target_package",
+          "target_path",
+          "task_id",
+          "updated_at",
+          "version"
+        ],
+        "title": "TargetStatusItem",
+        "type": "object"
+      },
+      "TargetStatusListResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "`GET /v1/attempts/{attempt_id}/targets` response body.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TargetStatusItem"
+            },
+            "type": "array"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "namespace",
+          "version"
+        ],
+        "title": "TargetStatusListResponse",
+        "type": "object"
+      },
       "TaskCreateRequest": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
@@ -364,6 +550,54 @@
           "version"
         ],
         "title": "TaskCreateResponse",
+        "type": "object"
+      },
+      "TaskGetResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "`GET /v1/tasks/{task_id}` response body.",
+        "properties": {
+          "attempt_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempt_id",
+          "created_at",
+          "namespace",
+          "status",
+          "targets",
+          "task_id",
+          "updated_at",
+          "version"
+        ],
+        "title": "TaskGetResponse",
         "type": "object"
       },
       "WsMessage": {
@@ -797,6 +1031,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetStatusListResponse"
+                }
+              }
+            },
             "description": "Target status page"
           },
           "401": {
@@ -822,6 +1063,13 @@
         "operationId": "getHealth",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
             "description": "Server healthy"
           }
         }
@@ -920,6 +1168,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskGetResponse"
+                }
+              }
+            },
             "description": "Current task and latest attempt"
           },
           "401": {
@@ -963,12 +1218,23 @@
         ],
         "requestBody": {
           "content": {
-            "application/json": {}
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryRequest"
+              }
+            }
           },
           "required": true
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryResponse"
+                }
+              }
+            },
             "description": "Retry accepted"
           },
           "401": {
