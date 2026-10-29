@@ -1138,8 +1138,19 @@ async fn retry_enforces_failed_status_and_creates_audited_attempt() {
     let retried: orion_contracts::RetryResponse =
         serde_json::from_str(response_body(&response)).expect("retry JSON");
     retried.validate().expect("valid retry response");
+    assert_eq!(retried.namespace, "orion.v1");
+    assert_eq!(retried.version, 1);
+    assert_eq!(retried.status, "accepted");
     assert_eq!(retried.task_id, created.task_id);
     assert_ne!(retried.attempt_id, created.attempt_id);
+    let (attempt_task_id, attempt_status): (String, String) =
+        sqlx::query_as("SELECT task_id, status FROM build_attempts WHERE attempt_id = $1")
+            .bind(&retried.attempt_id)
+            .fetch_one(&pool)
+            .await
+            .expect("newly inserted attempt");
+    assert_eq!(attempt_task_id, created.task_id);
+    assert_eq!(attempt_status, "pending");
     let audit: (String, String) = sqlx::query_as(
         "SELECT request_id, actor FROM audit_events WHERE action = 'task.retry' AND resource_id = $1",
     )
