@@ -320,6 +320,47 @@ async fn retry_from_failed_creates_new_attempt_and_updates_task() {
 
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
+async fn get_latest_attempt_returns_the_highest_attempt_number() {
+    let db = store().await;
+    let environment_id = unique("env");
+    let submitted = db
+        .submit_task(submit(&environment_id, &unique("idem"), &["//app:lib"]))
+        .await
+        .expect("submit");
+    sqlx::query("UPDATE build_attempts SET status = 'failed' WHERE attempt_id = $1")
+        .bind(&submitted.attempt_id)
+        .execute(db.pool())
+        .await
+        .expect("fail attempt");
+    sqlx::query("UPDATE tasks SET status = 'failed' WHERE task_id = $1")
+        .bind(&submitted.task_id)
+        .execute(db.pool())
+        .await
+        .expect("fail task");
+    let retried = db
+        .retry_task(RetryTask {
+            environment_id: environment_id.clone(),
+            task_id: submitted.task_id.clone(),
+            request_id: unique("req"),
+            actor: unique("actor"),
+        })
+        .await
+        .expect("retry");
+
+    let latest = db
+        .get_latest_attempt(&environment_id, &submitted.task_id)
+        .await
+        .expect("latest attempt");
+    assert_eq!(latest.attempt_id, retried.attempt_id);
+    assert_eq!(latest.attempt_number, 2);
+    assert_eq!(latest.task_id, submitted.task_id);
+    assert_eq!(latest.environment_id, environment_id);
+    assert_eq!(latest.status, "pending");
+    assert_ne!(latest.attempt_id, submitted.attempt_id);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
 async fn retry_on_non_failed_conflicts() {
     let db = store().await;
     let environment_id = unique("env");

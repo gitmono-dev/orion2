@@ -8,8 +8,8 @@ use crate::Clock;
 use crate::constants::{MAX_PENDING_ATTEMPTS_PER_ENVIRONMENT, MAX_TARGETS_PER_TASK};
 use crate::ids::IdGenerator;
 use crate::store::{
-    OrionDb, RetryTask, RetryTaskResult, SubmitTask, SubmitTaskResult, TaskRecord, conflict,
-    invalid_request, not_found, persist_error, unavailable,
+    AttemptRecord, OrionDb, RetryTask, RetryTaskResult, SubmitTask, SubmitTaskResult, TaskRecord,
+    conflict, invalid_request, not_found, persist_error, unavailable,
 };
 
 pub type PgTxn<'a> = Transaction<'a, Postgres>;
@@ -342,6 +342,45 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             return Err(not_found("task was not found in this environment"));
         };
         load_task_record(row)
+    }
+
+    pub async fn get_latest_attempt(
+        &self,
+        environment_id: &str,
+        task_id: &str,
+    ) -> Result<AttemptRecord> {
+        validate_id("environment_id", environment_id)?;
+        validate_id("task_id", task_id)?;
+        let row = sqlx::query(
+            "SELECT attempt_id, task_id, environment_id, attempt_number, status,
+                    worker_id, lease_id, exit_code, created_at, started_at, completed_at, updated_at
+             FROM build_attempts
+             WHERE environment_id = $1 AND task_id = $2
+             ORDER BY attempt_number DESC
+             LIMIT 1",
+        )
+        .bind(environment_id)
+        .bind(task_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(persist_error)?;
+        let Some(row) = row else {
+            return Err(not_found("task was not found in this environment"));
+        };
+        Ok(AttemptRecord {
+            attempt_id: row.try_get("attempt_id").map_err(persist_error)?,
+            task_id: row.try_get("task_id").map_err(persist_error)?,
+            environment_id: row.try_get("environment_id").map_err(persist_error)?,
+            attempt_number: row.try_get("attempt_number").map_err(persist_error)?,
+            status: row.try_get("status").map_err(persist_error)?,
+            worker_id: row.try_get("worker_id").map_err(persist_error)?,
+            lease_id: row.try_get("lease_id").map_err(persist_error)?,
+            exit_code: row.try_get("exit_code").map_err(persist_error)?,
+            created_at: row.try_get("created_at").map_err(persist_error)?,
+            started_at: row.try_get("started_at").map_err(persist_error)?,
+            completed_at: row.try_get("completed_at").map_err(persist_error)?,
+            updated_at: row.try_get("updated_at").map_err(persist_error)?,
+        })
     }
 }
 

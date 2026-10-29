@@ -72,6 +72,22 @@ pub struct RetryTaskResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttemptRecord {
+    pub attempt_id: String,
+    pub task_id: String,
+    pub environment_id: String,
+    pub attempt_number: i32,
+    pub status: String,
+    pub worker_id: Option<String>,
+    pub lease_id: Option<String>,
+    pub exit_code: Option<i32>,
+    pub created_at: DateTime<Utc>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRecord {
     pub task_id: String,
     pub environment_id: String,
