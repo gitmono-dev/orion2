@@ -582,7 +582,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** submit 与 retry 在插入新 pending attempt 前，对 `environments` 行加锁并执行 cap。session fence 由 PT04-15 承接。
 
@@ -1323,7 +1323,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 只增加 `mark_connected_sessions_disconnected`。它把 connected session 改成 disconnected。
 
@@ -1337,13 +1337,13 @@
 
 **Acceptance criteria:**
 
-- [ ] 函数把调用前 status 为 connected 的 session 改成 disconnected。
-- [ ] 函数不修改 `dispatch_leases.status`。
-- [ ] 函数不修改 `build_attempts.status`。
+- [x] 函数把调用前 status 为 connected 的 session 改成 disconnected。
+- [x] 函数不修改 `dispatch_leases.status`。
+- [x] 函数不修改 `build_attempts.status`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-db --test leases -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-db --test leases -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4336,7 +4336,8 @@
 | 2026-10-29 16:29:33 UTC | PT04-42 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40912593263 -R gitmono-dev/orion2` | 本地退出码 0。schema_snapshot 5 passed。全量无失败。遠端 `completed / success`，headSha `55ee230b9f7c345946c06502d798b61ada097265` | 已推送 `55ee230`；Codex review `01a1887f-5ba8-7d10-aecb-5796471f0335` PASS，无 P0/P1；done/complete |
 | 2026-10-29 16:56:31 UTC | PT04-45 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40916612373 -R gitmono-dev/orion2` | 本地退出码 0。schema_snapshot 6 passed；八個 DTO component 的巢狀 `$ref` 均可從文件根解析。遠端 `completed / success`，headSha `f5da1cbc652ae14465691964b2b4a0369e6be79b` | 已推送 `f5da1cb`；Codex review `01a18892-4032-78e1-9ff2-b229fbd967fa` 的 TargetStatusItem P1 已修復並於同 session 複審 PASS；done/complete |
 | 2026-10-29 17:13:42 UTC | PT04-46 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40919766067 -R gitmono-dev/orion2` | 本地退出码 0。schema_snapshot 7 passed；五個 operation 的錯誤狀態集合均與 ADR 相等。遠端 `completed / success`，headSha `7f20531f518c5b22416b90c821466898d690df49` | 已推送 `7f20531`；Codex review `01a188a8-1ff9-7f60-8893-5f9706bfc047` PASS，无 P0/P1；done/complete |
-| 2026-10-29 17:46:27 UTC | PT04-03 | `RUN_ID=pt04-03-20261029-a cargo test -p orion-db --test tasks -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。tasks 17 passed；全量无失败。100 cap、replay、retry 99→100 与持锁 99+2 并发均通过；测试资源已 teardown 并 assert-cleaned | Codex review `01a188bd-447a-7ba3-b3e5-e10fabbe3263` 的两项测试 P1 已修复并於同 session 複審 PASS；Acceptance 为 remote-pending |
+| 2026-10-29 17:46:27 UTC | PT04-03 | `RUN_ID=pt04-03-20261029-a cargo test -p orion-db --test tasks -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40924653425 -R gitmono-dev/orion2` | 本地退出码 0。tasks 17 passed；全量无失败。遠端 `completed / success`，headSha `3a488d9ce6196ce5797d2ccfeea7b90648a18537` | 已推送 `3a488d9`；Codex review `01a188bd-447a-7ba3-b3e5-e10fabbe3263` 的两项测试 P1 已修复并於同 session 複審 PASS；done/complete |
+| 2026-10-29 18:03:52 UTC | PT04-15 | `RUN_ID=pt04-15-20261029-a cargo test -p orion-db --test leases -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。leases 17 passed；session 为 disconnected，lease 保持 claimed，attempt 保持 leased；测试资源已 teardown 并 assert-cleaned | Codex review `01a188d6-613a-7380-8844-87ffbac5f571` PASS，无 P0/P1；Acceptance 为 remote-pending |
 
 ## 完成判据
 

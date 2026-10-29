@@ -140,6 +140,17 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         Ok(())
     }
 
+    pub async fn mark_connected_sessions_disconnected(&self) -> Result<()> {
+        let mut txn = self.pool.begin().await.map_err(persist_error)?;
+        sqlx::query(
+            "UPDATE worker_sessions SET status = 'disconnected' WHERE status = 'connected'",
+        )
+        .execute(&mut *txn)
+        .await
+        .map_err(persist_error)?;
+        txn.commit().await.map_err(persist_error)
+    }
+
     pub async fn disconnect(
         &self,
         environment_id: &str,

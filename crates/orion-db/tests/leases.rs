@@ -541,6 +541,48 @@ async fn disconnect_does_not_change_lease() {
 
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
+async fn session_fence_only_disconnects_sessions_without_changing_lease_or_attempt() {
+    let fx = store().await;
+    let db = &fx.db;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let submitted = submitted_task(db, &environment_id).await;
+    let session_id = register(db, &environment_id, &worker_id).await;
+    let claimed = db
+        .claim_next_pending_attempt(&environment_id, &worker_id, db.clock().now())
+        .await
+        .expect("claim")
+        .expect("work");
+
+    db.mark_connected_sessions_disconnected()
+        .await
+        .expect("session fence");
+
+    let session: String =
+        sqlx::query_scalar("SELECT status FROM worker_sessions WHERE session_id = $1")
+            .bind(session_id)
+            .fetch_one(db.pool())
+            .await
+            .expect("session");
+    assert_eq!(session, "disconnected");
+    let lease: String =
+        sqlx::query_scalar("SELECT status FROM dispatch_leases WHERE lease_id = $1")
+            .bind(&claimed.lease_id)
+            .fetch_one(db.pool())
+            .await
+            .expect("lease");
+    assert_eq!(lease, "claimed");
+    let attempt: String =
+        sqlx::query_scalar("SELECT status FROM build_attempts WHERE attempt_id = $1")
+            .bind(&submitted.attempt_id)
+            .fetch_one(db.pool())
+            .await
+            .expect("attempt");
+    assert_eq!(attempt, "leased");
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
 async fn revoke_supersedes_lease_and_requeues() {
     let fx = store().await;
     let db = &fx.db;
