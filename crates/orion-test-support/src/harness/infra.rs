@@ -342,7 +342,7 @@ impl InfraSession {
         )
     }
 
-    fn mc(&self, script: &str) -> Result<String, InfraError> {
+    fn rc(&self, script: &str) -> Result<String, InfraError> {
         self.compose_exec("rustfs-init", script)
     }
 
@@ -355,8 +355,8 @@ impl InfraSession {
         let key = generator.scratch_object_key(&self.manifest.run_id, name);
         let bucket = &self.manifest.rustfs.bucket;
         let escaped = body.replace('\'', "");
-        self.mc(&format!(
-            "printf '%s\\n' '{escaped}' | mc pipe rustfs/{bucket}/{key} >/dev/null"
+        self.rc(&format!(
+            "printf '%s\\n' '{escaped}' | /usr/bin/rc pipe rustfs/{bucket}/{key} >/dev/null"
         ))?;
         Ok(ScratchObject {
             key,
@@ -366,18 +366,18 @@ impl InfraSession {
 
     pub fn get_scratch(&self, key: &str) -> Result<String, InfraError> {
         let bucket = &self.manifest.rustfs.bucket;
-        self.mc(&format!("mc cat rustfs/{bucket}/{key}"))
+        self.rc(&format!("/usr/bin/rc cat rustfs/{bucket}/{key}"))
     }
 
     pub fn delete_scratch(&self, key: &str) -> Result<(), InfraError> {
         let bucket = &self.manifest.rustfs.bucket;
-        self.mc(&format!("mc rm rustfs/{bucket}/{key} >/dev/null"))?;
+        self.rc(&format!("/usr/bin/rc rm rustfs/{bucket}/{key} >/dev/null"))?;
         Ok(())
     }
 
     pub fn list_prefix(&self, prefix: &str) -> Result<String, InfraError> {
         let bucket = &self.manifest.rustfs.bucket;
-        self.mc(&format!("mc ls rustfs/{bucket}/{prefix}/ || true"))
+        self.rc(&format!("/usr/bin/rc ls rustfs/{bucket}/{prefix}/ || true"))
     }
 
     pub fn assert_foreign_prefix_empty(&self) -> Result<(), InfraError> {

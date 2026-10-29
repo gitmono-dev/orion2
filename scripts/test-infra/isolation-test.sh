@@ -48,7 +48,7 @@ insert_sentinel() {
   derived_names
   load_manifest
   compose exec -T postgres psql -U "${ORION_TEST_PG_USER}" -d "${ORION_TEST_PG_DB}" -c "CREATE TABLE orion_sentinel (id text PRIMARY KEY); INSERT INTO orion_sentinel VALUES ('${id}');"
-  compose exec -T rustfs-init /bin/sh -c "printf 'sentinel-${id}\n' | mc pipe rustfs/${ORION_TEST_S3_BUCKET}/${ORION_TEST_S3_PREFIX}/sentinel.txt"
+  compose exec -T rustfs-init /bin/sh -c "printf 'sentinel-${id}\n' | /usr/bin/rc pipe rustfs/${ORION_TEST_S3_BUCKET}/${ORION_TEST_S3_PREFIX}/sentinel.txt"
 }
 
 read_sentinel() {
@@ -59,7 +59,7 @@ read_sentinel() {
   load_manifest
   local db_val object_val
   db_val="$(compose exec -T postgres psql -U "${ORION_TEST_PG_USER}" -d "${ORION_TEST_PG_DB}" -Atc "SELECT id FROM orion_sentinel;")"
-  object_val="$(compose exec -T rustfs-init /bin/sh -c "mc cat rustfs/${ORION_TEST_S3_BUCKET}/${ORION_TEST_S3_PREFIX}/sentinel.txt" | tr -d '\r')"
+  object_val="$(compose exec -T rustfs-init /bin/sh -c "/usr/bin/rc cat rustfs/${ORION_TEST_S3_BUCKET}/${ORION_TEST_S3_PREFIX}/sentinel.txt" | tr -d '\r')"
   [[ "${db_val}" == "${id}" ]]
   [[ "${object_val}" == "sentinel-${id}" ]]
 }

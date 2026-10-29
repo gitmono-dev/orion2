@@ -9,8 +9,8 @@ verify_ownership
 object="${ORION_TEST_S3_PREFIX}/probe.txt"
 compose exec -T rustfs-init /bin/sh -c "
 set -eu
-printf 'signed-ok\n' | mc pipe rustfs/${ORION_TEST_S3_BUCKET}/${object} >/dev/null
-got=\$(mc cat rustfs/${ORION_TEST_S3_BUCKET}/${object})
+printf 'signed-ok\n' | /usr/bin/rc pipe rustfs/${ORION_TEST_S3_BUCKET}/${object} >/dev/null
+got=\$(/usr/bin/rc cat rustfs/${ORION_TEST_S3_BUCKET}/${object})
 [ \"\$got\" = \"signed-ok\" ]
 "
 
@@ -27,6 +27,6 @@ fi
 
 compose exec -T rustfs-init /bin/sh -c "
 set -eu
-mc rm rustfs/${ORION_TEST_S3_BUCKET}/${object} >/dev/null
+/usr/bin/rc rm rustfs/${ORION_TEST_S3_BUCKET}/${object} >/dev/null
 "
 echo "signed object roundtrip ok"

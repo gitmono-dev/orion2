@@ -49,7 +49,7 @@ services:
       default:
 
   rustfs-init:
-    image: quay.io/minio/mc:RELEASE.2025-04-16T18-13-26Z@sha256:aead63c77f9db9107f1696fb08ecb0faeda23729cde94b0f663edf4fe09728e3
+    image: rustfs/rc:v0.1.36@sha256:ab024bfebee49a750ce886b4c70963ccd9ddaa03f491704a90710641d7a26699
     profiles: ["integration"]
     depends_on:
       rustfs:
@@ -62,7 +62,7 @@ services:
     volumes:
       - ./scripts/test-infra/rustfs-init.sh:/init/rustfs-init.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "test -f /tmp/orion-rustfs-init-ready && mc ls rustfs/$${ORION_TEST_S3_BUCKET} >/dev/null"]
+      test: ["CMD-SHELL", "test -f /tmp/orion-rustfs-init-ready && /usr/bin/rc ls rustfs/$${ORION_TEST_S3_BUCKET} >/dev/null"]
       interval: 3s
       timeout: 5s
       retries: 20
