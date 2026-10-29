@@ -49,6 +49,10 @@ fn unauthorized_response() -> Value {
     })
 }
 
+fn bearer_security() -> Value {
+    json!([{ "bearerAuth": [] }])
+}
+
 /// OpenAPI 3.1 document generated from the same Rust types as the JSON Schema snapshots.
 pub fn openapi_v1() -> Value {
     json!({
@@ -70,6 +74,7 @@ pub fn openapi_v1() -> Value {
             "/v1/tasks": {
                 "post": {
                     "operationId": "createTask",
+                    "security": bearer_security(),
                     "parameters": [request_id_parameter(), idempotency_key_parameter()],
                     "requestBody": {
                         "required": true,
@@ -103,6 +108,7 @@ pub fn openapi_v1() -> Value {
             "/v1/tasks/{task_id}": {
                 "get": {
                     "operationId": "getTask",
+                    "security": bearer_security(),
                     "parameters": [path_parameter("task_id"), request_id_parameter()],
                     "responses": {
                         "200": { "description": "Current task and latest attempt" },
@@ -113,6 +119,7 @@ pub fn openapi_v1() -> Value {
             "/v1/tasks/{task_id}/retry": {
                 "post": {
                     "operationId": "retryTask",
+                    "security": bearer_security(),
                     "parameters": [path_parameter("task_id"), request_id_parameter()],
                     "requestBody": {
                         "required": true,
@@ -127,6 +134,7 @@ pub fn openapi_v1() -> Value {
             "/v1/attempts/{attempt_id}/logs": {
                 "get": {
                     "operationId": "getAttemptLogs",
+                    "security": bearer_security(),
                     "parameters": [path_parameter("attempt_id"), request_id_parameter()],
                     "responses": {
                         "200": {
@@ -140,6 +148,7 @@ pub fn openapi_v1() -> Value {
             "/v1/attempts/{attempt_id}/targets": {
                 "get": {
                     "operationId": "getAttemptTargets",
+                    "security": bearer_security(),
                     "parameters": [path_parameter("attempt_id"), request_id_parameter()],
                     "responses": {
                         "200": { "description": "Target status page" },
@@ -150,6 +159,7 @@ pub fn openapi_v1() -> Value {
             "/v1/workers": {
                 "get": {
                     "operationId": "connectWorker",
+                    "security": bearer_security(),
                     "parameters": [request_id_parameter()],
                     "responses": {
                         "101": { "description": "WebSocket upgrade" },
@@ -159,6 +169,13 @@ pub fn openapi_v1() -> Value {
             }
         },
         "components": {
+            "securitySchemes": {
+                "bearerAuth": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "bearerFormat": "JWT"
+                }
+            },
             "schemas": {
                 "TaskCreateRequest": schema_for::<TaskCreateRequest>(),
                 "TaskCreateResponse": schema_for::<TaskCreateResponse>(),

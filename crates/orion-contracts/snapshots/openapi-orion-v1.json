@@ -712,6 +712,13 @@
         ],
         "title": "WsMessage"
       }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "bearerFormat": "JWT",
+        "scheme": "bearer",
+        "type": "http"
+      }
     }
   },
   "info": {
@@ -759,7 +766,12 @@
             },
             "description": "JWT or scope rejected"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/v1/attempts/{attempt_id}/targets": {
@@ -797,7 +809,12 @@
             },
             "description": "JWT or scope rejected"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/v1/health": {
@@ -872,7 +889,12 @@
             },
             "description": "JWT or scope rejected"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/v1/tasks/{task_id}": {
@@ -910,7 +932,12 @@
             },
             "description": "JWT or scope rejected"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/v1/tasks/{task_id}/retry": {
@@ -954,7 +981,12 @@
             },
             "description": "JWT or scope rejected"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/v1/workers": {
@@ -984,7 +1016,12 @@
             },
             "description": "JWT or scope rejected"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     }
   }

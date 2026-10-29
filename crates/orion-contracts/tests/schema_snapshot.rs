@@ -211,6 +211,36 @@ fn openapi_http_contract_matches_adr() {
 }
 
 #[test]
+fn openapi_security_matches_adr() {
+    let document = openapi_v1();
+    let scheme = &document["components"]["securitySchemes"]["bearerAuth"];
+    assert_eq!(scheme["type"], "http");
+    assert_eq!(scheme["scheme"], "bearer");
+    assert_eq!(scheme["bearerFormat"], "JWT");
+
+    let protected = [
+        ("/v1/tasks", "post"),
+        ("/v1/tasks/{task_id}", "get"),
+        ("/v1/tasks/{task_id}/retry", "post"),
+        ("/v1/attempts/{attempt_id}/logs", "get"),
+        ("/v1/attempts/{attempt_id}/targets", "get"),
+        ("/v1/workers", "get"),
+    ];
+    for (path, method) in protected {
+        assert_eq!(
+            document["paths"][path][method]["security"],
+            serde_json::json!([{ "bearerAuth": [] }]),
+            "{path} security"
+        );
+    }
+    assert!(
+        document["paths"]["/v1/health"]["get"]
+            .get("security")
+            .is_none()
+    );
+}
+
+#[test]
 fn inventory_snapshot_paths_are_present() {
     for item in INVENTORY {
         let path = snapshot_path(item.snapshot);

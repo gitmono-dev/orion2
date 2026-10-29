@@ -517,7 +517,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 冻结两个 server JWT policy，并写 OpenAPI 的路径、401、必填 header 和 SSE content type。DTO 由 PT04-33 承接。security scheme 与 DTO 引用由 PT04-42、PT04-45 承接。错误状态集合由 PT04-46 承接。
 
@@ -2721,7 +2721,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 为受保护 operation 声明 bearer security scheme。health 不要求 security。
 
@@ -2735,18 +2735,18 @@
 
 **Acceptance criteria:**
 
-- [ ] components 里存在 HTTP bearer security scheme。
-- [ ] `POST /v1/tasks` 的 security 引用该 scheme。
-- [ ] `GET /v1/tasks/{task_id}` 的 security 引用该 scheme。
-- [ ] retry operation 的 security 引用该 scheme。
-- [ ] logs GET 的 security 引用该 scheme。
-- [ ] targets GET 的 security 引用该 scheme。
-- [ ] health GET 不声明 security。
-- [ ] `GET /v1/workers` 的 security 引用 bearer scheme。
+- [x] components 里存在 HTTP bearer security scheme。
+- [x] `POST /v1/tasks` 的 security 引用该 scheme。
+- [x] `GET /v1/tasks/{task_id}` 的 security 引用该 scheme。
+- [x] retry operation 的 security 引用该 scheme。
+- [x] logs GET 的 security 引用该 scheme。
+- [x] targets GET 的 security 引用该 scheme。
+- [x] health GET 不声明 security。
+- [x] `GET /v1/workers` 的 security 引用 bearer scheme。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-1: OpenAPI security`
 
@@ -4332,7 +4332,8 @@
 | 2026-10-27 11:02:44 UTC | PT04-02 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test -p orion-test-support --test fake_worker`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。wire_fixtures 4 passed；schema_snapshot 2 passed；rejection_cases 13 passed；fake_worker 8 passed。全量无失败 | 已推送 `cca9202`。Acceptance 停在 locally-accepted |
 | 2026-10-27 11:11:18 UTC | PT04-33 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。schema_snapshot 3 passed。全量无失败 | 已推送 `d432999`。本地验收时为 locally-accepted |
 | 2026-10-29 15:51:21 UTC | CI 修复与 PT04-01、PT04-40、PT04-55、PT04-02、PT04-33 D 组 | `gh run view 40903424121 -R gitmono-dev/orion2`；https://github.com/gitmono-dev/orion2/actions/runs/40903424121 | `completed / success`，headSha `bdde6a4b5bc16f0c60b07ac6bb645da4918787f2`。Integration、Collect evidence、Check evidence、Upload sanitized evidence 全部成功；五卡回填 done/complete | CI 修复提交 `bdde6a4` 已推送；Codex review `01a1884c-96e7-7851-99b1-ff2eb681d180` PASS，无 P0/P1 |
-| 2026-10-29 16:02:31 UTC | PT04-10 | `cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。wire_fixtures 4 passed；schema_snapshot 4 passed；rejection_cases 14 passed。全量无失败 | Codex review `01a18866-fad3-7710-830e-20a757227f68` PASS，无 P0/P1；Acceptance 为 remote-pending |
+| 2026-10-29 16:02:31 UTC | PT04-10 | `cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40908849402 -R gitmono-dev/orion2` | 本地退出码 0。wire_fixtures 4 passed；schema_snapshot 4 passed；rejection_cases 14 passed。遠端 `completed / success`，headSha `4263d743e0ce7f56271dd2f943eaead8311e84ed` | 已推送 `4263d74`；Codex review `01a18866-fad3-7710-830e-20a757227f68` PASS，无 P0/P1；done/complete |
+| 2026-10-29 16:29:33 UTC | PT04-42 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。schema_snapshot 5 passed。全量无失败 | Codex review `01a1887f-5ba8-7d10-aecb-5796471f0335` PASS，无 P0/P1；Acceptance 为 remote-pending |
 
 ## 完成判据
 
