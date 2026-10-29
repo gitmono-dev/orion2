@@ -1,11 +1,13 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use chrono::{TimeDelta, TimeZone, Utc};
 use orion_contracts::ErrorEnvelope;
 use orion_db::{FrozenClock, OrionDb, RandomIdGenerator, RetryTask, SubmitTask, connect, migrate};
 use orion_test_support::InfraSession;
 use sqlx::PgPool;
-use tokio::sync::OnceCell;
+use tokio::sync::{Barrier, OnceCell};
 
 static MIGRATED: OnceCell<()> = OnceCell::const_new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -409,4 +411,181 @@ async fn submit_in_txn_rollback_leaves_no_new_rows() {
             .await
             .expect("env");
     assert_eq!(env_count, 0);
+}
+
+async fn pending_count(db: &OrionDb<FrozenClock, RandomIdGenerator>, environment_id: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM build_attempts WHERE environment_id = $1 AND status = 'pending'",
+    )
+    .bind(environment_id)
+    .fetch_one(db.pool())
+    .await
+    .expect("pending count")
+}
+
+async fn fill_pending(
+    db: &OrionDb<FrozenClock, RandomIdGenerator>,
+    environment_id: &str,
+    count: usize,
+) {
+    for _ in 0..count {
+        db.submit_task(submit(environment_id, &unique("idem"), &["//app:lib"]))
+            .await
+            .expect("fill pending queue");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn pending_cap_rejects_new_submit_but_allows_idempotent_replay() {
+    let db = store().await;
+    let environment_id = unique("env");
+    let idempotency_key = unique("idem");
+    let first = db
+        .submit_task(submit(&environment_id, &idempotency_key, &["//app:lib"]))
+        .await
+        .expect("first task");
+    fill_pending(&db, &environment_id, 99).await;
+    assert_eq!(pending_count(&db, &environment_id).await, 100);
+
+    let err = db
+        .submit_task(submit(&environment_id, &unique("idem"), &["//app:other"]))
+        .await
+        .expect_err("queue cap");
+    assert_eq!(err.code(), ErrorEnvelope::UNAVAILABLE);
+    assert_eq!(err.error.message, "pending attempt queue is full");
+
+    let replay = db
+        .submit_task(submit(&environment_id, &idempotency_key, &["//app:lib"]))
+        .await
+        .expect("idempotent replay above cap");
+    assert_eq!(replay.task_id, first.task_id);
+    assert_eq!(replay.attempt_id, first.attempt_id);
+    assert_eq!(pending_count(&db, &environment_id).await, 100);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn pending_cap_rejects_retry() {
+    let db = store().await;
+    let environment_id = unique("env");
+    let submitted = db
+        .submit_task(submit(&environment_id, &unique("idem"), &["//app:lib"]))
+        .await
+        .expect("task to retry");
+    sqlx::query("UPDATE build_attempts SET status = 'failed' WHERE attempt_id = $1")
+        .bind(&submitted.attempt_id)
+        .execute(db.pool())
+        .await
+        .expect("fail attempt");
+    sqlx::query("UPDATE tasks SET status = 'failed' WHERE task_id = $1")
+        .bind(&submitted.task_id)
+        .execute(db.pool())
+        .await
+        .expect("fail task");
+    fill_pending(&db, &environment_id, 100).await;
+
+    let err = db
+        .retry_task(RetryTask {
+            environment_id: environment_id.clone(),
+            task_id: submitted.task_id,
+            request_id: unique("req"),
+            actor: unique("actor"),
+        })
+        .await
+        .expect_err("retry queue cap");
+    assert_eq!(err.code(), ErrorEnvelope::UNAVAILABLE);
+    assert_eq!(err.error.message, "pending attempt queue is full");
+    assert_eq!(pending_count(&db, &environment_id).await, 100);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn retry_at_99_creates_hundredth_pending_attempt() {
+    let db = store().await;
+    let environment_id = unique("env");
+    let submitted = db
+        .submit_task(submit(&environment_id, &unique("idem"), &["//app:lib"]))
+        .await
+        .expect("task to retry");
+    sqlx::query("UPDATE build_attempts SET status = 'failed' WHERE attempt_id = $1")
+        .bind(&submitted.attempt_id)
+        .execute(db.pool())
+        .await
+        .expect("fail attempt");
+    sqlx::query("UPDATE tasks SET status = 'failed' WHERE task_id = $1")
+        .bind(&submitted.task_id)
+        .execute(db.pool())
+        .await
+        .expect("fail task");
+    fill_pending(&db, &environment_id, 99).await;
+
+    let retried = db
+        .retry_task(RetryTask {
+            environment_id: environment_id.clone(),
+            task_id: submitted.task_id,
+            request_id: unique("req"),
+            actor: unique("actor"),
+        })
+        .await
+        .expect("retry below cap");
+    assert_ne!(retried.attempt_id, submitted.attempt_id);
+    assert_eq!(pending_count(&db, &environment_id).await, 100);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn concurrent_submits_at_99_do_not_exceed_pending_cap() {
+    let db = store().await;
+    let environment_id = unique("env");
+    fill_pending(&db, &environment_id, 99).await;
+    let mut blocker = db.begin().await.expect("begin lock transaction");
+    sqlx::query("SELECT environment_id FROM environments WHERE environment_id = $1 FOR UPDATE")
+        .bind(&environment_id)
+        .fetch_optional(&mut *blocker)
+        .await
+        .expect("lock environment");
+
+    let barrier = Arc::new(Barrier::new(3));
+    let left_db = store().await;
+    let right_db = store().await;
+    let left_request = submit(&environment_id, &unique("idem"), &["//app:left"]);
+    let right_request = submit(&environment_id, &unique("idem"), &["//app:right"]);
+    let left_barrier = Arc::clone(&barrier);
+    let right_barrier = Arc::clone(&barrier);
+    let left = tokio::spawn(async move {
+        left_barrier.wait().await;
+        left_db.submit_task(left_request).await
+    });
+    let right = tokio::spawn(async move {
+        right_barrier.wait().await;
+        right_db.submit_task(right_request).await
+    });
+    barrier.wait().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!left.is_finished(), "left submit bypassed environment lock");
+    assert!(
+        !right.is_finished(),
+        "right submit bypassed environment lock"
+    );
+    blocker.commit().await.expect("release environment lock");
+
+    let mut succeeded = 0;
+    let mut rejected = 0;
+    for result in [
+        left.await.expect("join left"),
+        right.await.expect("join right"),
+    ] {
+        match result {
+            Ok(_) => succeeded += 1,
+            Err(err) => {
+                assert_eq!(err.code(), ErrorEnvelope::UNAVAILABLE);
+                assert_eq!(err.error.message, "pending attempt queue is full");
+                rejected += 1;
+            }
+        }
+    }
+    assert_eq!(succeeded, 1);
+    assert_eq!(rejected, 1);
+    assert_eq!(pending_count(&db, &environment_id).await, 100);
 }

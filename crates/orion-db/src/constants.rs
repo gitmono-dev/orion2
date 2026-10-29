@@ -7,6 +7,9 @@ pub const MAX_ACTIVE_LEASES_PER_WORKER: u32 = 1;
 /// Maximum unique targets stored for one task after first-seen dedupe.
 pub const MAX_TARGETS_PER_TASK: u32 = 256;
 
+/// Maximum pending attempts queued in one environment.
+pub const MAX_PENDING_ATTEMPTS_PER_ENVIRONMENT: u32 = 100;
+
 /// Default `expire_leases` batch size.
 pub const EXPIRE_LEASES_LIMIT_DEFAULT: u32 = 100;
 

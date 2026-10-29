@@ -246,3 +246,7 @@ pub(crate) fn stale_lease(message: impl Into<String>) -> orion_contracts::ErrorE
 pub(crate) fn invalid_request(message: impl Into<String>) -> orion_contracts::ErrorEnvelope {
     orion_contracts::ErrorEnvelope::new(orion_contracts::ErrorEnvelope::INVALID_REQUEST, message)
 }
+
+pub(crate) fn unavailable(message: impl Into<String>) -> orion_contracts::ErrorEnvelope {
+    orion_contracts::ErrorEnvelope::new(orion_contracts::ErrorEnvelope::UNAVAILABLE, message)
+}

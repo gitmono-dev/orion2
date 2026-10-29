@@ -582,7 +582,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** submit 与 retry 在插入新 pending attempt 前，对 `environments` 行加锁并执行 cap。session fence 由 PT04-15 承接。
 
@@ -596,15 +596,15 @@
 
 **Acceptance criteria:**
 
-- [ ] 同一 environment 已有 100 个 pending attempt 时，新的 submit 返回 unavailable。
-- [ ] 该错误的 message 等于 `pending attempt queue is full`。
-- [ ] 同一 idempotency key 的第二次 submit 不增加 pending 行数。
-- [ ] 已有 100 个 pending attempt 时，retry 返回 unavailable。
-- [ ] 已有 99 个 pending attempt 时，两个并发 submit 结束后 pending 行数不超过 100。
+- [x] 同一 environment 已有 100 个 pending attempt 时，新的 submit 返回 unavailable。
+- [x] 该错误的 message 等于 `pending attempt queue is full`。
+- [x] 同一 idempotency key 的第二次 submit 不增加 pending 行数。
+- [x] 已有 100 个 pending attempt 时，retry 返回 unavailable。
+- [x] 已有 99 个 pending attempt 时，两个并发 submit 结束后 pending 行数不超过 100。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-db --test tasks -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-db --test tasks -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-1: submit_task 与 retry_task 的容量行为变化`
 
@@ -2846,7 +2846,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 每个 operation 的错误状态集合等于 ADR-BCP-04 为该路径列出的集合。一条验收是一次集合相等。
 
@@ -4335,7 +4335,8 @@
 | 2026-10-29 16:02:31 UTC | PT04-10 | `cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40908849402 -R gitmono-dev/orion2` | 本地退出码 0。wire_fixtures 4 passed；schema_snapshot 4 passed；rejection_cases 14 passed。遠端 `completed / success`，headSha `4263d743e0ce7f56271dd2f943eaead8311e84ed` | 已推送 `4263d74`；Codex review `01a18866-fad3-7710-830e-20a757227f68` PASS，无 P0/P1；done/complete |
 | 2026-10-29 16:29:33 UTC | PT04-42 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40912593263 -R gitmono-dev/orion2` | 本地退出码 0。schema_snapshot 5 passed。全量无失败。遠端 `completed / success`，headSha `55ee230b9f7c345946c06502d798b61ada097265` | 已推送 `55ee230`；Codex review `01a1887f-5ba8-7d10-aecb-5796471f0335` PASS，无 P0/P1；done/complete |
 | 2026-10-29 16:56:31 UTC | PT04-45 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40916612373 -R gitmono-dev/orion2` | 本地退出码 0。schema_snapshot 6 passed；八個 DTO component 的巢狀 `$ref` 均可從文件根解析。遠端 `completed / success`，headSha `f5da1cbc652ae14465691964b2b4a0369e6be79b` | 已推送 `f5da1cb`；Codex review `01a18892-4032-78e1-9ff2-b229fbd967fa` 的 TargetStatusItem P1 已修復並於同 session 複審 PASS；done/complete |
-| 2026-10-29 17:13:42 UTC | PT04-46 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。schema_snapshot 7 passed；五個 operation 的錯誤狀態集合均與 ADR 相等 | Codex review `01a188a8-1ff9-7f60-8893-5f9706bfc047` PASS，无 P0/P1；Acceptance 为 remote-pending |
+| 2026-10-29 17:13:42 UTC | PT04-46 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40919766067 -R gitmono-dev/orion2` | 本地退出码 0。schema_snapshot 7 passed；五個 operation 的錯誤狀態集合均與 ADR 相等。遠端 `completed / success`，headSha `7f20531f518c5b22416b90c821466898d690df49` | 已推送 `7f20531`；Codex review `01a188a8-1ff9-7f60-8893-5f9706bfc047` PASS，无 P0/P1；done/complete |
+| 2026-10-29 17:46:27 UTC | PT04-03 | `RUN_ID=pt04-03-20261029-a cargo test -p orion-db --test tasks -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。tasks 17 passed；全量无失败。100 cap、replay、retry 99→100 与持锁 99+2 并发均通过；测试资源已 teardown 并 assert-cleaned | Codex review `01a188bd-447a-7ba3-b3e5-e10fabbe3263` 的两项测试 P1 已修复并於同 session 複審 PASS；Acceptance 为 remote-pending |
 
 ## 完成判据
 

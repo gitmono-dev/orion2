@@ -5,11 +5,11 @@ use serde_json::{Value, json};
 use sqlx::{Postgres, Row, Transaction};
 
 use crate::Clock;
-use crate::constants::MAX_TARGETS_PER_TASK;
+use crate::constants::{MAX_PENDING_ATTEMPTS_PER_ENVIRONMENT, MAX_TARGETS_PER_TASK};
 use crate::ids::IdGenerator;
 use crate::store::{
     OrionDb, RetryTask, RetryTaskResult, SubmitTask, SubmitTaskResult, TaskRecord, conflict,
-    invalid_request, not_found, persist_error,
+    invalid_request, not_found, persist_error, unavailable,
 };
 
 pub type PgTxn<'a> = Transaction<'a, Postgres>;
@@ -74,6 +74,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
 
         self.ensure_environment_in_txn(txn, &req.environment_id)
             .await?;
+        lock_environment_in_txn(txn, &req.environment_id).await?;
 
         let existing = sqlx::query(
             "SELECT task_id, request_targets::text AS request_targets
@@ -119,6 +120,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             });
         }
 
+        require_pending_capacity_in_txn(txn, &req.environment_id).await?;
         let now = self.now();
         let task_id = self.next_id("task");
         let attempt_id = self.next_id("att");
@@ -217,6 +219,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         validate_id("task_id", &req.task_id)?;
         validate_id("request_id", &req.request_id)?;
         validate_id("actor", &req.actor)?;
+        lock_environment_in_txn(txn, &req.environment_id).await?;
 
         let task = sqlx::query(
             "SELECT status FROM tasks
@@ -258,6 +261,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             ));
         }
 
+        require_pending_capacity_in_txn(txn, &req.environment_id).await?;
         let now = self.now();
         let new_attempt_id = self.next_id("att");
         sqlx::query(
@@ -339,6 +343,33 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         };
         load_task_record(row)
     }
+}
+
+async fn lock_environment_in_txn(txn: &mut PgTxn<'_>, environment_id: &str) -> Result<()> {
+    let locked =
+        sqlx::query("SELECT environment_id FROM environments WHERE environment_id = $1 FOR UPDATE")
+            .bind(environment_id)
+            .fetch_optional(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+    if locked.is_none() {
+        return Err(not_found("task was not found in this environment"));
+    }
+    Ok(())
+}
+
+async fn require_pending_capacity_in_txn(txn: &mut PgTxn<'_>, environment_id: &str) -> Result<()> {
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM build_attempts WHERE environment_id = $1 AND status = 'pending'",
+    )
+    .bind(environment_id)
+    .fetch_one(&mut **txn)
+    .await
+    .map_err(persist_error)?;
+    if pending >= i64::from(MAX_PENDING_ATTEMPTS_PER_ENVIRONMENT) {
+        return Err(unavailable("pending attempt queue is full"));
+    }
+    Ok(())
 }
 
 fn canonicalize_targets(targets: &[String]) -> Result<Vec<String>> {

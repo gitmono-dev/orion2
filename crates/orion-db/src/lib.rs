@@ -21,7 +21,8 @@ pub use clock::{Clock, FrozenClock, SystemClock};
 pub use connect::connect;
 pub use constants::{
     EXPIRE_LEASES_LIMIT_DEFAULT, EXPIRE_LEASES_LIMIT_MAX, EXPIRE_LEASES_LIMIT_MIN, ID_PREFIXES,
-    LEASE_TTL_SECS, MAX_ACTIVE_LEASES_PER_WORKER, MAX_TARGETS_PER_TASK,
+    LEASE_TTL_SECS, MAX_ACTIVE_LEASES_PER_WORKER, MAX_PENDING_ATTEMPTS_PER_ENVIRONMENT,
+    MAX_TARGETS_PER_TASK,
 };
 pub use ids::{IdGenerator, RandomIdGenerator, SeqIdGenerator};
 pub use migrate::migrate;
