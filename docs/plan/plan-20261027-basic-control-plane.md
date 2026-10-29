@@ -642,7 +642,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只增加 `get_latest_attempt`。活跃 lease 由 PT04-16 承接。target 列表由 PT04-17 承接。
 
@@ -1381,7 +1381,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 只增加 `get_active_lease`。
 
@@ -1395,15 +1395,15 @@
 
 **Acceptance criteria:**
 
-- [ ] 存在 claimed lease 时返回该 lease。
-- [ ] 存在 acked lease 时返回该 lease。
-- [ ] 没有这两种 lease 时返回 not_found。
-- [ ] `expires_at` 不大于 now 的 claimed lease 返回 not_found。
-- [ ] `expires_at` 不大于 now 的 acked lease 返回 not_found。
+- [x] 存在 claimed lease 时返回该 lease。
+- [x] 存在 acked lease 时返回该 lease。
+- [x] 没有这两种 lease 时返回 not_found。
+- [x] `expires_at` 不大于 now 的 claimed lease 返回 not_found。
+- [x] `expires_at` 不大于 now 的 acked lease 返回 not_found。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-db --test leases -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-db --test leases -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4338,7 +4338,8 @@
 | 2026-10-29 17:13:42 UTC | PT04-46 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40919766067 -R gitmono-dev/orion2` | 本地退出码 0。schema_snapshot 7 passed；五個 operation 的錯誤狀態集合均與 ADR 相等。遠端 `completed / success`，headSha `7f20531f518c5b22416b90c821466898d690df49` | 已推送 `7f20531`；Codex review `01a188a8-1ff9-7f60-8893-5f9706bfc047` PASS，无 P0/P1；done/complete |
 | 2026-10-29 17:46:27 UTC | PT04-03 | `RUN_ID=pt04-03-20261029-a cargo test -p orion-db --test tasks -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40924653425 -R gitmono-dev/orion2` | 本地退出码 0。tasks 17 passed；全量无失败。遠端 `completed / success`，headSha `3a488d9ce6196ce5797d2ccfeea7b90648a18537` | 已推送 `3a488d9`；Codex review `01a188bd-447a-7ba3-b3e5-e10fabbe3263` 的两项测试 P1 已修复并於同 session 複審 PASS；done/complete |
 | 2026-10-29 18:03:52 UTC | PT04-15 | `RUN_ID=pt04-15-20261029-a cargo test -p orion-db --test leases -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40927790816 -R gitmono-dev/orion2` | 本地退出码 0。leases 17 passed。遠端 `completed / success`，headSha `5c42d23c3d45b9b5b4b9c980259530db6bebee32` | 已推送 `5c42d23`；Codex review `01a188d6-613a-7380-8844-87ffbac5f571` PASS，无 P0/P1；done/complete |
-| 2026-10-29 18:24:09 UTC | PT04-11 | `RUN_ID=pt04-11-20261029-a cargo test -p orion-db --test tasks -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。tasks 18 passed；get_latest_attempt 返回 retry 后 attempt_number=2 的完整记录；全量无失败；测试资源已 teardown 并 assert-cleaned | Codex review `01a188ea-0b27-7b22-8e05-53610cc4fcff` PASS，无 P0/P1；Acceptance 为 remote-pending |
+| 2026-10-29 18:24:09 UTC | PT04-11 | `RUN_ID=pt04-11-20261029-a cargo test -p orion-db --test tasks -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40931208243 -R gitmono-dev/orion2` | 本地退出码 0。tasks 18 passed；全量无失败。遠端 `completed / success`，headSha `b7d84a216cf2f3203d963b6d77eaa5a309eef294` | 已推送 `b7d84a2`；Codex review `01a188ea-0b27-7b22-8e05-53610cc4fcff` PASS，无 P0/P1；done/complete |
+| 2026-10-29 18:46:35 UTC | PT04-16 | `RUN_ID=pt04-16-20261029-a cargo test -p orion-db --test leases -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。leases 20 passed；claimed、acked、released 与两种到期状态均按契约返回；测试资源已 teardown 并 assert-cleaned | Codex review `01a188fd-56cb-7000-bb84-84d5d0fc434b` PASS，无 P0/P1；Acceptance 为 remote-pending |
 
 ## 完成判据
 

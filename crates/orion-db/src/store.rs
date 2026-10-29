@@ -132,6 +132,19 @@ pub struct ClaimResult {
     pub task_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaseRecord {
+    pub lease_id: String,
+    pub attempt_id: String,
+    pub environment_id: String,
+    pub worker_id: String,
+    pub generation: i32,
+    pub status: String,
+    pub claimed_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub acked_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExpireLeasesResult {
     pub expired: u64,
