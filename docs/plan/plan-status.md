@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-10-29 23:43:19 UTC。
+最新同步：2026-10-29 23:49:03 UTC。
 
 ## 计划一览
 
@@ -55,9 +55,9 @@
 | PT04-38 | plan-20261027-basic-control-plane | done | complete | PT04-37 |
 | PT04-54 | plan-20261027-basic-control-plane | done | complete | PT04-38 |
 | PT04-56 | plan-20261027-basic-control-plane | done | complete | PT04-54 |
-| PT04-66 | plan-20261027-basic-control-plane | done | remote-pending | PT04-56 |
+| PT04-66 | plan-20261027-basic-control-plane | done | complete | PT04-56 |
 | PT04-05 | plan-20261027-basic-control-plane | done | remote-pending | PT04-66 |
-| PT04-64 | plan-20261027-basic-control-plane | pending | 空 | PT04-05 |
+| PT04-64 | plan-20261027-basic-control-plane | done | remote-pending | PT04-05 |
 | PT04-65 | plan-20261027-basic-control-plane | pending | 空 | PT04-64 |
 | PT04-30 | plan-20261027-basic-control-plane | pending | 空 | PT04-65 |
 | PT04-14 | plan-20261027-basic-control-plane | pending | 空 | PT04-30 |

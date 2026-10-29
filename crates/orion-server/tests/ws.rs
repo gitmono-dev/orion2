@@ -75,17 +75,29 @@ fn unique(prefix: &str) -> String {
 }
 
 async fn connect(address: SocketAddr, token: &str, request_id: &str) -> Result<Client, Error> {
+    connect_optional(address, Some(token), Some(request_id)).await
+}
+
+async fn connect_optional(
+    address: SocketAddr,
+    token: Option<&str>,
+    request_id: Option<&str>,
+) -> Result<Client, Error> {
     let mut request = format!("ws://{address}/v1/workers")
         .into_client_request()
         .expect("client request");
-    request.headers_mut().insert(
-        "authorization",
-        HeaderValue::from_str(&format!("Bearer {token}")).expect("authorization header"),
-    );
-    request.headers_mut().insert(
-        "x-request-id",
-        HeaderValue::from_str(request_id).expect("request id header"),
-    );
+    if let Some(token) = token {
+        request.headers_mut().insert(
+            "authorization",
+            HeaderValue::from_str(&format!("Bearer {token}")).expect("authorization header"),
+        );
+    }
+    if let Some(request_id) = request_id {
+        request.headers_mut().insert(
+            "x-request-id",
+            HeaderValue::from_str(request_id).expect("request id header"),
+        );
+    }
     tokio_tungstenite::connect_async(request)
         .await
         .map(|(socket, _)| socket)
@@ -242,4 +254,53 @@ async fn register_timeout_does_not_insert_connected_session() {
         .expect("server must close after the five-second deadline");
     server.abort();
     assert_eq!(connected_count(&pool, &environment_id, "worker01").await, 0);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn upgrade_rejects_missing_malformed_and_invalid_credentials_and_header() {
+    let session = InfraSession::from_env().expect("test infra");
+    let suffix = unique("upgrade-rejections");
+    let environment_id = format!("env-{suffix}");
+    let claims = claims(&suffix, "worker01", &environment_id, "runner.connect");
+    let wrong_signature = encode_test_jwt("orion-test-wrong-secret-012345678901234567890", &claims)
+        .expect("wrongly signed jwt");
+    let wrong_algorithm = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS384),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(session.jwt_hmac_secret().as_bytes()),
+    )
+    .expect("HS384 jwt");
+    let valid = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let cases = [
+        (None, Some("req-missing-bearer"), StatusCode::UNAUTHORIZED),
+        (
+            Some("not-a-compact-jws"),
+            Some("req-malformed-bearer"),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            Some(wrong_signature.as_str()),
+            Some("req-wrong-signature"),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            Some(wrong_algorithm.as_str()),
+            Some("req-wrong-algorithm"),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (Some(valid.as_str()), None, StatusCode::BAD_REQUEST),
+    ];
+
+    for (token, request_id, expected_status) in cases {
+        let (address, server) = spawn_app().await;
+        let error = connect_optional(address, token, request_id)
+            .await
+            .expect_err("upgrade must fail");
+        server.abort();
+        match error {
+            Error::Http(response) => assert_eq!(response.status(), expected_status),
+            other => panic!("unexpected connection error: {other}"),
+        }
+    }
 }
