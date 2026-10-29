@@ -130,11 +130,12 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         sqlx::query(
             "UPDATE dispatch_leases SET expires_at = $3
              WHERE environment_id = $1 AND worker_id = $2
-               AND status IN ('claimed', 'acked')",
+               AND status IN ('claimed', 'acked') AND expires_at > $4",
         )
         .bind(environment_id)
         .bind(worker_id)
         .bind(expires_at)
+        .bind(now)
         .execute(&mut **txn)
         .await
         .map_err(persist_error)?;

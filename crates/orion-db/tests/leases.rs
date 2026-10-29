@@ -408,6 +408,90 @@ async fn heartbeat_extends_expires_at() {
 
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
+async fn heartbeat_does_not_extend_expired_claimed_or_acked() {
+    let fx = store().await;
+    let db = &fx.db;
+    for ack in [false, true] {
+        let environment_id = unique("env");
+        let worker_id = unique("worker");
+        submitted_task(db, &environment_id).await;
+        register(db, &environment_id, &worker_id).await;
+        let claimed = db
+            .claim_next_pending_attempt(&environment_id, &worker_id, db.clock().now())
+            .await
+            .expect("claim")
+            .expect("work");
+        if ack {
+            db.ack_lease(
+                &environment_id,
+                &worker_id,
+                &claimed.lease_id,
+                true,
+                db.clock().now(),
+            )
+            .await
+            .expect("ack");
+        }
+        let expired_at = db.clock().now();
+        sqlx::query("UPDATE dispatch_leases SET expires_at = $2 WHERE lease_id = $1")
+            .bind(&claimed.lease_id)
+            .bind(expired_at)
+            .execute(db.pool())
+            .await
+            .expect("expire at now");
+        db.clock().advance(TimeDelta::seconds(10));
+        db.heartbeat(&environment_id, &worker_id, db.clock().now())
+            .await
+            .expect("heartbeat with expired lease");
+        let actual: DateTime<Utc> =
+            sqlx::query_scalar("SELECT expires_at FROM dispatch_leases WHERE lease_id = $1")
+                .bind(&claimed.lease_id)
+                .fetch_one(db.pool())
+                .await
+                .expect("expires");
+        assert_eq!(actual, expired_at);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn heartbeat_extends_unexpired_acked_lease() {
+    let fx = store().await;
+    let db = &fx.db;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    submitted_task(db, &environment_id).await;
+    register(db, &environment_id, &worker_id).await;
+    let claimed = db
+        .claim_next_pending_attempt(&environment_id, &worker_id, db.clock().now())
+        .await
+        .expect("claim")
+        .expect("work");
+    db.ack_lease(
+        &environment_id,
+        &worker_id,
+        &claimed.lease_id,
+        true,
+        db.clock().now(),
+    )
+    .await
+    .expect("ack");
+    db.clock().advance(TimeDelta::seconds(10));
+    let later = db.clock().now();
+    db.heartbeat(&environment_id, &worker_id, later)
+        .await
+        .expect("heartbeat with acked lease");
+    let expires_at: DateTime<Utc> =
+        sqlx::query_scalar("SELECT expires_at FROM dispatch_leases WHERE lease_id = $1")
+            .bind(&claimed.lease_id)
+            .fetch_one(db.pool())
+            .await
+            .expect("expires");
+    assert_eq!(expires_at, later + TimeDelta::seconds(LEASE_TTL_SECS));
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
 async fn concurrent_claim_only_one_succeeds() {
     let fx = store().await;
     let db = &fx.db;
