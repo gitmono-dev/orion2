@@ -11,10 +11,10 @@ use axum::{
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use orion_contracts::ids::validate_id;
 use orion_contracts::{
-    ErrorEnvelope, HealthResponse, JwtClaims, SERVER_HTTP_JWT_POLICY, TaskCreateRequest,
-    TaskCreateResponse, TaskGetResponse,
+    ErrorEnvelope, HealthResponse, JwtClaims, RetryRequest, RetryResponse, SERVER_HTTP_JWT_POLICY,
+    TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
 };
-use orion_db::{OrionDb, RandomIdGenerator, SubmitTask, SystemClock};
+use orion_db::{OrionDb, RandomIdGenerator, RetryTask, SubmitTask, SystemClock};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -47,6 +47,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/health", get(health))
         .route("/v1/tasks", post(create_task))
         .route("/v1/tasks/{task_id}", get(get_task))
+        .route("/v1/tasks/{task_id}/retry", post(retry_task))
         .layer(DefaultBodyLimit::max(65536))
         .with_state(state)
 }
@@ -90,6 +91,48 @@ async fn get_task(
         created_at: task.created_at.to_rfc3339(),
         updated_at: task.updated_at.to_rfc3339(),
     }))
+}
+
+async fn retry_task(
+    State(state): State<AppState>,
+    Path(task_id): Path<String>,
+    headers: HeaderMap,
+    body: Result<Json<RetryRequest>, JsonRejection>,
+) -> Result<Json<RetryResponse>, ApiError> {
+    let request_id = headers
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| validate_id("request_id", value).is_ok())
+        .unwrap_or("");
+    let Json(request) = body.map_err(|_| {
+        request_error(
+            ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "request body must be valid JSON and at most 65536 bytes",
+            ),
+            request_id,
+        )
+    })?;
+    let (claims, request_id) = authorize(&state, &headers, "task.write")?;
+    validate_id("task_id", &task_id).map_err(|err| request_error(err, &request_id))?;
+    validate_id("actor", &claims.sub).map_err(|err| jwt_error(err, &request_id))?;
+    request
+        .validate()
+        .map_err(|err| request_error(err, &request_id))?;
+    let result = state
+        .db()
+        .retry_task(RetryTask {
+            environment_id: claims.environment_id,
+            task_id,
+            request_id: request_id.clone(),
+            actor: claims.sub,
+        })
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+    Ok(Json(RetryResponse::accepted(
+        result.task_id,
+        result.attempt_id,
+    )))
 }
 
 async fn create_task(

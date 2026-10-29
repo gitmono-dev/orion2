@@ -133,6 +133,37 @@ async fn post_create(
     response
 }
 
+async fn post_retry(
+    session: &InfraSession,
+    task_id: &str,
+    token: &str,
+    request_id: Option<&str>,
+) -> String {
+    let body = serde_json::to_string(&orion_contracts::RetryRequest::example())
+        .expect("retry request JSON");
+    let request_id = request_id
+        .map(|value| format!("x-request-id: {value}\r\n"))
+        .unwrap_or_default();
+    let headers = format!(
+        "content-type: application/json\r\ncontent-length: {}\r\nauthorization: Bearer {}\r\n{}",
+        body.len(),
+        token,
+        request_id
+    );
+    let path = format!("/v1/tasks/{task_id}/retry");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let state = AppState::connect(&url, session.jwt_hmac_secret())
+        .await
+        .expect("app state");
+    let (address, server) = spawn_app(state).await;
+    let response = request(address, "POST", &path, &headers, &body).await;
+    server.abort();
+    response
+}
+
 fn response_error(response: &str) -> orion_contracts::ErrorEnvelope {
     let envelope: orion_contracts::ErrorEnvelope =
         serde_json::from_str(response_body(response)).expect("error JSON");
@@ -1048,4 +1079,94 @@ async fn get_task_rejects_wrong_scope_environment_and_request_id() {
         server.abort();
         assert!(response.starts_with(expected_status), "{response}");
     }
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn retry_enforces_failed_status_and_creates_audited_attempt() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+    let db = orion_db::OrionDb::new(
+        pool.clone(),
+        orion_db::SystemClock,
+        orion_db::RandomIdGenerator,
+    );
+    let suffix = unique("http-retry");
+    let environment_id = format!("env-{suffix}");
+    let created = db
+        .submit_task(orion_db::SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: format!("idem-{suffix}"),
+            targets: vec!["//app:server".to_owned()],
+            request_id: format!("req-seed-{suffix}"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("seed task");
+    let claims = valid_claims(&suffix, &environment_id, "task.write");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let request_id = format!("req-retry-{suffix}");
+
+    let response = post_retry(&session, &created.task_id, &token, Some(&request_id)).await;
+    assert!(response.starts_with("HTTP/1.1 409 Conflict"), "{response}");
+    sqlx::query("UPDATE tasks SET status = 'failed' WHERE task_id = $1")
+        .bind(&created.task_id)
+        .execute(&pool)
+        .await
+        .expect("fail task only");
+    let response = post_retry(&session, &created.task_id, &token, Some(&request_id)).await;
+    assert!(response.starts_with("HTTP/1.1 409 Conflict"), "{response}");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM build_attempts WHERE task_id = $1")
+        .bind(&created.task_id)
+        .fetch_one(&pool)
+        .await
+        .expect("attempt count after conflicts");
+    assert_eq!(count, 1);
+
+    sqlx::query("UPDATE build_attempts SET status = 'failed' WHERE attempt_id = $1")
+        .bind(&created.attempt_id)
+        .execute(&pool)
+        .await
+        .expect("fail latest attempt");
+    let response = post_retry(&session, &created.task_id, &token, Some(&request_id)).await;
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    let retried: orion_contracts::RetryResponse =
+        serde_json::from_str(response_body(&response)).expect("retry JSON");
+    retried.validate().expect("valid retry response");
+    assert_eq!(retried.task_id, created.task_id);
+    assert_ne!(retried.attempt_id, created.attempt_id);
+    let audit: (String, String) = sqlx::query_as(
+        "SELECT request_id, actor FROM audit_events WHERE action = 'task.retry' AND resource_id = $1",
+    )
+    .bind(&created.task_id)
+    .fetch_one(&pool)
+    .await
+    .expect("retry audit");
+    assert_eq!(audit.0, request_id);
+    assert_eq!(audit.1, claims.sub);
+
+    let response = post_retry(&session, &created.task_id, &token, None).await;
+    assert!(
+        response.starts_with("HTTP/1.1 400 Bad Request"),
+        "{response}"
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM build_attempts WHERE task_id = $1")
+        .bind(&created.task_id)
+        .fetch_one(&pool)
+        .await
+        .expect("attempt count after missing request id");
+    assert_eq!(count, 2);
+
+    let wrong_claims = valid_claims(&format!("scope-{suffix}"), &environment_id, "log.read");
+    let wrong_token = encode_test_jwt(session.jwt_hmac_secret(), &wrong_claims).expect("jwt");
+    let response = post_retry(&session, &created.task_id, &wrong_token, Some(&request_id)).await;
+    assert!(
+        response.starts_with("HTTP/1.1 401 Unauthorized"),
+        "{response}"
+    );
 }

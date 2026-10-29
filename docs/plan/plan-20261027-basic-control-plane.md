@@ -761,7 +761,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** 实现 retry。复用 PT04-04 已注册的 `http` target，不新增 target 名。
 
@@ -771,22 +771,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| retry 只允许 task 与最新 attempt 都是 failed | `crates/orion-db/src/tasks.rs` |
+| 成功 retry、兩種 409、audit 與拒絕不新增 attempt 均通過；http 18 passed、0 failed | 本文件 PT04-12 執行證據；`RUN_ID=pt04-12-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] retry 返回成功时，响应中的 attempt id 不同于该 task 此前的最新 attempt id。
-- [ ] task status 不是 failed 时返回 409。
-- [ ] 最新 attempt status 不是 failed 时返回 409。
-- [ ] 成功 retry 的 `audit_events.request_id` 等于该请求的 `X-Request-Id`。
-- [ ] 成功 retry 的 `audit_events.actor` 等于 JWT `sub`。
-- [ ] scope 为 `log.read` 时 retry 返回 401。
-- [ ] 缺少 `X-Request-Id` 时 retry 返回 400。
-- [ ] 缺少 `X-Request-Id` 时 attempts 行数保持不变。
+- [x] retry 返回成功时，响应中的 attempt id 不同于该 task 此前的最新 attempt id。
+- [x] task status 不是 failed 时返回 409。
+- [x] 最新 attempt status 不是 failed 时返回 409。
+- [x] 成功 retry 的 `audit_events.request_id` 等于该请求的 `X-Request-Id`。
+- [x] 成功 retry 的 `audit_events.actor` 等于 JWT `sub`。
+- [x] scope 为 `log.read` 时 retry 返回 401。
+- [x] 缺少 `X-Request-Id` 时 retry 返回 400。
+- [x] 缺少 `X-Request-Id` 时 attempts 行数保持不变。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -1562,7 +1562,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** done / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只实现 `GET /v1/tasks/{task_id}`。复用 `http` target。
 
@@ -2409,7 +2409,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** done / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** create 要求合法的 `Idempotency-Key`。缺少或非法时返回 400，并且不插入 task。这两类结果分开验收。复用 `http`。
 
@@ -4351,9 +4351,10 @@
 | 2026-10-29 21:59:07 UTC | PT04-53 | `RUN_ID=pt04-53-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40960010152 -R gitmono-dev/orion2` | 全部退出碼 0。非法 environment_id 與 jti 的已簽章 JWT 均返回 401，且未新增 task；http 11 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `956a0efe10eb3e71ad05f7b5fb07a555cccd2591`；測試資源已清理 | 已推送 `956a0ef`；Codex review `01a18998-9cd4-73f3-94a6-01cf7b9a75f8` PASS，無 P0/P1；done/complete |
 | 2026-10-29 21:59:07 UTC | PT04-34 | `RUN_ID=pt04-34-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40960883799 -R gitmono-dev/orion2` | 全部退出碼 0。錯誤簽名、HS384、錯誤 iss 與 aud 均返回 401，且未新增 task；http 12 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `823a8937eb0ec611d2e8d09afeee86c8c5fa7b8f`；測試資源已清理 | 已推送 `823a893`；Codex review `01a1899f-24f9-7c01-ad55-57f826f360a5` PASS，無 P0/P1；done/complete |
 | 2026-10-29 22:08:18 UTC | PT04-35 | `RUN_ID=pt04-35-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40961833811 -R gitmono-dev/orion2` | 全部退出碼 0。過期、未生效及含冒號 sub 的已簽章 JWT 均返回 401，且未新增 task；http 13 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `72286597c9690a7818d8eda7daf4b2f536d63dcb`；測試資源已清理 | 已推送 `7228659`；Codex review `01a189a4-f887-7a83-b03e-ec0136e5b2df` PASS，無 P0/P1；done/complete |
-| 2026-10-29 21:59:07 UTC | PT04-36 | `RUN_ID=pt04-36-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。缺少或非法 Idempotency-Key 均為 400 且不寫庫；重放回應相同且只有一個 task；不同 body 為 409 且不新增 task；http 15 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a189ac-58d3-7050-a94d-142b9daa62a0` PASS，無 P0/P1；Acceptance 為 remote-pending |
-| 2026-10-29 22:08:18 UTC | PT04-19 | `RUN_ID=pt04-19-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。GET /v1/tasks/{task_id} 回傳最新 attempt、canonical targets 與 task timestamps，均與資料庫相符；http 16 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a189b4-bf4f-7b70-9095-973742d22c22` PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-29 22:24:37 UTC | PT04-36 | `RUN_ID=pt04-36-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40962975603 -R gitmono-dev/orion2` | 全部退出碼 0。缺少或非法 Idempotency-Key 均為 400 且不寫庫；重放回應相同且只有一個 task；不同 body 為 409 且不新增 task；http 15 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `55973c2cfd49389338311b162da69eedc90900be`；測試資源已清理 | 已推送 `55973c2`；Codex review `01a189ac-58d3-7050-a94d-142b9daa62a0` PASS，無 P0/P1；done/complete |
+| 2026-10-29 22:24:37 UTC | PT04-19 | `RUN_ID=pt04-19-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40964130319 -R gitmono-dev/orion2` | 全部退出碼 0。GET /v1/tasks/{task_id} 回傳最新 attempt、canonical targets 與 task timestamps，均與資料庫相符；http 16 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `a5840750364103a3e5f11e38d11e770c115e32b3`；測試資源已清理 | 已推送 `a584075`；Codex review `01a189b4-bf4f-7b70-9095-973742d22c22` PASS，無 P0/P1；done/complete |
 | 2026-10-29 22:15:16 UTC | PT04-52 | `RUN_ID=pt04-52-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。log.read 為 401、跨 environment 為 404、缺少或非法 request id 為 400；http 17 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a189bb-2256-7332-9267-abc156b46b35` PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-29 22:24:37 UTC | PT04-12 | `RUN_ID=pt04-12-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。成功 retry 建立不同 attempt 並寫入正確 audit；task 或最新 attempt 未 failed 均為 409；log.read 為 401；缺 request id 為 400 且不新增 attempt；http 18 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a189c3-b3e7-7c33-b555-d5157ccbae7c` PASS，無 P0/P1；Acceptance 為 remote-pending |
 
 ## 完成判据
 
