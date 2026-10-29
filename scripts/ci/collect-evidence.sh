@@ -107,6 +107,7 @@ parse_existing_orion_db_log append
 parse_existing_orion_db_log hub
 parse_existing_orion_db_log resume
 parse_existing_orion_db_log rustfs
+parse_existing_orion_db_log http
 
 python3 - "${DIR}/counts" "${DIR}/case_counts.json" <<'PY'
 import json, sys

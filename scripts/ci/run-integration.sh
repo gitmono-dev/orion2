@@ -100,6 +100,27 @@ run_orion_logs_test() {
   fi
 }
 
+run_orion_server_test() {
+  local name="$1"
+  local log="${ARTIFACT}/logs/${name}.txt"
+  local rc=0
+  if (( ORIG != 0 )); then
+    return 0
+  fi
+  set +e
+  set -o pipefail
+  cargo test -p orion-server --test "${name}" -- --ignored --nocapture \
+    2>&1 | tee "${log}"
+  rc=${PIPESTATUS[0]}
+  set +o pipefail
+  set -e
+  python3 "${ROOT}/scripts/ci/sanitize.py" --root "${ROOT}" "${log}"
+  if (( rc != 0 )); then
+    ORIG="${rc}"
+    echo "orion-server ${name} failed with ${ORIG}" >&2
+  fi
+}
+
 run_step setup "${SCRIPTS}/setup.sh"
 run_step ready "${SCRIPTS}/check-ready.sh"
 run_step init "${SCRIPTS}/init-bucket.sh"
@@ -139,6 +160,7 @@ run_orion_logs_test append
 run_orion_logs_test hub
 run_orion_logs_test resume
 run_orion_logs_test rustfs
+run_orion_server_test http
 
 trap - EXIT
 main_cleanup

@@ -39,6 +39,8 @@ ORION_LOGS_TARGETS = (
     "rustfs",
 )
 
+ORION_SERVER_TARGETS = ("http",)
+
 PINNED_ACTION = re.compile(
     r"uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}\b"
 )
@@ -146,6 +148,11 @@ def main() -> int:
         helper = f"run_orion_logs_test {name}"
         if needle not in integration_text and helper not in integration_text:
             fail(f"run-integration.sh must run cargo test -p orion-logs --test {name}")
+    for name in ORION_SERVER_TARGETS:
+        needle = f"cargo test -p orion-server --test {name}"
+        helper = f"run_orion_server_test {name}"
+        if needle not in integration_text and helper not in integration_text:
+            fail(f"run-integration.sh must run cargo test -p orion-server --test {name}")
     print("workflow ok")
     return 0
 
