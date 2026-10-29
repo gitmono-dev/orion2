@@ -636,3 +636,42 @@ async fn create_excessive_ttl_and_invalid_request_id_do_not_insert_tasks() {
     )
     .await;
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_invalid_jwt_id_claims_do_not_insert_tasks() {
+    let session = InfraSession::from_env().expect("test infra");
+    let url = session
+        .postgres_connect_url()
+        .expect("postgres url")
+        .as_url();
+    let pool = orion_db::connect(&url).await.expect("migrate pool");
+    orion_db::migrate(&pool).await.expect("migrate");
+
+    for (prefix, invalid_environment) in [
+        ("invalid-environment-claim", true),
+        ("invalid-jti-claim", false),
+    ] {
+        let suffix = unique(prefix);
+        let environment_id = format!("env-{suffix}");
+        let mut claims = valid_claims(&suffix, &environment_id, "task.write");
+        if invalid_environment {
+            claims.environment_id = "env:invalid".to_owned();
+        } else {
+            claims.jti = "jti:invalid".to_owned();
+        }
+        let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+        let authorization = format!("Bearer {token}");
+        let (create, request_id, idempotency_key) = create_request(&suffix, &environment_id);
+        assert_raw_create_rejected_without_task(
+            &session,
+            &pool,
+            Some(&authorization),
+            Some(&request_id),
+            &create,
+            &idempotency_key,
+            "HTTP/1.1 401 Unauthorized",
+        )
+        .await;
+    }
+}
