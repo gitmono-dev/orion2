@@ -2903,7 +2903,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** 覆盖 complete 的 worker_id 和 lease_id。每个标识同时验收响应、attempt 不变和 log cursor 不变。
 
@@ -2913,20 +2913,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| finalize_logs 会改 log cursor | `crates/orion-logs/src/finalize.rs` |
+| worker／lease 錯配均回覆 `stale_lease`，attempt 保持 leased，cursor 不變；ws_output 9 passed、0 failed | 本文件 PT04-47 執行證據；`RUN_ID=pt04-47-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] complete 的 worker_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] complete 的 worker_id 与 ClaimResult 不同时，attempt status 保持不变。
-- [ ] complete 的 worker_id 与 ClaimResult 不同时，log cursor status 保持不变。
-- [ ] complete 的 lease_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] complete 的 lease_id 与 ClaimResult 不同时，attempt status 保持不变。
-- [ ] complete 的 lease_id 与 ClaimResult 不同时，log cursor status 保持不变。
+- [x] complete 的 worker_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] complete 的 worker_id 与 ClaimResult 不同时，attempt status 保持不变。
+- [x] complete 的 worker_id 与 ClaimResult 不同时，log cursor status 保持不变。
+- [x] complete 的 lease_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] complete 的 lease_id 与 ClaimResult 不同时，attempt status 保持不变。
+- [x] complete 的 lease_id 与 ClaimResult 不同时，log cursor status 保持不变。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4376,6 +4376,7 @@
 | 2026-10-30 02:13:36 UTC | PT04-32 | `RUN_ID=pt04-32-20261030-d cargo test -p orion-server --test ws_output -- --ignored`；`RUN_ID=pt04-32-20261030-d cargo test -p orion-server --lib -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。關閉後 session 為 disconnected，lease 不變；舊 session 清理不會斷開新 session；ws_output 6 passed、0 failed；替換測試通過；全量無失敗；測試資源已清理 | Codex review `01a18a87-097f-75d2-aeac-239f074395b0` 複審 PASS，無 P0/P1；Acceptance 為 remote-pending |
 | 2026-10-30 02:18:07 UTC | PT04-24 | `RUN_ID=pt04-24-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。四個識別欄位錯配均回覆 `stale_lease`，無新 chunk，cursor 不變；ws_output 7 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18a9a-a83d-71f1-8d60-642ca412fdf4` PASS，無 P0/P1；Acceptance 為 remote-pending |
 | 2026-10-30 02:27:46 UTC | PT04-29 | `RUN_ID=pt04-29-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。task／attempt 錯配均回覆 `stale_lease`，attempt 保持 leased，cursor 不變；ws_output 8 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18aa0-8e73-7a50-816b-aa768aa55893` PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-30 02:33:06 UTC | PT04-47 | `RUN_ID=pt04-47-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。worker／lease 錯配均回覆 `stale_lease`，attempt 保持 leased，cursor 不變；ws_output 9 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18aa6-7689-7a43-80e6-fdc06b795999` PASS，無 P0/P1；Acceptance 為 remote-pending |
 
 ## 完成判据
 
