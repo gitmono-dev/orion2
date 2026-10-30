@@ -382,3 +382,34 @@ async fn expired_output_is_stale_without_new_object() {
     assert_eq!(cursor(&worker).await.latest_committed_sequence, 1);
     worker.server.abort();
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn expired_complete_is_stale_without_changing_attempt_or_cursor() {
+    let _guard = TEST_LOCK.lock().await;
+    let mut worker = dispatched_worker().await;
+    output(&mut worker.socket, &worker.claim, 1, "one").await;
+    wait_sequence(&worker, 1).await;
+    let before = cursor(&worker).await;
+    sqlx::query(
+        "UPDATE dispatch_leases SET expires_at = NOW() - INTERVAL '1 second'
+         WHERE lease_id = $1",
+    )
+    .bind(&worker.claim.lease_id)
+    .execute(&worker.pool)
+    .await
+    .expect("expire lease");
+    complete(&mut worker.socket, &worker.claim, true, 0).await;
+    assert_eq!(
+        response(&mut worker.socket).await,
+        Message::Text("stale_lease".to_owned().into())
+    );
+    assert_eq!(
+        attempt_status(&worker.pool, &worker.claim.attempt_id).await,
+        "leased"
+    );
+    let after = cursor(&worker).await;
+    assert_eq!(after.status, before.status);
+    assert_eq!(after.manifest_object_key, before.manifest_object_key);
+    worker.server.abort();
+}
