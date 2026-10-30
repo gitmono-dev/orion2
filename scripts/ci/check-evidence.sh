@@ -69,6 +69,7 @@ required_targets = [
     "rustfs",
     "http",
     "ws",
+    "ws_ack",
 ]
 counts = {}
 counts_path = directory / "case_counts.json"

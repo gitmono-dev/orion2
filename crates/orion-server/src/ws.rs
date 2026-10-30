@@ -167,12 +167,9 @@ async fn run_connection(
     socket: WebSocket,
     tasks: &mut UnboundedReceiver<WsMessage>,
 ) {
-    if try_dispatch(state, environment_id, worker_id)
-        .await
-        .is_err()
-    {
+    let Ok(mut current_claim) = try_dispatch(state, environment_id, worker_id).await else {
         return;
-    }
+    };
     let (mut outgoing, mut incoming) = socket.split();
     loop {
         match select(incoming.next(), Box::pin(tasks.recv())).await {
@@ -181,35 +178,91 @@ async fn run_connection(
                     let Ok(value) = serde_json::from_str(&text) else {
                         continue;
                     };
-                    let Ok(WsMessage::Heartbeat {
-                        worker_id: heartbeat_worker,
-                        ..
-                    }) = decode_ws_message(&value)
-                    else {
+                    let Ok(message) = decode_ws_message(&value) else {
                         continue;
                     };
-                    if heartbeat_worker != worker_id {
-                        if outgoing
-                            .send(Message::Text("invalid_jwt".to_owned().into()))
-                            .await
-                            .is_err()
-                        {
-                            break;
+                    match message {
+                        WsMessage::Heartbeat {
+                            worker_id: heartbeat_worker,
+                            ..
+                        } => {
+                            if heartbeat_worker != worker_id {
+                                if !send_code(&mut outgoing, "invalid_jwt").await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            let now = orion_db::Clock::now(&orion_db::SystemClock);
+                            if let Err(err) =
+                                state.db().heartbeat(environment_id, worker_id, now).await
+                            {
+                                if !send_code(&mut outgoing, err.code()).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            if let Ok(next_claim) =
+                                try_dispatch(state, environment_id, worker_id).await
+                            {
+                                current_claim = next_claim;
+                            }
                         }
-                        continue;
-                    }
-                    let now = orion_db::Clock::now(&orion_db::SystemClock);
-                    if let Err(err) = state.db().heartbeat(environment_id, worker_id, now).await {
-                        if outgoing
-                            .send(Message::Text(err.code().to_owned().into()))
-                            .await
-                            .is_err()
-                        {
-                            break;
+                        WsMessage::Ack {
+                            worker_id: ack_worker,
+                            task_id,
+                            attempt_id,
+                            lease_id,
+                            accepted,
+                            ..
+                        } => {
+                            if !claim_matches(
+                                current_claim.as_ref(),
+                                worker_id,
+                                &ack_worker,
+                                &task_id,
+                                &attempt_id,
+                                &lease_id,
+                            ) {
+                                if !send_code(&mut outgoing, ErrorEnvelope::STALE_LEASE).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            let claim = current_claim.as_ref().expect("claim checked above");
+                            let now = orion_db::Clock::now(&orion_db::SystemClock);
+                            if let Err(err) = state
+                                .db()
+                                .require_active_lease(
+                                    environment_id,
+                                    worker_id,
+                                    &lease_id,
+                                    &attempt_id,
+                                    now,
+                                )
+                                .await
+                            {
+                                if !send_code(&mut outgoing, err.code()).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            if let Err(err) = state
+                                .db()
+                                .ack_lease(environment_id, worker_id, &lease_id, accepted, now)
+                                .await
+                            {
+                                if !send_code(&mut outgoing, err.code()).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            debug_assert_eq!(claim.lease_id, lease_id);
+                            if !accepted {
+                                current_claim = None;
+                            }
                         }
-                        continue;
+                        _ => {}
                     }
-                    let _ = try_dispatch(state, environment_id, worker_id).await;
                 }
                 Some(Ok(Message::Ping(payload))) => {
                     if outgoing.send(Message::Pong(payload)).await.is_err() {
@@ -220,6 +273,19 @@ async fn run_connection(
                 _ => {}
             },
             Either::Right((Some(task), _)) => {
+                if let WsMessage::Task {
+                    task_id,
+                    attempt_id,
+                    lease_id,
+                    ..
+                } = &task
+                {
+                    current_claim = Some(ClaimResult {
+                        task_id: task_id.clone(),
+                        attempt_id: attempt_id.clone(),
+                        lease_id: lease_id.clone(),
+                    });
+                }
                 let Ok(text) = serde_json::to_string(&task) else {
                     break;
                 };
@@ -232,13 +298,39 @@ async fn run_connection(
     }
 }
 
+fn claim_matches(
+    claim: Option<&ClaimResult>,
+    session_worker: &str,
+    frame_worker: &str,
+    task_id: &str,
+    attempt_id: &str,
+    lease_id: &str,
+) -> bool {
+    claim.is_some_and(|claim| {
+        session_worker == frame_worker
+            && claim.task_id == task_id
+            && claim.attempt_id == attempt_id
+            && claim.lease_id == lease_id
+    })
+}
+
+async fn send_code(
+    outgoing: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    code: &str,
+) -> bool {
+    outgoing
+        .send(Message::Text(code.to_owned().into()))
+        .await
+        .is_ok()
+}
+
 pub(crate) async fn try_dispatch(
     state: &AppState,
     environment_id: &str,
     worker_id: &str,
-) -> orion_contracts::Result<()> {
+) -> orion_contracts::Result<Option<ClaimResult>> {
     let Some(connection) = state.workers().get(environment_id, worker_id).await else {
-        return Ok(());
+        return Ok(None);
     };
     let _dispatch = connection.dispatch.lock().await;
     let now = orion_db::Clock::now(&orion_db::SystemClock);
@@ -271,7 +363,7 @@ pub(crate) async fn try_dispatch(
                 .claim_next_pending_attempt(environment_id, worker_id, now)
                 .await?
             else {
-                return Ok(());
+                return Ok(None);
             };
             claim
         }
@@ -284,9 +376,9 @@ pub(crate) async fn try_dispatch(
         version: 1,
         worker_id: worker_id.to_owned(),
         environment_id: environment_id.to_owned(),
-        task_id: claim.task_id,
-        attempt_id: claim.attempt_id,
-        lease_id: claim.lease_id,
+        task_id: claim.task_id.clone(),
+        attempt_id: claim.attempt_id.clone(),
+        lease_id: claim.lease_id.clone(),
         targets: task.request_targets,
     };
     connection.sender.send(message).map_err(|_| {
@@ -295,7 +387,7 @@ pub(crate) async fn try_dispatch(
             "worker connection is not available",
         )
     })?;
-    Ok(())
+    Ok(Some(claim))
 }
 
 pub(crate) async fn try_dispatch_environment(
@@ -303,7 +395,7 @@ pub(crate) async fn try_dispatch_environment(
     environment_id: &str,
 ) -> orion_contracts::Result<()> {
     for worker_id in state.workers().worker_ids(environment_id).await {
-        try_dispatch(state, environment_id, &worker_id).await?;
+        let _ = try_dispatch(state, environment_id, &worker_id).await?;
     }
     Ok(())
 }
