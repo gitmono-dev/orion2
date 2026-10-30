@@ -304,3 +304,56 @@ async fn upgrade_rejects_missing_malformed_and_invalid_credentials_and_header() 
         }
     }
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn upgrade_rejects_invalid_claims_and_request_id() {
+    let session = InfraSession::from_env().expect("test infra");
+    for prefix in [
+        "wrong-iss",
+        "wrong-aud",
+        "expired",
+        "excessive-ttl",
+        "invalid-request-id",
+        "invalid-environment",
+        "invalid-jti",
+        "future-nbf",
+    ] {
+        let suffix = unique(prefix);
+        let environment_id = format!("env-{suffix}");
+        let mut claims = claims(&suffix, "worker01", &environment_id, "runner.connect");
+        match prefix {
+            "wrong-iss" => claims.iss = "https://orion.test/wrong-issuer".to_owned(),
+            "wrong-aud" => claims.aud = vec!["orion.v1.wrong-audience".to_owned()],
+            "expired" => claims.exp = claims.nbf,
+            "excessive-ttl" => claims.exp = claims.nbf + 901,
+            "invalid-environment" => claims.environment_id = "env:invalid".to_owned(),
+            "invalid-jti" => claims.jti = "jti:invalid".to_owned(),
+            "future-nbf" => {
+                claims.nbf += 60;
+                claims.exp += 60;
+            }
+            _ => {}
+        }
+        let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+        let request_id = if prefix == "invalid-request-id" {
+            "bad..request"
+        } else {
+            "req-valid01"
+        };
+        let expected_status = if prefix == "invalid-request-id" {
+            StatusCode::BAD_REQUEST
+        } else {
+            StatusCode::UNAUTHORIZED
+        };
+        let (address, server) = spawn_app().await;
+        let error = connect_optional(address, Some(&token), Some(request_id))
+            .await
+            .expect_err("upgrade must fail");
+        server.abort();
+        match error {
+            Error::Http(response) => assert_eq!(response.status(), expected_status),
+            other => panic!("unexpected connection error: {other}"),
+        }
+    }
+}
