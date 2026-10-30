@@ -941,3 +941,78 @@ async fn same_worker_l1_complete_after_l2_is_stale() {
             .expect("attempt");
     assert_eq!(attempt_status, "leased");
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn finalized_cursor_expires_failed_without_pending_window() {
+    let fx = store().await;
+    let db = &fx.db;
+    drain_expired_leases(db).await;
+    let environment_id = unique("env");
+    let worker_id = unique("worker");
+    let submitted = submitted_task(db, &environment_id).await;
+    register(db, &environment_id, &worker_id).await;
+    let claimed = db
+        .claim_next_pending_attempt(&environment_id, &worker_id, db.clock().now())
+        .await
+        .expect("claim")
+        .expect("work");
+    db.init_log_cursor(&environment_id, &claimed.attempt_id)
+        .await
+        .expect("init cursor");
+    let manifest_key = format!("{environment_id}/{}/log/manifest.json", claimed.attempt_id);
+    sqlx::query(
+        "UPDATE build_log_cursors
+         SET status = 'complete', latest_committed_sequence = 1, manifest_object_key = $3
+         WHERE attempt_id = $1 AND environment_id = $2",
+    )
+    .bind(&claimed.attempt_id)
+    .bind(&environment_id)
+    .bind(&manifest_key)
+    .execute(db.pool())
+    .await
+    .expect("finalized cursor");
+    let other_worker = unique("worker");
+    register(db, &environment_id, &other_worker).await;
+    db.clock().advance(TimeDelta::seconds(LEASE_TTL_SECS + 1));
+    let mut txn = db.begin().await.expect("begin");
+    db.expire_leases_in_txn(
+        &mut txn,
+        db.clock().now(),
+        ExpireLeasesQuery { limit: Some(10) },
+    )
+    .await
+    .expect("expire");
+    assert!(
+        db.claim_next_pending_attempt(&environment_id, &other_worker, db.clock().now())
+            .await
+            .expect("claim before commit")
+            .is_none()
+    );
+    txn.commit().await.expect("commit");
+    assert!(
+        db.claim_next_pending_attempt(&environment_id, &other_worker, db.clock().now())
+            .await
+            .expect("claim after commit")
+            .is_none()
+    );
+    let attempt_status: String =
+        sqlx::query_scalar("SELECT status FROM build_attempts WHERE attempt_id = $1")
+            .bind(&claimed.attempt_id)
+            .fetch_one(db.pool())
+            .await
+            .expect("attempt");
+    assert_eq!(attempt_status, "failed");
+    let task = db
+        .get_task(&environment_id, &submitted.task_id)
+        .await
+        .expect("task");
+    assert_eq!(task.status, "failed");
+    let lease_status: String =
+        sqlx::query_scalar("SELECT status FROM dispatch_leases WHERE lease_id = $1")
+            .bind(&claimed.lease_id)
+            .fetch_one(db.pool())
+            .await
+            .expect("lease");
+    assert_eq!(lease_status, "expired");
+}

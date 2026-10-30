@@ -1,10 +1,11 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use orion_contracts::ErrorEnvelope;
+use orion_contracts::{ErrorEnvelope, LogManifest};
 use orion_db::{
     ClaimResult, Clock, CompleteAttempt, OrionDb, RandomIdGenerator, RegisterSession, SubmitTask,
     SystemClock,
 };
+use orion_logs::{AppendChunk, FinalizeLogs, LogService, MemoryObjectStore, ObjectStore};
 use orion_server::AppState;
 use orion_test_support::InfraSession;
 use sqlx::PgPool;
@@ -219,4 +220,68 @@ async fn janitor_drains_101_leases_and_stops_with_server() {
         lease_status(fixture.db.pool(), &claim.lease_id).await,
         "claimed"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn finalized_cursor_expires_failed_and_keeps_manifest() {
+    let _guard = TEST_LOCK.lock().await;
+    let fixture = fixture().await;
+    let logs = LogService::new(
+        OrionDb::new(fixture.db.pool().clone(), SystemClock, RandomIdGenerator),
+        MemoryObjectStore::new(),
+    );
+    let environment_id = unique("env-janitor-finalized");
+    let claim = create_lease(logs.db(), &environment_id).await;
+    logs.append_chunk(AppendChunk {
+        environment_id: environment_id.clone(),
+        attempt_id: claim.attempt_id.clone(),
+        worker_id: "worker01".to_owned(),
+        lease_id: claim.lease_id.clone(),
+        sequence: 1,
+        chunk: "final chunk".to_owned(),
+        now: SystemClock.now(),
+    })
+    .await
+    .expect("append");
+    let finalized = logs
+        .finalize_logs(FinalizeLogs {
+            environment_id: environment_id.clone(),
+            attempt_id: claim.attempt_id.clone(),
+            worker_id: "worker01".to_owned(),
+            lease_id: claim.lease_id.clone(),
+            now: SystemClock.now(),
+        })
+        .await
+        .expect("finalize");
+    expire(&fixture.db, std::slice::from_ref(&claim.lease_id)).await;
+    let state = app_state(&fixture).await;
+    orion_server::janitor_tick(&state)
+        .await
+        .expect("janitor tick");
+    let attempt_status: String = sqlx::query_scalar(
+        "SELECT status FROM build_attempts WHERE attempt_id = $1 AND environment_id = $2",
+    )
+    .bind(&claim.attempt_id)
+    .bind(&environment_id)
+    .fetch_one(fixture.db.pool())
+    .await
+    .expect("attempt status");
+    assert_eq!(attempt_status, "failed");
+    let task_status: String =
+        sqlx::query_scalar("SELECT status FROM tasks WHERE task_id = $1 AND environment_id = $2")
+            .bind(&claim.task_id)
+            .bind(&environment_id)
+            .fetch_one(fixture.db.pool())
+            .await
+            .expect("task status");
+    assert_eq!(task_status, "failed");
+    let body = logs
+        .store()
+        .get(&finalized.manifest_object_key)
+        .await
+        .expect("manifest remains");
+    let manifest: LogManifest = serde_json::from_slice(&body).expect("manifest JSON");
+    manifest.validate().expect("valid manifest");
+    assert_eq!(manifest.last_sequence, 1);
 }

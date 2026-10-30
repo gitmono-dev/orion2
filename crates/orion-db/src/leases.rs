@@ -733,23 +733,37 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             if current_lease.as_deref() == Some(lease_id.as_str())
                 && (attempt_status == "leased" || attempt_status == "running")
             {
-                sqlx::query(
-                    "UPDATE build_attempts
-                     SET status = 'pending', worker_id = NULL, lease_id = NULL, updated_at = $3
+                let cursor_status: Option<String> = sqlx::query_scalar(
+                    "SELECT status FROM build_log_cursors
                      WHERE attempt_id = $1 AND environment_id = $2",
                 )
                 .bind(&attempt_id)
                 .bind(&environment_id)
+                .fetch_optional(&mut **txn)
+                .await
+                .map_err(persist_error)?;
+                let finalized = cursor_status.as_deref() == Some("complete");
+                let next_attempt_status = if finalized { "failed" } else { "pending" };
+                let next_task_status = if finalized { "failed" } else { "accepted" };
+                sqlx::query(
+                    "UPDATE build_attempts
+                     SET status = $3, worker_id = NULL, lease_id = NULL, updated_at = $4
+                     WHERE attempt_id = $1 AND environment_id = $2",
+                )
+                .bind(&attempt_id)
+                .bind(&environment_id)
+                .bind(next_attempt_status)
                 .bind(now)
                 .execute(&mut **txn)
                 .await
                 .map_err(persist_error)?;
                 sqlx::query(
-                    "UPDATE tasks SET status = 'accepted', updated_at = $3
+                    "UPDATE tasks SET status = $3, updated_at = $4
                      WHERE task_id = $1 AND environment_id = $2",
                 )
                 .bind(&task_id)
                 .bind(&environment_id)
+                .bind(next_task_status)
                 .bind(now)
                 .execute(&mut **txn)
                 .await
