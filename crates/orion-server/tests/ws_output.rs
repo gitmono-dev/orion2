@@ -451,3 +451,60 @@ async fn close_disconnects_session_without_changing_lease() {
     assert_eq!(lease_after, lease_before);
     worker.server.abort();
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn mismatched_output_identifiers_do_not_store_chunks() {
+    let _guard = TEST_LOCK.lock().await;
+    let mut worker = dispatched_worker().await;
+    output(&mut worker.socket, &worker.claim, 1, "one").await;
+    wait_sequence(&worker, 1).await;
+    for field in ["task_id", "attempt_id", "worker_id", "lease_id"] {
+        let mut message = WsMessage::Output {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: "worker01".to_owned(),
+            task_id: worker.claim.task_id.clone(),
+            attempt_id: worker.claim.attempt_id.clone(),
+            lease_id: worker.claim.lease_id.clone(),
+            sequence: 2,
+            chunk: "two".to_owned(),
+        };
+        match &mut message {
+            WsMessage::Output {
+                worker_id,
+                task_id,
+                attempt_id,
+                lease_id,
+                ..
+            } => match field {
+                "task_id" => *task_id = "task-other01".to_owned(),
+                "attempt_id" => *attempt_id = "att-other01".to_owned(),
+                "worker_id" => *worker_id = "worker02".to_owned(),
+                "lease_id" => *lease_id = "lease-other01".to_owned(),
+                _ => unreachable!(),
+            },
+            _ => unreachable!(),
+        }
+        worker
+            .socket
+            .send(Message::Text(
+                serde_json::to_string(&message).expect("output").into(),
+            ))
+            .await
+            .expect("send mismatched output");
+        assert_eq!(
+            response(&mut worker.socket).await,
+            Message::Text("stale_lease".to_owned().into()),
+            "{field}"
+        );
+        let error = worker
+            .store
+            .get(&chunk_key(&worker, 2))
+            .await
+            .expect_err("no mismatched chunk");
+        assert_eq!(error.code(), orion_contracts::ErrorEnvelope::NOT_FOUND);
+        assert_eq!(cursor(&worker).await.latest_committed_sequence, 1);
+    }
+    worker.server.abort();
+}
