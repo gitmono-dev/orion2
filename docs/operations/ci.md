@@ -32,9 +32,13 @@ harness, then asserts `public` is empty again, creates
 `artifacts/pt01/${RUN_ID}/logs`, and tees each `orion-db` ignored target
 (`migrate`, `tasks`, `leases`, `target_status`, `images`, `log_cursor`,
 `crash_windows`, `forward_upgrade`, `log_lease`) plus `orion-logs`
-ignored targets (`append`, `hub`, `resume`, `rustfs`) before teardown.
-`collect-evidence.sh` parses those existing logs and does not re-run
-ignored tests.
+ignored targets (`append`, `hub`, `resume`, `rustfs`) and `orion-server`
+ignored targets (`http`, `ws`, `ws_ack`, `ws_output`, `sse`, `targets`,
+`janitor`, `app_state`) before teardown. `collect-evidence.sh` parses
+those existing logs and does not re-run ignored tests. `sanitize.py`
+reads the tracked example's non-comment values for redaction, and
+`check-evidence.sh` rejects those values and fixed credential patterns in
+the evidence.
 
 Missing `RUN_ID`, Docker, readiness, zero-test targets, leftover fixtures, or
 a secret in `artifacts/pt01/<RUN_ID>` all fail non-zero. `run-integration.sh`

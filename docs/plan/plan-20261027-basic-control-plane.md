@@ -1261,7 +1261,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** 确认 `http`、`ws`、`ws_ack`、`ws_output`、`sse`、`targets`、`janitor`、`app_state` 已在四份 CI 脚本里。代码提交不把 PT-04 写成已实现。CI 全绿后的文档提交才改 `plan-long.md`。
 
@@ -1271,21 +1271,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| 本计划新增的 ignored target 在成稿时还不在 required_targets | `scripts/ci/check-evidence.sh` |
+| 八個 server target 全部 passed 大於 0、failed 等於 0；closeout integration、隔離與 evidence 全數通過；遮罩測試通過 | 本文件 PT04-09 執行證據；`RUN_ID=pt04-closeout`；`evidence ok` |
+| fmt、clippy、workspace 測試與 build 全數通過；Codex review PASS，無 P0/P1；plan-long 尚未標為已實現 | 本文件 PT04-09 執行證據；review `01a18b5b-4be9-7cf2-a6c2-70cb24e15070` |
 
 **Acceptance criteria:**
 
-- [ ] `scripts/ci/validate-workflow.py` 的退出码是 0。
-- [ ] `scripts/ci/check-evidence.sh "artifacts/pt01/pt04-closeout"` 的退出码是 0。
-- [ ] 代码提交推送之后，本卡 Acceptance 等于 `remote-pending`。
+- [x] `scripts/ci/validate-workflow.py` 的退出码是 0。
+- [x] `scripts/ci/check-evidence.sh "artifacts/pt01/pt04-closeout"` 的退出码是 0。
+- [x] 代码提交推送之后，本卡 Acceptance 等于 `remote-pending`。
 - [ ] CI 全绿之后的文档提交把 `plan-long.md` 的 PT-04 状态写成已实现。
 
 **Verification:**
 
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出码是 0。
-- [ ] `export RUN_ID=pt04-closeout` 之后，`scripts/ci/run-integration.sh` 退出码是 0。
-- [ ] `scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"` 退出码是 0。
-- [ ] `scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 退出码是 0。
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出码是 0。
+- [x] `export RUN_ID=pt04-closeout` 之后，`scripts/ci/run-integration.sh` 退出码是 0。
+- [x] `scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"` 退出码是 0。
+- [x] `scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 退出码是 0。
 
 **Full-suite trigger:** `T-5: 计划要求收口时核对全部 server target`
 
@@ -4392,6 +4393,7 @@
 | 2026-10-30 05:41:00 UTC | PT04-69 | `RUN_ID=pt04-69-20261030-b cargo test -p orion-db --test leases -- --ignored`；`RUN_ID=pt04-69-20261030-a cargo test -p orion-server --test janitor -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-69-20261030-c scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 41006781720 -R gitmono-dev/orion2` | 全部退出碼 0。complete cursor 到期後 attempt/task 均 failed；第二 worker 提交前後不可 claim；manifest 保留且有效；leases 23 passed、janitor 3 passed，均 0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `0f47b1a488af189a3e3230aafb7c94a933e4bfdf`；測試資源已清理 | 已推送 `0f47b1a`；Codex review `01a18b29-0992-7ad1-a27e-5710d41e3246` 複審 PASS，無 P0/P1；done/complete |
 | 2026-10-30 05:41:00 UTC | PT04-23 | `RUN_ID=pt04-23-20261030-a cargo test -p orion-server --test app_state -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-23-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 41008053074 -R gitmono-dev/orion2` | 全部退出碼 0。同 pool 第二個 AppState conflict 且不留 listener；connected session 不變，第一個服務持續健康；app_state 1 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `61d32daacb5aeb572e456f36d988028060c3dc41`；測試資源已清理 | 已推送 `61d32da`；Codex review `01a18b3a-340a-7dc3-abed-295994d4e58c` PASS，無 P0/P1；done/complete |
 | 2026-10-30 05:45:07 UTC | PT04-26 | `RUN_ID=pt04-26-20261030-c cargo test -p orion-server --test app_state -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。同 pool 停止後可重啟；舊 connected session 在 accept 前斷開；同 worker 可再註冊；有效 lease 同 ID 重送且行數不變；時間過期 lease 不重送；app_state 2 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18b47-671b-7ff0-ad17-c82535343567` 複審 PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-30 05:56:17 UTC | PT04-09 | `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-closeout scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"`；`scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。八個 server target 全部 passed 大於 0、failed 等於 0；closeout integration、隔離與 evidence 全數通過；遮罩測試通過；全量無失敗；測試資源已清理 | Codex review `01a18b5b-4be9-7cf2-a6c2-70cb24e15070` PASS，無 P0/P1；Acceptance 為 remote-pending |
 
 ## 完成判据
 
