@@ -81,6 +81,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tasks", post(create_task))
         .route("/v1/tasks/{task_id}", get(get_task))
         .route("/v1/tasks/{task_id}/retry", post(retry_task))
+        .route("/v1/attempts/{attempt_id}/logs", get(crate::sse::logs))
         .route("/v1/workers", get(crate::ws::workers))
         .layer(DefaultBodyLimit::max(65536))
         .with_state(state)
@@ -298,7 +299,7 @@ fn required_id_header<'a>(
     Ok(value)
 }
 
-fn request_error(err: ErrorEnvelope, request_id: &str) -> ApiError {
+pub(crate) fn request_error(err: ErrorEnvelope, request_id: &str) -> ApiError {
     error_response(
         StatusCode::BAD_REQUEST,
         err.code().to_owned(),
@@ -317,7 +318,7 @@ fn jwt_error(err: impl std::fmt::Display, request_id: &str) -> ApiError {
     )
 }
 
-fn submit_error(err: ErrorEnvelope, request_id: &str) -> ApiError {
+pub(crate) fn submit_error(err: ErrorEnvelope, request_id: &str) -> ApiError {
     let status = match err.code() {
         ErrorEnvelope::CONFLICT => StatusCode::CONFLICT,
         ErrorEnvelope::NOT_FOUND => StatusCode::NOT_FOUND,
@@ -327,7 +328,7 @@ fn submit_error(err: ErrorEnvelope, request_id: &str) -> ApiError {
     error_response(status, err.code().to_owned(), err.error.message, request_id)
 }
 
-fn error_response(
+pub(crate) fn error_response(
     status: StatusCode,
     code: impl Into<String>,
     message: impl Into<String>,

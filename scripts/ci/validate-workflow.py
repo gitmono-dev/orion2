@@ -39,7 +39,7 @@ ORION_LOGS_TARGETS = (
     "rustfs",
 )
 
-ORION_SERVER_TARGETS = ("http", "ws", "ws_ack", "ws_output")
+ORION_SERVER_TARGETS = ("http", "ws", "ws_ack", "ws_output", "sse")
 
 PINNED_ACTION = re.compile(
     r"uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}\b"

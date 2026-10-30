@@ -1073,7 +1073,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** done / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只覆盖 output 的四个标识。每个标识分别验收响应 code 和不写对象。复用 `ws_output`。
 
@@ -1136,7 +1136,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** 只实现 logs SSE。targets GET 由 PT04-22 承接。本卡新增 ignored target `sse`。
 
@@ -1146,22 +1146,23 @@
 
 | 事实 | 证据 |
 |---|---|
-| LogHub 已有 subscribe | `crates/orion-logs/src/hub.rs` |
+| 52 筆 chunk 跨頁且各一次；live 與 complete 同號各一次；續讀無重播；跨 environment 404、游標不符 400、scope 401；sse 2 passed、0 failed | 本文件 PT04-07 執行證據；`RUN_ID=pt04-07-20261030-g` |
+| fmt、clippy、workspace 測試與 build 全數通過；lib 15 passed、0 failed；workflow validation、整合與 evidence 檢查通過；Codex review PASS，無 P0/P1 | `RUN_ID=pt04-07-20261030-h`；`evidence ok`；review `01a18ad6-3f6e-7f13-bbe3-9d535cdc3ac2` |
 
 **Acceptance criteria:**
 
-- [ ] 历史 chunk 数大于 `LOG_READ_LIMIT_DEFAULT` 时，每个 sequence 仍恰好出现一次。
-- [ ] 历史读取期间追加的 chunk 在 SSE 里出现一次。
-- [ ] 用最后的 sequence 续读时，已发送的 sequence 不再出现。
-- [ ] 其他 environment 的 attempt 返回 404。
-- [ ] `after` 与 `Last-Event-ID` 的数值不同时返回 400。
-- [ ] `log.complete` 与最后一条 chunk 共用 sequence 时，complete 仍出现一次。
-- [ ] finalize 之后才连接的客户端收到 `log.complete`。
-- [ ] scope 为 `task.read` 时 logs 返回 401。
+- [x] 历史 chunk 数大于 `LOG_READ_LIMIT_DEFAULT` 时，每个 sequence 仍恰好出现一次。
+- [x] 历史读取期间追加的 chunk 在 SSE 里出现一次。
+- [x] 用最后的 sequence 续读时，已发送的 sequence 不再出现。
+- [x] 其他 environment 的 attempt 返回 404。
+- [x] `after` 与 `Last-Event-ID` 的数值不同时返回 400。
+- [x] `log.complete` 与最后一条 chunk 共用 sequence 时，complete 仍出现一次。
+- [x] finalize 之后才连接的客户端收到 `log.complete`。
+- [x] scope 为 `task.read` 时 logs 返回 401。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test sse -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test sse -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target sse`
 
@@ -1169,7 +1170,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-server/src/sse.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/tests/sse.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/api/orion-v1.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `Cargo.lock`、`crates/orion-server/Cargo.toml`、`crates/orion-server/src/http.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/src/sse.rs`、`crates/orion-server/tests/sse.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/api/orion-v1.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -1990,7 +1991,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** done / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只覆盖 complete 的 task_id 和 attempt_id。每个标识同时验收响应、attempt 不变和 log cursor 不变。worker_id 与 lease_id 由 PT04-47 承接。复用 `ws_output`。
 
@@ -2165,7 +2166,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** done / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** WebSocket 关闭时调用已有 `disconnect`。复用 `ws_output`。
 
@@ -2903,7 +2904,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** done / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 覆盖 complete 的 worker_id 和 lease_id。每个标识同时验收响应、attempt 不变和 log cursor 不变。
 
@@ -4373,10 +4374,11 @@
 | 2026-10-30 01:56:37 UTC | PT04-58 | `RUN_ID=pt04-58-20261030-a cargo test -p orion-server --test ws_ack -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40986580215 -R gitmono-dev/orion2` | 全部退出碼 0。worker／lease 錯配均回覆 `stale_lease`，既有 status 與 updated_at 不變；ws_ack 7 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `9183f4ea5523bdd6619483c01d4c12efc3db45d5`；測試資源已清理 | 已推送 `9183f4e`；Codex review `01a18a6e-1d3e-7b40-a3c7-892145a4ca9d` PASS，無 P0/P1；done/complete |
 | 2026-10-30 02:18:07 UTC | PT04-06 | `RUN_ID=pt04-06-20261030-b cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-06-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 40987962146 -R gitmono-dev/orion2` | 全部退出碼 0。chunk 與 manifest 可從 RustFS 讀回；成功／失敗 complete 順序正確；空日誌不進終態；過期 output 無新物件；ws_output 4 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `58578a6d0b752fb61a1ab3aa888bf19b0a916f48`；測試資源已清理 | 已推送 `58578a6`；Codex review `01a18a78-400d-7821-b049-183269ce5a97` PASS，無 P0/P1；done/complete |
 | 2026-10-30 02:18:07 UTC | PT04-57 | `RUN_ID=pt04-57-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40988668592 -R gitmono-dev/orion2` | 全部退出碼 0。到期 complete 回覆 `stale_lease`，attempt 保持 leased，cursor 保持原狀；ws_output 5 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `9bbe0cce0359ad915eef0227f68a0575eda376c6`；測試資源已清理 | 已推送 `9bbe0cc`；Codex review `01a18a7f-e7c2-73b0-a9b5-dcaabbcd3df5` PASS，無 P0/P1；done/complete |
-| 2026-10-30 02:13:36 UTC | PT04-32 | `RUN_ID=pt04-32-20261030-d cargo test -p orion-server --test ws_output -- --ignored`；`RUN_ID=pt04-32-20261030-d cargo test -p orion-server --lib -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。關閉後 session 為 disconnected，lease 不變；舊 session 清理不會斷開新 session；ws_output 6 passed、0 failed；替換測試通過；全量無失敗；測試資源已清理 | Codex review `01a18a87-097f-75d2-aeac-239f074395b0` 複審 PASS，無 P0/P1；Acceptance 為 remote-pending |
-| 2026-10-30 02:18:07 UTC | PT04-24 | `RUN_ID=pt04-24-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。四個識別欄位錯配均回覆 `stale_lease`，無新 chunk，cursor 不變；ws_output 7 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18a9a-a83d-71f1-8d60-642ca412fdf4` PASS，無 P0/P1；Acceptance 為 remote-pending |
-| 2026-10-30 02:27:46 UTC | PT04-29 | `RUN_ID=pt04-29-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。task／attempt 錯配均回覆 `stale_lease`，attempt 保持 leased，cursor 不變；ws_output 8 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18aa0-8e73-7a50-816b-aa768aa55893` PASS，無 P0/P1；Acceptance 為 remote-pending |
-| 2026-10-30 02:33:06 UTC | PT04-47 | `RUN_ID=pt04-47-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。worker／lease 錯配均回覆 `stale_lease`，attempt 保持 leased，cursor 不變；ws_output 9 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18aa6-7689-7a43-80e6-fdc06b795999` PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-30 02:57:04 UTC | PT04-32 | `RUN_ID=pt04-32-20261030-d cargo test -p orion-server --test ws_output -- --ignored`；`RUN_ID=pt04-32-20261030-d cargo test -p orion-server --lib -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40990781473 -R gitmono-dev/orion2` | 全部退出碼 0。關閉後 session 為 disconnected，lease 不變；舊 session 清理不會斷開新 session；ws_output 6 passed、0 failed；替換測試通過；全量無失敗；遠端 `completed / success`，headSha `9d05aacf2fe49b1cb3c8247b5b0e5367236c28e2`；測試資源已清理 | 已推送 `9d05aac`；Codex review `01a18a87-097f-75d2-aeac-239f074395b0` 複審 PASS，無 P0/P1；done/complete |
+| 2026-10-30 02:57:04 UTC | PT04-24 | `RUN_ID=pt04-24-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40991402308 -R gitmono-dev/orion2` | 全部退出碼 0。四個識別欄位錯配均回覆 `stale_lease`，無新 chunk，cursor 不變；ws_output 7 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `8e83c34a38a68b39452037a6e448f4c24db75e91`；測試資源已清理 | 已推送 `8e83c34`；Codex review `01a18a9a-a83d-71f1-8d60-642ca412fdf4` PASS，無 P0/P1；done/complete |
+| 2026-10-30 02:57:04 UTC | PT04-29 | `RUN_ID=pt04-29-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40992049512 -R gitmono-dev/orion2` | 全部退出碼 0。task／attempt 錯配均回覆 `stale_lease`，attempt 保持 leased，cursor 不變；ws_output 8 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `c66a95dad1bb350c9e7f9463420f07130bb99a81`；測試資源已清理 | 已推送 `c66a95d`；Codex review `01a18aa0-8e73-7a50-816b-aa768aa55893` PASS，無 P0/P1；done/complete |
+| 2026-10-30 02:57:04 UTC | PT04-47 | `RUN_ID=pt04-47-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40992634593 -R gitmono-dev/orion2` | 全部退出碼 0。worker／lease 錯配均回覆 `stale_lease`，attempt 保持 leased，cursor 不變；ws_output 9 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `86e59db6317d896e91b11d13ab6a28c336122a34`；測試資源已清理 | 已推送 `86e59db`；Codex review `01a18aa6-7689-7a43-80e6-fdc06b795999` PASS，無 P0/P1；done/complete |
+| 2026-10-30 03:30:35 UTC | PT04-07 | `RUN_ID=pt04-07-20261030-g cargo test -p orion-server --test sse -- --ignored`；`cargo test -p orion-server --lib`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-07-20261030-h scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh` | 全部退出碼 0。52 筆 chunk 跨頁各一次，complete 同號各一次且續讀不重播；sse 2 passed、0 failed；lib 15 passed、0 failed；全量無失敗；integration evidence ok；測試資源已清理 | Codex review `01a18ad6-3f6e-7f13-bbe3-9d535cdc3ac2` PASS，無 P0/P1；Acceptance 為 remote-pending |
 
 ## 完成判据
 

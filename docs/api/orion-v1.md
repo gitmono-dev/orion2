@@ -83,7 +83,7 @@ OpenAPI snapshot: `crates/orion-contracts/snapshots/openapi-orion-v1.json`.
 
 JWT fixtures are claims JSON only. They use the test issuer `https://orion.test/issuer` and must not include signing keys. Service tokens are short-lived (`exp - nbf <= 900`).
 
-SSE resume: the event `cursor` equals the decimal `sequence`. Clients resume with that cursor; `01`, empty, and non-digits are rejected.
+SSE resume: the event `cursor` equals the decimal `sequence`. Clients resume with `after=<cursor>` or the same `Last-Event-ID`; when both are present they must match or the response is 400. `01`, empty, and non-digits are rejected. History is read in pages of at most 50 events, live events are deduplicated by event type and sequence, and `log.complete` is emitted once even when it shares the last chunk's sequence. A resume cursor suppresses replayed chunks, not the distinct completion event. Hub lag emits an `unavailable` error frame and ends the stream for a subsequent resume.
 
 Object keys reject `..`, absolute prefixes, extra segments, leading-zero sequences, environment-boundary mismatch, and image keys that are not `sha256/{hex64}`. Manifest keys use `.../log/manifest.json` and never embed a chunk-key list; `last_sequence` must be >= 1.
 

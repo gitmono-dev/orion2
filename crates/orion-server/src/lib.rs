@@ -5,6 +5,7 @@
 mod config;
 mod cursor;
 mod http;
+mod sse;
 mod ws;
 
 pub use config::{ConfigError, ServerConfig, boot_from_process_env, boot_with, load_config};

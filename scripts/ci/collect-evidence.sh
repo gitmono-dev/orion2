@@ -111,6 +111,7 @@ parse_existing_orion_db_log http
 parse_existing_orion_db_log ws
 parse_existing_orion_db_log ws_ack
 parse_existing_orion_db_log ws_output
+parse_existing_orion_db_log sse
 
 python3 - "${DIR}/counts" "${DIR}/case_counts.json" <<'PY'
 import json, sys
