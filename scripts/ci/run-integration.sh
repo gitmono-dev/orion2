@@ -165,6 +165,7 @@ run_orion_server_test ws
 run_orion_server_test ws_ack
 run_orion_server_test ws_output
 run_orion_server_test sse
+run_orion_server_test targets
 
 trap - EXIT
 main_cleanup

@@ -1683,7 +1683,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** 只实现 `GET /v1/attempts/{attempt_id}/targets`。本卡新增 ignored target `targets` 并写入四份 CI 脚本。
 
@@ -1693,22 +1693,23 @@
 
 | 事实 | 证据 |
 |---|---|
-| 列表函数由 PT04-17 提供 | 本文件 PT04-17 |
+| task.read 可翻頁讀出兩列且不重不漏；log.read 401、缺 request id 400、跨 environment 404；targets 2 passed、0 failed | 本文件 PT04-22 執行證據；`RUN_ID=pt04-22-20261030-a` |
+| fmt、clippy、workspace 測試與 build、workflow、完整 integration 與 evidence 全數通過；Codex review PASS，無 P0/P1 | `RUN_ID=pt04-22-20261030-b`；`evidence ok`；review `01a18b01-268f-72f3-b1a0-2ad80ab41b08` |
 
 **Acceptance criteria:**
 
-- [ ] scope 为 `task.read` 时返回已写入的 status 行。
-- [ ] scope 为 `log.read` 时返回 401。
-- [ ] 缺少 `X-Request-Id` 时返回 400。
-- [ ] attempt 至少有两行 status 时，`limit=1` 的响应行数等于 1。
-- [ ] attempt 至少有两行 status 时，`limit=1` 的响应含有 `next_cursor`。
-- [ ] 用上一响应的 `next_cursor` 取到的页不包含上一页的 `status_id`。
-- [ ] 按 `next_cursor` 翻到没有下一页之后，见到的 `status_id` 集合等于该 attempt 的全部 `status_id`。
-- [ ] 其他 environment 的 attempt 返回 404。
+- [x] scope 为 `task.read` 时返回已写入的 status 行。
+- [x] scope 为 `log.read` 时返回 401。
+- [x] 缺少 `X-Request-Id` 时返回 400。
+- [x] attempt 至少有两行 status 时，`limit=1` 的响应行数等于 1。
+- [x] attempt 至少有两行 status 时，`limit=1` 的响应含有 `next_cursor`。
+- [x] 用上一响应的 `next_cursor` 取到的页不包含上一页的 `status_id`。
+- [x] 按 `next_cursor` 翻到没有下一页之后，见到的 `status_id` 集合等于该 attempt 的全部 `status_id`。
+- [x] 其他 environment 的 attempt 返回 404。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test targets -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test targets -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target targets`
 
@@ -4381,6 +4382,7 @@
 | 2026-10-30 02:57:04 UTC | PT04-47 | `RUN_ID=pt04-47-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40992634593 -R gitmono-dev/orion2` | 全部退出碼 0。worker／lease 錯配均回覆 `stale_lease`，attempt 保持 leased，cursor 不變；ws_output 9 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `86e59db6317d896e91b11d13ab6a28c336122a34`；測試資源已清理 | 已推送 `86e59db`；Codex review `01a18aa6-7689-7a43-80e6-fdc06b795999` PASS，無 P0/P1；done/complete |
 | 2026-10-30 04:02:13 UTC | PT04-07 | `RUN_ID=pt04-07-20261030-g cargo test -p orion-server --test sse -- --ignored`；`cargo test -p orion-server --lib`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-07-20261030-h scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 40998076983 -R gitmono-dev/orion2` | 全部退出碼 0。52 筆 chunk 跨頁各一次，complete 同號各一次且續讀不重播；sse 2 passed、0 failed；lib 15 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `aa2bfde6e442941e010d46e2669e4d30ec980eb2`；測試資源已清理 | 已推送 `aa2bfde`；Codex review `01a18ad6-3f6e-7f13-bbe3-9d535cdc3ac2` PASS，無 P0/P1；done/complete |
 | 2026-10-30 04:02:13 UTC | PT04-39 | `RUN_ID=pt04-39-20261030-e cargo test -p orion-server --test sse -- --ignored`；`cargo test -p orion-server --lib`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。live 與歷史完成態在 complete 後 EOF；complete 等待前序 chunk；Lagged 的非 SseEvent error 後 EOF；缺或非法 request id 為 400；sse 2 passed、0 failed；lib 20 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18ae4-34cf-7653-8d71-9a2b2bde1b33` 複審 PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-30 04:17:48 UTC | PT04-22 | `RUN_ID=pt04-22-20261030-a cargo test -p orion-server --test targets -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-22-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh` | 全部退出碼 0。task.read 跨頁取得完整 status_id 集合且無重複；log.read 401、缺 request id 400、跨 environment 404；targets 2 passed、0 failed；全量無失敗；integration evidence ok；測試資源已清理 | Codex review `01a18b01-268f-72f3-b1a0-2ad80ab41b08` PASS，無 P0/P1；Acceptance 為 remote-pending |
 
 ## 完成判据
 

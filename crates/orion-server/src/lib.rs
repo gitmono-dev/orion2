@@ -6,10 +6,22 @@ mod config;
 mod cursor;
 mod http;
 mod sse;
+mod targets;
 mod ws;
 
 pub use config::{ConfigError, ServerConfig, boot_from_process_env, boot_with, load_config};
-pub use http::{AppState, router};
+pub use http::AppState;
+
+pub fn router(state: AppState) -> axum::Router {
+    http::router(state.clone()).merge(
+        axum::Router::new()
+            .route(
+                "/v1/attempts/{attempt_id}/targets",
+                axum::routing::get(targets::list),
+            )
+            .with_state(state),
+    )
+}
 
 pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::io::Result<()> {
     state

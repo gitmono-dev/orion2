@@ -72,6 +72,7 @@ required_targets = [
     "ws_ack",
     "ws_output",
     "sse",
+    "targets",
 ]
 counts = {}
 counts_path = directory / "case_counts.json"
