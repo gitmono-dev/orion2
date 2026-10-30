@@ -78,11 +78,18 @@ impl WorkerRegistry {
             .collect()
     }
 
-    async fn remove(&self, session_id: &str) {
-        self.connections
-            .lock()
-            .await
-            .retain(|_, connection| connection.session_id != session_id);
+    async fn remove(&self, session_id: &str) -> bool {
+        let mut connections = self.connections.lock().await;
+        let key = connections
+            .iter()
+            .find(|(_, connection)| connection.session_id == session_id)
+            .map(|(key, _)| key.clone());
+        if let Some(key) = key {
+            connections.remove(&key);
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -157,7 +164,47 @@ async fn run_session(state: AppState, claims: JwtClaims, mut socket: WebSocket) 
         )
         .await;
     run_connection(&state, &environment_id, &worker_id, socket, &mut tasks).await;
-    state.workers().remove(&session_id).await;
+    if state.workers().remove(&session_id).await {
+        let _ = disconnect_session(&state, &environment_id, &worker_id, &session_id).await;
+    }
+}
+
+async fn disconnect_session(
+    state: &AppState,
+    environment_id: &str,
+    worker_id: &str,
+    session_id: &str,
+) -> orion_contracts::Result<()> {
+    let mut txn = state.db().begin().await?;
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT session_id FROM worker_sessions
+         WHERE environment_id = $1 AND worker_id = $2 AND session_id = $3
+           AND status = 'connected'
+         FOR UPDATE",
+    )
+    .bind(environment_id)
+    .bind(worker_id)
+    .bind(session_id)
+    .fetch_optional(&mut *txn)
+    .await
+    .map_err(|_| ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "persistence operation failed"))?;
+    if existing.is_none() {
+        return Ok(());
+    }
+    let now = orion_db::Clock::now(&orion_db::SystemClock);
+    if let Err(err) = state
+        .db()
+        .disconnect_in_txn(&mut txn, environment_id, worker_id, now)
+        .await
+    {
+        if err.code() == ErrorEnvelope::NOT_FOUND {
+            return Ok(());
+        }
+        return Err(err);
+    }
+    txn.commit()
+        .await
+        .map_err(|_| ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "persistence operation failed"))
 }
 
 async fn run_connection(
@@ -640,7 +687,7 @@ fn next_request_id() -> String {
 mod tests {
     use std::sync::Arc;
 
-    use super::WorkerRegistry;
+    use super::{WorkerRegistry, disconnect_session};
 
     #[tokio::test]
     async fn dispatch_lock_survives_session_replacement_and_removal() {
@@ -657,7 +704,7 @@ mod tests {
             .await
             .expect("first connection")
             .dispatch;
-        registry.remove("sess01").await;
+        assert!(registry.remove("sess01").await);
         let _second = registry
             .connect(
                 "env01".to_owned(),
@@ -671,5 +718,84 @@ mod tests {
             .expect("replacement connection")
             .dispatch;
         assert!(Arc::ptr_eq(&first, &second));
+    }
+
+    #[tokio::test]
+    async fn stale_session_cannot_remove_replacement() {
+        let registry = WorkerRegistry::default();
+        let _first = registry
+            .connect(
+                "env01".to_owned(),
+                "worker01".to_owned(),
+                "sess01".to_owned(),
+            )
+            .await;
+        let _replacement = registry
+            .connect(
+                "env01".to_owned(),
+                "worker01".to_owned(),
+                "sess02".to_owned(),
+            )
+            .await;
+        assert!(!registry.remove("sess01").await);
+        assert!(registry.get("env01", "worker01").await.is_some());
+        assert!(registry.remove("sess02").await);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires test infrastructure"]
+    async fn stale_disconnect_does_not_disconnect_new_database_session() {
+        let session = orion_test_support::InfraSession::from_env().expect("test infra");
+        let url = session
+            .postgres_connect_url()
+            .expect("postgres url")
+            .as_url();
+        let state = crate::AppState::connect(&url, session.jwt_hmac_secret())
+            .await
+            .expect("app state");
+        orion_db::migrate(state.db().pool()).await.expect("migrate");
+        let environment_id = "env-disconnect-race";
+        let first = state
+            .db()
+            .register_session(orion_db::RegisterSession {
+                environment_id: environment_id.to_owned(),
+                worker_id: "worker01".to_owned(),
+                hostname: "worker-host01".to_owned(),
+                credential_id: "worker01".to_owned(),
+                request_id: "req-first01".to_owned(),
+                actor: "worker01".to_owned(),
+            })
+            .await
+            .expect("first session");
+        let now = orion_db::Clock::now(&orion_db::SystemClock);
+        state
+            .db()
+            .disconnect(environment_id, "worker01", now)
+            .await
+            .expect("disconnect first");
+        let replacement = state
+            .db()
+            .register_session(orion_db::RegisterSession {
+                environment_id: environment_id.to_owned(),
+                worker_id: "worker01".to_owned(),
+                hostname: "worker-host01".to_owned(),
+                credential_id: "worker01".to_owned(),
+                request_id: "req-second01".to_owned(),
+                actor: "worker01".to_owned(),
+            })
+            .await
+            .expect("replacement session");
+        disconnect_session(&state, environment_id, "worker01", &first)
+            .await
+            .expect("stale disconnect is a no-op");
+        let connected: String = sqlx::query_scalar(
+            "SELECT session_id FROM worker_sessions
+             WHERE environment_id = $1 AND worker_id = 'worker01' AND status = 'connected'",
+        )
+        .bind(environment_id)
+        .fetch_one(state.db().pool())
+        .await
+        .expect("connected replacement");
+        assert_eq!(connected, replacement);
     }
 }

@@ -413,3 +413,41 @@ async fn expired_complete_is_stale_without_changing_attempt_or_cursor() {
     assert_eq!(after.manifest_object_key, before.manifest_object_key);
     worker.server.abort();
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn close_disconnects_session_without_changing_lease() {
+    let _guard = TEST_LOCK.lock().await;
+    let mut worker = dispatched_worker().await;
+    let lease_before: String =
+        sqlx::query_scalar("SELECT status FROM dispatch_leases WHERE lease_id = $1")
+            .bind(&worker.claim.lease_id)
+            .fetch_one(&worker.pool)
+            .await
+            .expect("lease before close");
+    worker.socket.close(None).await.expect("close websocket");
+    let mut session = String::new();
+    for _ in 0..60 {
+        session = sqlx::query_scalar(
+            "SELECT status FROM worker_sessions
+             WHERE environment_id = $1 AND worker_id = 'worker01'",
+        )
+        .bind(&worker.environment_id)
+        .fetch_one(&worker.pool)
+        .await
+        .expect("session status");
+        if session == "disconnected" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(session, "disconnected");
+    let lease_after: String =
+        sqlx::query_scalar("SELECT status FROM dispatch_leases WHERE lease_id = $1")
+            .bind(&worker.claim.lease_id)
+            .fetch_one(&worker.pool)
+            .await
+            .expect("lease after close");
+    assert_eq!(lease_after, lease_before);
+    worker.server.abort();
+}
