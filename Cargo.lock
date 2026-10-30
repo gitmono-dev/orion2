@@ -1812,6 +1812,7 @@ dependencies = [
  "jsonwebtoken",
  "orion-contracts",
  "orion-db",
+ "orion-logs",
  "orion-test-support",
  "serde_json",
  "sqlx",

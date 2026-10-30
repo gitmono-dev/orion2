@@ -16,11 +16,18 @@ use orion_contracts::{
 };
 use orion_db::{OrionDb, RandomIdGenerator, RetryTask, SubmitTask, SystemClock};
 
+type AppLogService = orion_logs::LogService<
+    SystemClock,
+    RandomIdGenerator,
+    orion_logs::RetryingStore<orion_logs::AwsS3Store>,
+>;
+
 #[derive(Clone)]
 pub struct AppState {
     db: Arc<OrionDb<SystemClock, RandomIdGenerator>>,
     jwt_hmac_secret: Arc<str>,
     workers: crate::ws::WorkerRegistry,
+    logs: Option<Arc<AppLogService>>,
 }
 
 impl AppState {
@@ -32,6 +39,26 @@ impl AppState {
             db: Arc::new(OrionDb::new(pool, SystemClock, RandomIdGenerator)),
             jwt_hmac_secret: Arc::from(jwt_hmac_secret.to_owned()),
             workers: crate::ws::WorkerRegistry::default(),
+            logs: None,
+        })
+    }
+
+    pub fn with_log_store(
+        mut self,
+        config: orion_logs::AwsS3Config,
+    ) -> Result<Self, ErrorEnvelope> {
+        let store = orion_logs::AwsS3Store::new(config)?;
+        let db = OrionDb::new(self.db.pool().clone(), SystemClock, RandomIdGenerator);
+        self.logs = Some(Arc::new(AppLogService::new(
+            db,
+            orion_logs::RetryingStore::new(store),
+        )));
+        Ok(self)
+    }
+
+    pub(crate) fn logs(&self) -> Result<&AppLogService, ErrorEnvelope> {
+        self.logs.as_deref().ok_or_else(|| {
+            ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "object store is not configured")
         })
     }
 

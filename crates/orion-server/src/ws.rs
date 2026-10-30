@@ -330,6 +330,164 @@ async fn run_connection(
                                 continue;
                             }
                         }
+                        WsMessage::Output {
+                            worker_id: output_worker,
+                            task_id,
+                            attempt_id,
+                            lease_id,
+                            sequence,
+                            chunk,
+                            ..
+                        } => {
+                            if !claim_matches(
+                                current_claim.as_ref(),
+                                worker_id,
+                                &output_worker,
+                                &task_id,
+                                &attempt_id,
+                                &lease_id,
+                            ) {
+                                if !send_code(&mut outgoing, ErrorEnvelope::STALE_LEASE).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            let now = orion_db::Clock::now(&orion_db::SystemClock);
+                            if let Err(err) = state
+                                .db()
+                                .require_active_lease(
+                                    environment_id,
+                                    worker_id,
+                                    &lease_id,
+                                    &attempt_id,
+                                    now,
+                                )
+                                .await
+                            {
+                                if !send_code(&mut outgoing, err.code()).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            if let Err(err) =
+                                ensure_log_cursor(state.db(), environment_id, &attempt_id).await
+                            {
+                                if !send_code(&mut outgoing, err.code()).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            let logs = match state.logs() {
+                                Ok(logs) => logs,
+                                Err(err) => {
+                                    if !send_code(&mut outgoing, err.code()).await {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                            };
+                            if let Err(err) = logs
+                                .append_chunk(orion_logs::AppendChunk {
+                                    environment_id: environment_id.to_owned(),
+                                    attempt_id,
+                                    worker_id: output_worker,
+                                    lease_id,
+                                    sequence,
+                                    chunk,
+                                    now,
+                                })
+                                .await
+                            {
+                                if !send_code(&mut outgoing, err.code()).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                        }
+                        WsMessage::Complete {
+                            worker_id: complete_worker,
+                            task_id,
+                            attempt_id,
+                            lease_id,
+                            success,
+                            exit_code,
+                            ..
+                        } => {
+                            if !claim_matches(
+                                current_claim.as_ref(),
+                                worker_id,
+                                &complete_worker,
+                                &task_id,
+                                &attempt_id,
+                                &lease_id,
+                            ) {
+                                if !send_code(&mut outgoing, ErrorEnvelope::STALE_LEASE).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            let now = orion_db::Clock::now(&orion_db::SystemClock);
+                            if let Err(err) = state
+                                .db()
+                                .require_active_lease(
+                                    environment_id,
+                                    worker_id,
+                                    &lease_id,
+                                    &attempt_id,
+                                    now,
+                                )
+                                .await
+                            {
+                                if !send_code(&mut outgoing, err.code()).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            let logs = match state.logs() {
+                                Ok(logs) => logs,
+                                Err(err) => {
+                                    if !send_code(&mut outgoing, err.code()).await {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                            };
+                            if let Err(err) = logs
+                                .finalize_logs(orion_logs::FinalizeLogs {
+                                    environment_id: environment_id.to_owned(),
+                                    attempt_id: attempt_id.clone(),
+                                    worker_id: complete_worker.clone(),
+                                    lease_id: lease_id.clone(),
+                                    now,
+                                })
+                                .await
+                            {
+                                if !send_code(&mut outgoing, err.code()).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            if let Err(err) = state
+                                .db()
+                                .complete_attempt(orion_db::CompleteAttempt {
+                                    environment_id: environment_id.to_owned(),
+                                    worker_id: complete_worker,
+                                    lease_id,
+                                    success,
+                                    exit_code,
+                                    request_id: next_request_id(),
+                                    actor: worker_id.to_owned(),
+                                    now,
+                                })
+                                .await
+                            {
+                                if !send_code(&mut outgoing, err.code()).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            current_claim = None;
+                        }
                         _ => {}
                     }
                 }

@@ -14,6 +14,7 @@ futures-util = { workspace = true }
 jsonwebtoken = { workspace = true }
 orion-contracts = { workspace = true }
 orion-db = { workspace = true }
+orion-logs = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }

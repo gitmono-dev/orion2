@@ -163,6 +163,7 @@ run_orion_logs_test rustfs
 run_orion_server_test http
 run_orion_server_test ws
 run_orion_server_test ws_ack
+run_orion_server_test ws_output
 
 trap - EXIT
 main_cleanup
