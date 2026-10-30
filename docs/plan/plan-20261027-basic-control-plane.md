@@ -1200,7 +1200,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** 游标尚未 `complete` 的过期 lease 回到可调度。本卡新增 ignored target `janitor`。单 AppState 由 PT04-23 承接。重启恢复由 PT04-26 承接。游标已 `complete` 而 `complete_attempt` 未落地由 PT04-69 承接。
 
@@ -1210,19 +1210,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| expire_leases 没有后台调用方 | `crates/orion-db/src/leases.rs` |
+| pending cursor 的 lease 到期後回到 pending 且 complete 為 stale_lease；單次 tick 到期 101 條；readiness 後停止 server，新 lease 不再到期；janitor 2 passed、0 failed | 本文件 PT04-08 執行證據；`RUN_ID=pt04-08-20261030-c` |
+| fmt、clippy、workspace 測試與 build、workflow、完整 integration 與 evidence 全數通過；Codex 複審 PASS，無 P0/P1 | `RUN_ID=pt04-08-20261030-d`；`evidence ok`；review `01a18b14-f3d8-7543-9596-a41785dd41a9` |
 
 **Acceptance criteria:**
 
-- [ ] now 超过 `expires_at` 之后，lease status 等于 `expired`。
-- [ ] log cursor 尚未 `complete` 时，同一轮之后 attempt status 等于 `pending`。
-- [ ] 对该 lease 的 complete 返回 `stale_lease`。
-- [ ] 101 条已过期 lease 在一次 janitor tick 之后 status 都等于 `expired`。
-- [ ] server 停止之后 janitor 不再把新的过期 lease 改成 expired。
+- [x] now 超过 `expires_at` 之后，lease status 等于 `expired`。
+- [x] log cursor 尚未 `complete` 时，同一轮之后 attempt status 等于 `pending`。
+- [x] 对该 lease 的 complete 返回 `stale_lease`。
+- [x] 101 条已过期 lease 在一次 janitor tick 之后 status 都等于 `expired`。
+- [x] server 停止之后 janitor 不再把新的过期 lease 改成 expired。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test janitor -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test janitor -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target janitor`
 
@@ -1683,7 +1684,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** done / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只实现 `GET /v1/attempts/{attempt_id}/targets`。本卡新增 ignored target `targets` 并写入四份 CI 脚本。
 
@@ -4384,7 +4385,8 @@
 | 2026-10-30 04:02:13 UTC | PT04-07 | `RUN_ID=pt04-07-20261030-g cargo test -p orion-server --test sse -- --ignored`；`cargo test -p orion-server --lib`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-07-20261030-h scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 40998076983 -R gitmono-dev/orion2` | 全部退出碼 0。52 筆 chunk 跨頁各一次，complete 同號各一次且續讀不重播；sse 2 passed、0 failed；lib 15 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `aa2bfde6e442941e010d46e2669e4d30ec980eb2`；測試資源已清理 | 已推送 `aa2bfde`；Codex review `01a18ad6-3f6e-7f13-bbe3-9d535cdc3ac2` PASS，無 P0/P1；done/complete |
 | 2026-10-30 04:25:21 UTC | PT04-39 | `RUN_ID=pt04-39-20261030-e cargo test -p orion-server --test sse -- --ignored`；`cargo test -p orion-server --lib`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 41000829842 -R gitmono-dev/orion2` | 全部退出碼 0。live 與歷史完成態在 complete 後 EOF；complete 等待前序 chunk；Lagged 的非 SseEvent error 後 EOF；缺或非法 request id 為 400；sse 2 passed、0 failed；lib 20 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `3f2250b63f54b312263afc54ccd5f5e1f833dc47`；測試資源已清理 | 已推送 `3f2250b`；Codex review `01a18ae4-34cf-7653-8d71-9a2b2bde1b33` 複審 PASS，無 P0/P1；done/complete |
 | 2026-10-30 04:25:21 UTC | PT04-63 | `RUN_ID=pt04-63-20261030-a cargo test -p orion-server --test targets -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。兩頁的每個 HTTP item 與資料庫原始列的 15 個 ADR 欄位完全相等，包含 created_at 與 updated_at；targets 2 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18b0a-f2d9-7642-922a-1767853269e6` PASS，無 P0/P1；Acceptance 為 remote-pending |
-| 2026-10-30 04:17:48 UTC | PT04-22 | `RUN_ID=pt04-22-20261030-a cargo test -p orion-server --test targets -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-22-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh` | 全部退出碼 0。task.read 跨頁取得完整 status_id 集合且無重複；log.read 401、缺 request id 400、跨 environment 404；targets 2 passed、0 failed；全量無失敗；integration evidence ok；測試資源已清理 | Codex review `01a18b01-268f-72f3-b1a0-2ad80ab41b08` PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-30 04:45:12 UTC | PT04-22 | `RUN_ID=pt04-22-20261030-a cargo test -p orion-server --test targets -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-22-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 41002216422 -R gitmono-dev/orion2` | 全部退出碼 0。task.read 跨頁取得完整 status_id 集合且無重複；log.read 401、缺 request id 400、跨 environment 404；targets 2 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `394fc083fd54cab3e881437bbdafbff1f2be9bd1`；測試資源已清理 | 已推送 `394fc08`；Codex review `01a18b01-268f-72f3-b1a0-2ad80ab41b08` PASS，無 P0/P1；done/complete |
+| 2026-10-30 04:45:12 UTC | PT04-08 | `RUN_ID=pt04-08-20261030-c cargo test -p orion-server --test janitor -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-08-20261030-d scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh` | 全部退出碼 0。pending cursor 重新排程且 complete 為 stale_lease；單次 tick 到期 101 條；readiness 後停止 server，新 lease 不再到期；janitor 2 passed、0 failed；全量無失敗；integration evidence ok；測試資源已清理 | Codex review `01a18b14-f3d8-7543-9596-a41785dd41a9` 複審 PASS，無 P0/P1；Acceptance 為 remote-pending |
 
 ## 完成判据
 

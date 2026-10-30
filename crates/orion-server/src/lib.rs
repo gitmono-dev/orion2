@@ -5,12 +5,14 @@
 mod config;
 mod cursor;
 mod http;
+mod janitor;
 mod sse;
 mod targets;
 mod ws;
 
 pub use config::{ConfigError, ServerConfig, boot_from_process_env, boot_with, load_config};
 pub use http::AppState;
+pub use janitor::tick as janitor_tick;
 
 pub fn router(state: AppState) -> axum::Router {
     http::router(state.clone()).merge(
@@ -29,7 +31,11 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         .mark_connected_sessions_disconnected()
         .await
         .map_err(std::io::Error::other)?;
-    axum::serve(listener, router(state)).await
+    let mut janitor = janitor::spawn(state.clone());
+    tokio::select! {
+        result = std::future::IntoFuture::into_future(axum::serve(listener, router(state))) => result,
+        _ = &mut janitor.task => Err(std::io::Error::other("janitor stopped")),
+    }
 }
 
 #[cfg(test)]
