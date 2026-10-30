@@ -15,9 +15,9 @@ jsonwebtoken = { workspace = true }
 orion-contracts = { workspace = true }
 orion-db = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 orion-test-support = { workspace = true }
-sqlx = { workspace = true }
 tokio-tungstenite = { workspace = true }

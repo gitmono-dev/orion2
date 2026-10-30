@@ -3,6 +3,7 @@
 #![deny(unsafe_code)]
 
 mod config;
+mod cursor;
 mod http;
 mod ws;
 

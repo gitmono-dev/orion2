@@ -1,8 +1,12 @@
+use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
-use orion_contracts::{JwtClaims, SERVER_RUNNER_JWT_POLICY, WsMessage};
+use orion_contracts::{
+    JwtClaims, RetryRequest, RetryResponse, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY,
+    TaskCreateRequest, TaskCreateResponse, WsMessage,
+};
 use orion_server::AppState;
 use orion_test_support::{InfraSession, encode_test_jwt};
 use sqlx::PgPool;
@@ -118,6 +122,146 @@ async fn register(socket: &mut Client, worker_id: &str, environment_id: &str) {
         .send(Message::Text(text.into()))
         .await
         .expect("send register");
+}
+
+async fn next_task(socket: &mut Client) -> (String, String, String, Vec<String>) {
+    let message = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("task frame timeout")
+        .expect("task connection closed")
+        .expect("task websocket error");
+    let Message::Text(text) = message else {
+        panic!("expected task text frame, got {message:?}");
+    };
+    let value = serde_json::from_str(&text).expect("task JSON");
+    let Ok(WsMessage::Task {
+        task_id,
+        attempt_id,
+        lease_id,
+        targets,
+        ..
+    }) = decode_ws_message_for_test(&value)
+    else {
+        panic!("expected task frame, got {text}");
+    };
+    (task_id, attempt_id, lease_id, targets)
+}
+
+fn decode_ws_message_for_test(value: &serde_json::Value) -> orion_contracts::Result<WsMessage> {
+    orion_contracts::decode_ws_message(value)
+}
+
+async fn seed_task(
+    pool: &PgPool,
+    environment_id: &str,
+    suffix: &str,
+) -> orion_db::SubmitTaskResult {
+    let db = orion_db::OrionDb::new(
+        pool.clone(),
+        orion_db::SystemClock,
+        orion_db::RandomIdGenerator,
+    );
+    db.submit_task(orion_db::SubmitTask {
+        environment_id: environment_id.to_owned(),
+        idempotency_key: format!("idem-{suffix}"),
+        targets: vec!["//app:server".to_owned()],
+        request_id: format!("req-{suffix}"),
+        actor: "service01".to_owned(),
+    })
+    .await
+    .expect("seed task")
+}
+
+async fn fail_attempt(pool: &PgPool, environment_id: &str, attempt_id: &str) {
+    sqlx::query(
+        "UPDATE dispatch_leases SET status = 'released'
+         WHERE environment_id = $1 AND attempt_id = $2",
+    )
+    .bind(environment_id)
+    .bind(attempt_id)
+    .execute(pool)
+    .await
+    .expect("release lease");
+    sqlx::query(
+        "UPDATE build_attempts SET status = 'failed', worker_id = NULL, lease_id = NULL
+         WHERE environment_id = $1 AND attempt_id = $2",
+    )
+    .bind(environment_id)
+    .bind(attempt_id)
+    .execute(pool)
+    .await
+    .expect("fail attempt");
+    sqlx::query(
+        "UPDATE tasks SET status = 'failed'
+         WHERE environment_id = $1
+           AND task_id = (SELECT task_id FROM build_attempts WHERE attempt_id = $2)",
+    )
+    .bind(environment_id)
+    .bind(attempt_id)
+    .execute(pool)
+    .await
+    .expect("fail task");
+}
+
+async fn lease_count(pool: &PgPool, environment_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM dispatch_leases WHERE environment_id = $1")
+        .bind(environment_id)
+        .fetch_one(pool)
+        .await
+        .expect("lease count")
+}
+
+async fn cursor_count(pool: &PgPool, environment_id: &str, attempt_id: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM build_log_cursors WHERE environment_id = $1 AND attempt_id = $2",
+    )
+    .bind(environment_id)
+    .bind(attempt_id)
+    .fetch_one(pool)
+    .await
+    .expect("cursor count")
+}
+
+fn service_token(session: &InfraSession, suffix: &str, environment_id: &str) -> String {
+    let mut claims = claims(suffix, "service01", environment_id, "task.write");
+    claims.iss = SERVER_HTTP_JWT_POLICY.iss.to_owned();
+    claims.aud = vec![SERVER_HTTP_JWT_POLICY.aud.to_owned()];
+    encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("service jwt")
+}
+
+async fn post(
+    address: SocketAddr,
+    path: &str,
+    token: &str,
+    request_id: &str,
+    idempotency_key: Option<&str>,
+    body: &str,
+) -> String {
+    let path = path.to_owned();
+    let token = token.to_owned();
+    let request_id = request_id.to_owned();
+    let idempotency_key = idempotency_key.map(str::to_owned);
+    let body = body.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut stream = std::net::TcpStream::connect(address).expect("HTTP connect");
+        let idempotency = idempotency_key
+            .map(|key| format!("idempotency-key: {key}\r\n"))
+            .unwrap_or_default();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\nauthorization: Bearer {token}\r\nx-request-id: {request_id}\r\n{idempotency}\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).expect("HTTP write");
+        let mut response = String::new();
+        stream.read_to_string(&mut response).expect("HTTP read");
+        response
+    })
+    .await
+    .expect("HTTP client")
+}
+
+fn response_body(response: &str) -> &str {
+    response.split_once("\r\n\r\n").expect("HTTP body").1
 }
 
 async fn connected_count(pool: &PgPool, environment_id: &str, worker_id: &str) -> i64 {
@@ -395,4 +539,140 @@ async fn upgrade_rejects_invalid_claims_and_request_id() {
             other => panic!("unexpected connection error: {other}"),
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn register_and_heartbeat_dispatch_pending_and_reuse_active_lease() {
+    let _guard = TEST_LOCK.lock().await;
+    let pool = pool().await;
+    let session = InfraSession::from_env().expect("test infra");
+    let suffix = unique("register-dispatch");
+    let environment_id = format!("env-{suffix}");
+    let seeded = seed_task(&pool, &environment_id, &format!("{suffix}-first")).await;
+    let claims = claims(&suffix, "worker01", &environment_id, "runner.connect");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let (address, server) = spawn_app().await;
+    let mut socket = connect(address, &token, "req-register-dispatch")
+        .await
+        .expect("upgrade");
+    register(&mut socket, "worker01", &environment_id).await;
+    let (task_id, attempt_id, lease_id, targets) = next_task(&mut socket).await;
+    assert_eq!(task_id, seeded.task_id);
+    assert_eq!(attempt_id, seeded.attempt_id);
+    assert_eq!(targets, vec!["//app:server"]);
+    assert_eq!(cursor_count(&pool, &environment_id, &attempt_id).await, 1);
+    let stored_lease: String = sqlx::query_scalar(
+        "SELECT lease_id FROM build_attempts WHERE environment_id = $1 AND attempt_id = $2",
+    )
+    .bind(&environment_id)
+    .bind(&attempt_id)
+    .fetch_one(&pool)
+    .await
+    .expect("stored lease");
+    assert_eq!(lease_id, stored_lease);
+
+    let _pending = seed_task(&pool, &environment_id, &format!("{suffix}-second")).await;
+    let heartbeat = WsMessage::Heartbeat {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        worker_id: "worker01".to_owned(),
+    };
+    socket
+        .send(Message::Text(
+            serde_json::to_string(&heartbeat)
+                .expect("heartbeat JSON")
+                .into(),
+        ))
+        .await
+        .expect("send heartbeat");
+    let (_, heartbeat_attempt, heartbeat_lease, _) = next_task(&mut socket).await;
+    assert_eq!(heartbeat_attempt, attempt_id);
+    assert_eq!(heartbeat_lease, lease_id);
+    assert_eq!(lease_count(&pool, &environment_id).await, 1);
+    drop(socket);
+    server.abort();
+
+    let (address, server) = spawn_app().await;
+    let mut socket = connect(address, &token, "req-register-redispatch")
+        .await
+        .expect("upgrade after restart");
+    register(&mut socket, "worker01", &environment_id).await;
+    let (_, restarted_attempt, restarted_lease, _) = next_task(&mut socket).await;
+    assert_eq!(restarted_attempt, attempt_id);
+    assert_eq!(restarted_lease, lease_id);
+    assert_eq!(lease_count(&pool, &environment_id).await, 1);
+    server.abort();
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn create_and_retry_dispatch_to_connected_worker() {
+    let _guard = TEST_LOCK.lock().await;
+    let pool = pool().await;
+    let session = InfraSession::from_env().expect("test infra");
+    let suffix = unique("http-dispatch");
+    let environment_id = format!("env-{suffix}");
+    let seeded = seed_task(&pool, &environment_id, &format!("{suffix}-seed")).await;
+    let claims = claims(&suffix, "worker01", &environment_id, "runner.connect");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let (address, server) = spawn_app().await;
+    let mut socket = connect(address, &token, "req-http-dispatch")
+        .await
+        .expect("upgrade");
+    register(&mut socket, "worker01", &environment_id).await;
+    let (_, initial_attempt, _, _) = next_task(&mut socket).await;
+    assert_eq!(initial_attempt, seeded.attempt_id);
+    fail_attempt(&pool, &environment_id, &initial_attempt).await;
+
+    let service_token = service_token(&session, &suffix, &environment_id);
+    let create = TaskCreateRequest {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        environment_id: environment_id.clone(),
+        targets: vec!["//app:created".to_owned()],
+    };
+    let response = post(
+        address,
+        "/v1/tasks",
+        &service_token,
+        "req-create-dispatch",
+        Some("idem-create-dispatch"),
+        &serde_json::to_string(&create).expect("create JSON"),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let created: TaskCreateResponse =
+        serde_json::from_str(response_body(&response)).expect("create");
+    let (task_id, attempt_id, lease_id, targets) = next_task(&mut socket).await;
+    assert_eq!(task_id, created.task_id);
+    assert_eq!(attempt_id, created.attempt_id);
+    assert_eq!(targets, vec!["//app:created"]);
+    assert_eq!(cursor_count(&pool, &environment_id, &attempt_id).await, 1);
+    fail_attempt(&pool, &environment_id, &attempt_id).await;
+
+    let response = post(
+        address,
+        &format!("/v1/tasks/{task_id}/retry"),
+        &service_token,
+        "req-retry-dispatch",
+        None,
+        &serde_json::to_string(&RetryRequest::example()).expect("retry JSON"),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let retried: RetryResponse = serde_json::from_str(response_body(&response)).expect("retry");
+    assert_eq!(retried.task_id, task_id);
+    assert_ne!(retried.attempt_id, attempt_id);
+    assert_ne!(retried.attempt_id, seeded.attempt_id);
+    let (retry_task, retry_attempt, retry_lease, _) = next_task(&mut socket).await;
+    assert_eq!(retry_task, retried.task_id);
+    assert_eq!(retry_attempt, retried.attempt_id);
+    assert_ne!(retry_lease, lease_id);
+    assert_eq!(
+        cursor_count(&pool, &environment_id, &retry_attempt).await,
+        1
+    );
+    assert_eq!(lease_count(&pool, &environment_id).await, 3);
+    server.abort();
 }

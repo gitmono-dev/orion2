@@ -20,6 +20,7 @@ use orion_db::{OrionDb, RandomIdGenerator, RetryTask, SubmitTask, SystemClock};
 pub struct AppState {
     db: Arc<OrionDb<SystemClock, RandomIdGenerator>>,
     jwt_hmac_secret: Arc<str>,
+    workers: crate::ws::WorkerRegistry,
 }
 
 impl AppState {
@@ -30,6 +31,7 @@ impl AppState {
         Ok(Self {
             db: Arc::new(OrionDb::new(pool, SystemClock, RandomIdGenerator)),
             jwt_hmac_secret: Arc::from(jwt_hmac_secret.to_owned()),
+            workers: crate::ws::WorkerRegistry::default(),
         })
     }
 
@@ -39,6 +41,10 @@ impl AppState {
 
     pub(crate) fn jwt_hmac_secret(&self) -> &str {
         &self.jwt_hmac_secret
+    }
+
+    pub(crate) fn workers(&self) -> &crate::ws::WorkerRegistry {
+        &self.workers
     }
 }
 
@@ -120,6 +126,8 @@ async fn retry_task(
     request
         .validate()
         .map_err(|err| request_error(err, &request_id))?;
+    let environment_id = claims.environment_id.clone();
+
     let result = state
         .db()
         .retry_task(RetryTask {
@@ -130,6 +138,7 @@ async fn retry_task(
         })
         .await
         .map_err(|err| submit_error(err, &request_id))?;
+    let _ = crate::ws::try_dispatch_environment(&state, &environment_id).await;
     Ok(Json(RetryResponse::accepted(
         result.task_id,
         result.attempt_id,
@@ -169,6 +178,8 @@ async fn create_task(
     request
         .validate()
         .map_err(|err| request_error(err, &request_id))?;
+    let environment_id = claims.environment_id.clone();
+
     let result = state
         .db()
         .submit_task(SubmitTask {
@@ -180,6 +191,7 @@ async fn create_task(
         })
         .await
         .map_err(|err| submit_error(err, &request_id))?;
+    let _ = crate::ws::try_dispatch_environment(&state, &environment_id).await;
     Ok(Json(TaskCreateResponse::accepted(
         result.task_id,
         result.attempt_id,
