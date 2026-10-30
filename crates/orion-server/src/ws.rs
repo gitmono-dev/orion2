@@ -261,6 +261,75 @@ async fn run_connection(
                                 current_claim = None;
                             }
                         }
+                        WsMessage::TargetStatus {
+                            worker_id: status_worker,
+                            task_id,
+                            attempt_id,
+                            lease_id,
+                            target_path,
+                            target_package,
+                            target_name,
+                            target_configuration,
+                            category,
+                            identifier,
+                            action,
+                            status,
+                            ..
+                        } => {
+                            if !claim_matches(
+                                current_claim.as_ref(),
+                                worker_id,
+                                &status_worker,
+                                &task_id,
+                                &attempt_id,
+                                &lease_id,
+                            ) {
+                                if !send_code(&mut outgoing, ErrorEnvelope::STALE_LEASE).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            let now = orion_db::Clock::now(&orion_db::SystemClock);
+                            if let Err(err) = state
+                                .db()
+                                .require_active_lease(
+                                    environment_id,
+                                    worker_id,
+                                    &lease_id,
+                                    &attempt_id,
+                                    now,
+                                )
+                                .await
+                            {
+                                if !send_code(&mut outgoing, err.code()).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            if let Err(err) = state
+                                .db()
+                                .upsert_target_status(orion_db::UpsertTargetStatus {
+                                    environment_id: environment_id.to_owned(),
+                                    attempt_id,
+                                    lease_id,
+                                    worker_id: status_worker,
+                                    target_path,
+                                    target_package,
+                                    target_name,
+                                    target_configuration,
+                                    category,
+                                    identifier,
+                                    action,
+                                    status,
+                                })
+                                .await
+                            {
+                                if !send_code(&mut outgoing, err.code()).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                        }
                         _ => {}
                     }
                 }

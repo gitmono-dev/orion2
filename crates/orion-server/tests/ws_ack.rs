@@ -164,6 +164,63 @@ async fn ack(socket: &mut Client, claim: &ClaimResult, accepted: bool) {
         .expect("send ack");
 }
 
+async fn target_status(socket: &mut Client, claim: &ClaimResult, status: &str) {
+    let message = WsMessage::TargetStatus {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        worker_id: "worker01".to_owned(),
+        task_id: claim.task_id.clone(),
+        attempt_id: claim.attempt_id.clone(),
+        lease_id: claim.lease_id.clone(),
+        target_path: "//app:server".to_owned(),
+        target_package: "app".to_owned(),
+        target_name: "server".to_owned(),
+        target_configuration: "linux-x86_64".to_owned(),
+        category: "build".to_owned(),
+        identifier: "default".to_owned(),
+        action: "run".to_owned(),
+        status: status.to_owned(),
+    };
+    socket
+        .send(Message::Text(
+            serde_json::to_string(&message)
+                .expect("target status")
+                .into(),
+        ))
+        .await
+        .expect("send target status");
+}
+
+async fn read_target_status(
+    pool: &PgPool,
+    environment_id: &str,
+    attempt_id: &str,
+) -> orion_db::TargetStatusRecord {
+    let db = orion_db::OrionDb::new(
+        pool.clone(),
+        orion_db::SystemClock,
+        orion_db::RandomIdGenerator,
+    );
+    for _ in 0..40 {
+        let result = db
+            .list_target_statuses(
+                environment_id,
+                attempt_id,
+                orion_db::TargetStatusListQuery {
+                    limit: Some(50),
+                    cursor: None,
+                },
+            )
+            .await
+            .expect("target status list");
+        if let Some(record) = result.items.into_iter().next() {
+            return record;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("target status was not written");
+}
+
 async fn attempt_status(pool: &PgPool, attempt_id: &str) -> String {
     sqlx::query_scalar("SELECT status FROM build_attempts WHERE attempt_id = $1")
         .bind(attempt_id)
@@ -294,5 +351,43 @@ async fn mismatched_ack_identifiers_are_stale_without_changing_attempt() {
         assert_eq!(attempt_status(&pool, &claim.attempt_id).await, "leased");
         assert_eq!(lease_status(&pool, &claim.lease_id).await, "claimed");
     }
+    server.abort();
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn target_status_is_listed_and_expiry_preserves_existing_row() {
+    let _guard = TEST_LOCK.lock().await;
+    let (pool, server, mut socket, environment_id, claim) = dispatched_worker().await;
+    target_status(&mut socket, &claim, "running").await;
+    let before = read_target_status(&pool, &environment_id, &claim.attempt_id).await;
+    assert_eq!(before.status, "running");
+    assert_eq!(before.task_id, claim.task_id);
+    assert_eq!(before.target_path, "//app:server");
+    assert_eq!(before.target_package, "app");
+    assert_eq!(before.target_name, "server");
+    assert_eq!(before.target_configuration, "linux-x86_64");
+    assert_eq!(before.category, "build");
+    assert_eq!(before.identifier, "default");
+    assert_eq!(before.action, "run");
+
+    sqlx::query(
+        "UPDATE dispatch_leases SET expires_at = NOW() - INTERVAL '1 second'
+         WHERE lease_id = $1",
+    )
+    .bind(&claim.lease_id)
+    .execute(&pool)
+    .await
+    .expect("expire lease");
+    target_status(&mut socket, &claim, "failed").await;
+    let response = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("stale response timeout")
+        .expect("connection")
+        .expect("stale response");
+    assert_eq!(response, Message::Text("stale_lease".to_owned().into()));
+    let after = read_target_status(&pool, &environment_id, &claim.attempt_id).await;
+    assert_eq!(after.status, before.status);
+    assert_eq!(after.updated_at, before.updated_at);
     server.abort();
 }

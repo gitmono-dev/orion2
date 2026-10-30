@@ -1623,7 +1623,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** 只处理四个标识都匹配的 `target_status`。错帧由 PT04-28 承接。复用 `ws_ack` target。
 
@@ -1633,18 +1633,18 @@
 
 | 事实 | 证据 |
 |---|---|
-| upsert_target_status 不接收 task_id | `crates/orion-db/src/store.rs` |
+| 合法 target status 可由列表讀回；過期回覆 `stale_lease`，既有 status 與 updated_at 不變；ws_ack 5 passed、0 failed | 本文件 PT04-21 執行證據；`RUN_ID=pt04-21-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] 四个标识都匹配时，列表能读到该 status。
-- [ ] `expires_at` 不大于 now 时，响应 code 等于 `stale_lease`。
-- [ ] 该帧不修改既有行的 status。
-- [ ] 该帧不修改既有行的 `updated_at`。
+- [x] 四个标识都匹配时，列表能读到该 status。
+- [x] `expires_at` 不大于 now 时，响应 code 等于 `stale_lease`。
+- [x] 该帧不修改既有行的 status。
+- [x] 该帧不修改既有行的 `updated_at`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_ack -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_ack -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4368,6 +4368,7 @@
 | 2026-10-30 01:14:23 UTC | PT04-67 | `RUN_ID=pt04-67-20261030-a cargo test -p orion-server --test ws -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40982757681 -R gitmono-dev/orion2` | 全部退出碼 0。合法 heartbeat 增加 session 與 lease 時間；錯誤 worker 回覆 `invalid_jwt` 且不修改時間；ws 9 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `0bfc94a639774224f56270823b76603e4e72e8d2`；測試資源已清理 | 已推送 `0bfc94a`；Codex review `01a18a4a-e57e-75c3-8ce6-bcd502600366` PASS，無 P0/P1；done/complete |
 | 2026-10-30 01:08:10 UTC | PT04-13 | `RUN_ID=pt04-13-20261030-a cargo test -p orion-server --test ws_ack -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-13-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh` | 全部退出碼 0。accepted 將 attempt 設為 running；nack 釋放 lease 並重回 pending；過期 ack 回覆 `stale_lease` 且狀態不變；ws_ack 3 passed、0 failed；全量無失敗；integration evidence ok；測試資源已清理 | Codex review `01a18a54-f9bd-7a80-95b9-e2828717702d` PASS，無 P0/P1；Acceptance 為 remote-pending |
 | 2026-10-30 01:14:23 UTC | PT04-27 | `RUN_ID=pt04-27-20261030-a cargo test -p orion-server --test ws_ack -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。task、attempt、worker、lease 四個識別欄位錯配均回覆 `stale_lease`，attempt 保持 leased；ws_ack 4 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18a5c-cc29-7c70-a9f1-706ff0ed5e40` PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-30 01:20:58 UTC | PT04-21 | `RUN_ID=pt04-21-20261030-a cargo test -p orion-server --test ws_ack -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。合法 target status 可由列表讀回完整欄位；過期回覆 `stale_lease`，既有 status 與 updated_at 不變；ws_ack 5 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18a64-3b92-7a12-a4b2-673cd41dbfc8` PASS，無 P0/P1；Acceptance 為 remote-pending |
 
 ## 完成判据
 
