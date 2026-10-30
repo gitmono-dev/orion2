@@ -1,9 +1,10 @@
-use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use orion_contracts::{JwtClaims, SERVER_HTTP_JWT_POLICY, TargetStatusListResponse};
+use orion_contracts::{
+    JwtClaims, SERVER_HTTP_JWT_POLICY, TargetStatusItem, TargetStatusListResponse,
+};
 use orion_db::{
     Clock, OrionDb, RandomIdGenerator, RegisterSession, SubmitTask, SystemClock,
     TargetStatusListQuery, UpsertTargetStatus,
@@ -20,7 +21,7 @@ struct Fixture {
     environment_id: String,
     attempt_id: String,
     other_attempt_id: String,
-    expected: HashSet<String>,
+    expected: Vec<TargetStatusItem>,
 }
 
 fn unique(prefix: &str) -> String {
@@ -98,11 +99,28 @@ async fn fixture() -> Fixture {
         )
         .await
         .expect("status rows");
-    let expected = rows
+    let mut expected = rows
         .items
         .into_iter()
-        .map(|row| row.status_id)
-        .collect::<HashSet<_>>();
+        .map(|row| TargetStatusItem {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            status_id: row.status_id,
+            attempt_id: row.attempt_id,
+            task_id: row.task_id,
+            target_path: row.target_path,
+            target_package: row.target_package,
+            target_name: row.target_name,
+            target_configuration: row.target_configuration,
+            category: row.category,
+            identifier: row.identifier,
+            action: row.action,
+            status: row.status,
+            created_at: row.created_at.to_rfc3339(),
+            updated_at: row.updated_at.to_rfc3339(),
+        })
+        .collect::<Vec<_>>();
+    expected.sort_by(|left, right| left.status_id.cmp(&right.status_id));
     assert_eq!(expected.len(), 2);
     let other_attempt_id = db
         .submit_task(SubmitTask {
@@ -238,12 +256,12 @@ async fn targets_read_all_pages_without_duplicates() {
     assert_eq!(second.items.len(), 1);
     assert!(second.next_cursor.is_none());
     assert_ne!(first.items[0].status_id, second.items[0].status_id);
-    let actual = first
+    let mut actual = first
         .items
         .into_iter()
         .chain(second.items)
-        .map(|item| item.status_id)
-        .collect::<HashSet<_>>();
+        .collect::<Vec<_>>();
+    actual.sort_by(|left, right| left.status_id.cmp(&right.status_id));
     assert_eq!(actual, fixture.expected);
     fixture.server.abort();
 }
