@@ -391,3 +391,66 @@ async fn target_status_is_listed_and_expiry_preserves_existing_row() {
     assert_eq!(after.updated_at, before.updated_at);
     server.abort();
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn mismatched_target_task_and_attempt_preserve_existing_status() {
+    let _guard = TEST_LOCK.lock().await;
+    let (pool, server, mut socket, environment_id, claim) = dispatched_worker().await;
+    target_status(&mut socket, &claim, "running").await;
+    let before = read_target_status(&pool, &environment_id, &claim.attempt_id).await;
+    for field in ["task_id", "attempt_id"] {
+        let mut message = WsMessage::TargetStatus {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: "worker01".to_owned(),
+            task_id: claim.task_id.clone(),
+            attempt_id: claim.attempt_id.clone(),
+            lease_id: claim.lease_id.clone(),
+            target_path: "//app:server".to_owned(),
+            target_package: "app".to_owned(),
+            target_name: "server".to_owned(),
+            target_configuration: "linux-x86_64".to_owned(),
+            category: "build".to_owned(),
+            identifier: "default".to_owned(),
+            action: "run".to_owned(),
+            status: "failed".to_owned(),
+        };
+        match &mut message {
+            WsMessage::TargetStatus {
+                task_id,
+                attempt_id,
+                ..
+            } => {
+                if field == "task_id" {
+                    *task_id = "task-other01".to_owned();
+                } else {
+                    *attempt_id = "att-other01".to_owned();
+                }
+            }
+            _ => unreachable!(),
+        }
+        socket
+            .send(Message::Text(
+                serde_json::to_string(&message)
+                    .expect("target status")
+                    .into(),
+            ))
+            .await
+            .expect("send mismatched target status");
+        let response = tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await
+            .expect("stale response timeout")
+            .expect("connection")
+            .expect("stale response");
+        assert_eq!(
+            response,
+            Message::Text("stale_lease".to_owned().into()),
+            "{field}"
+        );
+        let after = read_target_status(&pool, &environment_id, &claim.attempt_id).await;
+        assert_eq!(after.status, before.status, "{field}");
+        assert_eq!(after.updated_at, before.updated_at, "{field}");
+    }
+    server.abort();
+}
