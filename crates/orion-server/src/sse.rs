@@ -1,8 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::task::{Context, Poll};
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
@@ -64,6 +61,8 @@ pub(crate) async fn logs(
         .get_log_cursor(&claims.environment_id, &attempt_id)
         .await
         .map_err(|err| submit_error(err, &request_id))?;
+    let mut end_after_history = false;
+    let mut pending_complete = None;
     if current.status == "complete" {
         let sequence = u64::try_from(current.latest_committed_sequence).map_err(|_| {
             error_response(
@@ -82,49 +81,100 @@ pub(crate) async fn logs(
             cursor: sequence.to_string(),
         };
         if seen.insert(event_key(&complete)) {
-            frames.push(encode_sse_event(&complete));
+            pending_complete = Some(complete);
+        } else {
+            end_after_history = true;
         }
     }
-    let live = live_events(receiver, seen);
-    let stream = stream::iter(frames.into_iter().map(Ok::<String, Infallible>)).chain(live);
+    let history = stream::iter(frames.into_iter().map(Ok::<String, Infallible>));
+    let body = if end_after_history {
+        Body::from_stream(history)
+    } else {
+        Body::from_stream(history.chain(live_events(receiver, seen, after, pending_complete)))
+    };
     Ok(Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/event-stream")
-        .body(Body::from_stream(stream))
+        .body(body)
         .expect("valid SSE response"))
+}
+
+struct LiveEvents {
+    events: BroadcastStream<SseEvent>,
+    buffered: BTreeMap<u64, SseEvent>,
+    seen: HashSet<(u8, u64)>,
+    next_sequence: u64,
+    complete: Option<SseEvent>,
+    finished: bool,
 }
 
 fn live_events(
     receiver: tokio::sync::broadcast::Receiver<SseEvent>,
-    mut seen: HashSet<(u8, u64)>,
+    seen: HashSet<(u8, u64)>,
+    after_sequence: u64,
+    complete: Option<SseEvent>,
 ) -> impl futures_util::Stream<Item = Result<String, Infallible>> {
-    let events =
-        tokio_stream::StreamExt::filter_map(BroadcastStream::new(receiver), move |result| {
-            match result {
-                Ok(event) if seen.insert(event_key(&event)) => Some(Ok(event)),
-                Ok(_) => None,
-                Err(err) => Some(Err(err)),
+    let next_sequence = seen
+        .iter()
+        .filter_map(|(kind, sequence)| (*kind == 0).then_some(*sequence))
+        .max()
+        .unwrap_or(after_sequence)
+        .max(after_sequence)
+        .saturating_add(1);
+    Box::pin(stream::unfold(
+        LiveEvents {
+            events: BroadcastStream::new(receiver),
+            buffered: BTreeMap::new(),
+            seen,
+            next_sequence,
+            complete,
+            finished: false,
+        },
+        |mut state| async move {
+            if state.finished {
+                return None;
             }
-        });
-    let failed = Arc::new(AtomicBool::new(false));
-    let stop = failed.clone();
-    let mapped = futures_util::StreamExt::map(events, move |result| match result {
-        Ok(event) => Ok::<String, Infallible>(encode_sse_event(&event)),
-        Err(_) => {
-            stop.store(true, Ordering::Relaxed);
-            Ok("data: {\"code\":\"unavailable\"}\n\n".to_owned())
-        }
-    });
-    futures_util::StreamExt::take_until(
-        mapped,
-        futures_util::future::poll_fn(move |_: &mut Context<'_>| {
-            if failed.load(Ordering::Relaxed) {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
+            loop {
+                if let Some(event) = state.buffered.remove(&state.next_sequence) {
+                    state.next_sequence = state.next_sequence.saturating_add(1);
+                    return Some((Ok(encode_sse_event(&event)), state));
+                }
+                if state
+                    .complete
+                    .as_ref()
+                    .is_some_and(|event| event_sequence(event) < state.next_sequence)
+                {
+                    let event = state.complete.take().expect("pending complete");
+                    state.finished = true;
+                    return Some((Ok(encode_sse_event(&event)), state));
+                }
+                match state.events.next().await {
+                    Some(Ok(event @ SseEvent::LogChunk { sequence, .. })) => {
+                        if sequence >= state.next_sequence && state.seen.insert(event_key(&event)) {
+                            state.buffered.insert(sequence, event);
+                        }
+                    }
+                    Some(Ok(event @ SseEvent::LogComplete { .. })) => {
+                        if event_sequence(&event) < state.next_sequence {
+                            state.finished = true;
+                            return Some((Ok(encode_sse_event(&event)), state));
+                        }
+                        if state.seen.insert(event_key(&event)) {
+                            state.complete = Some(event);
+                        }
+                    }
+                    Some(Err(_)) => {
+                        state.finished = true;
+                        return Some((
+                            Ok("data: {\"code\":\"unavailable\"}\n\n".to_owned()),
+                            state,
+                        ));
+                    }
+                    None => return None,
+                }
             }
-        }),
-    )
+        },
+    ))
 }
 
 fn resume_after(
@@ -176,39 +226,143 @@ fn event_sequence(event: &SseEvent) -> u64 {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::convert::Infallible;
+    use std::time::Duration;
 
-    use futures_util::StreamExt;
+    use futures_util::{Stream, StreamExt};
     use orion_contracts::SseEvent;
 
     use super::live_events;
+
+    fn chunk(sequence: u64) -> SseEvent {
+        SseEvent::LogChunk {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            environment_id: "env01".to_owned(),
+            attempt_id: "att01".to_owned(),
+            sequence,
+            cursor: sequence.to_string(),
+            data: sequence.to_string(),
+        }
+    }
+
+    fn complete(sequence: u64) -> SseEvent {
+        SseEvent::LogComplete {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            environment_id: "env01".to_owned(),
+            attempt_id: "att01".to_owned(),
+            sequence,
+            cursor: sequence.to_string(),
+        }
+    }
+
+    async fn next_frame<S>(events: &mut S) -> String
+    where
+        S: Stream<Item = Result<String, Infallible>> + Unpin,
+    {
+        tokio::time::timeout(Duration::from_secs(1), events.next())
+            .await
+            .expect("frame timed out")
+            .expect("stream ended before the expected frame")
+            .expect("infallible stream")
+    }
+
+    async fn assert_ended<S>(events: &mut S)
+    where
+        S: Stream<Item = Result<String, Infallible>> + Unpin,
+    {
+        let end = tokio::time::timeout(Duration::from_secs(1), events.next())
+            .await
+            .expect("stream did not end");
+        assert!(end.is_none());
+    }
 
     #[tokio::test]
     async fn lagged_emits_error_frame_before_ending() {
         let (sender, receiver) = tokio::sync::broadcast::channel(1);
         for sequence in 1..=2 {
-            sender
-                .send(SseEvent::LogChunk {
-                    namespace: "orion.v1".to_owned(),
-                    version: 1,
-                    environment_id: "env01".to_owned(),
-                    attempt_id: "att01".to_owned(),
-                    sequence,
-                    cursor: sequence.to_string(),
-                    data: sequence.to_string(),
-                })
-                .expect("publish");
+            sender.send(chunk(sequence)).expect("publish");
         }
-        let mut events = live_events(receiver, HashSet::new());
-        let first = tokio::time::timeout(std::time::Duration::from_secs(1), events.next())
-            .await
-            .expect("first frame timed out");
+        let mut events = live_events(receiver, HashSet::new(), 0, None);
         assert_eq!(
-            first,
-            Some(Ok("data: {\"code\":\"unavailable\"}\n\n".to_owned()))
+            next_frame(&mut events).await,
+            "data: {\"code\":\"unavailable\"}\n\n"
         );
-        let second = tokio::time::timeout(std::time::Duration::from_secs(1), events.next())
-            .await
-            .expect("stream did not end");
-        assert!(second.is_none());
+        assert_ended(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn live_complete_emits_final_chunk_before_ending() {
+        let (sender, receiver) = tokio::sync::broadcast::channel(2);
+        sender.send(chunk(1)).expect("publish");
+        sender.send(complete(1)).expect("publish");
+        let mut events = live_events(receiver, HashSet::new(), 0, None);
+        for expected in [chunk(1), complete(1)] {
+            assert_eq!(
+                next_frame(&mut events).await,
+                orion_contracts::encode_sse_event(&expected)
+            );
+        }
+        assert_ended(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn live_complete_waits_for_all_prior_chunks() {
+        let (sender, receiver) = tokio::sync::broadcast::channel(4);
+        sender.send(complete(2)).expect("publish complete");
+        sender.send(chunk(2)).expect("publish second chunk");
+        sender.send(chunk(1)).expect("publish first chunk");
+        let mut events = live_events(receiver, HashSet::new(), 0, None);
+        for expected in [chunk(1), chunk(2), complete(2)] {
+            assert_eq!(
+                next_frame(&mut events).await,
+                orion_contracts::encode_sse_event(&expected)
+            );
+        }
+        assert_ended(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn finalized_complete_waits_for_queued_chunk() {
+        let (sender, receiver) = tokio::sync::broadcast::channel(2);
+        sender.send(chunk(2)).expect("publish queued chunk");
+        let mut events = live_events(receiver, HashSet::from([(0, 1)]), 0, Some(complete(2)));
+        for expected in [chunk(2), complete(2)] {
+            assert_eq!(
+                next_frame(&mut events).await,
+                orion_contracts::encode_sse_event(&expected)
+            );
+        }
+        assert_ended(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn finalized_resume_without_chunks_emits_complete_and_ends() {
+        let (_sender, receiver) = tokio::sync::broadcast::channel(1);
+        let mut events = live_events(receiver, HashSet::new(), 52, Some(complete(52)));
+        assert_eq!(
+            next_frame(&mut events).await,
+            orion_contracts::encode_sse_event(&complete(52))
+        );
+        assert_ended(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn history_then_live_complete_ends() {
+        let (sender, receiver) = tokio::sync::broadcast::channel(1);
+        sender.send(complete(1)).expect("publish");
+        let history = futures_util::stream::iter(vec![Ok::<_, Infallible>(
+            orion_contracts::encode_sse_event(&chunk(1)),
+        )]);
+        let mut events =
+            Box::pin(history.chain(live_events(receiver, HashSet::from([(0, 1)]), 0, None)));
+        for expected in [chunk(1), complete(1)] {
+            assert_eq!(
+                next_frame(&mut events).await,
+                orion_contracts::encode_sse_event(&expected)
+            );
+        }
+        assert_ended(&mut events).await;
     }
 }

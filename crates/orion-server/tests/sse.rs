@@ -255,13 +255,17 @@ fn service_token(worker: &Worker, scope: &str) -> String {
 async fn get_logs(
     address: SocketAddr,
     attempt_id: &str,
-    after: Option<u64>,
-    last_event_id: Option<u64>,
+    resume: Option<(u64, u64)>,
     token: String,
-    until_complete: bool,
+    request_id: Option<&str>,
+    expect_end: bool,
     timeout_ms: u64,
 ) -> String {
     let attempt_id = attempt_id.to_owned();
+    let (after, last_event_id) = resume.unzip();
+    let request_id = request_id
+        .map(|value| format!("x-request-id: {value}\r\n"))
+        .unwrap_or_default();
     tokio::task::spawn_blocking(move || {
         let mut path = format!("/v1/attempts/{attempt_id}/logs");
         if let Some(after) = after {
@@ -271,7 +275,7 @@ async fn get_logs(
             .map(|value| format!("last-event-id: {value}\r\n"))
             .unwrap_or_default();
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nauthorization: Bearer {token}\r\nx-request-id: req-sse-http\r\n{last}\r\n"
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nauthorization: Bearer {token}\r\n{request_id}{last}\r\n"
         );
         let mut stream = std::net::TcpStream::connect(address).expect("HTTP connect");
         stream
@@ -285,22 +289,12 @@ async fn get_logs(
             line.clear();
             match reader.read_line(&mut line) {
                 Ok(0) => break,
-                Ok(_) => {
-                    let complete = until_complete && line == "event: log.complete\n";
-                    response.push_str(&line);
-                    if complete {
-                        for _ in 0..2 {
-                            line.clear();
-                            reader.read_line(&mut line).expect("complete event");
-                            response.push_str(&line);
-                        }
-                        break;
-                    }
-                }
+                Ok(_) => response.push_str(&line),
                 Err(err)
                     if err.kind() == std::io::ErrorKind::WouldBlock
                         || err.kind() == std::io::ErrorKind::TimedOut =>
                 {
+                    assert!(!expect_end, "HTTP stream did not end: {response}");
                     break;
                 }
                 Err(err) => panic!("HTTP read: {err}"),
@@ -339,7 +333,16 @@ async fn paginated_history_live_resume_and_complete_are_not_duplicated() {
     let token = service_token(&worker, "log.read");
     let attempt_id = worker.claim.attempt_id.clone();
     let response = tokio::spawn(async move {
-        get_logs(worker.address, &attempt_id, None, None, token, true, 10_000).await
+        get_logs(
+            worker.address,
+            &attempt_id,
+            None,
+            token,
+            Some("req-sse-http"),
+            true,
+            10_000,
+        )
+        .await
     });
     tokio::time::sleep(Duration::from_millis(50)).await;
     output(&mut worker.socket, &worker.claim, 52).await;
@@ -368,10 +371,10 @@ async fn paginated_history_live_resume_and_complete_are_not_duplicated() {
     let response = get_logs(
         worker.address,
         &worker.claim.attempt_id,
-        Some(52),
-        Some(52),
+        Some((52, 52)),
         service_token(&worker, "log.read"),
-        false,
+        Some("req-sse-http"),
+        true,
         250,
     )
     .await;
@@ -414,8 +417,8 @@ async fn logs_reject_wrong_environment_cursor_mismatch_and_scope() {
         worker.address,
         &other_attempt,
         None,
-        None,
         service_token(&worker, "log.read"),
+        Some("req-sse-http"),
         false,
         2_000,
     )
@@ -424,9 +427,9 @@ async fn logs_reject_wrong_environment_cursor_mismatch_and_scope() {
     let response = get_logs(
         worker.address,
         &worker.claim.attempt_id,
-        Some(1),
-        Some(2),
+        Some((1, 2)),
         service_token(&worker, "log.read"),
+        Some("req-sse-http"),
         false,
         2_000,
     )
@@ -436,12 +439,25 @@ async fn logs_reject_wrong_environment_cursor_mismatch_and_scope() {
         worker.address,
         &worker.claim.attempt_id,
         None,
-        None,
         service_token(&worker, "task.read"),
+        Some("req-sse-http"),
         false,
         2_000,
     )
     .await;
     assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+    for request_id in [None, Some("invalid/request")] {
+        let response = get_logs(
+            worker.address,
+            &worker.claim.attempt_id,
+            None,
+            service_token(&worker, "log.read"),
+            request_id,
+            false,
+            2_000,
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    }
     worker.server.abort();
 }
