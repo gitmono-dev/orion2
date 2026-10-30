@@ -573,6 +573,57 @@ async fn register_and_heartbeat_dispatch_pending_and_reuse_active_lease() {
     assert_eq!(lease_id, stored_lease);
 
     let _pending = seed_task(&pool, &environment_id, &format!("{suffix}-second")).await;
+    let before_seen: String = sqlx::query_scalar(
+        "SELECT last_seen_at::text FROM worker_sessions
+         WHERE environment_id = $1 AND worker_id = 'worker01'",
+    )
+    .bind(&environment_id)
+    .fetch_one(&pool)
+    .await
+    .expect("last seen before heartbeat");
+    let before_expiry: String =
+        sqlx::query_scalar("SELECT expires_at::text FROM dispatch_leases WHERE lease_id = $1")
+            .bind(&lease_id)
+            .fetch_one(&pool)
+            .await
+            .expect("expiry before heartbeat");
+    let wrong_worker = WsMessage::Heartbeat {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        worker_id: "worker02".to_owned(),
+    };
+    socket
+        .send(Message::Text(
+            serde_json::to_string(&wrong_worker)
+                .expect("heartbeat JSON")
+                .into(),
+        ))
+        .await
+        .expect("send wrong-worker heartbeat");
+    let rejection = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("heartbeat rejection timeout")
+        .expect("connection open")
+        .expect("heartbeat rejection");
+    assert_eq!(rejection, Message::Text("invalid_jwt".to_owned().into()));
+    let rejected_seen: String = sqlx::query_scalar(
+        "SELECT last_seen_at::text FROM worker_sessions
+         WHERE environment_id = $1 AND worker_id = 'worker01'",
+    )
+    .bind(&environment_id)
+    .fetch_one(&pool)
+    .await
+    .expect("last seen after rejection");
+    let rejected_expiry: String =
+        sqlx::query_scalar("SELECT expires_at::text FROM dispatch_leases WHERE lease_id = $1")
+            .bind(&lease_id)
+            .fetch_one(&pool)
+            .await
+            .expect("expiry after rejection");
+    assert_eq!(rejected_seen, before_seen);
+    assert_eq!(rejected_expiry, before_expiry);
+
+    tokio::time::sleep(Duration::from_millis(10)).await;
     let heartbeat = WsMessage::Heartbeat {
         namespace: "orion.v1".to_owned(),
         version: 1,
@@ -590,6 +641,22 @@ async fn register_and_heartbeat_dispatch_pending_and_reuse_active_lease() {
     assert_eq!(heartbeat_attempt, attempt_id);
     assert_eq!(heartbeat_lease, lease_id);
     assert_eq!(lease_count(&pool, &environment_id).await, 1);
+    let after_seen: String = sqlx::query_scalar(
+        "SELECT last_seen_at::text FROM worker_sessions
+         WHERE environment_id = $1 AND worker_id = 'worker01'",
+    )
+    .bind(&environment_id)
+    .fetch_one(&pool)
+    .await
+    .expect("last seen after heartbeat");
+    let after_expiry: String =
+        sqlx::query_scalar("SELECT expires_at::text FROM dispatch_leases WHERE lease_id = $1")
+            .bind(&lease_id)
+            .fetch_one(&pool)
+            .await
+            .expect("expiry after heartbeat");
+    assert!(after_seen > before_seen);
+    assert!(after_expiry > before_expiry);
     drop(socket);
     server.abort();
 

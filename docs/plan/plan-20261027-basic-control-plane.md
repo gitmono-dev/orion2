@@ -3989,7 +3989,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** WebSocket heartbeat 更新已认证 session，并延长该 worker 未过期的 lease。帧内 worker_id 与 session 不同时拒绝。复用 `ws`。
 
@@ -3999,19 +3999,19 @@
 
 | 事实 | 证据 |
 |---|---|
-| heartbeat 按传入的 worker_id 更新 session 和 lease | `crates/orion-db/src/leases.rs` |
+| 合法 heartbeat 增加 session 與 lease 時間；錯誤 worker 回覆 `invalid_jwt` 且兩者不變；ws 9 passed、0 failed | 本文件 PT04-67 執行證據；`RUN_ID=pt04-67-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] 合法 heartbeat 之后，该 session 的 `last_seen_at` 变大。
-- [ ] 合法 heartbeat 之后，该 worker 未过期 lease 的 `expires_at` 变大。
-- [ ] heartbeat 帧的 worker_id 与已认证 session 不同时，该帧被拒绝。
-- [ ] 该拒绝不修改任何 session 的 `last_seen_at`。
-- [ ] 该拒绝不修改任何 lease 的 `expires_at`。
+- [x] 合法 heartbeat 之后，该 session 的 `last_seen_at` 变大。
+- [x] 合法 heartbeat 之后，该 worker 未过期 lease 的 `expires_at` 变大。
+- [x] heartbeat 帧的 worker_id 与已认证 session 不同时，该帧被拒绝。
+- [x] 该拒绝不修改任何 session 的 `last_seen_at`。
+- [x] 该拒绝不修改任何 lease 的 `expires_at`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4366,6 +4366,7 @@
 | 2026-10-30 00:37:26 UTC | PT04-65 | `RUN_ID=pt04-65-20261029-a cargo test -p orion-server --test ws -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40977360018 -R gitmono-dev/orion2` | 全部退出碼 0。錯誤 iss/aud、過期、超長 TTL、非法 request/environment/jti 與未生效 token 均拒絕升級；ws 6 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `e558d756809d76f0f7cb9af54581a6613f7e8129`；測試資源已清理 | 已推送 `e558d75`；Codex review `01a18a17-51ab-7341-98a9-186c868f7c8c` PASS，無 P0/P1；done/complete |
 | 2026-10-30 00:37:26 UTC | PT04-30 | `RUN_ID=pt04-30-20261030-d cargo test -p orion-server --test ws -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40979116394 -R gitmono-dev/orion2` | 全部退出碼 0。`serve` 在 accept 前完成全域 session fence；ws 7 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `f893f99bb27490592283048089f47782977e2d56`；測試資源已清理 | 已推送 `f893f99`；Codex review `01a18a28-3105-7c42-9e75-21b11050f289` PASS，無 P0/P1；done/complete |
 | 2026-10-30 00:46:45 UTC | PT04-14 | `RUN_ID=pt04-14-20261030-b cargo test -p orion-server --test ws -- --ignored`；`RUN_ID=pt04-14-20261030-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。register、heartbeat、create、retry 均分派 task；發幀前建 cursor；重送沿用 lease 且總數不變；ws 9 passed、0 failed；http 24 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18a3d-6a8c-7bf2-bc41-25c7cef18c66` 複審 PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-30 00:54:55 UTC | PT04-67 | `RUN_ID=pt04-67-20261030-a cargo test -p orion-server --test ws -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。合法 heartbeat 增加 session 與 lease 時間；錯誤 worker 回覆 `invalid_jwt` 且不修改時間；ws 9 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18a4a-e57e-75c3-8ce6-bcd502600366` PASS，無 P0/P1；Acceptance 為 remote-pending |
 
 ## 完成判据
 

@@ -188,9 +188,28 @@ async fn run_connection(
                     else {
                         continue;
                     };
-                    if heartbeat_worker == worker_id {
-                        let _ = try_dispatch(state, environment_id, worker_id).await;
+                    if heartbeat_worker != worker_id {
+                        if outgoing
+                            .send(Message::Text("invalid_jwt".to_owned().into()))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                        continue;
                     }
+                    let now = orion_db::Clock::now(&orion_db::SystemClock);
+                    if let Err(err) = state.db().heartbeat(environment_id, worker_id, now).await {
+                        if outgoing
+                            .send(Message::Text(err.code().to_owned().into()))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
+                    let _ = try_dispatch(state, environment_id, worker_id).await;
                 }
                 Some(Ok(Message::Ping(payload))) => {
                     if outgoing.send(Message::Pong(payload)).await.is_err() {
