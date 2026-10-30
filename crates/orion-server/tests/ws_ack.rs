@@ -243,3 +243,56 @@ async fn expired_ack_is_stale_without_changing_statuses() {
     assert_eq!(after, before);
     server.abort();
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn mismatched_ack_identifiers_are_stale_without_changing_attempt() {
+    let _guard = TEST_LOCK.lock().await;
+    let (pool, server, mut socket, _environment_id, claim) = dispatched_worker().await;
+    for field in ["task_id", "attempt_id", "worker_id", "lease_id"] {
+        let mut message = WsMessage::Ack {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: "worker01".to_owned(),
+            task_id: claim.task_id.clone(),
+            attempt_id: claim.attempt_id.clone(),
+            lease_id: claim.lease_id.clone(),
+            accepted: true,
+        };
+        match &mut message {
+            WsMessage::Ack {
+                worker_id,
+                task_id,
+                attempt_id,
+                lease_id,
+                ..
+            } => match field {
+                "task_id" => *task_id = "task-other01".to_owned(),
+                "attempt_id" => *attempt_id = "att-other01".to_owned(),
+                "worker_id" => *worker_id = "worker02".to_owned(),
+                "lease_id" => *lease_id = "lease-other01".to_owned(),
+                _ => unreachable!(),
+            },
+            _ => unreachable!(),
+        }
+        socket
+            .send(Message::Text(
+                serde_json::to_string(&message).expect("ack").into(),
+            ))
+            .await
+            .expect("send mismatched ack");
+        let response = tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await
+            .expect("stale response timeout")
+            .expect("connection")
+            .expect("stale response");
+        assert_eq!(
+            response,
+            Message::Text("stale_lease".to_owned().into()),
+            "{field}"
+        );
+        assert_eq!(attempt_status(&pool, &claim.attempt_id).await, "leased");
+        assert_eq!(lease_status(&pool, &claim.lease_id).await, "claimed");
+    }
+    server.abort();
+}
