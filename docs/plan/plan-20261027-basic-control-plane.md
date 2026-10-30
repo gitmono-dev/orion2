@@ -1261,7 +1261,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** done / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 确认 `http`、`ws`、`ws_ack`、`ws_output`、`sse`、`targets`、`janitor`、`app_state` 已在四份 CI 脚本里。代码提交不把 PT-04 写成已实现。CI 全绿后的文档提交才改 `plan-long.md`。
 
@@ -1272,14 +1272,14 @@
 | 事实 | 证据 |
 |---|---|
 | 八個 server target 全部 passed 大於 0、failed 等於 0；closeout integration、隔離與 evidence 全數通過；遮罩測試通過 | 本文件 PT04-09 執行證據；`RUN_ID=pt04-closeout`；`evidence ok` |
-| fmt、clippy、workspace 測試與 build 全數通過；Codex review PASS，無 P0/P1；plan-long 尚未標為已實現 | 本文件 PT04-09 執行證據；review `01a18b5b-4be9-7cf2-a6c2-70cb24e15070` |
+| 遠端 CI `completed / success`，headSha `0b8680fd834d18d5073b6df26ebe509387e3cd4d`；plan-long 已標為已實現；Codex review PASS，無 P0/P1 | `gh run view 41011364559 -R gitmono-dev/orion2`；review `01a18b5b-4be9-7cf2-a6c2-70cb24e15070` |
 
 **Acceptance criteria:**
 
 - [x] `scripts/ci/validate-workflow.py` 的退出码是 0。
 - [x] `scripts/ci/check-evidence.sh "artifacts/pt01/pt04-closeout"` 的退出码是 0。
 - [x] 代码提交推送之后，本卡 Acceptance 等于 `remote-pending`。
-- [ ] CI 全绿之后的文档提交把 `plan-long.md` 的 PT-04 状态写成已实现。
+- [x] CI 全绿之后的文档提交把 `plan-long.md` 的 PT-04 状态写成已实现。
 
 **Verification:**
 
@@ -1809,7 +1809,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** done / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 第一个 server 停止并释放进程内守卫之后，新的 `AppState` 可以 listen。accept 之前的 fence 沿用 PT04-30 的调用点。未过期 lease 的重送沿用 PT04-14。本卡复用 `app_state` target，不新增 target 名。
 
@@ -4287,11 +4287,11 @@
 
 ## 兼容与文档收口
 
-- [ ] `docs/api/orion-v1.md` 由 PT04-02、PT04-10、PT04-05、PT04-07 分段同步。
-- [ ] `docs/operations/server.md` 由 PT04-01 同步。`docs/operations/ci.md` 由 PT04-09 同步。
-- [ ] OpenAPI 由 PT04-10 同步。WS snapshot 由 PT04-02 同步。
-- [ ] `plan-long.md` 与 `plan-status.md` 在成稿时为已排期。已实现只在 PT04-09 的 CI 全绿后的文档提交里写入。
-- [ ] 本计划不改 `.gitignore` 与 `.libraignore`。
+- [x] `docs/api/orion-v1.md` 由 PT04-02、PT04-10、PT04-05、PT04-07 分段同步。
+- [x] `docs/operations/server.md` 由 PT04-01 同步。`docs/operations/ci.md` 由 PT04-09 同步。
+- [x] OpenAPI 由 PT04-10 同步。WS snapshot 由 PT04-02 同步。
+- [x] `plan-long.md` 与 `plan-status.md` 在成稿时为已排期。已实现只在 PT04-09 的 CI 全绿后的文档提交里写入。
+- [x] 本计划不改 `.gitignore` 与 `.libraignore`。
 
 ## Codex review log
 
@@ -4392,19 +4392,19 @@
 | 2026-10-30 05:04:03 UTC | PT04-08 | `RUN_ID=pt04-08-20261030-c cargo test -p orion-server --test janitor -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-08-20261030-d scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 41005055441 -R gitmono-dev/orion2` | 全部退出碼 0。pending cursor 重新排程且 complete 為 stale_lease；單次 tick 到期 101 條；readiness 後停止 server，新 lease 不再到期；janitor 2 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `1f91076e7c3d2a380321363aa19981f3ffc6413c`；測試資源已清理 | 已推送 `1f91076`；Codex review `01a18b14-f3d8-7543-9596-a41785dd41a9` 複審 PASS，無 P0/P1；done/complete |
 | 2026-10-30 05:41:00 UTC | PT04-69 | `RUN_ID=pt04-69-20261030-b cargo test -p orion-db --test leases -- --ignored`；`RUN_ID=pt04-69-20261030-a cargo test -p orion-server --test janitor -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-69-20261030-c scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 41006781720 -R gitmono-dev/orion2` | 全部退出碼 0。complete cursor 到期後 attempt/task 均 failed；第二 worker 提交前後不可 claim；manifest 保留且有效；leases 23 passed、janitor 3 passed，均 0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `0f47b1a488af189a3e3230aafb7c94a933e4bfdf`；測試資源已清理 | 已推送 `0f47b1a`；Codex review `01a18b29-0992-7ad1-a27e-5710d41e3246` 複審 PASS，無 P0/P1；done/complete |
 | 2026-10-30 05:41:00 UTC | PT04-23 | `RUN_ID=pt04-23-20261030-a cargo test -p orion-server --test app_state -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-23-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 41008053074 -R gitmono-dev/orion2` | 全部退出碼 0。同 pool 第二個 AppState conflict 且不留 listener；connected session 不變，第一個服務持續健康；app_state 1 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `61d32daacb5aeb572e456f36d988028060c3dc41`；測試資源已清理 | 已推送 `61d32da`；Codex review `01a18b3a-340a-7dc3-abed-295994d4e58c` PASS，無 P0/P1；done/complete |
-| 2026-10-30 05:45:07 UTC | PT04-26 | `RUN_ID=pt04-26-20261030-c cargo test -p orion-server --test app_state -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。同 pool 停止後可重啟；舊 connected session 在 accept 前斷開；同 worker 可再註冊；有效 lease 同 ID 重送且行數不變；時間過期 lease 不重送；app_state 2 passed、0 failed；全量無失敗；測試資源已清理 | Codex review `01a18b47-671b-7ff0-ad17-c82535343567` 複審 PASS，無 P0/P1；Acceptance 為 remote-pending |
-| 2026-10-30 05:56:17 UTC | PT04-09 | `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-closeout scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"`；`scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests` | 全部退出碼 0。八個 server target 全部 passed 大於 0、failed 等於 0；closeout integration、隔離與 evidence 全數通過；遮罩測試通過；全量無失敗；測試資源已清理 | Codex review `01a18b5b-4be9-7cf2-a6c2-70cb24e15070` PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-30 06:04:46 UTC | PT04-26 | `RUN_ID=pt04-26-20261030-c cargo test -p orion-server --test app_state -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 41010332501 -R gitmono-dev/orion2` | 全部退出碼 0。同 pool 停止後可重啟；舊 connected session 在 accept 前斷開；同 worker 可再註冊；有效 lease 同 ID 重送且行數不變；時間過期 lease 不重送；app_state 2 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `6736cd1eae58812c1bbb32164df1b8ac6d406d27`；測試資源已清理 | 已推送 `6736cd1`；Codex review `01a18b47-671b-7ff0-ad17-c82535343567` 複審 PASS，無 P0/P1；done/complete |
+| 2026-10-30 06:16:46 UTC | PT04-09 | `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-closeout scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"`；`scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 41011364559 -R gitmono-dev/orion2` | 全部退出碼 0。八個 server target 全部 passed 大於 0、failed 等於 0；closeout integration、隔離與 evidence 全數通過；遮罩測試通過；全量無失敗；遠端 `completed / success`，headSha `0b8680fd834d18d5073b6df26ebe509387e3cd4d`；測試資源已清理 | 已推送程式提交 `0b8680f` 並完成文件收口；Codex review `01a18b5b-4be9-7cf2-a6c2-70cb24e15070` PASS，無 P0/P1；done/complete |
 
 ## 完成判据
 
-- [ ] 所有任务卡满足 `G-*`，粒度审计表已填。
-- [ ] 实施顺序里的六十二张卡均为 `Lifecycle=done` 且 `Acceptance=complete`。
-- [ ] 每张卡的 Verification 已运行，结果写在上表。
-- [ ] 收口全量已跑：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`。
-- [ ] `http`、`ws`、`ws_ack`、`ws_output`、`sse`、`targets`、`janitor`、`app_state` 的 ignored 测试在 CI 中 passed 大于 0，failed 等于 0。
-- [ ] 全量或集成暴露的失败已修复，或已用基线复现登记。
-- [ ] `docs/api/orion-v1.md`、`docs/operations/server.md`、`docs/operations/ci.md` 和 snapshot 已更新。
-- [ ] 每张卡的 revert 路径可用；测试对象已由 RUN_ID teardown 删除。
-- [ ] review 最终为 `PASS`，P0/P1 已关闭。
-- [ ] 本计划未新建证据目录或证据文件。
-- [ ] `plan-long.md` 的 PT-04 在 D 组成功后为已实现，并只链接本文件。
+- [x] 所有任务卡满足 `G-*`，粒度审计表已填。
+- [x] 实施顺序里的六十二张卡均为 `Lifecycle=done` 且 `Acceptance=complete`。
+- [x] 每张卡的 Verification 已运行，结果写在上表。
+- [x] 收口全量已跑：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`。
+- [x] `http`、`ws`、`ws_ack`、`ws_output`、`sse`、`targets`、`janitor`、`app_state` 的 ignored 测试在 CI 中 passed 大于 0，failed 等于 0。
+- [x] 全量或集成暴露的失败已修复，或已用基线复现登记。
+- [x] `docs/api/orion-v1.md`、`docs/operations/server.md`、`docs/operations/ci.md` 和 snapshot 已更新。
+- [x] 每张卡的 revert 路径可用；测试对象已由 RUN_ID teardown 删除。
+- [x] review 最终为 `PASS`，P0/P1 已关闭。
+- [x] 本计划未新建证据目录或证据文件。
+- [x] `plan-long.md` 的 PT-04 在 D 组成功后为已实现，并只链接本文件。

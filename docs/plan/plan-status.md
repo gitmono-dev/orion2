@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-10-30 05:56:17 UTC。
+最新同步：2026-10-30 06:16:46 UTC。
 
 ## 计划一览
 
@@ -12,7 +12,7 @@
 | [plan-20260913.md](plan-20260913.md) | PT-02 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt02/` |
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
-| [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已排期，未实现 | 现行执行版本。模板 `v2.14-orion` |
+| [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
 
 ## 现行任务卡
 
@@ -80,8 +80,8 @@
 | PT04-08 | plan-20261027-basic-control-plane | done | complete | PT04-63 |
 | PT04-69 | plan-20261027-basic-control-plane | done | complete | PT04-08 |
 | PT04-23 | plan-20261027-basic-control-plane | done | complete | PT04-69 |
-| PT04-26 | plan-20261027-basic-control-plane | done | remote-pending | PT04-23 |
-| PT04-09 | plan-20261027-basic-control-plane | done | remote-pending | PT04-26 |
+| PT04-26 | plan-20261027-basic-control-plane | done | complete | PT04-23 |
+| PT04-09 | plan-20261027-basic-control-plane | done | complete | PT04-26 |
 
 ## 延后项
 
