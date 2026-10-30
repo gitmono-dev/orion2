@@ -508,3 +508,57 @@ async fn mismatched_output_identifiers_do_not_store_chunks() {
     }
     worker.server.abort();
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn mismatched_complete_task_and_attempt_preserve_attempt_and_cursor() {
+    let _guard = TEST_LOCK.lock().await;
+    let mut worker = dispatched_worker().await;
+    output(&mut worker.socket, &worker.claim, 1, "one").await;
+    wait_sequence(&worker, 1).await;
+    let before = cursor(&worker).await;
+    for field in ["task_id", "attempt_id"] {
+        let mut message = WsMessage::Complete {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: "worker01".to_owned(),
+            task_id: worker.claim.task_id.clone(),
+            attempt_id: worker.claim.attempt_id.clone(),
+            lease_id: worker.claim.lease_id.clone(),
+            success: true,
+            exit_code: Some(0),
+        };
+        match &mut message {
+            WsMessage::Complete {
+                task_id,
+                attempt_id,
+                ..
+            } => {
+                if field == "task_id" {
+                    *task_id = "task-other01".to_owned();
+                } else {
+                    *attempt_id = "att-other01".to_owned();
+                }
+            }
+            _ => unreachable!(),
+        }
+        worker
+            .socket
+            .send(Message::Text(
+                serde_json::to_string(&message).expect("complete").into(),
+            ))
+            .await
+            .expect("send mismatched complete");
+        assert_eq!(
+            response(&mut worker.socket).await,
+            Message::Text("stale_lease".to_owned().into()),
+            "{field}"
+        );
+        assert_eq!(
+            attempt_status(&worker.pool, &worker.claim.attempt_id).await,
+            "leased"
+        );
+        assert_eq!(cursor(&worker).await.status, before.status, "{field}");
+    }
+    worker.server.abort();
+}
