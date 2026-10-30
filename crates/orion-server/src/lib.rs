@@ -1,6 +1,4 @@
 //! Loopback control-plane process.
-//!
-//! Business routes arrive in later cards.
 
 #![deny(unsafe_code)]
 
@@ -10,6 +8,15 @@ mod ws;
 
 pub use config::{ConfigError, ServerConfig, boot_from_process_env, boot_with, load_config};
 pub use http::{AppState, router};
+
+pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::io::Result<()> {
+    state
+        .db()
+        .mark_connected_sessions_disconnected()
+        .await
+        .map_err(std::io::Error::other)?;
+    axum::serve(listener, router(state)).await
+}
 
 #[cfg(test)]
 mod tests {

@@ -13,6 +13,8 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 type Client = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
+static TEST_LOCK: futures_util::lock::Mutex<()> = futures_util::lock::Mutex::new(());
+
 async fn app_state() -> AppState {
     let session = InfraSession::from_env().expect("test infra");
     let url = session
@@ -31,7 +33,7 @@ async fn spawn_app() -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let address = listener.local_addr().expect("local address");
     let state = app_state().await;
     let server = tokio::spawn(async move {
-        axum::serve(listener, orion_server::router(state))
+        orion_server::serve(listener, state)
             .await
             .expect("serve app");
     });
@@ -143,6 +145,7 @@ async fn wait_connected(pool: &PgPool, environment_id: &str, worker_id: &str) {
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
 async fn upgrade_rejects_non_runner_scope() {
+    let _guard = TEST_LOCK.lock().await;
     let suffix = unique("scope");
     let environment_id = format!("env-{suffix}");
     let session = InfraSession::from_env().expect("test infra");
@@ -162,6 +165,7 @@ async fn upgrade_rejects_non_runner_scope() {
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
 async fn register_rejects_worker_and_environment_mismatch() {
+    let _guard = TEST_LOCK.lock().await;
     let pool = pool().await;
     let session = InfraSession::from_env().expect("test infra");
     for wrong_worker in [true, false] {
@@ -197,6 +201,7 @@ async fn register_rejects_worker_and_environment_mismatch() {
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
 async fn register_rejects_second_session_and_audits_request_and_credential() {
+    let _guard = TEST_LOCK.lock().await;
     let pool = pool().await;
     let session = InfraSession::from_env().expect("test infra");
     let suffix = unique("duplicate");
@@ -238,7 +243,39 @@ async fn register_rejects_second_session_and_audits_request_and_credential() {
 
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
+async fn serve_disconnects_stale_sessions_before_accepting_connections() {
+    let _guard = TEST_LOCK.lock().await;
+    let pool = pool().await;
+    let session = InfraSession::from_env().expect("test infra");
+    let suffix = unique("startup-fence");
+    let environment_id = format!("env-{suffix}");
+    let claims = claims(&suffix, "worker01", &environment_id, "runner.connect");
+    let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
+    let (address, server) = spawn_app().await;
+    let mut socket = connect(address, &token, "req-startup-fence")
+        .await
+        .expect("upgrade");
+    register(&mut socket, "worker01", &environment_id).await;
+    wait_connected(&pool, &environment_id, "worker01").await;
+    server.abort();
+    drop(socket);
+
+    let (_address, server) = spawn_app().await;
+    for _ in 0..40 {
+        if connected_count(&pool, &environment_id, "worker01").await == 0 {
+            server.abort();
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    server.abort();
+    panic!("serve accepted connections without fencing stale sessions");
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
 async fn register_timeout_does_not_insert_connected_session() {
+    let _guard = TEST_LOCK.lock().await;
     let pool = pool().await;
     let session = InfraSession::from_env().expect("test infra");
     let suffix = unique("timeout");
@@ -259,6 +296,7 @@ async fn register_timeout_does_not_insert_connected_session() {
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
 async fn upgrade_rejects_missing_malformed_and_invalid_credentials_and_header() {
+    let _guard = TEST_LOCK.lock().await;
     let session = InfraSession::from_env().expect("test infra");
     let suffix = unique("upgrade-rejections");
     let environment_id = format!("env-{suffix}");
@@ -308,6 +346,7 @@ async fn upgrade_rejects_missing_malformed_and_invalid_credentials_and_header() 
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
 async fn upgrade_rejects_invalid_claims_and_request_id() {
+    let _guard = TEST_LOCK.lock().await;
     let session = InfraSession::from_env().expect("test infra");
     for prefix in [
         "wrong-iss",
