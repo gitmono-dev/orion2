@@ -1748,7 +1748,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / remote-pending
 
 **Description:** 同一个 pool 不能有第二个 `AppState` 开始 listen。守卫检查发生在 fence 之前。重启后的重连由 PT04-26 承接。
 
@@ -1758,18 +1758,19 @@
 
 | 事实 | 证据 |
 |---|---|
-| 尚无进程级 AppState 守卫 | `Cargo.toml` |
+| 同 pool 第二個 AppState conflict 且不留 listener；connected session 不變，第一個服務持續健康；app_state 1 passed、0 failed | 本文件 PT04-23 執行證據；`RUN_ID=pt04-23-20261030-a` |
+| fmt、clippy、workspace 測試與 build、workflow、完整 integration 與 evidence 全數通過；Codex review PASS，無 P0/P1 | `RUN_ID=pt04-23-20261030-b`；`evidence ok`；review `01a18b3a-340a-7dc3-abed-295994d4e58c` |
 
 **Acceptance criteria:**
 
-- [ ] 第二个 `AppState` 返回 `conflict`。
-- [ ] 第二个 `AppState` 没有 bind 新端口。
-- [ ] 拒绝发生后，调用前 status 为 connected 的 session 仍是 connected。
-- [ ] 拒绝发生后，第一个 `AppState` 的监听端口仍然接受新连接。
+- [x] 第二个 `AppState` 返回 `conflict`。
+- [x] 第二个 `AppState` 没有 bind 新端口。
+- [x] 拒绝发生后，调用前 status 为 connected 的 session 仍是 connected。
+- [x] 拒绝发生后，第一个 `AppState` 的监听端口仍然接受新连接。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test app_state -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test app_state -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target app_state`
 
@@ -4389,6 +4390,7 @@
 | 2026-10-30 04:45:12 UTC | PT04-22 | `RUN_ID=pt04-22-20261030-a cargo test -p orion-server --test targets -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-22-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 41002216422 -R gitmono-dev/orion2` | 全部退出碼 0。task.read 跨頁取得完整 status_id 集合且無重複；log.read 401、缺 request id 400、跨 environment 404；targets 2 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `394fc083fd54cab3e881437bbdafbff1f2be9bd1`；測試資源已清理 | 已推送 `394fc08`；Codex review `01a18b01-268f-72f3-b1a0-2ad80ab41b08` PASS，無 P0/P1；done/complete |
 | 2026-10-30 05:04:03 UTC | PT04-08 | `RUN_ID=pt04-08-20261030-c cargo test -p orion-server --test janitor -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-08-20261030-d scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 41005055441 -R gitmono-dev/orion2` | 全部退出碼 0。pending cursor 重新排程且 complete 為 stale_lease；單次 tick 到期 101 條；readiness 後停止 server，新 lease 不再到期；janitor 2 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `1f91076e7c3d2a380321363aa19981f3ffc6413c`；測試資源已清理 | 已推送 `1f91076`；Codex review `01a18b14-f3d8-7543-9596-a41785dd41a9` 複審 PASS，無 P0/P1；done/complete |
 | 2026-10-30 05:04:03 UTC | PT04-69 | `RUN_ID=pt04-69-20261030-b cargo test -p orion-db --test leases -- --ignored`；`RUN_ID=pt04-69-20261030-a cargo test -p orion-server --test janitor -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-69-20261030-c scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh` | 全部退出碼 0。complete cursor 到期後 attempt/task 均 failed；第二 worker 提交前後不可 claim；manifest 保留且有效；leases 23 passed、janitor 3 passed，均 0 failed；全量無失敗；integration evidence ok；測試資源已清理 | Codex review `01a18b29-0992-7ad1-a27e-5710d41e3246` 複審 PASS，無 P0/P1；Acceptance 為 remote-pending |
+| 2026-10-30 05:20:44 UTC | PT04-23 | `RUN_ID=pt04-23-20261030-a cargo test -p orion-server --test app_state -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-23-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh` | 全部退出碼 0。同 pool 第二個 AppState conflict 且不留 listener；connected session 不變，第一個服務持續健康；app_state 1 passed、0 failed；全量無失敗；integration evidence ok；測試資源已清理 | Codex review `01a18b3a-340a-7dc3-abed-295994d4e58c` PASS，無 P0/P1；Acceptance 為 remote-pending |
 
 ## 完成判据
 

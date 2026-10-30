@@ -14,6 +14,33 @@ pub use config::{ConfigError, ServerConfig, boot_from_process_env, boot_with, lo
 pub use http::AppState;
 pub use janitor::tick as janitor_tick;
 
+static ACTIVE_POOLS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<usize>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+
+struct AppStateGuard(usize);
+
+impl Drop for AppStateGuard {
+    fn drop(&mut self) {
+        let mut active = ACTIVE_POOLS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        active.remove(&self.0);
+    }
+}
+
+fn acquire_app_state(state: &AppState) -> std::io::Result<AppStateGuard> {
+    let key = std::ptr::from_ref(state.db().pool().options()) as usize;
+    let mut active = ACTIVE_POOLS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !active.insert(key) {
+        return Err(std::io::Error::other(
+            "conflict: another AppState is serving this pool",
+        ));
+    }
+    Ok(AppStateGuard(key))
+}
+
 pub fn router(state: AppState) -> axum::Router {
     http::router(state.clone()).merge(
         axum::Router::new()
@@ -26,6 +53,7 @@ pub fn router(state: AppState) -> axum::Router {
 }
 
 pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::io::Result<()> {
+    let _guard = acquire_app_state(&state)?;
     state
         .db()
         .mark_connected_sessions_disconnected()

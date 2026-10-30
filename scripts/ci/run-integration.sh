@@ -167,6 +167,7 @@ run_orion_server_test ws_output
 run_orion_server_test sse
 run_orion_server_test targets
 run_orion_server_test janitor
+run_orion_server_test app_state
 
 trap - EXIT
 main_cleanup
