@@ -733,7 +733,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 用 Tokio signal 支持编排服务阶段停止，关闭 accept、WS/SSE、watchdog、后台任务与 DB 资源，并明确超时退出。
 
@@ -746,6 +746,7 @@
 | 启动完成后安装服务期 SIGTERM/SIGINT handler，复用共享 Shutdown 停止 accept、WS/SSE、janitor、watchdog 与 DB pool | `crates/orion-server/src/main.rs`、`lib.rs`、`janitor.rs`、`ws.rs`、`sse.rs` |
 | 真实服务连接的 SIGTERM/SIGINT、listener 关闭与锁归零均通过；停止在配置的短 deadline 内完成 | `crates/orion-server/tests/production_bootstrap.rs` 的 `prd05_*` |
 | 正式 `close_pool_with_deadline` 对 pending close future 返回 `database pool close timed out`；这是 deadline helper 的确定性验证，不冒充后端故障 | `crates/orion-server/src/lib.rs`、`crates/orion-server/tests/production_bootstrap.rs` |
+| 实现提交 `7abf0364496a8130c1b390503f1e240b61db1ca8` 的远端 orion2 CI 为 completed/success；PRD-06 本地完整 `production_bootstrap` 25/25 通过 | [CI run 41202789381](https://github.com/gitmono-dev/orion2/actions/runs/41202789381)、RUN_ID `p06-int-20261031t134158z` |
 
 **Acceptance criteria:**
 
