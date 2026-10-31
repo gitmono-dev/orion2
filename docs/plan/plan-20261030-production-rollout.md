@@ -3833,7 +3833,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在停止阶段冻结 janitor 的新到期处理，释放旧锁，并在重启获锁后重放未过期 lease。
 
@@ -3846,6 +3846,7 @@
 | 停止的进程不处理停止期间到期的 lease，并释放 advisory lock | `crates/orion-server/src/lib.rs`、`janitor.rs`、`crates/orion-server/tests/production_bootstrap.rs` 的 `prd46_*` |
 | 重启获锁后 fence 外部 connected session，active lease 按原 ID 重放，过期 lease 变为 expired/failed 而不重放，lease 行数保持 2 | `crates/orion-server/src/ws.rs`、`lib.rs`、`crates/orion-server/tests/production_bootstrap.rs` 的 `prd46_*` |
 | 复用既有取消、锁与重放路径，无新增运行时分支 | `crates/orion-server/src/lib.rs`、`janitor.rs`、`ws.rs` |
+| 实现提交 `f2eaa7cd15fa9b330488922ba252c8f0766f62a0` 的远端 orion2 CI 为 completed/success；PRD-06 本地完整 `production_bootstrap` 25/25 通过 | [CI run 41203898082](https://github.com/gitmono-dev/orion2/actions/runs/41203898082)、RUN_ID `p06-int-20261031t134158z` |
 
 **Acceptance criteria:**
 
