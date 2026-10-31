@@ -4035,7 +4035,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 提供不依赖 curl/wget 的 `health-check` 子命令。
 
@@ -4045,18 +4045,21 @@
 
 | 事实 | 证据 |
 |---|---|
-| 正式入口尚无可复用的健康检查命令 | PRD-01 的正式入口 |
+| `health-check` 只读非敏感 `ORION_LISTEN`，直接对 loopback `/v1/health` 发起一次有界 TCP 请求，不加载服务秘密也不调用外部命令 | `crates/orion-server/src/main.rs`、`docs/operations/server.md` |
+| 正式二进位健康时退出 0 且无输出；停止后非零，诊断固定为 `health check failed`，不含地址或秘密；新 target 已接入 CI 与证据检查 | `crates/orion-server/tests/production_healthcheck.rs`、`scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh`、`validate-workflow.py` |
+| focused `prd44_*` 1/1 通过，workflow validator 通过 | RUN_ID `prd-44-20261031t153134z` |
+| 全量 fmt、Clippy、workspace、整合与新 target 证据通过；`production_bootstrap` 28/28、`production_healthcheck` 1/1 | RUN_ID `p44-int-20261031t153632z` |
 
 **Acceptance criteria:**
 
-- [ ] `health-check` 直接检查 loopback `/v1/health`。
-- [ ] `health-check` 不调用 curl/wget 子进程。
-- [ ] 健康检查失败时非零退出且诊断脱敏。
+- [x] `health-check` 直接检查 loopback `/v1/health`。
+- [x] `health-check` 不调用 curl/wget 子进程。
+- [x] 健康检查失败时非零退出且诊断脱敏。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-44-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_healthcheck -- --ignored --test-threads=1 prd44_` 退出码 0 且 prd44_* passed >= 1。
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出码 0。
+- [x] `export RUN_ID="prd-44-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_healthcheck -- --ignored --test-threads=1 prd44_` 退出码 0 且 prd44_* passed >= 1。
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出码 0。
 
 **Full-suite trigger:** T-4：新增 production_healthcheck ignored target。
 

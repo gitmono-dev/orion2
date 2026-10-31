@@ -24,6 +24,17 @@ five-second probe bound. Lock loss or probe failure triggers shared
 cancellation, closes the listener, and exits non-zero. After a restart, the
 process reacquires the lock before fencing old sessions.
 
+## Built-in health check
+
+`orion-server health-check` reads only the non-secret `ORION_LISTEN` value and
+makes one direct request to loopback `/v1/health`; it does not load database,
+S3, or JWT secrets and does not invoke curl, wget, or another helper process.
+Connect, write, and read operations each have a two-second timeout. An HTTP 200
+response exits zero without output. Invalid addresses, connection failures,
+timeouts, and non-200 responses exit non-zero with only `health check failed`,
+without credentials, connection strings, or private addresses. All other
+subcommands or extra arguments are rejected with a fixed usage message.
+
 ## Storage bootstrap and preflight
 
 `scripts/deploy/bootstrap-storage.sh` runs with POSIX `/bin/sh`, `jq`, and

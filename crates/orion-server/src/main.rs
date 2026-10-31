@@ -1,5 +1,23 @@
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
 #[tokio::main]
 async fn main() {
+    let mut arguments = std::env::args();
+    let _program = arguments.next();
+    match (arguments.next().as_deref(), arguments.next()) {
+        (Some("health-check"), None) => {
+            if let Err(_error) = health_check().await {
+                eprintln!("health check failed");
+                std::process::exit(1);
+            }
+            return;
+        }
+        (None, None) => {}
+        _ => {
+            eprintln!("usage: orion-server [health-check]");
+            std::process::exit(2);
+        }
+    }
     if let Err(err) = run().await {
         eprintln!("{err}");
         std::process::exit(1);
@@ -124,6 +142,42 @@ async fn start(
         watchdog,
         startup_bridge,
     })
+}
+
+async fn health_check() -> std::io::Result<()> {
+    let failure = || std::io::Error::other("health check failed");
+    let address = std::env::var("ORION_LISTEN")
+        .ok()
+        .and_then(|value| value.parse::<std::net::SocketAddr>().ok())
+        .filter(|address| address.ip().is_loopback() && address.port() != 0)
+        .ok_or_else(failure)?;
+    let mut stream = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        tokio::net::TcpStream::connect(address),
+    )
+    .await
+    .map_err(|_| failure())?
+    .map_err(|_| failure())?;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        stream
+            .write_all(b"GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"),
+    )
+    .await
+    .map_err(|_| failure())?
+    .map_err(|_| failure())?;
+    let mut response = [0_u8; 1024];
+    let read = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        stream.read(&mut response),
+    )
+    .await
+    .map_err(|_| failure())?
+    .map_err(|_| failure())?;
+    if !String::from_utf8_lossy(&response[..read]).starts_with("HTTP/1.1 200") {
+        return Err(failure());
+    }
+    Ok(())
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {

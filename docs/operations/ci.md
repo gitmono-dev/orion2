@@ -33,7 +33,8 @@ tees every `orion-db` ignored target (`migrate`, `tasks`, `leases`,
 `target_status`, `images`, `log_cursor`, `crash_windows`, `forward_upgrade`,
 `log_lease`), `orion-logs` ignored target (`append`, `hub`, `resume`, `rustfs`),
 and `orion-server` ignored target (`http`, `ws`, `ws_ack`, `ws_output`, `sse`,
-`targets`, `janitor`, `app_state`, `production_bootstrap`) before teardown.
+`targets`, `janitor`, `app_state`, `production_bootstrap`,
+`production_healthcheck`) before teardown.
 `collect-evidence.sh` parses those existing logs and does not re-run ignored
 tests. `check-evidence.sh` requires non-zero passes for each target.
 `sanitize.py` reads the tracked example's non-comment values for redaction, and

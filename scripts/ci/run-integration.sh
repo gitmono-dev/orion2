@@ -172,6 +172,7 @@ run_orion_server_test targets
 run_orion_server_test janitor
 run_orion_server_test app_state
 run_orion_server_test production_bootstrap
+run_orion_server_test production_healthcheck
 
 trap - EXIT
 main_cleanup

@@ -49,6 +49,7 @@ ORION_SERVER_TARGETS = (
     "janitor",
     "app_state",
     "production_bootstrap",
+    "production_healthcheck",
 )
 
 PINNED_ACTION = re.compile(

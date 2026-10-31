@@ -116,6 +116,7 @@ parse_existing_orion_db_log targets
 parse_existing_orion_db_log janitor
 parse_existing_orion_db_log app_state
 parse_existing_orion_db_log production_bootstrap
+parse_existing_orion_db_log production_healthcheck
 
 python3 - "${DIR}/counts" "${DIR}/case_counts.json" <<'PY'
 import json, sys
