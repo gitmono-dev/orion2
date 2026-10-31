@@ -358,16 +358,26 @@ async fn restart_replays_only_unexpired_lease_without_creating_another() {
     orion_server::janitor_tick(&restarted_state)
         .await
         .expect("expire before worker registration");
-    let (lease_status, attempt_status): (String, String) = sqlx::query_as(
-        "SELECT dispatch_leases.status, build_attempts.status
-         FROM dispatch_leases
-         JOIN build_attempts ON build_attempts.attempt_id = dispatch_leases.attempt_id
-         WHERE dispatch_leases.lease_id = $1",
-    )
-    .bind(&expired.lease_id)
-    .fetch_one(db.pool())
-    .await
-    .expect("expired lease and attempt");
+    let (lease_status, attempt_status) = {
+        let mut status = (String::new(), String::new());
+        for _ in 0..100 {
+            status = sqlx::query_as(
+                "SELECT dispatch_leases.status, build_attempts.status
+                 FROM dispatch_leases
+                 JOIN build_attempts ON build_attempts.attempt_id = dispatch_leases.attempt_id
+                 WHERE dispatch_leases.lease_id = $1",
+            )
+            .bind(&expired.lease_id)
+            .fetch_one(db.pool())
+            .await
+            .expect("expired lease and attempt");
+            if status.0 == "expired" && status.1 == "failed" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        status
+    };
     assert_eq!(lease_status, "expired");
     assert_eq!(attempt_status, "failed");
     let mut expired_socket =

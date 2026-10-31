@@ -139,7 +139,7 @@ async fn prd01_production_binary_serves_health_with_shared_configuration() {
     let session = InfraSession::from_env().expect("test infra");
     let _lock = PROCESS_DB_LOCK.lock().await;
     let address = available_address();
-    let mut config = process_config(&session);
+    let mut config = isolated_config(&session).await;
     config.insert("ORION_LISTEN".to_owned(), address.to_string());
     let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
     let state = AppState::from_config(&loaded)
@@ -630,7 +630,7 @@ async fn open_gated_sse(
 async fn prd21_shared_cancellation_closes_all_runtime_resources() {
     let session = InfraSession::from_env().expect("test infra");
     let _lock = PROCESS_DB_LOCK.lock().await;
-    let mut config = process_config(&session);
+    let mut config = isolated_config(&session).await;
     config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
     config.insert("ORION_SHUTDOWN_TIMEOUT_SECONDS".to_owned(), "1".to_owned());
     let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
