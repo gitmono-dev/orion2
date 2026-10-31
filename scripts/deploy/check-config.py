@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 from pathlib import Path
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / "deploy" / "orion-server.env.example"
+MODE = sys.argv[1] if len(sys.argv) == 2 else "default"
+if len(sys.argv) > 2 or MODE not in {"default", "rotation"}:
+    raise SystemExit("usage: scripts/deploy/check-config.py [rotation]")
 REQUIRED = {
     "ORION_LISTEN",
     "ORION_S3_ENDPOINT",
@@ -50,5 +54,14 @@ if not 2 <= max_connections <= 50:
 if max_connections != 10:
     raise SystemExit("default DB pool must be 10")
 
-subprocess.run(["cargo", "test", "-p", "orion-server", "--lib"], cwd=ROOT, check=True)
-print("config ok")
+command = ["cargo", "test", "-p", "orion-server", "--lib"]
+if MODE == "rotation":
+    command.append("prd51_")
+    documentation = (ROOT / "docs" / "operations" / "server.md").read_text(
+        encoding="utf-8"
+    )
+    for phrase in ("two login roles", "two storage identities", "does not hot-reload"):
+        if phrase not in documentation:
+            raise SystemExit(f"rotation documentation is missing: {phrase}")
+subprocess.run(command, cwd=ROOT, check=True)
+print(f"config {MODE} ok")

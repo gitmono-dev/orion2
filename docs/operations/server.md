@@ -125,6 +125,25 @@ The test runners delete their run-specific secret files on both successful and
 failed runs. `ORION_TEST_JWT_HMAC_SECRET` belongs to the test infrastructure
 only.
 
+### Database and storage credential rotation
+
+The server reads its secret files during process startup; it does not hot-reload
+them. Use two login roles for a PostgreSQL rotation and two storage identities
+for an S3 rotation. Give the new role or identity the same narrowly scoped
+permissions as the old one, then verify that both old and new credentials work
+before stopping the server. This is the configured overlap window.
+
+Stop the server, replace the protected secret files with the new database URL
+and storage credentials, and start it again. Verify health and new connections
+with the new identities before ending the overlap window. Revoke login on the
+old database role and remove the old storage identity only after that check;
+subsequent attempts to use either old identity must fail. Before revocation, a
+rollback restores the old secret files and restarts the server. Rotation and
+rollback commands must not print secret-file contents or connection URLs.
+Validate the restart-only loading contract with
+`python3 scripts/deploy/check-config.py rotation`; the `prd51_` integration
+scenario exercises the real old/new windows and revocation.
+
 ## Focused integration runner
 
 Export a unique `RUN_ID`, then pass the test command to

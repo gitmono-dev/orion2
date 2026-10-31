@@ -1379,6 +1379,35 @@ async fn prd03_stalled_lock_probe_times_out_and_exits_nonzero() {
     proxy.stop().await;
 }
 
+fn postgres_exec(session: &InfraSession, sql: &str) {
+    let container = format!("orion2-{}-postgres-1", session.run_id());
+    let mut child = Command::new("docker")
+        .args(["exec", "-i", &container, "psql", "--no-psqlrc"])
+        .args([
+            "--set",
+            "ON_ERROR_STOP=1",
+            "--username",
+            session.postgres_user(),
+            "--dbname",
+            session.postgres_database(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("postgres rotation command");
+    child
+        .stdin
+        .take()
+        .expect("postgres rotation stdin")
+        .write_all(sql.as_bytes())
+        .expect("postgres rotation input");
+    assert!(
+        child.wait().expect("postgres rotation status").success(),
+        "postgres rotation command failed"
+    );
+}
+
 fn storage_container(session: &InfraSession) -> String {
     format!("orion2-{}-rustfs-init-1", session.run_id())
 }
@@ -2287,4 +2316,151 @@ async fn prd06_secret_files_pool_and_redaction() {
     )
     .expect_err("multiline secret file");
     assert!(!invalid.to_string().contains(secret));
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd51_restart_rotates_db_and_storage_with_overlap() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    let old_role = format!("old_{}", session.run_id().replace('-', "_"));
+    let old_database_password = format!("rotation-old-db-secret-{}", session.run_id());
+    let old_database_url = postgres_connect_url(
+        session.postgres_host(),
+        session.postgres_port(),
+        session.postgres_database(),
+        &old_role,
+        &old_database_password,
+    )
+    .expect("old DB URL")
+    .as_url();
+    let new_role = format!("new_{}", session.run_id().replace('-', "_"));
+    let new_database_password = format!("rotation-new-db-secret-{}", session.run_id());
+    let new_database_url = postgres_connect_url(
+        session.postgres_host(),
+        session.postgres_port(),
+        session.postgres_database(),
+        &new_role,
+        &new_database_password,
+    )
+    .expect("new DB URL")
+    .as_url();
+    let quoted_admin_role = session.postgres_user().replace('"', "\"\"");
+    postgres_exec(
+        &session,
+        &format!(
+            "CREATE ROLE \"{old_role}\" LOGIN PASSWORD '{old_database_password}';\n\
+             GRANT \"{quoted_admin_role}\" TO \"{old_role}\";"
+        ),
+    );
+    config.insert("ORION_DATABASE_URL".to_owned(), old_database_url.clone());
+    let old_s3_id = format!("orion2-{}-rotation-old", session.run_id());
+    let old_s3_secret = format!("rotation-old-storage-secret-{}", session.run_id());
+    let new_s3_id = format!("orion2-{}-rotation-new", session.run_id());
+    let new_s3_secret = format!("rotation-new-storage-secret-{}", session.run_id());
+    bootstrap_storage(&session, &old_s3_id, &old_s3_secret);
+    config.insert("ORION_S3_ACCESS_KEY_ID".to_owned(), old_s3_id.clone());
+    config.insert(
+        "ORION_S3_SECRET_ACCESS_KEY".to_owned(),
+        old_s3_secret.clone(),
+    );
+    seed_readiness(&config).await;
+    let old_store = config_store(&config);
+    orion_logs::ObjectStore::head_object(&old_store, orion_logs::READINESS_SENTINEL_KEY)
+        .await
+        .expect("old storage before overlap");
+    let mut new_config = config.clone();
+    new_config.insert("ORION_S3_ACCESS_KEY_ID".to_owned(), new_s3_id.clone());
+    new_config.insert(
+        "ORION_S3_SECRET_ACCESS_KEY".to_owned(),
+        new_s3_secret.clone(),
+    );
+    let new_store = config_store(&new_config);
+    assert!(
+        orion_logs::ObjectStore::head_object(&new_store, orion_logs::READINESS_SENTINEL_KEY)
+            .await
+            .is_err(),
+        "new storage identity must not work before its overlap window"
+    );
+
+    postgres_exec(
+        &session,
+        &format!(
+            "CREATE ROLE \"{new_role}\" LOGIN PASSWORD '{new_database_password}';\n\
+             GRANT \"{old_role}\" TO \"{new_role}\";"
+        ),
+    );
+    bootstrap_storage(&session, &new_s3_id, &new_s3_secret);
+    for url in [&old_database_url, &new_database_url] {
+        let pool = orion_db::connect(url)
+            .await
+            .expect("DB credential during overlap");
+        pool.close().await;
+    }
+    for store in [&old_store, &new_store] {
+        orion_logs::ObjectStore::head_object(store, orion_logs::READINESS_SENTINEL_KEY)
+            .await
+            .expect("storage credential during overlap");
+    }
+
+    let (mut old_server, old_address) = spawn_at(&config).await;
+    wait_healthy(&mut old_server.0, old_address);
+    send_signal(&old_server, "-TERM");
+    assert!(wait_output(old_server).status.success());
+    new_config.insert("ORION_DATABASE_URL".to_owned(), new_database_url);
+    let (mut new_server, new_address) = spawn_at(&new_config).await;
+    wait_healthy(&mut new_server.0, new_address);
+    let pool = orion_db::connect(&new_config["ORION_DATABASE_URL"])
+        .await
+        .expect("restarted DB connection");
+    let current_user = sqlx::query_scalar::<_, String>("SELECT current_user")
+        .fetch_one(&pool)
+        .await
+        .expect("current DB role");
+    assert_eq!(current_user, new_role);
+    pool.close().await;
+    send_signal(&new_server, "-TERM");
+    assert!(wait_output(new_server).status.success());
+
+    postgres_exec(&session, &format!("ALTER ROLE \"{old_role}\" NOLOGIN;"));
+    assert!(orion_db::connect(&old_database_url).await.is_err());
+    new_config.insert("ORION_DATABASE_URL".to_owned(), old_database_url);
+    let address = available_address();
+    new_config.insert("ORION_LISTEN".to_owned(), address.to_string());
+    let output = wait_output(spawn_server_with_diagnostics(&new_config));
+    assert!(!output.status.success());
+    let diagnostics = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for secret in [
+        &old_database_password,
+        &new_database_password,
+        &old_s3_secret,
+        &new_s3_secret,
+    ] {
+        assert!(!diagnostics.contains(secret));
+    }
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+
+    let removed = storage_exec(
+        &session,
+        &[("ROTATION_ID", &old_s3_id)],
+        r#"home=$(mktemp -d)
+trap 'rm -rf -- "${home}"' EXIT
+export HOME="${home}"
+/usr/bin/rc --quiet alias set rotation http://rustfs:9000 "${ORION_TEST_S3_ACCESS_KEY_ID}" "${ORION_TEST_S3_SECRET_ACCESS_KEY}"
+/usr/bin/rc --quiet admin user remove rotation "${ROTATION_ID}""#,
+    );
+    assert!(removed.status.success(), "old storage revocation failed");
+    assert!(
+        orion_logs::ObjectStore::head_object(&old_store, orion_logs::READINESS_SENTINEL_KEY)
+            .await
+            .is_err()
+    );
+    orion_logs::ObjectStore::head_object(&new_store, orion_logs::READINESS_SENTINEL_KEY)
+        .await
+        .expect("new storage after overlap");
 }

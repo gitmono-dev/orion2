@@ -445,4 +445,51 @@ mod tests {
                 .expect_err("invalid pool limit");
         }
     }
+
+    #[test]
+    fn prd51_restart_loads_new_secret_files_without_hot_reload() {
+        let env = secret_file_env();
+        let values = std::cell::RefCell::new(legal_env());
+        let load = || {
+            super::load_config_with_secret_files(
+                |key| env.get(key).cloned(),
+                |path| {
+                    let name = match path {
+                        "/database" => "ORION_DATABASE_URL",
+                        "/jwt" => "ORION_JWT_HMAC_SECRET",
+                        "/s3-id" => "ORION_S3_ACCESS_KEY_ID",
+                        "/s3-secret" => "ORION_S3_SECRET_ACCESS_KEY",
+                        _ => return None,
+                    };
+                    values.borrow().get(name).cloned()
+                },
+            )
+            .expect("rotation configuration")
+        };
+        let old = load();
+        for (name, value) in [
+            ("ORION_DATABASE_URL", "postgres://new-role@127.0.0.1/orion2"),
+            (
+                "ORION_JWT_HMAC_SECRET",
+                "new-test-only-jwt-hmac-secret-32-bytes",
+            ),
+            ("ORION_S3_ACCESS_KEY_ID", "new-access"),
+            ("ORION_S3_SECRET_ACCESS_KEY", "new-secret-value"),
+        ] {
+            values
+                .borrow_mut()
+                .insert(name.to_owned(), value.to_owned());
+        }
+        let new = load();
+        assert_eq!(old.database_url, "postgres://127.0.0.1/orion2");
+        assert_eq!(old.s3_access_key_id, "access");
+        assert_eq!(new.database_url, "postgres://new-role@127.0.0.1/orion2");
+        assert_eq!(
+            new.jwt_hmac_secret,
+            "new-test-only-jwt-hmac-secret-32-bytes"
+        );
+        assert_eq!(new.s3_access_key_id, "new-access");
+        assert_eq!(new.s3_secret_access_key, "new-secret-value");
+        assert!(!format!("{new:?}").contains("new-secret-value"));
+    }
 }

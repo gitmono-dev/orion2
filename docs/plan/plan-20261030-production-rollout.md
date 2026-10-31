@@ -3897,7 +3897,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 通过 secret file 与 old/new 并存窗口轮换 DB/S3 凭证，重启加载新凭证，不假称支持热加载。
 
@@ -3908,20 +3908,24 @@
 | 事实 | 证据 |
 |---|---|
 | 通用 secret file 不等于凭证可在不中断旧请求的情况下轮换 | PRD-06 的配置入口 |
+| 每次加载配置读取当时文件内容，已构造的配置不被后续文件修改热更新；旧、新秘密均不进入 Debug | `crates/orion-server/src/config.rs` 的 `prd51_*`、`scripts/deploy/check-config.py rotation` |
+| 集成场景用专属旧、新 DB role 与两个 S3 身份形成重叠窗口，停止旧进程后以新 secret file 重启，再撤销旧身份并验证拒绝与诊断脱敏 | `crates/orion-server/tests/production_bootstrap.rs` 的 `prd51_*`、`docs/operations/server.md` |
+| 配置检查 1/1、真实轮换场景 1/1 通过，Compose 与 run-specific secret 文件清理成功 | RUN_ID `prd-51-20261031t142422z` |
+| 全量 fmt、Clippy、workspace 与整合证据通过；完整 `production_bootstrap` 26/26 通过 | RUN_ID `p51-int-20261031t143007z` |
 
 **Acceptance criteria:**
 
-- [ ] DB old/new 凭证仅在配置的重叠窗口同时有效。
-- [ ] S3 old/new 凭证仅在配置的重叠窗口同时有效。
-- [ ] 重启后的新连接使用新凭证。
-- [ ] 重叠窗口外旧凭证被拒绝。
-- [ ] 轮换过程不输出明文凭证。
-- [ ] 配置明确重启轮换而非热加载。
+- [x] DB old/new 凭证仅在配置的重叠窗口同时有效。
+- [x] S3 old/new 凭证仅在配置的重叠窗口同时有效。
+- [x] 重启后的新连接使用新凭证。
+- [x] 重叠窗口外旧凭证被拒绝。
+- [x] 轮换过程不输出明文凭证。
+- [x] 配置明确重启轮换而非热加载。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-config.py rotation` 退出码 0 并验证 old/new 窗口、重启与脱敏。
-- [ ] `export RUN_ID="prd-51-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd51_` 退出码 0 且 prd51_* passed >= 1。
+- [x] `python3 scripts/deploy/check-config.py rotation` 退出码 0 并验证 old/new 窗口、重启与脱敏。
+- [x] `export RUN_ID="prd-51-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd51_` 退出码 0 且 prd51_* passed >= 1。
 
 **Full-suite trigger:** T-1：凭证重启轮换。
 
