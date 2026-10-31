@@ -3901,7 +3901,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 通过 secret file 与 old/new 并存窗口轮换 DB/S3 凭证，重启加载新凭证，不假称支持热加载。
 
@@ -3916,6 +3916,7 @@
 | 集成场景用专属旧、新 DB role 与两个 S3 身份形成重叠窗口，停止旧进程后以新 secret file 重启，再撤销旧身份并验证拒绝与诊断脱敏 | `crates/orion-server/tests/production_bootstrap.rs` 的 `prd51_*`、`docs/operations/server.md` |
 | 配置检查 1/1、真实轮换场景 1/1 通过，Compose 与 run-specific secret 文件清理成功 | RUN_ID `prd-51-20261031t142422z` |
 | 全量 fmt、Clippy、workspace 与整合证据通过；完整 `production_bootstrap` 26/26 通过 | RUN_ID `p51-int-20261031t143007z` |
+| 实现提交 `bfcfa1ba34e6f7529d84c72a4490b94659a98d9d` 的远端 orion2 CI 为 completed/success | [CI run 41210860100](https://github.com/gitmono-dev/orion2/actions/runs/41210860100) |
 
 **Acceptance criteria:**
 
