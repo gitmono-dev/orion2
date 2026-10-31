@@ -3,10 +3,18 @@
 The production `orion-server` binary loads all seven required variables before
 binding. It creates one `AppState`, with the same PostgreSQL pool and HMAC used
 by the HTTP/WS/SSE handlers and an `AwsS3` log store, then serves the existing
-`/v1` routes. `/v1/health` is available after startup. Database migration,
-cross-process locking, storage preflight, and operating-system signal handling
-are separate rollout stages; this entrypoint is not yet a complete production
-deployment.
+`/v1` routes. `/v1/health` is available only after the configured orion2
+PostgreSQL database finishes its forward-only migrations. A migration failure
+or timeout prevents listener creation and exits non-zero without deleting
+business data. Migrations retain sqlx's per-migration transaction semantics;
+there is no down migration and no access to Mega databases. Cross-process
+locking, storage preflight, and operating-system signal handling are separate
+rollout stages; this entrypoint is not yet a complete production deployment.
+
+`ORION_MIGRATION_TIMEOUT_SECONDS` defaults to 60 and accepts 1–60 seconds. The
+bounded override supports deterministic timeout tests; production uses the
+60-second default. The overall 90-second startup budget and startup signal
+handling are implemented separately.
 
 Required variables, without values or credentials in diagnostics:
 

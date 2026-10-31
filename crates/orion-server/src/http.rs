@@ -56,6 +56,20 @@ impl AppState {
             .with_log_store(config.s3_config())
     }
 
+    pub async fn migrate(&self, deadline: std::time::Duration) -> Result<(), ErrorEnvelope> {
+        match tokio::time::timeout(deadline, orion_db::migrate(self.db.pool())).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err(ErrorEnvelope::new(
+                ErrorEnvelope::UNAVAILABLE,
+                "database migration failed",
+            )),
+            Err(_) => Err(ErrorEnvelope::new(
+                ErrorEnvelope::UNAVAILABLE,
+                "database migration timed out",
+            )),
+        }
+    }
+
     pub fn production_snapshot(&self) -> ProductionStateSnapshot {
         ProductionStateSnapshot {
             database_max_connections: self.db.pool().options().get_max_connections(),

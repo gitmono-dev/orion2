@@ -473,7 +473,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 在任何 listener bind 前执行 orion2 自有 DB migration，覆盖空库、已有 schema、失败和启动 deadline。
 
@@ -483,23 +483,24 @@
 
 | 事实 | 证据 |
 |---|---|
-| 库有 forward upgrade，但正式入口未规定 migration 与 bind 的顺序 | `orion-db/src/migrate.rs`、`orion-db/tests/forward_upgrade.rs`、`main.rs` |
+| 正式入口在 bind 前完成有界 forward migration；空库、v1 升级、失败与超时均有独立进程验证 | `crates/orion-server/src/main.rs`、`http.rs`、`tests/production_bootstrap.rs` |
+| 默认 migration 子期限为 60 秒，错误脱敏且不删除业务行 | `crates/orion-server/src/config.rs`、`docs/operations/server.md` |
 
 **Acceptance criteria:**
 
-- [ ] 空库 migration 完成后才接受连接。
-- [ ] 已有 schema 的 forward upgrade 完成后才接受连接。
-- [ ] migration 失败时非零退出。
-- [ ] migration 失败时没有监听 socket。
-- [ ] migration 只作用于显式配置的 orion2 DB，不读/写 Mega DB。
-- [ ] migration 子 deadline 为 60 秒；90 秒总启动预算由 PRD-45 承接。
-- [ ] migration 超时取消且不删除业务数据。
-- [ ] 每个 migration 各自遵循 sqlx 的独立事务行为，失败不伪装整批原子提交。
+- [x] 空库 migration 完成后才接受连接。
+- [x] 已有 schema 的 forward upgrade 完成后才接受连接。
+- [x] migration 失败时非零退出。
+- [x] migration 失败时没有监听 socket。
+- [x] migration 只作用于显式配置的 orion2 DB，不读/写 Mega DB。
+- [x] migration 子 deadline 为 60 秒；90 秒总启动预算由 PRD-45 承接。
+- [x] migration 超时取消且不删除业务数据。
+- [x] 每个 migration 各自遵循 sqlx 的独立事务行为，失败不伪装整批原子提交。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-02-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd02_` 退出码 0 且 prd02_* passed >= 1。
-- [ ] `export RUN_ID="prd-check-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-db --test forward_upgrade -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
+- [x] `export RUN_ID="prd-02-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd02_` 退出码 0 且 prd02_* passed >= 1。
+- [x] `export RUN_ID="prd-check-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-db --test forward_upgrade -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
 
 **Full-suite trigger:** T-1：正式 migration 与启动顺序。
 
@@ -7369,6 +7370,7 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 |---|---|---|---|---|
 | 2026-10-31 05:39:58 UTC | PRD-01 | 两轮 `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd01_`；`validate-workflow.py`；fmt、clippy、workspace test/build | 两轮各 3 passed、0 failed，成功与失败命令的 Compose/manifest 目录均清理；workflow ok；全量退出码 0 | RUN_ID 为 `prd-01-1-20261031t053429z`、`prd-01-2-20261031t053535z`；故意失败命令保留退出码 23；Codex review `01a19077-06d2-7e23-9251-819382833ca5` PASS。实现提交 `7098a835b755f8dac0d13458f293e60500b5e9ab` |
 | 2026-10-31 06:03:47 UTC | PRD-01 本地集成与 D 组 | `scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh`；https://github.com/gitmono-dev/orion2/actions/runs/41173755416 | 本地全部退出码 0；远端 completed/success，headSha `7098a835b755f8dac0d13458f293e60500b5e9ab`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；本地 RUN_ID `prd-01-integration-20261031t054810z` |
+| 2026-10-31 06:24:46 UTC | PRD-02 | `with-run.sh cargo test ... production_bootstrap ... prd02_`；`with-run.sh cargo test -p orion-db --test forward_upgrade -- --ignored --test-threads=1`；fmt、clippy、workspace test/build | 4 个 prd02_* 通过；forward_upgrade 2 passed；全量退出码 0 | RUN_ID `prd-02-20261031t061913z`；失败与超时均不监听且保留业务行；Codex review `01a19097-758b-72a0-913b-d5b91aae07b2` PASS。Acceptance 为 remote-pending |
 
 ## 完成判据
 

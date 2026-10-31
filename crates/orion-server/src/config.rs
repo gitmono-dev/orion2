@@ -24,11 +24,18 @@ pub struct ServerConfig {
     s3_bucket: String,
     s3_access_key_id: String,
     s3_secret_access_key: String,
+    migration_timeout: std::time::Duration,
 }
 
 impl ServerConfig {
+    pub const MIGRATION_TIMEOUT_DEFAULT: std::time::Duration = std::time::Duration::from_secs(60);
+
     pub fn listen(&self) -> &str {
         &self.listen
+    }
+
+    pub fn migration_timeout(&self) -> std::time::Duration {
+        self.migration_timeout
     }
 
     pub fn listen_host(&self) -> &str {
@@ -76,6 +83,7 @@ impl fmt::Debug for ServerConfig {
             .field("s3_bucket", &self.s3_bucket)
             .field("s3_access_key_id", &"***")
             .field("s3_secret_access_key", &"***")
+            .field("migration_timeout", &self.migration_timeout)
             .finish()
     }
 }
@@ -142,6 +150,20 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         return Err(ConfigError::short_hmac());
     }
     parse_loopback_listen(&values[0])?;
+    let migration_timeout = match get("ORION_MIGRATION_TIMEOUT_SECONDS") {
+        Some(value) => {
+            let seconds = value.parse::<u64>().map_err(|_| ConfigError {
+                message: "ORION_MIGRATION_TIMEOUT_SECONDS must be 1..60".to_owned(),
+            })?;
+            if !(1..=60).contains(&seconds) {
+                return Err(ConfigError {
+                    message: "ORION_MIGRATION_TIMEOUT_SECONDS must be 1..60".to_owned(),
+                });
+            }
+            std::time::Duration::from_secs(seconds)
+        }
+        None => ServerConfig::MIGRATION_TIMEOUT_DEFAULT,
+    };
     Ok(ServerConfig {
         listen: values[0].clone(),
         database_url: values[1].clone(),
@@ -150,6 +172,7 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         s3_bucket: values[4].clone(),
         s3_access_key_id: values[5].clone(),
         s3_secret_access_key: values[6].clone(),
+        migration_timeout,
     })
 }
 
