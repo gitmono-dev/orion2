@@ -800,7 +800,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 提供结构化生产模板、secret file 和 DB pool 上限，明确配置重启轮换与兼容入口，不依赖明文 env_file。
 
@@ -813,6 +813,7 @@
 | 正式 main 与 `boot_from_process_env` 只接受四个 `*_FILE`；直接 secret env、缺失、空文件与内嵌换行均拒绝且诊断脱敏 | `crates/orion-server/src/main.rs`、`config.rs`、`crates/orion-server/tests/production_bootstrap.rs` |
 | pool 默认 10、合法 2–50；`orion_db::connect` 与 `AppState::connect` 保持默认兼容，新增 additive 配置与 pool API；锁仍用独立连接 | `crates/orion-db/src/connect.rs`、`lib.rs`、`crates/orion-server/src/http.rs` |
 | 非敏感模板无 shell eval、无 secret；test runner 在成功与失败路径均清理 secret 文件 | `deploy/orion-server.env.example`、`scripts/deploy/check-config.py`、`scripts/test-infra/with-run.sh`、`scripts/ci/run-integration.sh` |
+| 实现提交 `543b206912fa2cfb66b1d9f8ea495c63373c1f06` 的远端 orion2 CI 为 completed/success；本地全量与完整 `production_bootstrap` 25/25 通过 | [CI run 41207167205](https://github.com/gitmono-dev/orion2/actions/runs/41207167205)、RUN_ID `p06-int-20261031t134158z` |
 
 **Acceptance criteria:**
 
