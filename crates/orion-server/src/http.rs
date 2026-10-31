@@ -120,7 +120,11 @@ impl AppState {
         let key = orion_logs::s3::preflight_object_key(boot_id)?;
         tokio::select! {
             _ = self.shutdown().cancelled() => {
-                orion_logs::s3::cleanup_preflight_object(store, &key).await;
+                let _ = tokio::time::timeout(
+                    self.shutdown().remaining(),
+                    orion_logs::s3::cleanup_preflight_object(store, &key),
+                )
+                .await;
                 Err(ErrorEnvelope::new(
                     ErrorEnvelope::UNAVAILABLE,
                     "object store preflight cancelled",

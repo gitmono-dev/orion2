@@ -41,6 +41,7 @@ tokio = { version = "1.47.1", default-features = false, features = [
     "macros",
     "net",
     "rt-multi-thread",
+    "signal",
     "time",
 ] }
 tokio-tungstenite = "0.29.0"

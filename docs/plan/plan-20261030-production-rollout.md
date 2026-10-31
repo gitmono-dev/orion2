@@ -3763,7 +3763,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 以 90 秒总启动预算与 60 秒 migration 子预算编排启动取消，SIGTERM/SIGINT 在任一启动阶段均 fail-closed。
 
@@ -3773,21 +3773,23 @@
 
 | 事实 | 证据 |
 |---|---|
-| 启动各阶段需要独立证明取消后不会留下 listener 或锁 | `crates/orion-server/src/main.rs` |
+| 90 秒总启动预算覆盖 lock、状态初始化、migration、preflight 与 bind；migration 子预算默认 60 秒，服务阶段不在该 timeout 内 | `crates/orion-server/src/config.rs`、`main.rs` |
+| 启动 signal 与共享取消桥接各启动阶段；取消不 bind、释放锁连接且诊断只含阶段名；roundtrip 取消清理也受 shutdown deadline 约束 | `crates/orion-server/src/main.rs`、`http.rs`、`crates/orion-server/tests/production_bootstrap.rs` |
+| 真实 SIGTERM/SIGINT 分别通过 migration、lock wait 与 preflight 故障注入场景 | `crates/orion-server/tests/production_bootstrap.rs` 的 `prd45_*` |
 
 **Acceptance criteria:**
 
-- [ ] 启动预算配置为总预算 90 秒、migration 子预算 60 秒。
-- [ ] migration 阶段的信号触发有界取消。
-- [ ] lock wait 阶段的信号触发有界取消。
-- [ ] preflight 阶段的信号触发有界取消。
-- [ ] 启动取消不 bind。
-- [ ] 启动取消释放锁连接。
-- [ ] 启动取消诊断不含 secret。
+- [x] 启动预算配置为总预算 90 秒、migration 子预算 60 秒。
+- [x] migration 阶段的信号触发有界取消。
+- [x] lock wait 阶段的信号触发有界取消。
+- [x] preflight 阶段的信号触发有界取消。
+- [x] 启动取消不 bind。
+- [x] 启动取消释放锁连接。
+- [x] 启动取消诊断不含 secret。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-45-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd45_` 退出码 0 且 prd45_* passed >= 1，逐一覆盖 migration、lock wait 与 preflight。
+- [x] `export RUN_ID="prd-45-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd45_` 退出码 0 且 prd45_* passed >= 1，逐一覆盖 migration、lock wait 与 preflight。
 
 **Full-suite trigger:** T-1：启动阶段 OS signal 与取消。
 
@@ -3795,7 +3797,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `Cargo.toml`、`Cargo.lock`、`crates/orion-server/Cargo.toml`、`crates/orion-server/src/main.rs`、`config.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `Cargo.toml`、`Cargo.lock`、`crates/orion-server/src/http.rs`、`main.rs`、`config.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** `Cargo.lock`（依赖变化时）
 
@@ -7398,6 +7400,8 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 11:01:21 UTC | PRD-47 全量验证 | fmt、clippy、workspace test/build；完整 integration、collect/check evidence | 全部退出码 0；默认并行 production_bootstrap 17 passed、0 failed；`evidence ok` | RUN_ID `p47-int-20261031t105628z`；所有测试资源均清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
 | 2026-10-31 11:02:39 UTC | PRD-04 D 组 | https://github.com/gitmono-dev/orion2/actions/runs/41193618054 | completed/success，headSha `75d313ca3275edc3e235e805c84cccdfe487df2c`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；实现提交 `75d313ca3275edc3e235e805c84cccdfe487df2c`。PRD-03 半开连接场景也在该 run 中通过 |
 | 2026-10-31 11:20:59 UTC | PRD-47 D 组 | https://github.com/gitmono-dev/orion2/actions/runs/41195168204 | completed/success，headSha `ee844fb0b9431dc616e94d7a93adc660d90abb7e`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；实现提交 `ee844fb0b9431dc616e94d7a93adc660d90abb7e` |
+| 2026-10-31 11:24:20 UTC | PRD-45 | `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd45_` | 3 passed、0 failed；lock wait、migration、preflight 的 SIGTERM/SIGINT 均不监听且锁连接归零；migration 取消诊断不含秘密 | RUN_ID `prd-45-20261031t111954z`；启动总预算 90 秒、migration 子预算 60 秒；测试 Compose 资源均清理。Acceptance 为 remote-pending |
+| 2026-10-31 11:56:55 UTC | PRD-45 全量验证 | fmt、clippy、workspace test/build；完整 integration、collect/check evidence | 全部退出码 0；默认并行 production_bootstrap 20 passed、0 failed；`evidence ok` | RUN_ID `p45-int-20261031t115158z`；修复代理无订阅者时的初始 stall 设置，取消清理受 shutdown deadline 约束；临时诊断已移除，测试资源均清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
 
 ## 完成判据
 

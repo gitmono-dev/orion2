@@ -30,6 +30,7 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
+    pub const STARTUP_TIMEOUT_DEFAULT: std::time::Duration = std::time::Duration::from_secs(90);
     pub const MIGRATION_TIMEOUT_DEFAULT: std::time::Duration = std::time::Duration::from_secs(60);
     pub const SHUTDOWN_TIMEOUT_DEFAULT: std::time::Duration = std::time::Duration::from_secs(30);
 

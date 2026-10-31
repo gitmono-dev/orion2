@@ -66,17 +66,24 @@ fallback for per-boot residue, not a substitute for this cleanup.
 
 `ORION_MIGRATION_TIMEOUT_SECONDS` defaults to 60 and accepts 1–60 seconds. The
 bounded override supports deterministic timeout tests; production uses the
-60-second default. The overall 90-second startup budget and startup signal
-handling are implemented separately.
+60-second default. `STARTUP_TIMEOUT_DEFAULT` is 90 seconds and covers lock
+acquisition, state initialization, migration, storage preflight, and listener
+bind, not the running service. Startup SIGTERM/SIGINT cancels the current lock
+wait, migration, or preflight step, exits non-zero without binding, and releases
+the advisory-lock connection. Roundtrip cancellation cleanup is also bounded by
+the configured shutdown deadline. Startup cancellation diagnostics contain only
+a stage name and never credentials. Startup handlers are removed once startup
+completes; graceful service-phase OS signal handling is a separate stage.
 
 `ORION_SHUTDOWN_TIMEOUT_SECONDS` defaults to 30 and accepts 1–30 seconds. A
 shared `Shutdown` value is cloned into the service, janitor, and every WS/SSE
 session. Calling `cancel()` is idempotent: the listener stops accepting, live
 connections and background tasks end, and the DB pool closes within this
 bounded deadline. The same cancellation entrypoint is used by the advisory
-lock watchdog and will be reused by OS signal handling. Existing
-`serve(listener, state)` and `AppState::connect` signatures are unchanged, and
-cancellation diagnostics never contain credentials or payloads.
+lock watchdog and startup signal handling; service-phase OS signals are a
+separate stage. Existing `serve(listener, state)` and `AppState::connect`
+signatures are unchanged, and cancellation diagnostics never contain
+credentials or payloads.
 
 Required variables, without values or credentials in diagnostics:
 

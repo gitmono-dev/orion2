@@ -77,6 +77,25 @@ fn spawn_server(config: &HashMap<String, String>) -> TestProcess {
     TestProcess(command.spawn().expect("spawn production server"))
 }
 
+fn spawn_server_with_diagnostics(config: &HashMap<String, String>) -> TestProcess {
+    let mut command = Command::new(server_binary());
+    command
+        .env_clear()
+        .envs(config)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    TestProcess(command.spawn().expect("spawn production server"))
+}
+
+fn send_signal(process: &TestProcess, signal: &str) {
+    let status = Command::new("kill")
+        .arg(signal)
+        .arg(process.0.id().to_string())
+        .status()
+        .expect("send process signal");
+    assert!(status.success());
+}
+
 fn health(address: SocketAddr) -> std::io::Result<String> {
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(250))?;
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
@@ -149,6 +168,12 @@ fn wait_output(mut process: TestProcess) -> Output {
         std::thread::sleep(Duration::from_millis(25));
     }
     panic!("configuration failure did not terminate the process");
+}
+
+async fn wait_output_async(process: TestProcess) -> Output {
+    tokio::task::spawn_blocking(|| wait_output(process))
+        .await
+        .expect("wait output task")
 }
 
 #[tokio::test]
@@ -285,6 +310,27 @@ async fn schema_version(config: &HashMap<String, String>) -> i64 {
         .expect("schema version");
     pool.close().await;
     version
+}
+
+async fn wait_for_migration(config: &HashMap<String, String>) -> bool {
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("migration inspection pool");
+    for _ in 0..100 {
+        let version =
+            sqlx::query_scalar::<_, Option<i64>>("SELECT max(version) FROM _sqlx_migrations")
+                .fetch_one(&pool)
+                .await
+                .ok()
+                .flatten();
+        if version == Some(2) {
+            pool.close().await;
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    pool.close().await;
+    false
 }
 
 async fn environment_count(config: &HashMap<String, String>) -> i64 {
@@ -861,6 +907,10 @@ async fn forward_with_fault_gate(
     let (mut client_read, mut client_write) = client.into_split();
     let (mut upstream_read, mut upstream_write) = upstream.into_split();
     loop {
+        if *stall.borrow() {
+            let _ = close.changed().await;
+            return;
+        }
         tokio::select! {
             _ = stall.changed() => {
                 if *stall.borrow() {
@@ -875,14 +925,14 @@ async fn forward_with_fault_gate(
     }
 }
 
-async fn start_fault_proxy(session: &InfraSession) -> FaultProxy {
+async fn start_fault_proxy_on_port(port: u16) -> FaultProxy {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("fault proxy listener");
     let address = listener.local_addr().expect("fault proxy address");
-    let upstream: SocketAddr = format!("127.0.0.1:{}", session.postgres_port())
+    let upstream: SocketAddr = format!("127.0.0.1:{port}")
         .parse()
-        .expect("postgres address");
+        .expect("upstream address");
     let (stall, _) = tokio::sync::watch::channel(false);
     let (close, mut close_rx) = tokio::sync::watch::channel(false);
     let task = tokio::spawn({
@@ -920,6 +970,27 @@ async fn start_fault_proxy(session: &InfraSession) -> FaultProxy {
         close,
         task,
     }
+}
+
+async fn start_fault_proxy(session: &InfraSession) -> FaultProxy {
+    start_fault_proxy_on_port(
+        session
+            .postgres_port()
+            .parse::<u16>()
+            .expect("postgres port"),
+    )
+    .await
+}
+
+async fn start_s3_fault_proxy(session: &InfraSession) -> FaultProxy {
+    let port = session
+        .rustfs_endpoint()
+        .expect("RustFS endpoint")
+        .strip_prefix("http://127.0.0.1:")
+        .expect("loopback RustFS endpoint")
+        .parse::<u16>()
+        .expect("RustFS port");
+    start_fault_proxy_on_port(port).await
 }
 
 impl FaultProxy {
@@ -1184,7 +1255,7 @@ async fn prd03_stalled_lock_probe_times_out_and_exits_nonzero() {
     );
     let (mut process, address) = spawn_at(&config).await;
     wait_healthy_async(&mut process.0, address).await;
-    let _ = proxy.stall.send(true);
+    let _ = proxy.stall.send_replace(true);
 
     let output = wait_output(process);
     assert!(!output.status.success());
@@ -1576,4 +1647,121 @@ export HOME="${home}"
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
     assert_eq!(schema_version(&config).await, 2);
     bootstrap_storage(&session, &server_id, &server_secret);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd45_sigterm_during_migration_cancels_without_binding_or_secrets() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = lock_config(
+        isolated_config(&session).await,
+        &session,
+        "signal-migration",
+    );
+    config.insert("ORION_LISTEN".to_owned(), "127.0.0.1:9".to_owned());
+    let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
+    assert_eq!(loaded.migration_timeout(), Duration::from_secs(60));
+    assert_eq!(
+        orion_server::ServerConfig::STARTUP_TIMEOUT_DEFAULT,
+        Duration::from_secs(90)
+    );
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("migration fixture pool");
+    orion_db::migrate(&pool).await.expect("fixture migration");
+    let mut migration_block = pool.begin().await.expect("migration block");
+    sqlx::query("LOCK TABLE _sqlx_migrations IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *migration_block)
+        .await
+        .expect("block migration");
+    let address = available_address();
+    config.insert("ORION_LISTEN".to_owned(), address.to_string());
+    config.insert("ORION_SHUTDOWN_TIMEOUT_SECONDS".to_owned(), "1".to_owned());
+    let process = spawn_server_with_diagnostics(&config);
+    let _pid = lock_pid(&config).await;
+    send_signal(&process, "-TERM");
+    let output = wait_output(process);
+    assert!(!output.status.success());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    wait_lock_count(&config, 0).await;
+    let diagnostics = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(diagnostics.contains("migration") && diagnostics.contains("cancelled"));
+    let postgres_secret = session.postgres_password().expect("postgres secret");
+    let s3_secret = session.s3_secret_access_key().expect("S3 secret");
+    for secret in [session.jwt_hmac_secret(), &postgres_secret, &s3_secret] {
+        assert!(!diagnostics.contains(secret));
+    }
+    drop(migration_block);
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd45_sigint_during_lock_wait_cancels_without_binding() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let inspection_config = lock_config(isolated_config(&session).await, &session, "signal-lock");
+    let proxy = start_fault_proxy(&session).await;
+    let mut config = inspection_config.clone();
+    config.insert(
+        "ORION_DATABASE_URL".to_owned(),
+        postgres_connect_url(
+            "127.0.0.1",
+            &proxy.address.port().to_string(),
+            session.postgres_database(),
+            session.postgres_user(),
+            &session.postgres_password().expect("postgres password"),
+        )
+        .expect("proxy database URL")
+        .as_url(),
+    );
+    let address = available_address();
+    config.insert("ORION_LISTEN".to_owned(), address.to_string());
+    let _ = proxy.stall.send_replace(true);
+    let process = spawn_server(&config);
+    std::thread::sleep(Duration::from_millis(100));
+    send_signal(&process, "-INT");
+    let output = wait_output(process);
+    assert!(!output.status.success());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    proxy.stop().await;
+    wait_lock_count(&inspection_config, 0).await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd45_sigterm_during_preflight_cancels_and_releases_lock() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = lock_config(
+        isolated_config(&session).await,
+        &session,
+        "signal-preflight",
+    );
+    seed_readiness(&config).await;
+    let proxy = start_s3_fault_proxy(&session).await;
+    config.insert(
+        "ORION_S3_ENDPOINT".to_owned(),
+        format!("http://{}", proxy.address),
+    );
+    let address = available_address();
+    config.insert("ORION_LISTEN".to_owned(), address.to_string());
+    config.insert("ORION_SHUTDOWN_TIMEOUT_SECONDS".to_owned(), "1".to_owned());
+    let _ = proxy.stall.send_replace(true);
+    let process = spawn_server(&config);
+    assert!(
+        wait_for_migration(&config).await,
+        "startup did not finish migration"
+    );
+    send_signal(&process, "-TERM");
+    let output = wait_output_async(process).await;
+    assert!(!output.status.success());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    wait_lock_count(&config, 0).await;
+    proxy.stop().await;
 }
