@@ -26,6 +26,7 @@ pub struct ServerConfig {
     s3_secret_access_key: String,
     migration_timeout: std::time::Duration,
     shutdown_timeout: std::time::Duration,
+    lock_key: String,
 }
 
 impl ServerConfig {
@@ -44,6 +45,10 @@ impl ServerConfig {
         self.shutdown_timeout
     }
 
+    pub fn advisory_lock_key(&self) -> i64 {
+        orion_db::advisory_lock_key(&self.lock_key)
+    }
+
     pub fn listen_host(&self) -> &str {
         self.listen
             .split_once(':')
@@ -51,7 +56,7 @@ impl ServerConfig {
             .unwrap_or("")
     }
 
-    pub(crate) fn database_url(&self) -> &str {
+    pub fn database_url(&self) -> &str {
         &self.database_url
     }
 
@@ -91,6 +96,7 @@ impl fmt::Debug for ServerConfig {
             .field("s3_secret_access_key", &"***")
             .field("migration_timeout", &self.migration_timeout)
             .field("shutdown_timeout", &self.shutdown_timeout)
+            .field("lock_key", &self.lock_key)
             .finish()
     }
 }
@@ -185,6 +191,19 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         }
         None => ServerConfig::SHUTDOWN_TIMEOUT_DEFAULT,
     };
+    let lock_key = get("ORION_LOCK_KEY").unwrap_or_else(|| "orion2-production".to_owned());
+    if lock_key.is_empty()
+        || lock_key.len() > 128
+        || !lock_key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err(ConfigError {
+            message:
+                "ORION_LOCK_KEY must contain 1..128 alphanumeric, dot, underscore or dash bytes"
+                    .to_owned(),
+        });
+    }
     Ok(ServerConfig {
         listen: values[0].clone(),
         database_url: values[1].clone(),
@@ -195,6 +214,7 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         s3_secret_access_key: values[6].clone(),
         migration_timeout,
         shutdown_timeout,
+        lock_key,
     })
 }
 

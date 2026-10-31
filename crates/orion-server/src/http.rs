@@ -69,16 +69,26 @@ impl AppState {
     }
 
     pub async fn migrate(&self, deadline: std::time::Duration) -> Result<(), ErrorEnvelope> {
-        match tokio::time::timeout(deadline, orion_db::migrate(self.db.pool())).await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(_)) => Err(ErrorEnvelope::new(
-                ErrorEnvelope::UNAVAILABLE,
-                "database migration failed",
-            )),
-            Err(_) => Err(ErrorEnvelope::new(
-                ErrorEnvelope::UNAVAILABLE,
-                "database migration timed out",
-            )),
+        tokio::select! {
+            _ = self.shutdown().cancelled() => {
+                Err(ErrorEnvelope::new(
+                    ErrorEnvelope::UNAVAILABLE,
+                    "database migration cancelled",
+                ))
+            }
+            result = tokio::time::timeout(deadline, orion_db::migrate(self.db.pool())) => {
+                match result {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(_)) => Err(ErrorEnvelope::new(
+                        ErrorEnvelope::UNAVAILABLE,
+                        "database migration failed",
+                    )),
+                    Err(_) => Err(ErrorEnvelope::new(
+                        ErrorEnvelope::UNAVAILABLE,
+                        "database migration timed out",
+                    )),
+                }
+            }
         }
     }
 

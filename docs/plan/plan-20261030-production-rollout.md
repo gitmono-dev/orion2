@@ -300,7 +300,7 @@
 | PRD-01 | implementation | 正式进程入口 | revert | yes | yes | 7/8 | 2/8 | 2/8 | M | DEP-01、DEP-02 | 起点 | independent | N/A | N/A |
 | PRD-02 | implementation | migration 后监听 | forward-only | yes | yes | 8/8 | 2/8 | 2/3 | M | PRD-01、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-21 | implementation | 共享运行期取消原语 | revert | yes | yes | 7/8 | 2/8 | 2/7 | M | PRD-02、DEP-02 | 序列化 | independent | PRD-05 | N/A |
-| PRD-03 | implementation | 跨进程单实例 | revert | yes | yes | 6/8 | 2/8 | 2/4 | M | PRD-02、PRD-21、DEP-02 | 序列化 | independent | N/A | N/A |
+| PRD-03 | implementation | 跨进程单实例 | revert | yes | yes | 6/8 | 2/8 | 2/6 | M | PRD-02、PRD-21、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-04 | implementation | 私有存储 preflight | revert | yes | yes | 8/8 | 2/8 | 3/6 | M | PRD-03、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-47 | implementation | preflight 对象 roundtrip 与清理 | revert | yes | yes | 8/8 | 2/8 | 3/3 | M | PRD-04、DEP-02 | 序列化 | independent | PRD-04 | N/A |
 | PRD-45 | implementation | 启动阶段信号取消 | revert | yes | yes | 7/8 | 1/8 | 2/4 | M | PRD-47、DEP-02 | 序列化 | independent | PRD-05 | N/A |
@@ -603,7 +603,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 用独立非池化 PostgreSQL session 持有 advisory lock，顺序为 lock → migration → bucket preflight → bind，并通过 PRD-21 的取消原语在失锁时关闭控制面。
 
@@ -613,21 +613,23 @@
 
 | 事实 | 证据 |
 |---|---|
-| 现有 AppState guard 只覆盖同进程同 pool | `crates/orion-server/src/lib.rs` |
+| 稳定 deployment key 经独立非池化 `PgConnection` 获锁后才构造状态、migration 或 bind | `crates/orion-db/src/connect.rs`、`lib.rs`、`crates/orion-server/src/config.rs`、`main.rs` |
+| migration 前启动 watchdog；失锁或 probe 失败触发共享取消，启动期与运行期均 fail-closed | `crates/orion-server/src/lib.rs`、`http.rs`、`main.rs` |
+| 锁冲突、运行期失锁、migration 中失锁、重启 fence、半开连接 probe timeout 及 AppState 回归均有真实场景；每个 DB 场景在既有锁内从干净 schema 开始 | `crates/orion-server/tests/production_bootstrap.rs`、`tests/app_state.rs` |
 
 **Acceptance criteria:**
 
-- [ ] 锁由不设 idle timeout/max lifetime 的独立非池化 `PgConnection` 持有。
-- [ ] 生产 lock key 来自稳定配置，测试 key 含 RUN_ID/测试名。
-- [ ] 获锁后才允许 migration、session fence、preflight 和 bind。
-- [ ] 锁冲突时启动状态机保持未初始化，原实例继续服务。
-- [ ] 任一 watchdog 失锁结果立即触发 PRD-21 取消。
-- [ ] 重启重新获锁后才执行 session fence。
+- [x] 锁由不设 idle timeout/max lifetime 的独立非池化 `PgConnection` 持有。
+- [x] 生产 lock key 来自稳定配置，测试 key 含 RUN_ID/测试名。
+- [x] 获锁后才允许 migration、session fence、preflight 和 bind。
+- [x] 锁冲突时启动状态机保持未初始化，原实例继续服务。
+- [x] 任一 watchdog 失锁结果立即触发 PRD-21 取消。
+- [x] 重启重新获锁后才执行 session fence。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-03-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd03_` 退出码 0 且 prd03_* passed >= 1；用 `pg_terminate_backend` 与本地故障代理模拟失锁，不重启共享测试 DB。
-- [ ] `export RUN_ID="prd-03-app-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
+- [x] `export RUN_ID="prd-03-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd03_` 退出码 0 且 prd03_* passed >= 1；用 `pg_terminate_backend` 与本地故障代理模拟失锁，不重启共享测试 DB。
+- [x] `export RUN_ID="prd-03-app-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
 
 **Full-suite trigger:** T-1：orion-db 新增锁连接公开入口。
 
@@ -635,7 +637,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-db/src/connect.rs`、`crates/orion-server/src/config.rs`、`main.rs`、`lib.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `crates/orion-db/src/connect.rs`、`lib.rs`、`crates/orion-server/src/config.rs`、`http.rs`、`main.rs`、`lib.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -659,7 +661,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=跨进程单实例; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-02,PRD-21,DEP-02; writeset=序列化于 PRD-21; release=independent; split-from=N/A; exception=N/A`
+**Granularity:** `type=implementation; axis=跨进程单实例; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=6; scope=M; deps=PRD-02,PRD-21,DEP-02; writeset=序列化于 PRD-21; release=independent; split-from=N/A; exception=N/A`
 
 ### Task PRD-04: 私有对象存储 preflight
 
@@ -7379,6 +7381,8 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 08:58:45 UTC | PRD-21 CI 时序诊断 | https://github.com/gitmono-dev/orion2/actions/runs/41182023419 | 实现提交 `1294440577b7161ddb5f7a03325105341d9d83b1` 的 Integration 失败；`app_state` 在手工 janitor tick 后立即读到 `claimed`，暴露立即读取的时序假设 | 改为最多 100 次、每次 25ms 的有界 `expired`/`failed` 轮询，不放宽最终断言；Codex review `01a190b0-1681-7733-9ae2-21132b2436ee` PASS。等待新远端 CI，Acceptance 保持 remote-pending |
 | 2026-10-31 09:09:32 UTC | PRD-21 并行 fixture 隔离 | 默认并行 `production_bootstrap` 三轮，经 `with-run.sh` 独立 setup/teardown | 三轮均 9 passed、0 failed；运行目录与 Compose 资源均清理 | 复现的 `VersionMissing(i64::MAX)` 来自 PRD-02 负例刻意保留的 migration 历史。PRD-01/21 改为在既有 `PROCESS_DB_LOCK` 内调用 `isolated_config`，不把串行执行当作修复。RUN_ID `p21-parallel-1-20261031t090932z`、`p21-parallel-2-20261031t091003z`、`p21-parallel-3-20261031t091032z` |
 | 2026-10-31 09:27:53 UTC | PRD-21 修复后全量验证 | 两个 focused `with-run.sh` 命令；fmt、clippy、workspace test/build；`run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh` | prd21_* 2 passed、app_state 2 passed；全量与完整证据链退出码 0，`evidence ok` | RUN_ID `p21-gate-20261031t091739z`、`p21-int-20261031t092304z`；无临时诊断输出。等待本提交远端 CI，Acceptance 保持 remote-pending |
+| 2026-10-31 09:32:05 UTC | PRD-03 | `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd03_`；`with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` | prd03_* 5 passed、0 failed；app_state 2 passed、0 failed | RUN_ID `prd-03-20261031t093205z`、`prd-03-app-20261031t093246z`；锁冲突不 fence/不监听，断连与半开连接均非零退出，migration 中失锁不 bind，重启获锁后才 fence。各场景在锁内建立干净 schema；Codex review `01a190f8-71d9-7de0-9fc4-cfd1e2492754` PASS。Acceptance 为 remote-pending |
+| 2026-10-31 09:43:12 UTC | PRD-03 全量验证 | fmt、clippy、workspace test/build；`run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh` | 全量与完整证据链退出码 0；默认并行 production_bootstrap 14 passed、0 failed；`evidence ok` | RUN_ID `p03-int-20261031t093829z`；所有测试 Compose 资源均已清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
 
 ## 完成判据
 

@@ -8,9 +8,19 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = orion_server::load_config(|name| std::env::var(name).ok())?;
+    let lock = orion_db::acquire_advisory_lock(
+        config.database_url(),
+        config.advisory_lock_key(),
+        std::time::Duration::from_secs(10),
+    )
+    .await?;
     let state = orion_server::AppState::from_config(&config).await?;
+    let watchdog = orion_server::spawn_advisory_lock_watchdog(lock, state.shutdown().clone());
     state.migrate(config.migration_timeout()).await?;
+    if state.shutdown().is_cancelled() {
+        return Err(std::io::Error::other("advisory lock lost").into());
+    }
     let listener = tokio::net::TcpListener::bind(config.listen()).await?;
-    orion_server::serve(listener, state).await?;
+    orion_server::serve_with_advisory_lock(listener, state, watchdog).await?;
     Ok(())
 }

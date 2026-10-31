@@ -18,7 +18,9 @@ pub mod target_status;
 pub mod tasks;
 
 pub use clock::{Clock, FrozenClock, SystemClock};
-pub use connect::connect;
+pub use connect::{
+    AdvisoryLock, AdvisoryLockError, acquire_advisory_lock, advisory_lock_key, connect,
+};
 pub use constants::{
     EXPIRE_LEASES_LIMIT_DEFAULT, EXPIRE_LEASES_LIMIT_MAX, EXPIRE_LEASES_LIMIT_MIN, ID_PREFIXES,
     LEASE_TTL_SECS, MAX_ACTIVE_LEASES_PER_WORKER, MAX_PENDING_ATTEMPTS_PER_ENVIRONMENT,

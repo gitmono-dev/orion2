@@ -156,6 +156,71 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
     result
 }
 
+enum LockWatchOutcome {
+    Lost,
+    Cancelled,
+}
+
+async fn watch_advisory_lock(
+    mut lock: orion_db::AdvisoryLock,
+    shutdown: Shutdown,
+) -> LockWatchOutcome {
+    loop {
+        if !matches!(lock.is_held().await, Ok(true)) {
+            shutdown.cancel();
+            return LockWatchOutcome::Lost;
+        }
+        tokio::select! {
+            _ = shutdown.cancelled() => return LockWatchOutcome::Cancelled,
+            _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
+        }
+    }
+}
+
+pub struct AdvisoryLockWatchdog {
+    task: tokio::task::JoinHandle<LockWatchOutcome>,
+}
+
+impl Drop for AdvisoryLockWatchdog {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+pub fn spawn_advisory_lock_watchdog(
+    lock: orion_db::AdvisoryLock,
+    shutdown: Shutdown,
+) -> AdvisoryLockWatchdog {
+    AdvisoryLockWatchdog {
+        task: tokio::spawn(watch_advisory_lock(lock, shutdown)),
+    }
+}
+
+impl AdvisoryLockWatchdog {
+    async fn stop(mut self, shutdown: &Shutdown) -> std::io::Result<LockWatchOutcome> {
+        if !self.task.is_finished() {
+            shutdown.cancel();
+        }
+        (&mut self.task)
+            .await
+            .map_err(|_| std::io::Error::other("advisory lock watchdog stopped"))
+    }
+}
+
+pub async fn serve_with_advisory_lock(
+    listener: tokio::net::TcpListener,
+    state: AppState,
+    watchdog: AdvisoryLockWatchdog,
+) -> std::io::Result<()> {
+    let shutdown = state.shutdown().clone();
+    let result = serve(listener, state).await;
+    let outcome = watchdog.stop(&shutdown).await?;
+    match outcome {
+        LockWatchOutcome::Lost => Err(std::io::Error::other("advisory lock lost")),
+        LockWatchOutcome::Cancelled => result,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;

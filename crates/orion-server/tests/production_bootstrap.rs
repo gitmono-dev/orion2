@@ -6,9 +6,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use orion_contracts::{JwtClaims, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, WsMessage};
-use orion_db::{Clock, OrionDb, RandomIdGenerator, SubmitTask, SystemClock};
+use orion_db::{Clock, OrionDb, RandomIdGenerator, RegisterSession, SubmitTask, SystemClock};
 use orion_server::AppState;
-use orion_test_support::{InfraSession, encode_test_jwt};
+use orion_test_support::{InfraSession, encode_test_jwt, postgres_connect_url};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -96,7 +96,7 @@ async fn async_health(address: SocketAddr) -> std::io::Result<String> {
 }
 
 fn wait_healthy(child: &mut Child, address: SocketAddr) -> String {
-    for _ in 0..100 {
+    for _ in 0..300 {
         if let Some(status) = child.try_wait().expect("poll production server") {
             panic!("production server exited before health: {status}");
         }
@@ -106,6 +106,22 @@ fn wait_healthy(child: &mut Child, address: SocketAddr) -> String {
             return response;
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("production server did not become healthy");
+}
+
+async fn wait_healthy_async(child: &mut Child, address: SocketAddr) -> String {
+    for _ in 0..300 {
+        if let Some(status) = child.try_wait().expect("poll production server") {
+            panic!("production server exited before health: {status}");
+        }
+        if let Ok(Ok(response)) =
+            tokio::time::timeout(Duration::from_millis(250), async_health(address)).await
+            && response.starts_with("HTTP/1.1 200")
+        {
+            return response;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("production server did not become healthy");
 }
@@ -803,4 +819,350 @@ async fn prd21_cancel_before_waiter_is_not_lost() {
     tokio::time::timeout(Duration::from_millis(100), shutdown.cancelled())
         .await
         .expect("repeated cancellation must remain idempotent");
+}
+
+struct FaultProxy {
+    address: SocketAddr,
+    stall: tokio::sync::watch::Sender<bool>,
+    close: tokio::sync::watch::Sender<bool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+async fn forward_with_fault_gate(
+    client: tokio::net::TcpStream,
+    upstream: tokio::net::TcpStream,
+    mut stall: tokio::sync::watch::Receiver<bool>,
+    mut close: tokio::sync::watch::Receiver<bool>,
+) {
+    let (mut client_read, mut client_write) = client.into_split();
+    let (mut upstream_read, mut upstream_write) = upstream.into_split();
+    loop {
+        tokio::select! {
+            _ = stall.changed() => {
+                if *stall.borrow() {
+                    let _ = close.changed().await;
+                    return;
+                }
+            }
+            _ = close.changed() => return,
+            _ = tokio::io::copy(&mut client_read, &mut upstream_write) => return,
+            _ = tokio::io::copy(&mut upstream_read, &mut client_write) => return,
+        }
+    }
+}
+
+async fn start_fault_proxy(session: &InfraSession) -> FaultProxy {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("fault proxy listener");
+    let address = listener.local_addr().expect("fault proxy address");
+    let upstream: SocketAddr = format!("127.0.0.1:{}", session.postgres_port())
+        .parse()
+        .expect("postgres address");
+    let (stall, _) = tokio::sync::watch::channel(false);
+    let (close, mut close_rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn({
+        let stall = stall.clone();
+        async move {
+            let mut connections = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    _ = close_rx.changed() => {
+                        connections.abort_all();
+                        break;
+                    }
+                    accepted = listener.accept() => {
+                        let Ok((client, _)) = accepted else {
+                            continue;
+                        };
+                        let Ok(upstream) = tokio::net::TcpStream::connect(upstream).await else {
+                            continue;
+                        };
+                        connections.spawn(forward_with_fault_gate(
+                            client,
+                            upstream,
+                            stall.subscribe(),
+                            close_rx.clone(),
+                        ));
+                    }
+                }
+            }
+            while connections.join_next().await.is_some() {}
+        }
+    });
+    FaultProxy {
+        address,
+        stall,
+        close,
+        task,
+    }
+}
+
+impl FaultProxy {
+    async fn stop(self) {
+        let _ = self.close.send(true);
+        let _ = self.task.await;
+    }
+}
+
+fn test_advisory_lock_key(config: &HashMap<String, String>) -> i64 {
+    let mut config = config.clone();
+    config.insert("ORION_LISTEN".to_owned(), "127.0.0.1:9".to_owned());
+    orion_server::load_config(|name| config.get(name).cloned())
+        .expect("lock config")
+        .advisory_lock_key()
+}
+
+async fn lock_pid(config: &HashMap<String, String>) -> i32 {
+    let key = test_advisory_lock_key(config);
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("lock inspection pool");
+    for _ in 0..100 {
+        let pid = sqlx::query_scalar::<_, Option<i32>>(
+            "SELECT pid FROM pg_locks
+             WHERE locktype = 'advisory'
+               AND ((classid::bigint << 32) | objid::bigint) = $1",
+        )
+        .bind(key)
+        .fetch_optional(&pool)
+        .await
+        .expect("advisory lock PID")
+        .flatten();
+        if let Some(pid) = pid {
+            pool.close().await;
+            return pid;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("advisory lock was not acquired");
+}
+
+async fn wait_lock_count(config: &HashMap<String, String>, expected: i64) {
+    let key = test_advisory_lock_key(config);
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("lock count pool");
+    for _ in 0..100 {
+        let count = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM pg_locks
+             WHERE locktype = 'advisory'
+               AND ((classid::bigint << 32) | objid::bigint) = $1",
+        )
+        .bind(key)
+        .fetch_one(&pool)
+        .await
+        .expect("lock count");
+        if count == expected {
+            pool.close().await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("advisory lock count did not reach {expected}");
+}
+
+async fn session_status(config: &HashMap<String, String>, session_id: &str) -> String {
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("session status pool");
+    let status = sqlx::query_scalar("SELECT status FROM worker_sessions WHERE session_id = $1")
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .expect("session status");
+    pool.close().await;
+    status
+}
+
+fn lock_config(
+    mut config: HashMap<String, String>,
+    session: &InfraSession,
+    test_name: &str,
+) -> HashMap<String, String> {
+    config.insert(
+        "ORION_LOCK_KEY".to_owned(),
+        format!("orion2-test-{}-{test_name}", session.run_id()),
+    );
+    config
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd03_lock_conflict_neither_fences_nor_binds() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let config = lock_config(isolated_config(&session).await, &session, "conflict");
+    let (mut first, first_address) = spawn_at(&config);
+    wait_healthy(&mut first.0, first_address);
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("session fixture pool");
+    let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
+    let session_id = db
+        .register_session(RegisterSession {
+            environment_id: unique_id("env-prd03-conflict"),
+            worker_id: "worker01".to_owned(),
+            hostname: "worker-host01".to_owned(),
+            credential_id: unique_id("cred-prd03-conflict"),
+            request_id: unique_id("req-prd03-conflict"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("connected session");
+
+    let (second, second_address) = spawn_at(&config);
+    let output = wait_output(second);
+    assert!(!output.status.success());
+    assert!(TcpStream::connect_timeout(&second_address, Duration::from_millis(100)).is_err());
+    assert!(
+        health(first_address)
+            .expect("first health")
+            .starts_with("HTTP/1.1 200")
+    );
+    assert_eq!(session_status(&config, &session_id).await, "connected");
+    drop(first);
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd03_lock_loss_closes_listener_and_exits_nonzero() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let config = lock_config(isolated_config(&session).await, &session, "loss");
+    let (mut process, address) = spawn_at(&config);
+    wait_healthy(&mut process.0, address);
+    let pid = lock_pid(&config).await;
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("termination pool");
+    let terminated = sqlx::query_scalar::<_, bool>("SELECT pg_terminate_backend($1)")
+        .bind(pid)
+        .fetch_one(&pool)
+        .await
+        .expect("terminate lock connection");
+    assert!(terminated);
+
+    let output = wait_output(process);
+    assert!(!output.status.success());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd03_restart_reacquires_lock_before_session_fence() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let config = lock_config(isolated_config(&session).await, &session, "restart");
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("restart fixture pool");
+    orion_db::migrate(&pool).await.expect("fixture migration");
+    let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
+    let environment_id = unique_id("env-prd03-restart");
+    let session_id = db
+        .register_session(RegisterSession {
+            environment_id: environment_id.clone(),
+            worker_id: "worker01".to_owned(),
+            hostname: "worker-host01".to_owned(),
+            credential_id: unique_id("cred-prd03-restart"),
+            request_id: unique_id("req-prd03-restart"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("connected session");
+
+    let (mut first, first_address) = spawn_at(&config);
+    wait_healthy(&mut first.0, first_address);
+    assert_eq!(session_status(&config, &session_id).await, "disconnected");
+    first.0.kill().expect("stop first process");
+    first.0.wait().expect("reap first process");
+    wait_lock_count(&config, 0).await;
+    let restarted_session_id = db
+        .register_session(RegisterSession {
+            environment_id,
+            worker_id: "worker02".to_owned(),
+            hostname: "worker-host02".to_owned(),
+            credential_id: unique_id("cred-prd03-restarted"),
+            request_id: unique_id("req-prd03-restarted"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("new connected session before restart");
+    assert_eq!(
+        session_status(&config, &restarted_session_id).await,
+        "connected"
+    );
+
+    let (mut second, second_address) = spawn_at(&config);
+    wait_healthy(&mut second.0, second_address);
+    assert_eq!(
+        session_status(&config, &restarted_session_id).await,
+        "disconnected"
+    );
+    wait_lock_count(&config, 1).await;
+    drop(second);
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd03_lock_loss_during_migration_never_binds() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let config = lock_config(isolated_config(&session).await, &session, "startup-loss");
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("startup fault pool");
+    orion_db::migrate(&pool).await.expect("fixture migration");
+    let mut migration_block = pool.begin().await.expect("migration lock transaction");
+    sqlx::query("LOCK TABLE _sqlx_migrations IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *migration_block)
+        .await
+        .expect("block startup migration");
+
+    let (process, address) = spawn_at(&config);
+    let pid = lock_pid(&config).await;
+    let terminated = sqlx::query_scalar::<_, bool>("SELECT pg_terminate_backend($1)")
+        .bind(pid)
+        .fetch_one(&pool)
+        .await
+        .expect("terminate startup lock connection");
+    assert!(terminated);
+    let output = wait_output(process);
+    assert!(!output.status.success());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    drop(migration_block);
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd03_stalled_lock_probe_times_out_and_exits_nonzero() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let proxy = start_fault_proxy(&session).await;
+    let mut config = lock_config(isolated_config(&session).await, &session, "proxy-stall");
+    config.insert(
+        "ORION_DATABASE_URL".to_owned(),
+        postgres_connect_url(
+            "127.0.0.1",
+            &proxy.address.port().to_string(),
+            session.postgres_database(),
+            session.postgres_user(),
+            &session.postgres_password().expect("postgres password"),
+        )
+        .expect("proxy database URL")
+        .as_url(),
+    );
+    let (mut process, address) = spawn_at(&config);
+    wait_healthy_async(&mut process.0, address).await;
+    let _ = proxy.stall.send(true);
+
+    let output = wait_output(process);
+    assert!(!output.status.success());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    proxy.stop().await;
 }
