@@ -309,7 +309,7 @@
 | PRD-06 | implementation | 配置与 pool | revert | yes | yes | 8/8 | 2/8 | 4/10 | M | PRD-46、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-51 | implementation | secret file 重启轮换 | revert | yes | yes | 6/8 | 2/8 | 3/3 | M | PRD-06、DEP-02 | 序列化 | independent | PRD-06 | N/A |
 | PRD-19 | implementation | 生产 JWT trust 与 signer | revert | yes | yes | 8/8 | 2/8 | 4/11 | M | PRD-51、DEP-02 | 序列化 | independent | PRD-06 | N/A |
-| PRD-52 | implementation | JWT key ring 重叠轮换 | revert | yes | yes | 6/8 | 2/8 | 3/4 | M | PRD-19、DEP-02 | 序列化 | independent | PRD-19 | N/A |
+| PRD-52 | implementation | JWT key ring 重叠轮换 | revert | yes | yes | 6/8 | 2/8 | 3/8 | M | PRD-19、DEP-02 | 序列化 | independent | PRD-19 | N/A |
 | PRD-44 | implementation | 内建 health-check | revert | yes | yes | 3/8 | 2/8 | 2/4 | M | PRD-52、DEP-02 | 序列化 | independent | PRD-01 | N/A |
 | PRD-07 | implementation | host 私网与反代 | revert | yes | yes | 2/8 | 1/8 | 2/3 | M | PRD-44、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
 | PRD-53 | implementation | 私网 TLS 与来源拒绝 | revert | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-07、DEP-PRD-01 | 序列化 | independent | PRD-07 | N/A |
@@ -3968,7 +3968,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 以 current/previous key ring 与重叠窗口轮换生产 HMAC，重启按明确顺序加载密钥。
 
@@ -3978,21 +3978,25 @@
 
 | 事实 | 证据 |
 |---|---|
-| 单个 HMAC 配置不能证明 previous 在窗口外失效 | `crates/orion-contracts/src/jwt.rs` |
+| `OwnedJwtKeyRing` 依次选择 current、previous；无 `kid` 只用 current，未知 ID 拒绝，Debug 脱敏 | `crates/orion-contracts/src/jwt.rs`、`crates/orion-server/src/http.rs` |
+| 正式配置要求 current key ID，previous ID 与 secret file 必须成对且只经受保护文件加载；key ID 快照不含秘密 | `crates/orion-server/src/config.rs`、`deploy/orion-server.env.example`、`scripts/deploy/check-config.py` |
+| signer 支持 `--key-id`；真实 server 在重叠窗口接受 current/previous，重启移除 previous 后返回 401 | `scripts/deploy/issue-token.py`、`check-jwt.py`、`crates/orion-server/tests/production_bootstrap.rs` 的 `prd52_*` |
+| 配置与 contracts 各 1/1、真实重叠/重启场景 1/1 通过 | RUN_ID `prd-52-20261031t151431z` |
+| 全量配置、两种 signer 检查、fmt、Clippy、workspace 与整合证据通过；完整 `production_bootstrap` 28/28 通过 | RUN_ID `p52-int-20261031t152028z` |
 
 **Acceptance criteria:**
 
-- [ ] current key id 的 token 被接受。
-- [ ] previous key id 的 token 在重叠窗口内被接受。
-- [ ] previous key id 的 token 在窗口外被拒绝。
-- [ ] 未知 key id 的 token 被拒绝。
-- [ ] 重启按规定顺序加载 current/previous key ring。
-- [ ] key ring 只经受保护 secret file 读取。
+- [x] current key id 的 token 被接受。
+- [x] previous key id 的 token 在重叠窗口内被接受。
+- [x] previous key id 的 token 在窗口外被拒绝。
+- [x] 未知 key id 的 token 被拒绝。
+- [x] 重启按规定顺序加载 current/previous key ring。
+- [x] key ring 只经受保护 secret file 读取。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-jwt.py rotation` 退出码 0 并覆盖窗口内外、未知 key id 与重启顺序。
-- [ ] `export RUN_ID="prd-52-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd52_` 退出码 0 且 prd52_* passed >= 1。
+- [x] `python3 scripts/deploy/check-jwt.py rotation` 退出码 0 并覆盖窗口内外、未知 key id 与重启顺序。
+- [x] `export RUN_ID="prd-52-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd52_` 退出码 0 且 prd52_* passed >= 1。
 
 **Full-suite trigger:** T-1：JWT key ring 轮换。
 
@@ -4000,7 +4004,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-contracts/src/jwt.rs`、`crates/orion-server/src/config.rs`、`scripts/deploy/issue-token.py`、`scripts/deploy/check-jwt.py`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `crates/orion-contracts/src/jwt.rs`、`crates/orion-contracts/src/lib.rs`、`crates/orion-server/src/config.rs`、`crates/orion-server/src/http.rs`、`scripts/deploy/issue-token.py`、`scripts/deploy/check-jwt.py`、`scripts/deploy/check-config.py`、`crates/orion-server/tests/production_bootstrap.rs`、`deploy/orion-server.env.example`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -4024,7 +4028,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=JWT key ring 重叠轮换; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=3; prod-files=4; scope=M; deps=PRD-19,DEP-02; writeset=序列化于 PRD-19; release=independent; split-from=PRD-19; exception=N/A`
+**Granularity:** `type=implementation; axis=JWT key ring 重叠轮换; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=3; prod-files=8; scope=M; deps=PRD-19,DEP-02; writeset=序列化于 PRD-19; release=independent; split-from=PRD-19; exception=N/A`
 
 ### Task PRD-44: 内建 health-check
 

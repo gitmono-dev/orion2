@@ -30,6 +30,7 @@ pub struct ServerConfig {
     database_max_connections: u32,
     jwt_issuer: String,
     jwt_audience: String,
+    jwt_key_ring: Option<orion_contracts::OwnedJwtKeyRing>,
 }
 
 impl ServerConfig {
@@ -98,6 +99,23 @@ impl ServerConfig {
         (http, runner)
     }
 
+    pub fn jwt_key_ids(&self) -> (Option<&str>, Option<&str>) {
+        let current = self
+            .jwt_key_ring
+            .as_ref()
+            .map(|ring| ring.current.id.as_str());
+        let previous = self
+            .jwt_key_ring
+            .as_ref()
+            .and_then(|ring| ring.previous.as_ref())
+            .map(|previous| previous.id.as_str());
+        (current, previous)
+    }
+
+    pub(crate) fn jwt_key_ring(&self) -> Option<orion_contracts::OwnedJwtKeyRing> {
+        self.jwt_key_ring.clone()
+    }
+
     fn is_complete(&self) -> bool {
         !self.listen.is_empty()
             && !self.database_url.is_empty()
@@ -126,6 +144,7 @@ impl fmt::Debug for ServerConfig {
             .field("lock_key", &self.lock_key)
             .field("jwt_issuer", &self.jwt_issuer)
             .field("jwt_audience", &self.jwt_audience)
+            .field("jwt_key_ring", &self.jwt_key_ring)
             .finish()
     }
 }
@@ -278,6 +297,7 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         database_max_connections,
         jwt_issuer,
         jwt_audience,
+        jwt_key_ring: None,
     })
 }
 
@@ -295,6 +315,51 @@ pub fn load_config_with_secret_files(
             message: "ORION_JWT_ISSUER must not use the test trust domain".to_owned(),
         });
     }
+    let current_key_id = get("ORION_JWT_CURRENT_KEY_ID")
+        .filter(|id| orion_contracts::ids::validate_id("jwt key id", id).is_ok())
+        .ok_or_else(|| ConfigError {
+            message: "ORION_JWT_CURRENT_KEY_ID must be a valid key ID".to_owned(),
+        })?;
+    if get("ORION_JWT_PREVIOUS_HMAC_SECRET").is_some() {
+        return Err(ConfigError {
+            message: "ORION_JWT_PREVIOUS_HMAC_SECRET is forbidden; use *_FILE".to_owned(),
+        });
+    }
+    let previous_id = get("ORION_JWT_PREVIOUS_KEY_ID");
+    let previous_file = get("ORION_JWT_PREVIOUS_HMAC_SECRET_FILE");
+    if previous_id.is_some() != previous_file.is_some() {
+        return Err(ConfigError {
+            message: "previous JWT key ID and secret file must be configured together".to_owned(),
+        });
+    }
+    let previous = match (previous_id, previous_file) {
+        (Some(id), Some(path)) => {
+            if orion_contracts::ids::validate_id("jwt key id", &id).is_err() || id == current_key_id
+            {
+                return Err(ConfigError {
+                    message: "ORION_JWT_PREVIOUS_KEY_ID must be distinct and valid".to_owned(),
+                });
+            }
+            let secret = read(&path).and_then(|mut value| {
+                while matches!(value.chars().last(), Some('\n' | '\r')) {
+                    value.pop();
+                }
+                if value.is_empty() || value.contains('\r') || value.contains('\n') {
+                    None
+                } else {
+                    Some(value)
+                }
+            });
+            let Some(secret) = secret.filter(|secret| secret.len() >= 32) else {
+                return Err(ConfigError {
+                    message: "ORION_JWT_PREVIOUS_HMAC_SECRET_FILE is invalid".to_owned(),
+                });
+            };
+            Some(orion_contracts::OwnedJwtKey { id, secret })
+        }
+        (None, None) => None,
+        _ => unreachable!(),
+    };
     const SECRETS: [(&str, &str); 4] = [
         ("ORION_DATABASE_URL", "ORION_DATABASE_URL_FILE"),
         ("ORION_JWT_HMAC_SECRET", "ORION_JWT_HMAC_SECRET_FILE"),
@@ -328,7 +393,15 @@ pub fn load_config_with_secret_files(
         };
         secrets.insert(name, secret);
     }
-    load_config(|name| secrets.get(name).cloned().or_else(|| get(name)))
+    let mut config = load_config(|name| secrets.get(name).cloned().or_else(|| get(name)))?;
+    config.jwt_key_ring = Some(orion_contracts::OwnedJwtKeyRing {
+        current: orion_contracts::OwnedJwtKey {
+            id: current_key_id,
+            secret: config.jwt_hmac_secret.clone(),
+        },
+        previous,
+    });
+    Ok(config)
 }
 
 /// Load configuration, then bind. The bind callback is not called on error.
@@ -450,6 +523,10 @@ mod tests {
             "ORION_JWT_AUDIENCE".to_owned(),
             "orion.v1.staging.server".to_owned(),
         );
+        env.insert(
+            "ORION_JWT_CURRENT_KEY_ID".to_owned(),
+            "staging-current".to_owned(),
+        );
         env
     }
 
@@ -533,6 +610,53 @@ mod tests {
         );
         assert_ne!(staging.jwt_issuer, production.jwt_issuer);
         assert_ne!(staging.jwt_audience, production.jwt_audience);
+    }
+
+    #[test]
+    fn prd52_loads_current_then_previous_from_protected_files() {
+        let mut env = secret_file_env();
+        env.insert(
+            "ORION_JWT_PREVIOUS_KEY_ID".to_owned(),
+            "staging-previous".to_owned(),
+        );
+        env.insert(
+            "ORION_JWT_PREVIOUS_HMAC_SECRET_FILE".to_owned(),
+            "/jwt-previous".to_owned(),
+        );
+        let previous_secret = "previous-test-only-hmac-secret-32-bytes";
+        let config = super::load_config_with_secret_files(
+            |key| env.get(key).cloned(),
+            |path| {
+                if path == "/jwt-previous" {
+                    Some(previous_secret.to_owned())
+                } else {
+                    read_test_secret(path)
+                }
+            },
+        )
+        .expect("key ring");
+        let ring = config.jwt_key_ring().expect("configured key ring");
+        assert_eq!(ring.current.id, "staging-current");
+        assert_eq!(
+            ring.previous.as_ref().map(|previous| previous.id.as_str()),
+            Some("staging-previous")
+        );
+        assert_eq!(
+            ring.decoding_secret(Some("staging-previous")),
+            Some(previous_secret)
+        );
+        assert_eq!(ring.decoding_secret(Some("unknown")), None);
+        assert!(!format!("{config:?}").contains(previous_secret));
+        env.insert(
+            "ORION_JWT_PREVIOUS_HMAC_SECRET".to_owned(),
+            "plaintext-is-forbidden".to_owned(),
+        );
+        super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+            .expect_err("direct previous secret");
+        env.remove("ORION_JWT_PREVIOUS_HMAC_SECRET");
+        env.remove("ORION_JWT_PREVIOUS_HMAC_SECRET_FILE");
+        super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+            .expect_err("unpaired previous configuration");
     }
 
     #[test]

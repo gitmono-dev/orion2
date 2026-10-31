@@ -101,6 +101,7 @@ Required variables, without values or credentials in diagnostics:
 - `ORION_S3_BUCKET`
 - `ORION_JWT_ISSUER`
 - `ORION_JWT_AUDIENCE`
+- `ORION_JWT_CURRENT_KEY_ID`
 - `ORION_DATABASE_URL_FILE`
 - `ORION_JWT_HMAC_SECRET_FILE` (the HMAC must contain at least 32 bytes)
 - `ORION_S3_ACCESS_KEY_ID_FILE`
@@ -159,6 +160,26 @@ python3 scripts/deploy/issue-token.py \
 Run `python3 scripts/deploy/check-jwt.py` to verify signing, protected output,
 TTL and scope rejection, and owned-policy compatibility. The server rejects an
 incorrect HMAC, issuer, audience, or scope and expired tokens with HTTP 401.
+
+### JWT key ring rotation
+
+`ORION_JWT_CURRENT_KEY_ID` identifies the HMAC in
+`ORION_JWT_HMAC_SECRET_FILE`; that file remains the current secret. During the
+overlap window, also configure `ORION_JWT_PREVIOUS_KEY_ID` and
+`ORION_JWT_PREVIOUS_HMAC_SECRET_FILE` as a pair. The previous ID must differ
+from current and its protected file must contain at least 32 bytes. A direct
+previous-secret environment variable, an unpaired setting, or an invalid file
+prevents startup. Startup loads current first and previous second.
+
+Pass `--key-id` to `issue-token.py` to put the selected ID in the JWT header.
+The server accepts current and previous IDs only while both are configured. An
+unknown ID is rejected; a token without an ID continues to use the current HMAC
+for compatibility. End the overlap by stopping the server, removing both
+previous settings, and restarting. The previous ID is then unknown and its
+token is rejected while current continues to work. Key IDs and secrets are
+never written together to diagnostics, and the key-ring `Debug` view redacts
+both secrets. Run `python3 scripts/deploy/check-jwt.py rotation` and the
+`prd52_` integration scenario to verify both sides of the overlap window.
 
 ### Database and storage credential rotation
 

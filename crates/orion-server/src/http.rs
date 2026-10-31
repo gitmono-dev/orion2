@@ -26,6 +26,7 @@ type AppLogService = orion_logs::LogService<
 pub struct AppState {
     db: Arc<OrionDb<SystemClock, RandomIdGenerator>>,
     jwt_hmac_secret: Arc<str>,
+    jwt_key_ring: Option<orion_contracts::OwnedJwtKeyRing>,
     http_jwt_policy: orion_contracts::OwnedJwtPolicy,
     runner_jwt_policy: orion_contracts::OwnedJwtPolicy,
     workers: crate::ws::WorkerRegistry,
@@ -60,6 +61,7 @@ impl AppState {
         Ok(Self {
             db: Arc::new(OrionDb::new(pool, SystemClock, RandomIdGenerator)),
             jwt_hmac_secret: Arc::from(jwt_hmac_secret.to_owned()),
+            jwt_key_ring: None,
             http_jwt_policy: orion_contracts::OwnedJwtPolicy::from(&SERVER_HTTP_JWT_POLICY),
             runner_jwt_policy: orion_contracts::OwnedJwtPolicy::from(
                 &orion_contracts::SERVER_RUNNER_JWT_POLICY,
@@ -79,6 +81,7 @@ impl AppState {
         .await?
         .with_log_store(config.s3_config())?;
         (state.http_jwt_policy, state.runner_jwt_policy) = config.jwt_policies();
+        state.jwt_key_ring = config.jwt_key_ring();
         state.shutdown = crate::Shutdown::new(config.shutdown_timeout());
         Ok(state)
     }
@@ -389,6 +392,23 @@ pub(crate) fn authorize_with_policy(
                 request_id,
             )
         })?;
+    let key_id = jsonwebtoken::decode_header(token)
+        .map_err(|err| jwt_error(err, request_id))?
+        .kid;
+    let secret = match &state.jwt_key_ring {
+        Some(key_ring) => {
+            let Some(secret) = key_ring.decoding_secret(key_id.as_deref()) else {
+                return Err(error_response(
+                    StatusCode::UNAUTHORIZED,
+                    ErrorEnvelope::INVALID_JWT,
+                    "jwt key id is not allowed",
+                    request_id,
+                ));
+            };
+            secret
+        }
+        None => state.jwt_hmac_secret(),
+    };
     let mut validation = Validation::new(Algorithm::HS256);
     validation.required_spec_claims.clear();
     validation.validate_exp = false;
@@ -396,7 +416,7 @@ pub(crate) fn authorize_with_policy(
     validation.validate_aud = false;
     let claims = decode::<JwtClaims>(
         token,
-        &DecodingKey::from_secret(state.jwt_hmac_secret().as_bytes()),
+        &DecodingKey::from_secret(secret.as_bytes()),
         &validation,
     )
     .map_err(|err| jwt_error(err, request_id))?

@@ -43,6 +43,7 @@ def main():
     parser.add_argument("--ttl-seconds", required=True, type=int)
     parser.add_argument("--output-fd", required=True, type=int)
     parser.add_argument("--now", type=int)
+    parser.add_argument("--key-id")
     args = parser.parse_args()
     if not args.issuer.startswith("https://") or args.issuer == "https://orion.test/issuer":
         raise SystemExit("issuer must be a non-test HTTPS issuer")
@@ -56,6 +57,8 @@ def main():
         raise SystemExit("environment ID is invalid")
     if not args.subject or len(args.subject) > 128 or ".." in args.subject:
         raise SystemExit("subject is invalid")
+    if args.key_id is not None and (not ID.fullmatch(args.key_id) or ".." in args.key_id):
+        raise SystemExit("key ID is invalid")
     if args.output_fd < 3:
         raise SystemExit("output must be a protected file descriptor")
     info = os.fstat(args.output_fd)
@@ -73,7 +76,10 @@ def main():
         "nbf": now,
         "jti": f"jti{secrets_token()}",
     }
-    header = encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    header_claims = {"alg": "HS256", "typ": "JWT"}
+    if args.key_id is not None:
+        header_claims["kid"] = args.key_id
+    header = encode(json.dumps(header_claims, separators=(",", ":")).encode())
     payload = encode(json.dumps(claims, separators=(",", ":")).encode())
     signature = encode(hmac.new(secret, header + b"." + payload, hashlib.sha256).digest())
     with os.fdopen(os.dup(args.output_fd), "wb", closefd=True) as output:

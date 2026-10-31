@@ -91,6 +91,10 @@ fn process_config(session: &InfraSession) -> HashMap<String, String> {
             "ORION_JWT_AUDIENCE".to_owned(),
             "orion.v1.staging.server".to_owned(),
         ),
+        (
+            "ORION_JWT_CURRENT_KEY_ID".to_owned(),
+            "staging-current".to_owned(),
+        ),
         ("ORION_S3_ACCESS_KEY_ID".to_owned(), access_key.clone()),
         (
             "ORION_S3_ACCESS_KEY_ID_FILE".to_owned(),
@@ -2593,4 +2597,75 @@ async fn prd19_production_trust_rejects_test_and_invalid_tokens() {
         let token = encode_test_jwt(&production_secret, &invalid).expect("invalid token fixture");
         assert_eq!(task_status(address, &token).await, 401);
     }
+}
+
+fn encode_key_id(secret: &str, claims: &JwtClaims, key_id: &str) -> String {
+    let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
+    header.kid = Some(key_id.to_owned());
+    jsonwebtoken::encode(
+        &header,
+        claims,
+        &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes()),
+    )
+    .expect("key ID token")
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd52_key_ring_overlap_and_restart_revocation() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    let previous_secret = format!("prd52-previous-hmac-secret-{}", session.run_id());
+    let previous_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp/test-infra")
+        .join(session.run_id())
+        .join("secrets/jwt-previous");
+    write_secret_file(&previous_path, &previous_secret);
+    config.insert(
+        "ORION_JWT_PREVIOUS_KEY_ID".to_owned(),
+        "staging-previous".to_owned(),
+    );
+    config.insert(
+        "ORION_JWT_PREVIOUS_HMAC_SECRET_FILE".to_owned(),
+        previous_path.to_string_lossy().into_owned(),
+    );
+    config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    let files = child_config(&config);
+    let loaded = orion_server::load_config_with_secret_files(
+        |name| files.get(name).cloned(),
+        |path| std::fs::read_to_string(path).ok(),
+    )
+    .expect("key ring config");
+    assert_eq!(
+        loaded.jwt_key_ids(),
+        (Some("staging-current"), Some("staging-previous"))
+    );
+
+    let valid = claims(
+        "https://orion.staging.test/issuer",
+        "orion.v1.staging.server",
+        "env-prd52",
+        "service01",
+        "task.read",
+    );
+    let current = encode_key_id(session.jwt_hmac_secret(), &valid, "staging-current");
+    let previous = encode_key_id(&previous_secret, &valid, "staging-previous");
+    let unknown = encode_key_id(session.jwt_hmac_secret(), &valid, "unknown");
+    let without_key_id = encode_test_jwt(session.jwt_hmac_secret(), &valid).expect("legacy token");
+    let (mut process, address) = spawn_at(&config).await;
+    wait_healthy(&mut process.0, address);
+    assert_eq!(task_status(address, &current).await, 404);
+    assert_eq!(task_status(address, &previous).await, 404);
+    assert_eq!(task_status(address, &without_key_id).await, 404);
+    assert_eq!(task_status(address, &unknown).await, 401);
+    send_signal(&process, "-TERM");
+    assert!(wait_output(process).status.success());
+
+    config.remove("ORION_JWT_PREVIOUS_KEY_ID");
+    config.remove("ORION_JWT_PREVIOUS_HMAC_SECRET_FILE");
+    let (mut restarted, restarted_address) = spawn_at(&config).await;
+    wait_healthy(&mut restarted.0, restarted_address);
+    assert_eq!(task_status(restarted_address, &current).await, 404);
+    assert_eq!(task_status(restarted_address, &previous).await, 401);
 }

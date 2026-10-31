@@ -49,6 +49,46 @@ pub const SERVER_RUNNER_JWT_POLICY: JwtPolicy = JwtPolicy {
     max_ttl_secs: 900,
 };
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct OwnedJwtKey {
+    pub id: String,
+    pub secret: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct OwnedJwtKeyRing {
+    pub current: OwnedJwtKey,
+    pub previous: Option<OwnedJwtKey>,
+}
+
+impl OwnedJwtKeyRing {
+    pub fn decoding_secret(&self, key_id: Option<&str>) -> Option<&str> {
+        match key_id {
+            None => Some(&self.current.secret),
+            Some(id) if id == self.current.id => Some(&self.current.secret),
+            Some(id) => self
+                .previous
+                .as_ref()
+                .filter(|previous| previous.id == id)
+                .map(|previous| previous.secret.as_str()),
+        }
+    }
+}
+
+impl std::fmt::Debug for OwnedJwtKeyRing {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OwnedJwtKeyRing")
+            .field("current_key_id", &self.current.id)
+            .field(
+                "previous_key_id",
+                &self.previous.as_ref().map(|previous| &previous.id),
+            )
+            .field("secrets", &"***")
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnedJwtPolicy {
     pub iss: String,
@@ -208,5 +248,30 @@ mod tests {
         claims.aud = vec![SERVER_HTTP_JWT_POLICY.aud.to_owned()];
         claims.scope = "task.read".to_owned();
         assert!(claims.validate(100, &SERVER_HTTP_JWT_POLICY).is_ok());
+    }
+
+    #[test]
+    fn prd52_key_ring_selects_only_current_and_previous() {
+        let ring = super::OwnedJwtKeyRing {
+            current: super::OwnedJwtKey {
+                id: "current".to_owned(),
+                secret: "current-secret".to_owned(),
+            },
+            previous: Some(super::OwnedJwtKey {
+                id: "previous".to_owned(),
+                secret: "previous-secret".to_owned(),
+            }),
+        };
+        assert_eq!(ring.decoding_secret(None), Some("current-secret"));
+        assert_eq!(
+            ring.decoding_secret(Some("current")),
+            Some("current-secret")
+        );
+        assert_eq!(
+            ring.decoding_secret(Some("previous")),
+            Some("previous-secret")
+        );
+        assert_eq!(ring.decoding_secret(Some("unknown")), None);
+        assert!(!format!("{ring:?}").contains("previous-secret"));
     }
 }

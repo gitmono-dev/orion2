@@ -23,8 +23,8 @@ pub use http::{
 };
 pub use inventory::{INVENTORY, InventoryItem, fixture_path, snapshot_path};
 pub use jwt::{
-    JwtClaims, JwtPolicy, OwnedJwtPolicy, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY,
-    TEST_JWT_POLICY,
+    JwtClaims, JwtPolicy, OwnedJwtKey, OwnedJwtKeyRing, OwnedJwtPolicy, SERVER_HTTP_JWT_POLICY,
+    SERVER_RUNNER_JWT_POLICY, TEST_JWT_POLICY,
 };
 pub use object_key::{ImageObjectKey, LogManifest, LogManifestObjectKey, LogObjectKey};
 pub use openapi::openapi_v1;
