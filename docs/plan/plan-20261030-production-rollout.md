@@ -3697,7 +3697,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在获锁并完成 migration 后，以 `.preflight/<boot-id>` 小对象验证 signed roundtrip，成功与失败均尽力清理。
 
@@ -7397,6 +7397,7 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 10:50:53 UTC | PRD-47 | `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd47_`；`with-run.sh cargo test -p orion-logs --test rustfs -- --ignored --test-threads=1` | prd47_* 1 passed、0 failed；RustFS 5 passed、0 failed | RUN_ID `prd-47-20261031t105021z`、`prd-47-logs-20261031t105053z`；成功/损坏回读均清理，其他 boot 不删除；正式进程 roundtrip 后无残留，拒绝写入时 migration 已完成、sentinel 可读但不监听且非零退出。Acceptance 为 remote-pending |
 | 2026-10-31 11:01:21 UTC | PRD-47 全量验证 | fmt、clippy、workspace test/build；完整 integration、collect/check evidence | 全部退出码 0；默认并行 production_bootstrap 17 passed、0 failed；`evidence ok` | RUN_ID `p47-int-20261031t105628z`；所有测试资源均清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
 | 2026-10-31 11:02:39 UTC | PRD-04 D 组 | https://github.com/gitmono-dev/orion2/actions/runs/41193618054 | completed/success，headSha `75d313ca3275edc3e235e805c84cccdfe487df2c`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；实现提交 `75d313ca3275edc3e235e805c84cccdfe487df2c`。PRD-03 半开连接场景也在该 run 中通过 |
+| 2026-10-31 11:20:59 UTC | PRD-47 D 组 | https://github.com/gitmono-dev/orion2/actions/runs/41195168204 | completed/success，headSha `ee844fb0b9431dc616e94d7a93adc660d90abb7e`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；实现提交 `ee844fb0b9431dc616e94d7a93adc660d90abb7e` |
 
 ## 完成判据
 
