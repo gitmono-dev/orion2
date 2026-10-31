@@ -1,0 +1,7383 @@
+# orion2 生产上线计划（2026-10-30）
+
+## 文档职责
+
+**执行版本：** 本文件是 PT-04 基本控制面之后的生产上线日期计划，模板为 `plan-template.md` `v2.14-orion`。
+
+本文解决「控制面库与集成测试已完成，但正式二进制尚未提供服务，也没有可执行的发布、部署、恢复和切换路径」的问题。交付一个单 host、私网可用的 `orion-server`：正式二进制在依赖就绪后监听，经私网 reverse proxy 接收 `/v1` 流量，使用独立 PostgreSQL 与私有 RustFS，并具备不可变发布、staging、恢复演练与可回滚切换。
+
+本文只规划任务，不宣称实现完成。生产发布、恢复与切换须在对应卡执行时另行确认当次授权和目标环境；计划编写不等于生产授权。
+
+### 适用范围
+
+- 正式进程启动、跨进程单实例、依赖 preflight、优雅停止和运行期故障语义。
+- 生产配置、JWT signer/rotation、私网反代、流式连接、readiness、日志与告警。
+- 不可变镜像、release workflow、生产 Compose、备份恢复、staging 与生产切换。
+- 必要的 CI、部署文档和计划内证据。
+
+### 非目标
+
+- 不实现真实 Buck2 runner、KVM/QEMU、image catalog HTTP 或 MegaUI；由 PT-05 至 PT-09 的独立计划承接。
+- 不做多 scheduler HA、跨 host VM、多 region 日志复制或强制 mTLS。
+- 不迁移、双读、双写或回填 Mega 历史数据；不恢复旧 Worker 或 `/v2`。
+- 不把 staging-worker 当作生产 runner。它只用于 staging 真实 WS 协议验证，不进入生产镜像或生产环境。
+- 不在生产制造 smoke task/log 数据。生产切换只做授权的 health/readiness 和签名只读验证。
+- 不用本计划替代 PT-10 的完整产品迁移验收。
+
+### 成功定义
+
+- 正式二进制依次完成 advisory lock、migration、对象存储 preflight 后才 bind；锁丢失立即关闭 listener，启动失败不留下监听 socket。
+- 私网 reverse proxy 后的 client 可完成 health/readiness 和受保护 API；staging 以同一候选镜像与真实 WS 客户端完成 create、dispatch、output、complete、retry、targets、SSE 与故障恢复。
+- SIGTERM 有界关闭 HTTP、WS、SSE、janitor 与 DB 资源；普通 pool/S3 临时故障以有界退避和 readiness 503 表达，锁连接失效则 fail-closed，不伪装成功。
+- 镜像非 root、依赖 digest 固定、发布可重建；staging 与生产切换使用完全相同的 digest/candidate SHA/deployment_sha。
+- 备份在停止 server/janitor 的写入冻结与水位下保持一致，恢复到隔离 namespace 后可读回 task、attempt、manifest 和 chunk，目标 RPO <= 24 小时、RTO <= 60 分钟。
+- 首次上线无先前 digest 时，回滚是关闭候选并恢复原调用路径，不虚构旧版本；回滚演练后重新部署候选并恢复 ready，最终只有一个 active control plane。
+- 全部非延后卡 `Lifecycle=done` 且 `Acceptance=complete`，必要 CI、staging 和生产证据齐全后，才可把本上线计划标为已实现。
+
+## 事实基线
+
+核对日期 2026-10-30。行号在每张卡开工时按 ER-02 刷新。
+
+| 类别 | 当前事实 | 证据 |
+|---|---|---|
+| workspace | 五个 crate，Rust 1.98.0，version `0.1.0`，`publish = false` | `Cargo.toml:1-46` |
+| server 入口 | `main` 只 bind 后 `std::thread::park()`，没有 AppState 或 serve | `crates/orion-server/src/main.rs:1-13` |
+| 控制面 | `serve` 有 session fence、单 pool guard、janitor 和 HTTP/WS/SSE；测试直接调用库内 serve | `crates/orion-server/src/lib.rs`、`http.rs:19-88` |
+| 数据 | 有 migration 和 forward upgrade；正式入口未规定 migration、跨进程锁与 bind 的顺序 | `crates/orion-db/src/migrate.rs`、`crates/orion-db/migrations/`、`crates/orion-db/tests/forward_upgrade.rs` |
+| object storage | `with_log_store` 配置 AwsS3，未配置时 logs unavailable；客户端构造不等于私有 bucket 可用 | `crates/orion-server/src/http.rs:46-63`、`crates/orion-logs/src/s3.rs` |
+| 网络 | server 只接受 loopback，S3 只接受 `http://127.0.0.1:<port>`；普通容器 bridge 无法共享 loopback | `config.rs:92-103`、`orion-logs/src/s3.rs:64-83` |
+| 配置 | 七个必填环境变量；无 secret file、pool、生产 issuer/audience 或 key rotation 接口 | `config.rs:8-49,128-137`、`orion-db/src/connect.rs` |
+| JWT | server policy 固定 `https://orion.test/issuer`；没有生产 signer、key id 或重叠轮换窗口 | `crates/orion-contracts/src/jwt.rs` |
+| 运行 | Tokio 未启用 `signal`；worker channel 无界；janitor 遇 DB 错误即停止并可使 serve 返回错误 | `Cargo.toml`、`orion-server/src/ws.rs`、`janitor.rs`、`lib.rs` |
+| 发布部署 | 只有测试 Compose；无生产 Dockerfile、release workflow、生产 manifests、告警或恢复 runbook | `docker-compose.test.yml`、`docs/operations/server.md` |
+| 测试 | 八个 server ignored target 有非零通过；未覆盖正式进程、部署 artifact、staging 或生产切换 | `scripts/ci/run-integration.sh`、`crates/orion-server/tests/` |
+| 长期路线 | PT-04 已实现；PT-05 至 PT-10 是后续独立能力 | `docs/plan/plan-long.md:125-248` |
+
+### 当前缺口
+
+| ID | 缺口 | 影响 | 证据 | 计划动作 |
+|---|---|---|---|---|
+| GAP-01 | 正式 main 不启动控制面 | 进程无法提供 API | `main.rs:1-5` | PRD-01、PRD-44 |
+| GAP-02 | migration、单实例与 bind 顺序未定 | 可有半初始化或多实例服务 | `main.rs`、`lib.rs` | PRD-02、PRD-03 |
+| GAP-03 | 私有存储 readiness 未验证 | 可在 bucket 不可用时启动 | `http.rs:46-63` | PRD-04、PRD-47 |
+| GAP-04 | 无共享取消、进程级优雅停止与 TTL 停止恢复 | 部署可能遗留后台任务或过期客户端无法恢复 | `lib.rs`、`janitor.rs`、`ws.rs` | PRD-21、PRD-45、PRD-05、PRD-46、PRD-74 |
+| GAP-05 | 无生产配置、signer、密钥轮换与 pool 接口 | 无法安全签发和轮换凭证或限制连接 | `config.rs`、`jwt.rs`、`orion-db/src/connect.rs` | PRD-06、PRD-51、PRD-19、PRD-52 |
+| GAP-06 | 容器 loopback 与私网反代拓扑未定义 | 容器之间无法访问 upstream/bucket | `config.rs`、`s3.rs` | PRD-07、PRD-53、PRD-54 |
+| GAP-07 | WS/SSE 历史与实时队列无界且缺心跳/timeout 依据 | 反代 idle timeout 会误断流或耗尽内存 | `ws.rs`、`sse.rs` | PRD-25、PRD-08、PRD-55、PRD-22、PRD-56 |
+| GAP-08 | 无 readiness 与运行期故障语义 | 临时故障会导致退出或健康误判 | `http.rs`、`janitor.rs` | PRD-09、PRD-57 |
+| GAP-09 | 无脱敏日志、外部信号、textfile、采集、告警、发布身份、CI 守门、工具 pin、FD 重读与镜像 resolver | 无法定位故障或防止未验证 artifact 发布 | 当前无告警与部署校验 | PRD-10、PRD-26、PRD-33、PRD-42、PRD-29、PRD-34、PRD-27、PRD-43、PRD-35、PRD-41、PRD-30、PRD-69 至 PRD-72、PRD-76、PRD-78、PRD-81、PRD-83、PRD-84、PRD-86 至 PRD-97、PRD-101、PRD-103、PRD-11 至 PRD-13 |
+| GAP-10 | 无生产部署、repository、只读身份、正文备份、隔离恢复、不可变 bundle、operations resolver、原子安装、安装守门与 staging | 无法证明恢复、候选镜像和故障行为 | 无部署/恢复/staging 证据 | PRD-13、PRD-59、PRD-32、PRD-36、PRD-60、PRD-14、PRD-61、PRD-62、PRD-23、PRD-63、PRD-73、PRD-82、PRD-77、PRD-90、PRD-96、PRD-102、PRD-28、PRD-37 至 PRD-40、PRD-31、PRD-79、PRD-75、PRD-85、PRD-88、PRD-94、PRD-80、PRD-49、PRD-107、PRD-15、PRD-64、PRD-65、PRD-16、PRD-67、PRD-66 |
+| GAP-11 | 无生产调用方、线上实现、首次回滚和正式切换定义 | 无法证明实际上线或可逆切换 | 无生产 caller 与 runbook | PRD-68、PRD-98 至 PRD-100、PRD-104 至 PRD-106、PRD-97、PRD-24、PRD-17、PRD-50 |
+| GAP-12 | 上线证据未收口 | 可能把库测试误当生产完成 | 无本计划执行证据 | PRD-18 |
+
+## 与其它计划的关系
+
+| 计划/文档 | 关系 | 本计划处理 |
+|---|---|---|
+| `plan-20261027-basic-control-plane.md` | 已完成的 PT-04 基础控制面 | 复用实现与测试，不重做 62 张卡，只补生产运行缺口 |
+| `plan-long.md` PT-04 | 基础能力已实现 | 保留该事实，另登记本上线计划，不宣称 PT-05 至 PT-10 已完成 |
+| `plan-long.md` PT-05 至 PT-10 | 后续独立能力 | 保持其状态；本计划只提供 server 可运行环境，不替代完整产品迁移 |
+| `plan-20260915.md` | 未执行的旧 PT-04 | 继续关闭，不派工、不链接为现行规范 |
+| mega2 / megaui 各自计划 | 外部仓库与调用方 | 不改源码；切换只接受明确的新 control path 与授权证据 |
+
+执行时以本文件和当前 checkout 为准。不得把库测试通过解释成已上线。
+
+## 评审结论与修订记录
+
+| 维度 | 结论 | 修订动作 |
+|---|---|---|
+| 合理性 | 先修运行时与前置发布工具，再构建/部署同一 digest，避免发布旧代码 | PRD-01 至 PRD-10、PRD-69 至 PRD-72、PRD-76、PRD-78 先于 PRD-11 至 PRD-13 |
+| 可行性 | 单 host host-network、loopback upstream、独立 DB/bucket 可形成最小上线闭环 | 不引入 HA 或真实 runner |
+| 任务卡粒度 | 将 readiness、反压、日志告警、备份、发布身份、root 拒绝、resolver 与 staging 拆成独立轴 | 一百零七张串行卡，无 L/XL/EX |
+| 依赖与顺序 | 运行时 → 镜像 → 发布 → 部署 → 备份 → staging → 生产切换 | 无环、无旧代码发布 |
+| 完整性 | 补 CI artifact 校验、部署/恢复/staging/生产证据，不只 CI cargo tests | 每卡有专属验证 |
+| 安全性 | host 私网、匿名 bucket 拒绝、独立 staging trust domain、secret file 与轮换 | PRD-04、PRD-06、PRD-19、PRD-07、PRD-16 |
+| 功能正确性 | 锁 → migration → preflight → bind；锁失效关闭服务，普通依赖故障 readiness 503 | PRD-02 至 PRD-04、PRD-09 |
+| 接口兼容 | 保持既有 `/v1`；新 readiness 与公开行为同卡更新契约与 snapshot | PRD-09 |
+| 数据流与控制流 | 写入冻结和水位保证 DB/object 一致；恢复只进隔离 namespace | PRD-14、PRD-23 |
+| 性能与容量 | pool、body、pending、分页、WS/SSE 队列、启动与停机均有界 | PRD-05、PRD-06、PRD-25、PRD-08、PRD-22 |
+| 可靠性与容错 | 普通 pool/S3 故障退避，锁失效退出；A→B→A 回滚后 redeploy，不虚构旧 digest | PRD-03、PRD-09、PRD-24、PRD-17 |
+| 可维护性 | 结构化配置、专属 CI 校验、同一 digest/deployment_sha 贯穿发布/staging/切换 | PRD-06 至 PRD-18、PRD-20 至 PRD-28 |
+
+### 修订历史
+
+| 时间 | 触发 | 变更内容 | 原卡 → 新卡 | 受影响的引用 |
+|---|---|---|---|---|
+| 2026-10-30 07:00:19 UTC | 按 v2.14-orion 成稿 | 建立十四卡上线计划 | 无 → 初版 | `plan-long.md`、`plan-status.md` |
+| 2026-10-30 07:27:01 UTC | Codex 与 Claude R1 FAIL | 重排运行时先于镜像；补单实例、生产 signer、host 拓扑、独立 readiness/日志、备份水位与生产切换；改为十八卡 | 初版 PRD-01 至 14 → PRD-01 至 18 | 全计划、审计表、状态视图 |
+| 2026-10-30 08:16:54 UTC | Codex 与 Claude R2 FAIL，执行 R3 修订 | 拆分 JWT 与 staging 客户端；专用锁连接及失锁 fail-closed；校正命令与 startup 取消、SSE 有界分页、版本/镜像同 SHA、真实告警与备份、最终 redeploy | PRD-06 → PRD-06+PRD-19；PRD-15 客户端 → PRD-20；全计划二十卡 | 顺序、依赖、写集、审计表、矩阵、状态视图 |
+| 2026-10-30 09:06:26 UTC | Codex 与 Claude R3 FAIL，执行 R4 修订 | 取消原语前置；SSE/WS、备份/恢复、回滚/切换拆卡；HeadObject sentinel、外部告警信号、candidate/deployment SHA、对象正文、内部 ready、测试清理与 12 小时备份补齐 | 新增 PRD-21 至 PRD-24；全计划二十四卡 | 全部卡片、依赖、粒度、矩阵、状态视图 |
+| 2026-10-30 10:03:24 UTC | Codex 与 Claude R4 FAIL，执行 R5 修订 | 继续按独立谓词拆分 SSE 历史、外部信号、告警与备份调度；锁定监控 loopback；release 正向白名单、最终 operations bundle、A→B→A 演练及实现细节补齐 | 新增 PRD-25 至 PRD-28；全计划二十八卡 | 全部卡片、依赖、粒度、矩阵、状态视图 |
+| 2026-10-30 10:45:49 UTC | Codex 与 Claude R5 FAIL，执行 R6 修订 | 拆分信号/采集/规则/通知；新增 repository、恢复 DB bootstrap 与独立 operations release；恢复先于 bundle；补真实身份、成员清单、发布工具和测试细节 | 新增 PRD-29 至 PRD-32；全计划三十二卡 | 全部卡片、依赖、粒度、矩阵、状态视图 |
+| 2026-10-30 11:17:58 UTC | Codex R6 FAIL、Claude R6 PASS，执行 R7 修订 | 再拆 textfile、node-exporter、Prometheus、触发验收与来源只读身份；修正祖先方向、文件权限、显式成员、blob 校验和原子安装 | 新增 PRD-33 至 PRD-36；全计划三十六卡 | 全部卡片、依赖、粒度、矩阵、状态视图 |
+| 2026-10-30 11:52:05 UTC | Codex R7 FAIL、Claude R7 PASS，执行 R8 修订 | 再拆 textfile ACL/原子发布、告警规则/触发/恢复与四类 bundle 成员；明确 operator_tool_sha、双 checkout、统一安装根与实际 run 的 unchanged 检查 | 新增 PRD-37 至 PRD-43；全计划四十三卡 | 全部卡片、依赖、粒度、矩阵、状态视图 |
+| 2026-10-30 12:54:51 UTC | Codex R8 FAIL、Claude R8 PASS，执行 R9 修订 | 按独立谓词重写 AC；集中发布契约与 component 验证；区分工具 SHA、锁定最终 release head、补唯一 run 查询、统一 ops.env 与清理陈旧引用 | PRD-01 至 PRD-43 内容修订，仍为四十三卡，无 EX | 全部卡片、粒度审计、发布与恢复契约、状态视图 |
+| 2026-10-30 14:03:45 UTC | Codex R9 FAIL、Claude R9 PASS，执行 R10 修订 | 真正拆分动态行为；新增二十五卡；补 run-name、唯一 resolver、dispatch/watch/download/artifact 验证；区分 release/operator 工具证据与只读安装 | 新增 PRD-44 至 PRD-68；全计划六十八卡，无 EX | 全部卡片、依赖、粒度审计、矩阵、里程碑、状态视图 |
+| 2026-10-30 14:59:55 UTC | Codex 与 Claude R10 均 FAIL，执行 R11 修订 | 维护静默前移并接入备份 service；补 staging/生产默认根安装；分离发布写与证据只读身份；登记/回读发布输入；resolver 分模式并补负例；收紧静态快照与原子发布验收 | PRD-01/04/11/12/20/28/31/37-40/42/44/49/63/18 修订，仍六十八卡 | 发布契约、依赖、粒度审计、矩阵、状态视图 |
+| 2026-10-30 15:33:31 UTC | Codex 与 Claude R11 均 FAIL，执行 R12 修订 | 新增 gh-as 角色执行器与 check-ci-green，消除 jq 展开错误；PRD-37 直接依赖 PRD-28；component 补 CI 守門；安装工具记录 install_tool_sha；补告警失败继续备份与全部陈旧引用 | PRD-01/11/12/28/31/37-40/42/44/49/63 修订，仍六十八卡 | 发布契约、依赖、粒度审计、矩阵、状态视图 |
+| 2026-10-30 15:59:05 UTC | Codex 与 Claude R12 均 FAIL，执行 R13 修订 | 新增 PRD-69 前置角色执行器与 CI 守门；read 支持非秘密 Environment variable 唯读且禁止 variable set；发布 allow-list 不再允许修改自身身份工具；migration 拆为八项结果；resolver 状态矩阵、smoke TTL 上限、告警失败 counter/log、install_tool_sha 与 detached HEAD 验证补齐 | 新增 PRD-69；全计划六十九卡 | 发布契约、全部依赖、粒度审计、矩阵、里程碑与状态视图 |
+| 2026-10-30 16:28:04 UTC | Codex 与 Claude R13 均 FAIL，执行 R14 修订 | 角色 ACL、凭证进程、CI 选择/判定、镜像/operations resolver 选择/状态、lease 恢复与 installer 写入前守门拆卡；resolver 和身份 fixture 从发布写集移除；PRD-12 直接依赖 PRD-11；安装前验证 detached/clean/non-symlink/blob/content | 新增 PRD-70 至 PRD-78；全计划七十八卡 | 发布契约、全部依赖、粒度审计、矩阵、里程碑与状态视图 |
+| 2026-10-30 17:03:44 UTC | Codex 与 Claude R14 均 FAIL，执行 R15 修订 | PRD-74 移到镜像前并收敛 TTL 客户端恢复与正式 binary smoke；新增 PRD-79 拥有原子安装；PRD-75 固定 blob、PRD-49 记录实际 SHA；固定仓库/query、直接 resolver checker、纯本地 installed-record 与 CI 接入补齐 | 新增 PRD-79；全计划七十九卡 | 发布契约、全部依赖、粒度审计、矩阵、里程碑与状态视图 |
+| 2026-10-30 17:45:04 UTC | Codex 与 Claude R15 均 FAIL，执行 R16 修订 | 补齐 PRD-10/32/63/69 依赖边；精确绑定 workflow/变量；新增 PRD-80 拒绝恢复；全程 Libra；登记 resolver SHA 与 installer blob；所有 release 直验固定 checker 并在 watch 后比对 completed-success run ID | 新增 PRD-80；全计划八十卡 | 发布契约、全部依赖、粒度审计、矩阵、里程碑与状态视图 |
+| 2026-10-30 18:23:00 UTC | Codex 与 Claude R16 均 FAIL，执行 R17 修订 | 三角色专属 fd 与工具 SHA 登记；新增 PRD-81/82 独立 wait-created；PRD-80 拥有最终 installer 修复和 blob 登记；PRD-49 显式 head/source 并实际执行固定 resolver；read 变量名、固定 checkout 路径与 stale 引用补齐 | 新增 PRD-81、PRD-82；全计划八十二卡 | 发布契约、全部依赖、粒度审计、矩阵、里程碑与状态视图 |
+| 2026-10-30 19:09:06 UTC | Codex 与 Claude R17 均 FAIL，执行 R18 修订 | 新增 PRD-83 统一 pin 断言与登记、PRD-84 同角色零偏移重读、PRD-85 写入前拒绝；pin 只在授权步骤读取 Environment，CI 仅离线 fixture；fault-injection 限制临时 RUN_ID 根，禁止生产/默认根/ambient 启用 | 新增 PRD-83 至 PRD-85；全计划八十五卡 | 发布契约、全部依赖、粒度审计、矩阵、里程碑与状态视图 |
+| 2026-10-30 19:48:10 UTC | Codex 与 Claude R18 均 FAIL，执行 R19 修订 | 新增 PRD-86 独立信任根、PRD-87 来源拒绝、PRD-88 fixture sentinel、PRD-89/90 同 root resolver；全部授权命令先经 pin wrapper，真实 os.pread、aggregate wait 与 caller/fixed-root blob 比对补齐 | 新增 PRD-86 至 PRD-90；全计划九十卡 | 发布契约、全部依赖、粒度审计、矩阵、里程碑与状态视图 |
+| 2026-10-30 20:34:00 UTC | Codex 与 Claude R19 均 FAIL，执行 R20 修订 | 新增 PRD-91 至 PRD-97 拆分动态拒绝；out-of-band SHA、root 权限与旧 root 轮换取代自登记；实际 resolver 固定绝对路径；PRD-97 固定操作工具并补生产 operator gate | 新增 PRD-91 至 PRD-97；全计划九十七卡 | 发布契约、全部依赖、粒度审计、矩阵、里程碑与状态视图 |
+| 2026-10-30 21:37:03 UTC | Codex 与 Claude R20 均 FAIL，执行 R21 修订 | 新增 PRD-98 至 PRD-100 线上实现与 PRD-101/102 aggregate；补全旧 root 权限/blob 与 caller/fixed 比较；单一共享 production pin；staging provenance、release-tool root 与观察窗口明确 | 新增 PRD-98 至 PRD-102；全计划一百零二卡 | 发布契约、全部依赖、粒度审计、矩阵、里程碑与状态视图 |
+| 2026-10-30 22:43:35 UTC | Codex 与 Claude R21 均 FAIL，执行 R22 修订 | 新增 PRD-103 通用 root、PRD-104 回滚终态、PRD-105 失败恢复、PRD-106 隔离与 PRD-107 staging provenance；分离 installed verifier root；最终 pin 先验后写并补独立内容 SHA-256 | 新增 PRD-103 至 PRD-107；全计划一百零七卡 | 发布契约、全部依赖、粒度审计、矩阵、里程碑与状态视图 |
+| 2026-10-30 23:26:46 UTC | Codex 与 Claude R22 均 FAIL，执行 R23 修订 | 修正 cat-file/quoting 并以 shlex 与 bash -n 守门；PRD-95/96 改由受信 pin root 做 pre-pin 验证；PRD-49 与六张 staging 卡固定绝对工具路径并校验磁盘内容；拆分 G-03 谓词；隔离顺序改为 PRD-105 → PRD-100 → PRD-106 → PRD-97，最终 blob 重跑 isolation；补齐 PRD-103 ownership 与 PRD-16 writeset | PRD-95/96/49/107/104/24/17/100/106/97/16 修订，仍为一百零七卡，无 EX | 发布契约、实施顺序、全部依赖、粒度审计、矩阵、里程碑、状态视图与 review log |
+| 2026-10-30 23:50:57 UTC | Codex R23 FAIL、Claude R23 PASS，执行 R24 修订 | PRD-12/31/37-40 在每次 verifier/checker 调用前校验固定 blob、HEAD 与磁盘 SHA-256；resolver/install/staging root 绑定 out-of-band expected SHA；consumer 与 closeout 改由受信 pin root 验 fixed root 并核对内容；PRD-80 登记前比对 installer 内容；PRD-95/96 以守卫分组避免函数未定义；PRD-107 拆分混合 AC | PRD-12/31/37-40/49/95/96/107/80/18 修订，仍为一百零七卡，无 EX | 发布契约、授权命令、粒度审计、状态依赖、review log |
+
+## 已决议设计决策
+
+### ADR-PRD-01: 依赖就绪和单实例先于监听
+
+- **Status:** Accepted
+- **Context:** 当前 main 不创建服务，单 pool guard 不能阻止另一进程使用另一 pool；pool 回收或 DB 中断会释放 session advisory lock。
+- **Decision:** 配置校验 → 专用非池化连接取得 DB advisory lock → DB migration → 私有 bucket preflight → listener。liveness 与 readiness 分离，锁连接 watchdog 必须 fail-closed。
+- **Alternatives considered:** 先 bind 再初始化、先 migration 再获锁，或用普通 pool/进程内 guard 持锁。拒绝。
+- **Consequences:** PRD-21 先交付共享取消原语；锁冲突不得 migration/fence/bind，连接回收、DB restart、网络故障或失锁必须触发取消并有界退出。启动取消与正常停止释放锁，临时 pool/S3 故障才允许 readiness 503 后继续诊断。
+- **Revisit when:** 引入真正多实例调度与选主。
+
+### ADR-PRD-02: 单 host host-network 私网拓扑
+
+- **Status:** Accepted
+- **Context:** server 和 S3 都只接受 loopback，普通 bridge 容器不能跨 netns 访问 loopback。
+- **Decision:** 首版 server、RustFS 和 reverse proxy 在批准的单 host 使用 `network_mode: host`；只监听 loopback 或批准的私网地址，不使用公网 bridge 端口映射。Postgres 与 bucket 不暴露公网端口。`/v1/ready` 仅供 host 内 probe，不经 proxy 放行。
+- **Alternatives considered:** 共享 netns sidecar、Unix socket 或扩展 S3 私网 allowlist。首版选择显式 host-network，后续网络计划可替换。
+- **Consequences:** 部署检查必须实际证明 proxy→server、server→bucket 和私网 client→proxy 的可达性及非私网拒绝。
+- **Revisit when:** 需要容器网络隔离、远程 S3 或 mTLS。
+
+### ADR-PRD-03: 运行时全部先于不可变镜像
+
+- **Status:** Accepted
+- **Context:** 初版在 readiness 修改前发布镜像，导致 staging 使用旧代码；staging 客户端也不能在发布后才新增，release workflow 本身又必然晚于候选提交。
+- **Decision:** 所有 `crates/**`、`Cargo.*`、staging 客户端与镜像构建/检查文件完成后才构建镜像；PRD-11 是唯一的 `0.1.0` → `0.1.1` 版本点。release 输入 PRD-11 的 `candidate_sha`，它必须是 workflow `headSha` 的祖先或相等，二者 diff 只许 release 写集白名单。candidate source SHA、`release_head_sha` 与 PRD-31 的最终 `deployment_sha` 分开记录。
+- **Alternatives considered:** 先发布再补 readiness/staging client、只验证 tag、在 release 卡再 bump 版本，或强制 candidate 必须不同于 workflow head。拒绝。
+- **Consequences:** workflow 在 candidate 的干净 checkout 重跑完整 image check，记录 digest、各类 SHA、checksum、版本和构建时间。证据补记提交不改变 candidate source SHA；运行时或部署输入改变必须分别重新发布或重建 operations bundle。
+- **Revisit when:** 引入自动晋升或签名供应链。
+
+### ADR-PRD-04: 首次回滚、备份与生产动作边界
+
+- **Status:** Accepted
+- **Context:** 首次上线没有先前生产 digest，且备份必须跨 DB/object 一致。
+- **Decision:** 首次回滚为关闭候选、恢复原调用路径并保留业务 namespace；有历史版本后才允许回退旧 digest。备份在写入冻结和水位下执行，恢复到新 namespace。
+- **Alternatives considered:** 虚构上一 digest、以空库启动代替恢复证明、或计划批准等同无限生产授权。拒绝。
+- **Consequences:** 发布、备份恢复与切换每次须确认当次授权；计划与证据不保存 secret、真实 token、私有地址或原始 payload。
+- **Revisit when:** 建立 deployment controller 与持续备份系统。
+
+## 全局工程约束
+
+本计划执行 `plan-template.md` 的 GC-01 至 GC-14、ER-01 至 ER-14、G-01 至 G-11，并补充：
+
+- 新 ignored target 由引入它的卡同时更新四份 CI 脚本；部署 artifact 必须有对应的 CI 或授权环境门，不得只验证源文件存在。
+- focused ignored 命令统一经 `scripts/test-infra/with-run.sh` 在独立子进程 setup/teardown，并使用 `--test-threads=1`；失锁以 `pg_terminate_backend` 或本地故障代理注入，不重启共享测试 DB。
+- ER-14 仅约束测试执行器及其既有 `orion2-<RUN_ID>` 项目；生产部署的固定项目名 `orion2` 不是第二套测试 Compose 项目。
+- 粒度计数统一排除测试、必要文档与 `Cargo.lock` 的生产文件数；CI 与 deploy 脚本计入生产文件，所有卡片与审计表使用同一口径。
+- 生产配置只允许结构化渲染；禁止 shell eval、secret 进入日志、镜像、计划或证据。secret 使用 `*_FILE` 和 secret manager，不写进 Compose/env_file。
+- 只推送 `main`，不建立其他分支或 PR。registry tag 不是 Git 分支。每卡提交并推送，D 组为 `orion2 CI` 的 `pt01`；release/staging/生产证据还须来自其指定环境。
+- 新计划不得新建 evidence 目录或证据文件。`artifacts/pt01/<RUN_ID>/` 仅为临时 CI 产物，计数与 URL 摘入本文件。
+- PRD-18 为 audit/no-release，C/D 从 PRD-50 继承。实现提交停在 `remote-pending`，表示最终环境证据尚未齐全，不表示本卡另有 release 或自有 D。远端与指定环境全绿后的文档提交才把本计划标为已实现；该提交是证据补记，不产生新的发布。其 CI 观察由下一次 `plan-status.md` 例行同步补记；若下一工作日仍无同步，另写仅维护 `plan-status.md` 的例行补记，不重启终止链。
+
+### OPS-RELEASE-CONTRACT
+
+- 所有 operations component 的 `deployment_source_sha` 都是 PRD-28 已推送且 CI 成功的完整提交。`release_head_sha` 是该 source 的后代或相等，两者 diff 只允许 `.github/workflows/operations-release.yml`、`scripts/ci/validate-operations-release.py`、`scripts/deploy/verify-operations.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md` 与本计划，其他路径一律拒绝。PRD-69 至 PRD-73、PRD-76 至 PRD-78、PRD-81 至 PRD-84、PRD-86 至 PRD-96、PRD-101/102 与 PRD-103 的发布工具与 checker 都是前置输入；候选或 source 到 release head 的工具 blob 必须逐一匹配已登记对象。后续修改只能由新的前置实现卡测试、推送、CI 成功后重新登记，不能由使用它们的发布卡夹带。PRD-97 在 PRD-31/49 之后，只负责后续生产操作工具，不属于这些 release-head 的 diff 输入。
+- 安全发布配置只允许 main 上的 `workflow_dispatch`，push job 由批准的 GitHub Environment 保护，使用最小 registry/repository 权限，所有 actions 固定完整 commit SHA。component 只能是 `core`、`monitoring`、`control` 或 `backup`。每卡的工作流、validator、verifier 和集中 artifact 检查均显式传入 `--component <name>`，要求本类正反例非零通过，并拒绝其他类别冒充；PRD-37 执行时不存在未来类别的验证场景。PRD-31 的 `--final` 汇总已交付的四类，PRD-49 另验安装。
+- PRD-11 登记 `ORION_CANDIDATE_SHA`，PRD-28 登记 `OPERATIONS_SOURCE_SHA`，PRD-31 登记 `OPERATIONS_RELEASE_HEAD_SHA`，PRD-83 登记初始 `ORION_GH_AS_SHA` 与 `ORION_CI_GREEN_SHA`，PRD-86 登记初始 `ORION_PIN_TOOL_SHA`，PRD-93 在 operator 前轮换 release pin，PRD-95/96 分别登记最终镜像/operations resolver SHA，PRD-80 登记最终 installer blob，PRD-97 只登记一个 release/operator 共享的 `ORION_PIN_TOOL_SHA`。所有登记都以精确实现的完整 CI verdict 成功为前提并回读，不以 mutable tag、caller HEAD 或后续证据提交替代。PRD-76/77 的初始 resolver pin 只用于早期，PRD-89/90 不登记 pin，实际 fixed root 分别是 PRD-95/96，且各自 HEAD 必须先匹配受保护的 `ORION_EXPECTED_RESOLVER_TOOL_SHA`；PRD-97 前 release root 是 PRD-93，自 PRD-97 起 release/operator root 共用 PRD-97。release/final head 从命令参数读取；workflow run-name 必须包含精确 mode/head/source/candidate。
+- 正常授权发布、登记、下载、安装、生产操作或收口命令的第一句必须是 `"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh"`，先于任何 CI checker、gh-as、token 读取、dispatch、Environment write/get、artifact download 或 host write。受保护部署配置必须提供 out-of-band `ORION_EXPECTED_PIN_TOOL_SHA`，wrapper 先验证独立、绝对、non-symlink、root-owned 且父目录不可写的 clean detached root HEAD，再让固定 root gh-as 回读 Environment 交叉核对；缺值或不符即停止，绝不从候选 root 发现自己的 pin。wrapper 还以 pin tree 的 `libra cat-file -p` 逐一比对 `gh-as.sh`、`pread-token.py`、`check-ci-green.sh`、`check-release-pins.sh`、`release-root.sh` 与自身的磁盘 SHA-256；候选、staging 或其他非 pin root 不参与这些工具的自证。wrapper 和 `check-release-pins.sh --authorized` 只读，不改变 CWD，没有 bootstrap/variable write 路径。PRD-83/86/93/97 的外部锚定登记是唯一例外：只执行旧 root 的 CI/gh-as/rotation helper，先独立核对新 root HEAD 与工具 blob，不执行新 root 的登记工具。PRD-24/17/50 另传 `--operator-root` 并要求 out-of-band `ORION_EXPECTED_OPERATOR_TOOL_SHA`；PRD-18 只读工具 pin，resolver 只读本地 installed-record，不读 run-selection Environment。CI 只跑离线 fixture。
+- PRD-69/70/84/87 交付角色执行器、密封来源拒绝与同角色 `pread` 重读，PRD-71/78 交付 `check-ci-green.sh`，PRD-83 交付 pin checker，PRD-86/91/92/93/103 交付只读 wrapper、共享 root library、通用 root 守门与旧 root rotation helper，PRD-72/76/89/95/101 与 PRD-73/77/90/96/102 分别交付两个 resolver 和 checker，PRD-97 交付 operator provenance。`pread-token.py` 使用 Python3 `os.pread` 从零偏移读取，gh-as 不消耗共享 offset。三角色分别绑定 DEP-PRD-03 dispatch、DEP-PRD-03 variable、DEP-PRD-04 read；每条 gh 命令显式选择角色，凭证只来自当前角色专属且已校验的 `ORION_RELEASE_*_TOKEN_FD`，所有不合规来源在读取 token/GH 前失败。read 只允许固定 GitHub host、仓库/actions/run 与 Environment variable GET 和声明的过滤；dispatch 只用于 workflow，variable 只用于登记的九名称，写后由 read 回读。`check-ci-green.sh <full-sha>` 只接受精确提交的唯一 main push `orion2 CI` completed/success。
+- resolver 使用 `set -euo pipefail`，`--wait-created` 有界等待唯一 run，queued/in_progress 不是成功也不是立即失败；`--completed-success` 只接受 completed/success。两种模式按精确 head/source/candidate 与 `displayTitle` 选择唯一 `workflow_dispatch` run，普通赋值后才 export，空值、多结果、错误元数据、非正整数 ID 或超时均拒绝。PRD-81/82 分别验证 queued 与 in_progress。component/final 从本卡提交与 Environment 读取 head/source；PRD-49 从 production Environment 重验同一 final run。PRD-89/90/95/96/101/102 要求 canonical `SCRIPT_DIR`、同 root 绝对 gh-as 和共享 root 权限校验；hostile CWD、缺檔、非 regular/symlink 或 root 不符在 GH 调用前拒绝。`FIXED_RESOLVER_ROOT` 分别等于 PRD-95/96 的授权 clean detached checkout，固定 checker、resolver 及其 gh-as 同 root；release 先在 `CALLER_CHECKOUT_ROOT` 记录 caller blob，再与 fixed root 比较，实际 resolver 调用一律使用 `${FIXED_RESOLVER_ROOT}` 绝对路径。PRD-18 只用本地 installed-record 与 final run 交叉校验，镜像 resolver 不支持 installed-record。
+- 授权 run 的 Verification 必须显式 dispatch（重验已有 run 时由 resolver 选择）、`timeout` 包裹的固定 root gh-as watch、download 到有界临时目录，再由 `verify-release.sh` 或 `verify-operations.sh` 验证 mode、source、head、manifest 与 checksum。临时目录在 `bash -euo pipefail -c` 退出时以 trap 清理。release 卡必须从 PRD-95/96 精确提交的 clean detached `FIXED_RESOLVER_ROOT` 直接执行固定 checker 和 resolver，记录 SHA/blob；每次 consumer 执行前都由受信 `PIN_TOOL_ROOT` 的 `release-root.sh` 验证该 root，并以固定 blob 的 `libra cat-file -p` 比对将执行的 resolver/checker/gh-as 磁盘 SHA-256，不以本卡可变 wrapper 或 fixed root 自证。`check-release-resolvers.sh --image` 与 `--operations` 都聚合 selection、wait、state，并在各模式断言非零独立场景；PRD-81/82 的独立等待验证仍须执行。PRD-37 至 PRD-40 的 dispatch 前都以已 pin 的 `check-ci-green.sh` 验证 release head CI 成功。
+- 每个 artifact verifier 与 release artifact checker 都从独立 `RELEASE_TOOL_ROOT` 的绝对路径执行。该 root 是 clean detached checkout，HEAD 等于本卡 `release_head_sha`（PRD-49/18 为 installed-record 的 final head），先由受信 `PIN_TOOL_ROOT` 的 `release-root.sh` 验证，再以 `libra ls-tree --format "%(objectname)"` 比较 verifier blob，并以 `libra cat-file -p` 独立比对磁盘 SHA-256；离线验证同样先检查 root。禁止从可变 caller checkout 执行验收工具。PRD-49 的 `--final --assert-unchanged` 才使用此 final release root；`--final --installed` 改用独立 `INSTALL_TOOL_ROOT`，其 HEAD 等于 PRD-49 的 `install_tool_sha` 且 verifier blob 匹配，不得用 PRD-31 尚未实现 installed 模式的旧 verifier。
+- PRD-31/18 调用 release 工具时只记录 `release_tool_sha`，不得写成 `operator_tool_sha`。PRD-49 将 run 来源 Environment 与安装目标分开，分别在授权的 staging 与生产 host 安装到默认根。安装前先执行 PRD-75 的 `--check-only` 和 final unchanged 验证；安装后以 `stat -c '%U:%G %a'`、`readlink` 与 `jq` 验证安装目录 root:root/0755、ops.env root:root/0644、current 的 deployment SHA 与 record 的 run ID。
+- component 的不可变 manifest 分别等于其 `Current evidence` 所列成员集合。成员枚举是单个集合相等断言，不把每个路径或 blob 各算一条 AC。blob ID 由 `libra ls-tree -r` 取得，文件 SHA-256 由 `libra cat-file -p` 内容计算。
+- `install-operations.sh`、`verify-operations.sh`、`gh-as.sh`、`pread-token.py`、`check-ci-green.sh`、两个 resolver、`check-release-identity.sh`、`check-release-resolvers.sh`、`check-release-pins.sh`、`with-release-pins.sh`、`rotate-release-pin.sh`、`release-root.sh`、`check-operator-provenance.sh`、`check-installer-install.sh`、`check-installer-gate.sh` 与 `scripts/ci/**` 是 release/CI 工具；其他 `check-*`、`*-smoke.sh`、`staging-smoke.sh`、`with-staging-tool.sh`、`check-cutover.sh`、`verify-release.sh` 是操作者工具；`gen-test-ca.sh` 是测试工具。Dockerfile、未分类文件与 secret 均不属于 bundle。
+- component 证据记录 `release_tool_sha=release_head_sha` 与工具 blob ID。PRD-79 实现实际原子安装与成功记录，PRD-88/94 交付完整 fixture fault guard，PRD-80 实现拒绝、record 失败恢复和 fault-injection hook，并在全部测试通过后登记最终 installer blob；PRD-49 的 `install_tool_sha` 是实际干净 detached、CI 成功的 PRD-49 提交，root HEAD 必须匹配受保护的 `ORION_EXPECTED_INSTALL_TOOL_SHA`，`--expected-blob-id` 必须等于登记值。安装前验证 HEAD、worktree、non-symlink、blob 与内容，记录调用路径，不冒充 PRD-31 的 release tool。PRD-23 记录自身干净、已推送且 CI 成功的 `verification_tool_sha` 与工具 blob ID，不引用未来 source。staging 操作证据记录本卡已推送且 CI 成功的 `staging_tool_sha`、绝对调用路径与 blob ID，不与 installed-record 比较不存在的 operator 字段。每张 staging 执行卡都从 `STAGING_TOOL_ROOT` 读取该 SHA 并要求匹配受保护的 `ORION_EXPECTED_STAGING_TOOL_SHA`，先由 `PIN_TOOL_ROOT` 的 `release-root.sh` 验证 root、祖先、clean detached HEAD，再以固定 blob 的 `libra cat-file -p` 比对 `with-staging-tool.sh` 与 `staging-smoke.sh` 的磁盘 SHA-256，并由 `PIN_TOOL_ROOT` 的 `check-ci-green.sh` 验证本卡 CI；全部通过后才能以绝对路径调用 helper，禁止 helper 自证。PRD-24/17/50 的生产操作证据才记录 PRD-97 的 `operator_tool_sha`，与 release 共用同一 pin，拒绝 staged、unstaged、untracked 或 symlink 替换。
+- host 只能从 deploy key 或受控 mirror 只读 fetch source、release/tooling 与固定 root，逐一核对完整 HEAD、blob ID 与内容 hash。`PIN_TOOL_ROOT` 与 `OPERATOR_TOOL_ROOT` 可共享 PRD-97 的只读 checkout，但都必须独立于 caller 与旧 root；`FIXED_RESOLVER_ROOT` 是另一固定 checkout。最终 run 必须使用已推送且 CI 成功的 PRD-31 精确实现提交作为 `release_head_sha`，component run 不能冒充最终 run。
+- 成员只能通过 `/etc/orion2/ops.env` 的 `${ORION_OPS_ROOT}/current` 寻址，禁止字面 `/opt/orion2`、硬编码 SHA 或开发者路径。只有 installer 可将默认 root 设为 `/opt/orion2`，staging 可指定临时 root。installer 在 bundle 外以 root:root/0644 原子渲染 `ops.env`，并校验 systemd 的 `EnvironmentFile` 与实际路径。
+- installer 将本次 run 的数值 ID、`release_head_sha`、`deployment_source_sha`、archive checksum、PRD-49 实际 installer 的 `install_tool_sha`、调用路径与 blob ID 写入不含 secret 的 `/etc/orion2/operations-release.json`（root:root/0644），schema 必须包含这些字段。该记录是安装成功状态的一部分，失败恢复原记录，完成后必须与 current 指向的 deployment SHA 一致；`verify-operations.sh --installed` 另要求干净 detached HEAD 与 `install_tool_sha` 相等，不声称跨文件系统原子写入。run 查询按精确 head SHA 过滤 `workflow_dispatch`、`completed/success`，空值、多结果、非数值 ID 或 head 不符均 fail-closed。
+- PRD-37 至 PRD-40 各自产生可独立校验的不可变 component manifest，不是 G-08 的协议或 schema 家族子卡。PRD-31 只组合这些已发布成员，最终 deployment 不作为 component 的产物。
+
+## 执行检查必备需求（强制）
+
+- 每卡开工先执行 `libra status --short --branch`，刷新事实、写集和当次授权。
+- focused 验证必须使用本卡专属测试前缀、脚本模式或场景，不得用先前测试的 passed >= 1 掩盖本卡未测。
+- 所有实现卡执行 focused 验证、fmt、clippy 和必要全量；推送后核对远端 SHA 与 CI conclusion。
+- 所有数据库、bucket、staging 与恢复资源以 RUN_ID 或批准的生产 namespace 隔离；禁止用测试 RUN_ID 在生产创建 smoke 数据。
+- 发布、部署、备份恢复和切换命令必须有超时、脱敏输出、失败清理与回滚。未获当次授权只允许离线验证并停在 `remote-pending` 或 `blocked`，不得伪造环境证据。
+
+## 实施顺序
+
+`PRD-01 -> PRD-02 -> PRD-21 -> PRD-03 -> PRD-04 -> PRD-47 -> PRD-45 -> PRD-05 -> PRD-46 -> PRD-06 -> PRD-51 -> PRD-19 -> PRD-52 -> PRD-44 -> PRD-07 -> PRD-53 -> PRD-54 -> PRD-25 -> PRD-08 -> PRD-55 -> PRD-22 -> PRD-56 -> PRD-09 -> PRD-57 -> PRD-10 -> PRD-26 -> PRD-33 -> PRD-42 -> PRD-29 -> PRD-34 -> PRD-27 -> PRD-43 -> PRD-35 -> PRD-41 -> PRD-30 -> PRD-20 -> PRD-58 -> PRD-48 -> PRD-74 -> PRD-69 -> PRD-70 -> PRD-84 -> PRD-87 -> PRD-71 -> PRD-78 -> PRD-83 -> PRD-86 -> PRD-91 -> PRD-103 -> PRD-92 -> PRD-93 -> PRD-72 -> PRD-81 -> PRD-76 -> PRD-89 -> PRD-101 -> PRD-95 -> PRD-11 -> PRD-12 -> PRD-13 -> PRD-59 -> PRD-32 -> PRD-36 -> PRD-60 -> PRD-14 -> PRD-61 -> PRD-62 -> PRD-23 -> PRD-63 -> PRD-73 -> PRD-82 -> PRD-77 -> PRD-90 -> PRD-102 -> PRD-96 -> PRD-28 -> PRD-37 -> PRD-38 -> PRD-39 -> PRD-40 -> PRD-31 -> PRD-79 -> PRD-75 -> PRD-85 -> PRD-88 -> PRD-94 -> PRD-80 -> PRD-49 -> PRD-107 -> PRD-15 -> PRD-64 -> PRD-65 -> PRD-16 -> PRD-67 -> PRD-66 -> PRD-68 -> PRD-98 -> PRD-104 -> PRD-99 -> PRD-105 -> PRD-100 -> PRD-106 -> PRD-97 -> PRD-24 -> PRD-17 -> PRD-50 -> PRD-18`
+
+### 依赖登记表
+
+| ID | 方向 | 类型 | 对象 | Owner | 可用判据 | 失败策略 |
+|---|---|---|---|---|---|---|
+| DEP-01 | incoming | 已交付控制面与库 | orion-contracts/db/logs/server | orion2 maintainer | PT-04 完成且当前全量通过 | 先修库，不复制 |
+| DEP-02 | incoming | 测试基础设施 | PostgreSQL + RustFS | orion2 maintainer | `scripts/test-infra/check-ready.sh` 成功 | ignored 测试 blocked |
+| DEP-PRD-01 | incoming | 发布环境 | 单 host、私网、registry、secret manager、NTP、固定版本备份工具、独立故障域 repository/容量、短效 DB 管理身份、只读 deploy key/mirror、Python3/gh/jq/libra；受保护配置提供 out-of-band bootstrap SHA、`ORION_EXPECTED_PIN_TOOL_SHA`、`ORION_EXPECTED_OPERATOR_TOOL_SHA`、`ORION_EXPECTED_RESOLVER_TOOL_SHA`、`ORION_EXPECTED_STAGING_TOOL_SHA` 与 `ORION_EXPECTED_INSTALL_TOOL_SHA`；独立 `PIN_TOOL_ROOT`、`FIXED_RESOLVER_ROOT`、`RELEASE_TOOL_ROOT`、`OPERATOR_TOOL_ROOT`、`STAGING_TOOL_ROOT`、`INSTALL_TOOL_ROOT` 为 root-owned、每個祖先 non-symlink 且不可寫的絕對 clean detached checkout；使用批准的 canonical host layout，merged-/usr 的 /bin 不得作為工具 root | orion2 maintainer | 授权、网络、registry、repository 容量、工具版本、root/父目录权限、HEAD 与 out-of-band SHA 全部匹配；任一缺值或不符即失败 | 仅离线验证，生产卡 blocked，不得 fallback 到 caller HEAD |
+| DEP-PRD-02 | incoming | staging/生产调用方 | PRD-20 staging-worker、经批准的维护 smoke client 与目标 namespace | orion2 maintainer | 有至少一个非测试生产 caller、独立 staging/生产凭证与目标环境 | 不切换，保留原调用路径 |
+| DEP-PRD-03 | incoming | 最小发布写身份 | PRD-69/70 角色执行器；PRD-11/28/31/76/77/80/83/86/93/95/96/97 仅需 Environment variable 写权限；PRD-12、PRD-37 至 PRD-40、PRD-31 另需 `actions:write` dispatch | orion2 release maintainer | 授权与最小权限检查成功，审批不得绕过，禁止用于 PRD-18；PRD-84/85/87/88/89/90/91/92/94 不是 write consumer | 不 dispatch、不登记变量，相关 release blocked |
+| DEP-PRD-04 | incoming | 只读证据身份 | 相容的 Actions/Checks 与非秘密 Environment variable 只读权限，供 PRD-69 至 PRD-73、PRD-75 至 PRD-78、PRD-80 至 PRD-107、resolver aggregate、watch/download 与 PRD-18 | orion2 maintainer | gh-as read 的 run list、variable get、watch、download 预检成功，禁止 dispatch/变量写；PRD-18 只读工具 pin 与本地 installed-record run selection | 只能离线验证，环境证据 blocked |
+
+### 发布分组与并发窗口
+
+无 `REL-*`。一百零七张卡由 orion2 repository maintainer 串行提交与推送。PRD-12 是唯一镜像 registry 发布点，PRD-31 是唯一最终 operations bundle 生成点，PRD-49 是唯一安装发布点，PRD-37 至 PRD-40 是串行成员发布验证点，PRD-17 是唯一生产流量切换点，不得重叠。
+
+### Phase 0: 基线确认
+
+- PT-04 已完成；正式 main、部署与发布事实已重新核对。
+
+**退出条件:**
+
+- 不把库内 serve 测试当成生产启动或部署证据。
+
+### Phase 1: 可启动与可停止
+
+- PRD-01、PRD-02、PRD-21、PRD-03、PRD-04、PRD-47、PRD-45、PRD-05、PRD-46。
+
+**退出条件:**
+
+- 共享取消先于锁；正式进程在依赖就绪且唯一实例时监听，可在 SIGTERM 下有界退出。
+
+### Phase 2: 配置、网络、运行时与 staging 客户端
+
+- PRD-06、PRD-51、PRD-19、PRD-52、PRD-44、PRD-07、PRD-53、PRD-54、PRD-25、PRD-08、PRD-55、PRD-22、PRD-56、PRD-09、PRD-57、PRD-10、PRD-26、PRD-33、PRD-42、PRD-29、PRD-34、PRD-27、PRD-43、PRD-35、PRD-41、PRD-30、PRD-20、PRD-58、PRD-48、PRD-74。
+
+**退出条件:**
+
+- signer/rotation、私网、SSE/WS、readiness、日志、外部信号、安全发布、采集、告警、真实 WS staging 客户端与 TTL 停止恢复都有实现和专属验证，且先于候选镜像。
+
+### Phase 3: 不可变发布与部署
+
+- PRD-69、PRD-70、PRD-84、PRD-87、PRD-71、PRD-78、PRD-83、PRD-86、PRD-91、PRD-103、PRD-92、PRD-93、PRD-72、PRD-81、PRD-76、PRD-89、PRD-101、PRD-95、PRD-11 至 PRD-13。
+
+**退出条件:**
+
+- 发布角色、来源拒绝、真实 pread、CI 守门、外部锚定 root、动态拒绝与同 root 镜像 resolver 先行，非 root 镜像、digest 发布与 host-network 部署可重建，CI artifact 门通过。
+
+### Phase 4: 备份、恢复、bundle 发布、staging、回滚与生产切换
+
+- PRD-59、PRD-32、PRD-36、PRD-60、PRD-14、PRD-61、PRD-62、PRD-23、PRD-63、PRD-73、PRD-82、PRD-77、PRD-90、PRD-102、PRD-96、PRD-28、PRD-37 至 PRD-40、PRD-31、PRD-79、PRD-75、PRD-85、PRD-88、PRD-94、PRD-80、PRD-49、PRD-107、PRD-15、PRD-64、PRD-65、PRD-16、PRD-67、PRD-66、PRD-68、PRD-98、PRD-104、PRD-99、PRD-105、PRD-100、PRD-106、PRD-97、PRD-24、PRD-17、PRD-50。
+
+**退出条件:**
+
+- 真实 repository、只读身份、正文备份、隔离恢复、不可变 bundle、staging、首次回滚与正式切换后持续服务证据齐全。
+
+### Phase 5: 收口
+
+- PRD-18。
+
+**退出条件:**
+
+- 全部卡、必要 CI/环境证据和长期状态同步完成。
+
+## 任务卡
+
+任务 ID 被引用后不重排。`PRD-*` 只是本日期计划的任务前缀，不是 `plan-long.md` 的新长期能力编号。
+
+### 任务卡粒度规则（强制）
+
+- G-01：每卡只有一个可独立恢复的行为轴。
+- G-02：实现、测试和必要文档在同一张卡，不允许只写实现名或只补测试名。
+- G-03：implementation 的 AC/Verification 各不超过 8；release 各不超过 12；audit 各不超过 20。动态行为按独立可观察结果计数，不能以长句合并；静态配置使用一个完整快照相等断言，成员/allowlist 使用一个集合相等断言。超限行为拆到追加编号的独立卡，不以行数代替谓词审计。
+- G-04：只允许 S 或 M；生产文件不超过 12，落点不超过 4。
+- G-05：每卡可独立执行，使用专属测试前缀/脚本模式并要求实际通过数大于零。
+- G-06：依赖无环，以实施顺序为准。
+- G-07/G-07a：实现卡独立验收、提交、推送和 D 组；不得批量推迟。PRD-18 为 audit/no-release。
+- G-08：无家族卡。
+- G-09：修订只追加编号并记录 UTC 历史。
+- G-10：I 写集相交者串行；R 由单一发布者串行。
+- G-11：只允许 implementation/release/audit；migration 在 PRD-02 中只作用于 orion2 自有 DB，遵守 GC-13。
+
+本计划不设 `EX-*`。
+
+### 任务卡粒度审计表
+
+| 任务 | type | axis | recovery | complete | self-contained | AC | VER | landing / prod-files | scope | deps | writeset | release | split-from | exception |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| PRD-01 | implementation | 正式进程入口 | revert | yes | yes | 7/8 | 2/8 | 2/8 | M | DEP-01、DEP-02 | 起点 | independent | N/A | N/A |
+| PRD-02 | implementation | migration 后监听 | forward-only | yes | yes | 8/8 | 2/8 | 2/3 | M | PRD-01、DEP-02 | 序列化 | independent | N/A | N/A |
+| PRD-21 | implementation | 共享运行期取消原语 | revert | yes | yes | 7/8 | 2/8 | 2/7 | M | PRD-02、DEP-02 | 序列化 | independent | PRD-05 | N/A |
+| PRD-03 | implementation | 跨进程单实例 | revert | yes | yes | 6/8 | 2/8 | 2/4 | M | PRD-02、PRD-21、DEP-02 | 序列化 | independent | N/A | N/A |
+| PRD-04 | implementation | 私有存储 preflight | revert | yes | yes | 8/8 | 2/8 | 3/6 | M | PRD-03、DEP-02 | 序列化 | independent | N/A | N/A |
+| PRD-47 | implementation | preflight 对象 roundtrip 与清理 | revert | yes | yes | 8/8 | 2/8 | 3/3 | M | PRD-04、DEP-02 | 序列化 | independent | PRD-04 | N/A |
+| PRD-45 | implementation | 启动阶段信号取消 | revert | yes | yes | 7/8 | 1/8 | 2/4 | M | PRD-47、DEP-02 | 序列化 | independent | PRD-05 | N/A |
+| PRD-05 | implementation | 有界优雅停机 | revert | yes | yes | 8/8 | 2/8 | 2/8 | M | PRD-45、DEP-02 | 序列化 | independent | N/A | N/A |
+| PRD-46 | implementation | 停止后的租约重放 | revert | yes | yes | 5/8 | 1/8 | 1/3 | M | PRD-05、DEP-02 | 序列化 | independent | PRD-05 | N/A |
+| PRD-06 | implementation | 配置与 pool | revert | yes | yes | 8/8 | 2/8 | 4/5 | M | PRD-46、DEP-02 | 序列化 | independent | N/A | N/A |
+| PRD-51 | implementation | secret file 重启轮换 | revert | yes | yes | 6/8 | 2/8 | 3/3 | M | PRD-06、DEP-02 | 序列化 | independent | PRD-06 | N/A |
+| PRD-19 | implementation | 生产 JWT trust 与 signer | revert | yes | yes | 8/8 | 2/8 | 4/8 | M | PRD-51、DEP-02 | 序列化 | independent | PRD-06 | N/A |
+| PRD-52 | implementation | JWT key ring 重叠轮换 | revert | yes | yes | 6/8 | 2/8 | 3/4 | M | PRD-19、DEP-02 | 序列化 | independent | PRD-19 | N/A |
+| PRD-44 | implementation | 内建 health-check | revert | yes | yes | 3/8 | 2/8 | 2/4 | M | PRD-52、DEP-02 | 序列化 | independent | PRD-01 | N/A |
+| PRD-07 | implementation | host 私网与反代 | revert | yes | yes | 2/8 | 1/8 | 2/3 | M | PRD-44、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
+| PRD-53 | implementation | 私网 TLS 与来源拒绝 | revert | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-07、DEP-PRD-01 | 序列化 | independent | PRD-07 | N/A |
+| PRD-54 | implementation | proxy 转发与三段可达 | revert | yes | yes | 7/8 | 2/8 | 2/3 | M | PRD-53、DEP-PRD-01 | 序列化 | independent | PRD-07 | N/A |
+| PRD-25 | implementation | SSE 有界历史回放 | revert | yes | yes | 6/8 | 2/8 | 2/2 | M | PRD-54、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-08 | N/A |
+| PRD-08 | implementation | SSE live 反压与 keepalive | revert | yes | yes | 8/8 | 2/8 | 3/3 | M | PRD-25、DEP-02、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
+| PRD-55 | implementation | SSE 缺口失败与断连清理 | revert | yes | yes | 7/8 | 2/8 | 2/2 | M | PRD-08、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-08 | N/A |
+| PRD-22 | implementation | WS 反压与饱和 | revert | yes | yes | 4/8 | 2/8 | 3/3 | M | PRD-55、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-08 | N/A |
+| PRD-56 | implementation | WS 协议心跳与超时 | revert | yes | yes | 6/8 | 2/8 | 3/3 | M | PRD-22、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-22 | N/A |
+| PRD-09 | implementation | readiness 与依赖 probe | revert | yes | yes | 8/8 | 3/8 | 4/10 | M | PRD-56、DEP-02 | 序列化 | independent | N/A | N/A |
+| PRD-57 | implementation | 运行期依赖故障与 janitor 退避 | revert | yes | yes | 7/8 | 2/8 | 1/3 | M | PRD-09、DEP-02 | 序列化 | independent | PRD-09 | N/A |
+| PRD-10 | implementation | 结构化脱敏日志与 rotation | revert | yes | yes | 3/8 | 2/8 | 3/5 | M | PRD-57、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
+| PRD-26 | implementation | 外部信号生成 | revert | yes | yes | 7/8 | 2/8 | 2/6 | M | PRD-10、DEP-PRD-01 | 序列化 | independent | PRD-10 | N/A |
+| PRD-33 | implementation | textfile ACL 与身份 | revert | yes | yes | 3/8 | 2/8 | 1/3 | M | PRD-26、DEP-PRD-01 | 序列化 | independent | PRD-26 | N/A |
+| PRD-42 | implementation | textfile 原子发布 | revert | yes | yes | 6/8 | 2/8 | 1/3 | M | PRD-33、DEP-PRD-01 | 序列化 | independent | PRD-33 | N/A |
+| PRD-29 | implementation | node-exporter 采集 | revert | yes | yes | 4/8 | 2/8 | 2/3 | M | PRD-42、DEP-PRD-01 | 序列化 | independent | PRD-26 | N/A |
+| PRD-34 | implementation | Prometheus 采集与保留 | revert | yes | yes | 7/8 | 2/8 | 2/4 | M | PRD-29、DEP-PRD-01 | 序列化 | independent | PRD-26 | N/A |
+| PRD-27 | implementation | 依赖与启动告警定义 | revert | yes | yes | 6/8 | 2/8 | 2/5 | M | PRD-34、DEP-PRD-01 | 序列化 | independent | PRD-10 | N/A |
+| PRD-43 | implementation | readiness 与停机告警定义 | revert | yes | yes | 4/8 | 2/8 | 2/3 | M | PRD-27、DEP-PRD-01 | 序列化 | independent | PRD-27 | N/A |
+| PRD-35 | implementation | 告警触发验收 | revert | yes | yes | 6/8 | 1/8 | 1/1 | M | PRD-43、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
+| PRD-41 | implementation | 告警恢复验收 | revert | yes | yes | 6/8 | 1/8 | 1/1 | M | PRD-35、DEP-PRD-01 | 序列化 | independent | PRD-35 | N/A |
+| PRD-30 | implementation | 告警通知通道 | revert | yes | yes | 8/8 | 2/8 | 2/5 | M | PRD-41、DEP-PRD-01 | 序列化 | independent | PRD-10 | N/A |
+| PRD-20 | implementation | staging 真实 WS 客户端 | revert | yes | yes | 7/8 | 2/8 | 3/8 | M | PRD-30、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-15 | N/A |
+| PRD-58 | implementation | staging WS 协议闭环 | revert | yes | yes | 8/8 | 2/8 | 2/2 | M | PRD-20、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-20 | N/A |
+| PRD-48 | implementation | staging 业务续租与重连 | revert | yes | yes | 5/8 | 2/8 | 2/2 | M | PRD-58、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-20 | N/A |
+| PRD-74 | implementation | TTL 停止客户端恢复 | compensating | yes | yes | 2/8 | 2/8 | 2/2 | M | PRD-46、PRD-48、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-63 | N/A |
+| PRD-69 | implementation | 发布角色 ACL | revert | yes | yes | 8/8 | 2/8 | 1/2 | S | PRD-74、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-11 | N/A |
+| PRD-70 | implementation | 凭证子进程隔离 | revert | yes | yes | 8/8 | 2/8 | 1/2 | S | PRD-69、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-69 | N/A |
+| PRD-84 | implementation | 同角色可重复凭证存取 | revert | yes | yes | 4/8 | 2/8 | 1/3 | S | PRD-70、DEP-02、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-70 | N/A |
+| PRD-87 | implementation | 凭证来源写入前拒绝 | revert | yes | yes | 5/8 | 2/8 | 1/2 | S | PRD-84、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-84 | N/A |
+| PRD-71 | implementation | CI run 选择 | revert | yes | yes | 8/8 | 2/8 | 1/1 | S | PRD-87、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-69 | N/A |
+| PRD-78 | implementation | CI 成功判定 | revert | yes | yes | 8/8 | 2/8 | 1/1 | S | PRD-71、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-69 | N/A |
+| PRD-83 | implementation | 发布工具 pin 断言与登记 | revert | yes | yes | 8/8 | 3/8 | 1/1 | S | PRD-78、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-78 | N/A |
+| PRD-86 | implementation | 独立授权信任根与 pin 入口 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-83、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-83 | N/A |
+| PRD-91 | implementation | pin root 路径与权限拒绝 | revert | yes | yes | 5/8 | 2/8 | 2/4 | M | PRD-86、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-86 | N/A |
+| PRD-103 | implementation | 通用 root checkout 守门 | revert | yes | yes | 7/8 | 2/8 | 1/3 | S | PRD-91、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-91 | N/A |
+| PRD-92 | implementation | pin root checkout 与预期 SHA 拒绝 | revert | yes | yes | 7/8 | 2/8 | 1/3 | S | PRD-103、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-86 | N/A |
+| PRD-93 | implementation | 冒名工具拒绝与最终 pin 轮换 | revert | yes | yes | 8/8 | 3/8 | 1/3 | S | PRD-92、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-86 | N/A |
+| PRD-72 | implementation | 镜像 run 选择 | revert | yes | yes | 8/8 | 2/8 | 1/2 | S | PRD-93、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-12 | N/A |
+| PRD-81 | implementation | 镜像 wait-created 状态 | revert | yes | yes | 2/8 | 2/8 | 1/2 | S | PRD-72、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-76 | N/A |
+| PRD-76 | implementation | 镜像 run 状态与记录 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-81、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-12 | N/A |
+| PRD-89 | implementation | 镜像 resolver 同 root 绑定 | revert | yes | yes | 7/8 | 2/8 | 1/2 | S | PRD-76、DEP-02、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-76 | N/A |
+| PRD-101 | implementation | 镜像 aggregate wiring | revert | yes | yes | 3/8 | 2/8 | 1/2 | S | PRD-89、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-89 | N/A |
+| PRD-95 | implementation | 镜像 resolver root 拒绝与最终登记 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-101、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-89 | N/A |
+| PRD-11 | implementation | 不可变镜像 | revert | yes | yes | 8/8 | 2/8 | 3/4 | M | PRD-95、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | N/A | N/A |
+| PRD-12 | release | digest 发布 | immutable-release | yes | yes | 7/12 | 3/12 | 3/3 | M | PRD-11、PRD-95、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | N/A | N/A |
+| PRD-13 | implementation | 生产依赖部署 | revert | yes | yes | 8/8 | 2/8 | 4/9 | M | PRD-12、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
+| PRD-59 | implementation | staging 隔离与匿名拒绝 | compensating | yes | yes | 8/8 | 1/8 | 2/3 | M | PRD-13、DEP-02、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-13 | N/A |
+| PRD-32 | implementation | 备份 repository 完成协议与保留 | compensating | yes | yes | 6/8 | 2/8 | 3/6 | M | PRD-59、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
+| PRD-36 | implementation | 来源端只读身份 | compensating | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-32、DEP-PRD-01 | 序列化 | independent | PRD-32 | N/A |
+| PRD-60 | implementation | 写入冻结与一致性水位 | compensating | yes | yes | 7/8 | 2/8 | 2/4 | M | PRD-36、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
+| PRD-14 | implementation | 正文加密备份与成功解冻 | compensating | yes | yes | 7/8 | 2/8 | 2/5 | M | PRD-60、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
+| PRD-61 | implementation | 备份失败解冻与告警 | compensating | yes | yes | 3/8 | 2/8 | 2/4 | M | PRD-14、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
+| PRD-62 | implementation | 恢复 DB 权限生命周期 | compensating | yes | yes | 6/8 | 2/8 | 2/5 | M | PRD-61、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-23 | N/A |
+| PRD-23 | implementation | 隔离恢复与 RTO | compensating | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-62、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
+| PRD-63 | implementation | 维护静默与告警失败观察 | compensating | yes | yes | 8/8 | 2/8 | 3/5 | M | PRD-23、PRD-74、DEP-PRD-01 | 序列化 | independent | PRD-28 | N/A |
+| PRD-73 | implementation | operations run 选择 | revert | yes | yes | 8/8 | 2/8 | 1/2 | S | PRD-63、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-37 | N/A |
+| PRD-82 | implementation | operations wait-created 状态 | revert | yes | yes | 2/8 | 2/8 | 1/2 | S | PRD-73、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-77 | N/A |
+| PRD-77 | implementation | operations run 状态与记录 | revert | yes | yes | 8/8 | 3/8 | 2/3 | S | PRD-82、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-37 | N/A |
+| PRD-90 | implementation | operations resolver 同 root 绑定 | revert | yes | yes | 7/8 | 2/8 | 1/2 | S | PRD-77、DEP-02、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-77 | N/A |
+| PRD-102 | implementation | operations aggregate wiring | revert | yes | yes | 3/8 | 2/8 | 1/2 | S | PRD-90、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-90 | N/A |
+| PRD-96 | implementation | operations resolver root 拒绝与最终登记 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-102、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-90 | N/A |
+| PRD-28 | implementation | 备份调度与年龄告警 | compensating | yes | yes | 5/8 | 3/8 | 3/6 | M | PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-14 | N/A |
+| PRD-37 | release | 核心部署 manifests 发布 | immutable-release | yes | yes | 8/12 | 3/12 | 3/4 | M | PRD-28、PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
+| PRD-38 | release | 监控与备份 manifests 发布 | immutable-release | yes | yes | 8/12 | 3/12 | 3/4 | M | PRD-37、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
+| PRD-39 | release | 控制面运行脚本发布 | immutable-release | yes | yes | 8/12 | 3/12 | 3/4 | M | PRD-38、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
+| PRD-40 | release | 备份运行脚本发布 | immutable-release | yes | yes | 8/12 | 3/12 | 3/4 | M | PRD-39、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
+| PRD-31 | release | 不可变 operations bundle 发布 | immutable-release | yes | yes | 12/12 | 3/12 | 3/4 | M | PRD-40、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-28 | N/A |
+| PRD-79 | implementation | installer 原子安装与记录 | compensating | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-31、DEP-PRD-01 | 序列化 | independent | PRD-49 | N/A |
+| PRD-75 | implementation | 安装工具写入前守门 | revert | yes | yes | 7/8 | 2/8 | 2/4 | M | PRD-79、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-49 | N/A |
+| PRD-85 | implementation | installer 写入前拒绝 | compensating | yes | yes | 4/8 | 2/8 | 2/4 | M | PRD-75、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-75 | N/A |
+| PRD-88 | implementation | fixture-only fault guard | revert | yes | yes | 5/8 | 2/8 | 2/3 | M | PRD-85、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-80 | N/A |
+| PRD-94 | implementation | fault sentinel 负例 | revert | yes | yes | 6/8 | 2/8 | 2/3 | M | PRD-88、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-88 | N/A |
+| PRD-80 | implementation | installer 拒绝与失败恢复 | compensating | yes | yes | 7/8 | 3/8 | 2/5 | M | PRD-94、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-75 | N/A |
+| PRD-49 | release | staging 与生产安装执行 | immutable-release | yes | yes | 3/12 | 3/12 | 2/0 | M | PRD-31、PRD-75、PRD-80、PRD-96、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
+| PRD-107 | implementation | staging 执行工具 provenance | revert | yes | yes | 8/8 | 2/8 | 2/2 | S | PRD-49、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 | 序列化 | independent | PRD-15 | N/A |
+| PRD-15 | implementation | staging 核心验收 | revert | yes | yes | 8/8 | 2/8 | 1/1 | M | PRD-107、PRD-59、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 | 序列化 | independent | N/A | N/A |
+| PRD-64 | implementation | staging retry、token 与 targets | revert | yes | yes | 7/8 | 1/8 | 1/1 | M | PRD-15、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 | 序列化 | independent | PRD-15 | N/A |
+| PRD-65 | implementation | staging SSE 断线续读 | revert | yes | yes | 4/8 | 1/8 | 1/1 | M | PRD-64、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 | 序列化 | independent | PRD-15 | N/A |
+| PRD-16 | implementation | staging 故障恢复 | compensating | yes | yes | 8/8 | 2/8 | 1/1 | M | PRD-65、PRD-107、PRD-57、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 | 序列化 | independent | N/A | N/A |
+| PRD-67 | implementation | staging 租约恢复 | compensating | yes | yes | 8/8 | 1/8 | 1/1 | M | PRD-16、PRD-107、PRD-74、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 | 序列化 | independent | PRD-16 | N/A |
+| PRD-66 | implementation | 安装后备份与恢复 | compensating | yes | yes | 5/8 | 1/8 | 1/1 | M | PRD-67、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 | 序列化 | independent | PRD-16 | N/A |
+| PRD-68 | implementation | 离线切换契约与 schema 拒绝 | compensating | yes | yes | 6/8 | 1/8 | 2/2 | M | PRD-66、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-24 | N/A |
+| PRD-98 | implementation | online rehearsal 实现 | compensating | yes | yes | 6/8 | 2/8 | 2/2 | M | PRD-68、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-24 | N/A |
+| PRD-104 | implementation | rehearsal 回滚终态 | compensating | yes | yes | 3/8 | 2/8 | 2/2 | M | PRD-98、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-98 | N/A |
+| PRD-99 | implementation | online cutover 实现 | compensating | yes | yes | 7/8 | 2/8 | 2/2 | M | PRD-104、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-17 | N/A |
+| PRD-105 | implementation | cutover 失败恢复 | compensating | yes | yes | 2/8 | 2/8 | 2/2 | M | PRD-99、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-99 | N/A |
+| PRD-100 | implementation | online observe 实现 | compensating | yes | yes | 8/8 | 2/8 | 2/2 | M | PRD-105、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-50 | N/A |
+| PRD-106 | implementation | fake-host 生产隔离 | revert | yes | yes | 3/8 | 2/8 | 2/2 | M | PRD-100、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-98 | N/A |
+| PRD-97 | implementation | 生产操作工具 provenance 与 pin | compensating | yes | yes | 8/8 | 3/8 | 2/3 | M | PRD-106、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-24 | N/A |
+| PRD-24 | implementation | 首次回滚演练 | compensating | yes | yes | 8/8 | 1/8 | 1/0 | M | PRD-97、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-17 | N/A |
+| PRD-17 | implementation | 生产正式切换 | compensating | yes | yes | 8/8 | 2/8 | 1/0 | M | PRD-24、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | N/A | N/A |
+| PRD-50 | implementation | 首次生产备份与切换后观察 | compensating | yes | yes | 8/8 | 2/8 | 1/0 | M | PRD-17、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-17 | N/A |
+| PRD-18 | audit | 上线证据收口 | revert | yes | yes | 10/20 | 3/20 | 2/0 | M | PRD-50、DEP-02、DEP-PRD-04 | 序列化 | no-release | N/A | N/A |
+
+### Task PRD-01: 正式进程入口
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 用正式二进制构造 AppState、log store 和 HTTP/WS/SSE，不再停在 park；新增 `production_bootstrap` ignored target 并接入四份 CI 脚本。
+
+**Out of scope:** migration、跨进程锁和 bucket preflight 由 PRD-02 至 PRD-04 承接；仅 health-check 由 PRD-44 承接，测试进程生命周期由本卡承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| main 只 bind 后 park；测试直接调用库内 serve | `crates/orion-server/src/main.rs:1-5`、`lib.rs` |
+
+**Acceptance criteria:**
+
+- [ ] 合法配置下正式二进制的 `/v1/health` 返回 orion.v1 ok。
+- [ ] 正式入口的 AppState 工厂配置快照与 http.rs 共用同一 DB pool、HMAC 和 AwsS3 log store。
+- [ ] 缺任一必填配置时不 bind。
+- [ ] 配置错误不含 secret。
+- [ ] 测试 setup 与命令在独立子进程执行。
+- [ ] EXIT teardown 清理本次 RUN_ID。
+- [ ] 连续两次运行不残留前次 RUN_ID 资源。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-01-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd01_` 退出码 0 且 prd01_* passed >= 1，并验证连续两次运行均清理各自 RUN_ID。
+- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出码 0。
+
+**Full-suite trigger:** T-4：新增 ignored target production_bootstrap 与测试执行器。
+
+**Dependencies:** DEP-01、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/main.rs`、`config.rs`、`http.rs`、`lib.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`scripts/test-infra/with-run.sh`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/operations/server.md`、`docs/operations/ci.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 同步正式入口、`with-run.sh` 生命周期和 CI target 文档；health-check 由 PRD-44 文档化，不改变既有 `/v1` 形状。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：本卡不执行 schema migration。
+
+**Security and privacy:** 错误诊断只含变量名和脱敏原因，不输出凭证。
+
+**Performance budget:** 启动只创建一个 AppState，不创建额外后台副本。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=正式进程入口; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=8; scope=M; deps=DEP-01,DEP-02; writeset=起点; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-02: migration 完成后才监听
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在任何 listener bind 前执行 orion2 自有 DB migration，覆盖空库、已有 schema、失败和启动 deadline。
+
+**Out of scope:** 不提供 down migration，不读/写 Mega DB，不处理 bucket preflight 或跨进程锁。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 库有 forward upgrade，但正式入口未规定 migration 与 bind 的顺序 | `orion-db/src/migrate.rs`、`orion-db/tests/forward_upgrade.rs`、`main.rs` |
+
+**Acceptance criteria:**
+
+- [ ] 空库 migration 完成后才接受连接。
+- [ ] 已有 schema 的 forward upgrade 完成后才接受连接。
+- [ ] migration 失败时非零退出。
+- [ ] migration 失败时没有监听 socket。
+- [ ] migration 只作用于显式配置的 orion2 DB，不读/写 Mega DB。
+- [ ] migration 子 deadline 为 60 秒；90 秒总启动预算由 PRD-45 承接。
+- [ ] migration 超时取消且不删除业务数据。
+- [ ] 每个 migration 各自遵循 sqlx 的独立事务行为，失败不伪装整批原子提交。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-02-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd02_` 退出码 0 且 prd02_* passed >= 1。
+- [ ] `export RUN_ID="prd-check-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-db --test forward_upgrade -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
+
+**Full-suite trigger:** T-1：正式 migration 与启动顺序。
+
+**Dependencies:** PRD-01、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/main.rs`、`config.rs`、`http.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`crates/orion-db/tests/forward_upgrade.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确 forward-only、60 秒 migration deadline 和失败恢复；90 秒总启动预算由 PRD-45 文档化，不修改 DTO。
+
+**Rollback mode:** forward-only
+
+**Migration and rollback:** 只执行 orion2 migration；失败时停止启动并修复 schema/配置，禁止 down 或删除业务表。
+
+**Security and privacy:** 只访问显式配置的 orion2 DB；错误不输出连接凭证。
+
+**Performance budget:** migration 有 60 秒子期限，不重复启动并发 migration；90 秒总启动预算由 PRD-45 验证。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=migration 后监听; recovery=forward-only; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=3; scope=M; deps=PRD-01,DEP-02; writeset=序列化于 PRD-01; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-21: 共享运行期取消原语
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 先提供可被锁 watchdog 和后续 OS signal 共用的取消状态，有界关闭 listener、janitor、WS/SSE 与 DB 资源，不引入跨卡未交付能力。
+
+**Out of scope:** OS SIGTERM/SIGINT 由 PRD-05 承接；跨进程锁由 PRD-03 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 当前没有共享关闭信号，`serve` 只选择 axum/janitor 结束，WS 没有 shutdown path | `crates/orion-server/src/lib.rs:55`、`ws.rs:110` |
+
+**Acceptance criteria:**
+
+- [ ] 取消状态触发后 listener 停止 accept。
+- [ ] 取消状态触发后 janitor 停止处理新到期 lease。
+- [ ] 取消状态触发后 WS 连接及其后台任务关闭。
+- [ ] 取消状态触发后 SSE 连接及其后台任务关闭。
+- [ ] DB pool 在配置的关闭 deadline 内关闭。
+- [ ] 重复取消保持幂等，不产生额外副作用。
+- [ ] `serve(listener, state)` 与 `AppState::connect` 的既有调用签名保持兼容。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-21-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd21_` 退出码 0 且 prd21_* passed >= 1。
+- [ ] `export RUN_ID="prd-21-app-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
+
+**Full-suite trigger:** T-5：共享运行期取消与资源生命周期。
+
+**Dependencies:** PRD-02、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `Cargo.toml`、`Cargo.lock`、`crates/orion-server/Cargo.toml`、`crates/orion-server/src/config.rs`、`lib.rs`、`janitor.rs`、`ws.rs`、`sse.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`crates/orion-server/tests/app_state.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** `Cargo.lock`（依赖变化时）
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补共享取消与 deadline；不改变 API 或 lease 契约。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 取消与超时诊断不包含 token、连接串、payload 或签名 URL。
+
+**Performance budget:** 默认关闭 deadline 为 30 秒，测试使用更短有界值；重复取消不增加任务。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=共享运行期取消原语; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=7; scope=M; deps=PRD-02,DEP-02; writeset=序列化于 PRD-02; release=independent; split-from=PRD-05; exception=N/A`
+
+### Task PRD-03: 跨进程单实例
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 用独立非池化 PostgreSQL session 持有 advisory lock，顺序为 lock → migration → bucket preflight → bind，并通过 PRD-21 的取消原语在失锁时关闭控制面。
+
+**Out of scope:** 不实现多实例选主，不重复实现 PRD-21 的 WS/SSE/janitor 关闭原语或 PRD-05 的 OS signal。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 现有 AppState guard 只覆盖同进程同 pool | `crates/orion-server/src/lib.rs` |
+
+**Acceptance criteria:**
+
+- [ ] 锁由不设 idle timeout/max lifetime 的独立非池化 `PgConnection` 持有。
+- [ ] 生产 lock key 来自稳定配置，测试 key 含 RUN_ID/测试名。
+- [ ] 获锁后才允许 migration、session fence、preflight 和 bind。
+- [ ] 锁冲突时启动状态机保持未初始化，原实例继续服务。
+- [ ] 任一 watchdog 失锁结果立即触发 PRD-21 取消。
+- [ ] 重启重新获锁后才执行 session fence。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-03-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd03_` 退出码 0 且 prd03_* passed >= 1；用 `pg_terminate_backend` 与本地故障代理模拟失锁，不重启共享测试 DB。
+- [ ] `export RUN_ID="prd-03-app-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
+
+**Full-suite trigger:** T-1：orion-db 新增锁连接公开入口。
+
+**Dependencies:** PRD-02、PRD-21、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-db/src/connect.rs`、`crates/orion-server/src/config.rs`、`main.rs`、`lib.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确 lock → migration → preflight → bind、专用连接 watchdog 和失锁 fail-closed；不改变 API。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更；锁失败不执行 migration。
+
+**Security and privacy:** lock key 只标识 orion2 deployment，不包含 secret 或私有地址；锁连接 URL 不进入日志。
+
+**Performance budget:** 锁连接独立于默认 10、最小 2 的 pool；获取与 watchdog 查询均有超时，不创建重复控制面任务。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=跨进程单实例; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-02,PRD-21,DEP-02; writeset=序列化于 PRD-21; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-04: 私有对象存储 preflight
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 以固定 digest 的 RustFS client 提供幂等 bucket/credential/policy bootstrap；管理凭证只由部署层读取，server 仅能访问业务日志、`.preflight/` 与固定 `.readiness/sentinel`，不能以 root 降级绕过权限。
+
+**Out of scope:** 不实现 image catalog，不放宽 S3 loopback 或 region 规则，不赋予 server 凭证建 bucket、改 policy 或任意前缀删除权限；signed roundtrip 与 lifecycle 由 PRD-47 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| `with_log_store` 只构造客户端，不能证明 bucket 可用或私有 | `crates/orion-server/src/http.rs:46-63` |
+
+**Acceptance criteria:**
+
+- [ ] bucket 与 server 最小权限的完整配置快照等于 Description。
+- [ ] 匿名 PUT 被拒绝。
+- [ ] 匿名 LIST 被拒绝。
+- [ ] 匿名 GET 被拒绝。
+- [ ] memory/S3/retry 的 `head_object` 对缺失对象返回相同语义。
+- [ ] memory/S3/retry 的 `head_object` 对鉴权错误返回相同语义。
+- [ ] `head_object` 的超时有界。
+- [ ] 缺失 `.readiness/sentinel` 的 HeadObject probe 失败。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-04-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd04_` 退出码 0 且 prd04_* passed >= 1，覆盖匿名 PUT/LIST/GET 拒绝、sentinel、最小权限 policy 与禁止 root 降级。
+- [ ] `export RUN_ID="prd-check-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-logs --test rustfs -- --ignored --test-threads=1` 退出码 0 且 passed >= 1，覆盖 HeadObject 成功、缺失与鉴权错误。
+
+**Full-suite trigger:** T-1：orion-logs 公开 preflight/head_object 行为。
+
+**Dependencies:** PRD-03、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-logs/src/s3.rs`、`store.rs`、`retry.rs`、`lib.rs`、`crates/orion-server/src/main.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`crates/orion-logs/tests/rustfs.rs`、`tests/retry.rs`、`tests/append.rs`、`scripts/deploy/bootstrap-storage.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补 bootstrap、secret 文件读取、最小 policy、匿名拒绝与 HeadObject sentinel；lifecycle 由 PRD-47 文档化，不改变生产对象 key。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更；失败仅清理本 boot 对象，不删除 bucket。
+
+**Security and privacy:** 管理凭证只用于授权 bootstrap，server 使用最小权限凭证；不输出签名 URL、secret 或对象内容，不开放匿名 bucket。
+
+**Performance budget:** preflight 只处理一个小对象，有超时且不重试确定性鉴权失败。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=私有存储 preflight; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=3; prod-files=6; scope=M; deps=PRD-03,DEP-02; writeset=序列化于 PRD-03; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-05: 有界优雅停机
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 用 Tokio signal 支持编排服务阶段停止，关闭 accept、WS/SSE、watchdog、后台任务与 DB 资源，并明确超时退出。
+
+**Out of scope:** 启动取消由 PRD-45 承接；janitor 与租约重放由 PRD-46 承接；不处理 QEMU/runner shutdown。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| Tokio 未启用 signal；janitor 只 abort，WS/SSE 无 shutdown path | `Cargo.toml`、`orion-server/Cargo.toml`、`lib.rs`、`janitor.rs`、`ws.rs`、`sse.rs` |
+
+**Acceptance criteria:**
+
+- [ ] 服务阶段的 SIGTERM 触发有界取消。
+- [ ] 服务阶段的 SIGINT 触发有界取消。
+- [ ] 停止阶段关闭 WS。
+- [ ] 停止阶段关闭 SSE。
+- [ ] 停止阶段关闭锁 watchdog。
+- [ ] 停止阶段结束后台任务。
+- [ ] 退出前关闭 DB pool。
+- [ ] 超过关闭 deadline 时非零退出。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-05-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd05_` 退出码 0 且 prd05_* passed >= 1，逐一覆盖 SIGTERM、SIGINT 与各服务资源。
+- [ ] `export RUN_ID="prd-check-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
+
+**Full-suite trigger:** T-1：workspace Tokio signal feature 与进程取消路径。
+
+**Dependencies:** PRD-45、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `Cargo.toml`、`Cargo.lock`、`crates/orion-server/Cargo.toml`、`crates/orion-server/src/config.rs`、`main.rs`、`lib.rs`、`janitor.rs`、`ws.rs`、`sse.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`crates/orion-server/tests/app_state.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** `Cargo.lock`（Tokio signal feature 导致依赖变化时）
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补信号、deadline、锁释放与重启用语；不改变 lease 契约。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 停机日志不得包含 token、连接串、payload 或签名 URL。
+
+**Performance budget:** 默认 shutdown deadline 为 30 秒，经 `config.rs` 为测试注入更短有界值；部署 stop grace period 必须大于该值。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=有界优雅停机; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=8; scope=M; deps=PRD-45,DEP-02; writeset=序列化于 PRD-45; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-06: 配置与 pool
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 提供结构化生产模板、secret file 和 DB pool 上限，明确配置重启轮换与兼容入口，不依赖明文 env_file。
+
+**Out of scope:** JWT trust/signer 由 PRD-19 承接；不实现完整 IdP，不把真实凭证写入仓库。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 当前只有 env 配置和默认 pool；没有 secret file 或 pool 参数 | `config.rs`、`orion-db/src/connect.rs` |
+
+**Acceptance criteria:**
+
+- [ ] DB/HMAC/S3 secret 只从有效 `*_FILE` 读取。
+- [ ] 缺失或非法 secret file 被拒绝。
+- [ ] secret 不写入明文日志。
+- [ ] 非敏感配置使用结构化环境变量。
+- [ ] pool 配置快照为默认 10、合法范围 2 至 50。
+- [ ] advisory lock 不占普通 pool。
+- [ ] `orion_db::connect` 与 `AppState::connect` 保持兼容，新配置入口为 additive API。
+- [ ] 配置渲染不执行 shell eval。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-config.py` 退出码 0 并覆盖 secret file、pool、兼容入口和脱敏。
+- [ ] `export RUN_ID="prd-06-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd06_` 退出码 0 且 prd06_* passed >= 1。
+
+**Full-suite trigger:** T-1：orion-db 公开配置行为。
+
+**Dependencies:** PRD-46、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/orion-server.env.example`、`scripts/deploy/check-config.py`、`crates/orion-server/src/config.rs`、`http.rs`、`crates/orion-db/src/connect.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`.gitignore`、`.libraignore`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补 secret file、pool、additive API 与凭证重启轮换；不改变现有调用签名。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** secret 只经 `*_FILE`/secret manager 提供；真实 token、私有地址与签名 URL 不进入计划、日志或证据。
+
+**Performance budget:** DB pool 默认 10、合法 2 至 50，锁使用独立连接；请求路径不得创建新 pool。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=配置与 pool; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=4; prod-files=5; scope=M; deps=PRD-46,DEP-02; writeset=序列化于 PRD-46; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-19: 生产 JWT trust 与 signer
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 提供可配置生产 issuer/audience 与 HMAC signer，保持测试专用 policy 独立。
+
+**Out of scope:** 不实现完整 IdP；pool 与通用 secret file 由 PRD-06 承接；key ring 轮换由 PRD-52 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| server policy 固定 `https://orion.test/issuer`，没有生产 signer、key id 或重叠窗口 | `crates/orion-contracts/src/jwt.rs` |
+
+**Acceptance criteria:**
+
+- [ ] `OwnedJwtPolicy` 与生产 issuer/audience 的配置快照保留既有静态 policy 和测试调用方。
+- [ ] 生产验证拒绝测试 issuer。
+- [ ] staging 与生产的 issuer、HMAC、DB、bucket、hostname 配置完全隔离。
+- [ ] `issue-token.py` 只用 Python 标准库 HMAC 按既有 scope/audience 签发 <=900 秒 token，输出限于受保护 fd。
+- [ ] 错误 scope 的 token 被拒绝。
+- [ ] 过期 token 被拒绝。
+- [ ] 错误 issuer 的 token 被拒绝。
+- [ ] 错误 audience 的 token 被拒绝。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-jwt.py` 退出码 0 并覆盖 owned policy、issuer/audience、stdlib signer、scope/TTL 与 staging 隔离。
+- [ ] `export RUN_ID="prd-19-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd19_` 退出码 0 且 prd19_* passed >= 1。
+
+**Full-suite trigger:** T-1：公开 JWT 配置与验证行为。
+
+**Dependencies:** PRD-51、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/issue-token.py`、`scripts/deploy/check-jwt.py`、`crates/orion-contracts/src/lib.rs`、`jwt.rs`、`crates/orion-server/src/config.rs`、`http.rs`、`ws.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`deploy/orion-server.env.example`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补生产 trust domain、signer、key id、轮换与 staging 隔离；测试 policy 不被替换。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** secret 只经 PRD-06 的 secret file 提供；真实 token、私有地址与签名 URL 不进入计划、日志或证据。
+
+**Performance budget:** JWT 只在请求路径验签，不引入新网络调用或无限 TTL。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=生产 JWT trust 与 signer; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=4; prod-files=8; scope=M; deps=PRD-51,DEP-02; writeset=序列化于 PRD-51; release=independent; split-from=PRD-06; exception=N/A`
+
+### Task PRD-07: host 私网与 reverse proxy
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 固定项目名 `orion2` 与 host-network 拓扑，upstream/DB/bucket 仅 loopback，proxy 仅监听批准私网，不使用公网 bridge。nginx 与其他第三方镜像固定完整 digest。allowlist 只含 health、tasks、attempt logs/targets 和 workers WS，不含 `/v1/ready`。
+
+**Out of scope:** 不实现 MegaUI BFF/RBAC，不强制 mTLS，不开放公网 bridge 端口或 scheduler；TLS 由 PRD-53 承接，转发与三段可达由 PRD-54 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| server 与 S3 都限 loopback，普通 bridge 无法访问另一容器 | `config.rs:92-103`、`orion-logs/src/s3.rs:64-83` |
+
+**Acceptance criteria:**
+
+- [ ] 部署拓扑的完整网络与不可变镜像快照等于 Description。
+- [ ] proxy 路由表与 Description 的 allowlist 完全相等。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-proxy.py topology` 退出码 0 并验证网络、digest、allowlist 与非零反例。
+
+**Full-suite trigger:** T-5：部署网络与公开入口行为。
+
+**Dependencies:** PRD-44、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/compose.yaml`、`deploy/nginx.conf`、`scripts/deploy/check-proxy.py`、`docs/operations/server.md`、`docs/api/orion-v1.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维与 API 文档补 host-network、私网入口与 allowlist；不改变 server JWT 或 readiness 路由。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 不公开 upstream、DB 或 bucket，不转发 secret 到访问日志；只接受批准的私网。
+
+**Performance budget:** proxy 只暴露 allowlist；不得通过 bridge 误暴露 DB/bucket。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=host 私网与反代; recovery=revert; complete=yes; self-contained=yes; AC=2/8; VER=1/8; landing=2; prod-files=3; scope=M; deps=PRD-44,DEP-PRD-01; writeset=序列化于 PRD-44; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-25: SSE 有界历史回放
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只处理 SSE 历史的逐页懒加载、常数去重状态和 cursor 正确性，不混入 live 反压。
+
+**Out of scope:** live buffer、keepalive 和 proxy 反压由 PRD-08 承接；不改变事件契约。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 当前先收集全历史 `frames` 并累计 `seen`，内存随历史增长 | `crates/orion-server/src/sse.rs:35-93` |
+
+**Acceptance criteria:**
+
+- [ ] 每次历史读取最多 100 个事件。
+- [ ] 每页输出后才开始读取下一页，不建立全历史 `frames`。
+- [ ] 去重状态只含 cursor、chunk 高水位和完成水位，不保留全历史 `seen`。
+- [ ] 多页历史的内存不随总页数增长。
+- [ ] 重放不改变既有 sequence/cursor，也不重复已确认事件。
+- [ ] `check-streaming.sh history` 有多页和 resume 非零场景，由 PRD-13 集中接入 CI。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-25-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd25_` 退出码 0 且 prd25_* passed >= 1。
+- [ ] `export RUN_ID="prd-25-history-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh history` 退出码 0，验证多页、常数状态与 resume。
+
+**Full-suite trigger:** T-5：SSE 有界历史回放。
+
+**Dependencies:** PRD-54、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/sse.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`scripts/deploy/check-streaming.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补历史分页与常数去重状态；不改变 SSE 事件或 cursor 契约。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 历史帧仅含既有日志事件，不新增凭证或签名 URL。
+
+**Performance budget:** 单页最多 100，历史状态为常数大小。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=SSE 有界历史回放; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-54,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-54; release=independent; split-from=PRD-08; exception=N/A`
+
+### Task PRD-08: SSE live 反压与 keepalive
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只处理 SSE live 的有限乱序重排、keepalive、proxy 配置与有界内存，不重复历史回放卡。
+
+**Out of scope:** 历史分页由 PRD-25 承接；缺口失败与断连清理由 PRD-55 承接；WS channel 由 PRD-22 承接；不改变错误帧契约。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| live `buffered` 无上限，乱序可重排但缺口可无限等待，且无 keepalive | `crates/orion-server/src/sse.rs:102-178` |
+
+**Acceptance criteria:**
+
+- [ ] live `buffered` 上限为 `orion_logs::HUB_CAPACITY`（256）。
+- [ ] 连接写队列上限为 `orion_logs::HUB_CAPACITY`（256）。
+- [ ] 容量内的乱序事件可按 sequence 重排。
+- [ ] idle 的 `: keepalive` 注释帧不产生业务事件。
+- [ ] keepalive 不改变 sequence/cursor。
+- [ ] SSE proxy 禁用 buffering。
+- [ ] SSE proxy timeout 与 keepalive 相容。
+- [ ] 慢 client 的缓冲内存有界。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-08-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd08_` 退出码 0 且 prd08_* passed >= 1，覆盖乱序重排与容量。
+- [ ] `export RUN_ID="prd-08-stream-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh sse` 退出码 0，覆盖 keepalive、proxy 与有界缓冲。
+
+**Full-suite trigger:** T-5：SSE live 反压与 keepalive。
+
+**Dependencies:** PRD-25、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/sse.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`deploy/nginx.conf`、`scripts/deploy/check-streaming.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补乱序重排、gap timeout、缓冲与 keepalive；不改变 SSE 事件契约。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** keepalive 不含日志正文、JWT、签名 URL 或用户数据。
+
+**Performance budget:** live 与写缓冲最多 256，gap timeout 为 15 秒，失败必须关闭。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=SSE live 反压与 keepalive; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=3; prod-files=3; scope=M; deps=PRD-25,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-25; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-22: WS 反压与饱和
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只处理 worker WS 的有界 outbound channel 与饱和失败，与 SSE 和协议心跳分离验收。
+
+**Out of scope:** 协议 Ping/Pong 与超时由 PRD-56 承接；不新增业务消息类型，不改变 lease 契约。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| worker channel 无界，没有协议心跳与慢客户端关闭路径 | `crates/orion-server/src/ws.rs` |
+
+**Acceptance criteria:**
+
+- [ ] 每个 worker 的 outbound channel 上限为 256。
+- [ ] channel 饱和时有界拒绝。
+- [ ] channel 饱和时可断连而不允许 OOM。
+- [ ] 慢 client 的内存有界。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-22-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd22_` 退出码 0 且 prd22_* passed >= 1。
+- [ ] `export RUN_ID="prd-22-stream-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh saturation` 退出码 0，覆盖饱和与有界内存。
+
+**Full-suite trigger:** T-5：WS 反压与饱和。
+
+**Dependencies:** PRD-55、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/ws.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`deploy/nginx.conf`、`scripts/deploy/check-streaming.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补 WS channel 饱和与有界内存；Ping/Pong 由 PRD-56 文档化，不改变 WS 业务消息或租约契约。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 协议心跳不携带日志正文、JWT、签名 URL 或用户数据。
+
+**Performance budget:** 每 worker outbound channel 最多 256；慢 client 不得使全局内存无界增长。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=WS 反压与饱和; recovery=revert; complete=yes; self-contained=yes; AC=4/8; VER=2/8; landing=3; prod-files=3; scope=M; deps=PRD-55,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-55; release=independent; split-from=PRD-08; exception=N/A`
+
+### Task PRD-09: readiness 与依赖 probe
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 区分 liveness/readiness，使用启动结果缓存与低成本 DB/bucket probe。ready DTO、contracts 导出、OpenAPI、snapshot 和 fixture 同卡更新，`health-check --ready` 使用内部 ready，默认仍检查 health。
+
+**Out of scope:** 不在 probe 中重跑 migration/preflight；运行期故障与 janitor 退避由 PRD-57 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| `/v1/health` 只有静态 ok，janitor 遇 DB 错误会停止并可能使 serve 返回错误 | `crates/orion-server/src/http.rs`、`janitor.rs`、`lib.rs` |
+
+**Acceptance criteria:**
+
+- [ ] `/v1/health` 仅表示进程存活。
+- [ ] `/v1/ready` 仅供 loopback 内部 probe。
+- [ ] proxy 对 `/v1/ready` 返回 404。
+- [ ] 启动结果缓存失败时 ready 返回 503。
+- [ ] 当前 DB `SELECT 1` 失败时 ready 返回 503。
+- [ ] readiness sentinel 的 HeadObject 失败时 ready 返回 503。
+- [ ] probe 不写对象。
+- [ ] probe 不修改业务数据。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-09-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd09_` 退出码 0 且 prd09_* passed >= 1，包含内部 ready、proxy 404 与 sentinel 失败。
+- [ ] `cargo test -p orion-contracts --test schema_snapshot --test wire_fixtures` 退出码 0 且两个 target 均非零通过，验证新 readiness snapshot/fixture 与 OpenAPI snapshot 一致。
+- [ ] `export RUN_ID="prd-09-proxy-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh` 退出码 0，在 ready 路由已存在后验证 host 内 ready 成功而 proxy 明确拒绝为 404。
+
+**Full-suite trigger:** T-1：公开 readiness 与错误契约。
+
+**Dependencies:** PRD-56、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/main.rs`、`http.rs`、`lib.rs`、`janitor.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`crates/orion-contracts/src/lib.rs`、`http.rs`、`inventory.rs`、`openapi.rs`、`crates/orion-contracts/snapshots/openapi-orion-v1.json`、`snapshots/schema.http.ready-response.json`、`crates/orion-contracts/fixtures/http/ready.success.json`、`fixtures/http/ready.unavailable.json`、`crates/orion-contracts/tests/schema_snapshot.rs`、`tests/wire_fixtures.rs`、`deploy/nginx.conf`、`scripts/deploy/proxy-smoke.sh`、`docs/api/orion-v1.md`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 新增 `/v1/ready` 的 OpenAPI/JSON schema 与故障语义；既有 `/v1/health` 保持存活检查。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** readiness 只暴露聚合可用性；不返回依赖地址、凭证、payload 或日志正文。
+
+**Performance budget:** probe 有超时且只执行低成本 SELECT/HEAD，不做全表扫描或对象写入。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=readiness 与依赖 probe; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=4; prod-files=10; scope=M; deps=PRD-56,DEP-02; writeset=序列化于 PRD-56; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-10: 结构化脱敏日志与 rotation
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只提供结构化脱敏运行日志、request_id/dependency 关联和有界 rotation。
+
+**Out of scope:** 外部信号与告警由 PRD-26/27 承接；不引入 APM，不记录 payload、JWT 或用户正文。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 尚无结构化运行日志、dependency 关联和 rotation | 当前 server 与 `docs/operations/` |
+
+**Acceptance criteria:**
+
+- [ ] 结构化日志含 request_id、route、status、duration 与低基数 dependency_kind，不含 secret 或用户正文。
+- [ ] Compose 强制叠加 `deploy/logging.yaml`，使用 `local` driver、`max-size=20m`、`max-file=5`。
+- [ ] 实际日志样本证明脱敏和 rotation，校验由 PRD-13 集中接入 CI。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-10-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd10_` 退出码 0 且 prd10_* passed >= 1。
+- [ ] `python3 scripts/deploy/check-observability.py logs` 退出码 0，验证字段、脱敏与 rotation。
+
+**Full-suite trigger:** T-5：结构化日志与 rotation。
+
+**Dependencies:** PRD-57、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/http.rs`、`lib.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`deploy/compose.yaml`、`deploy/logging.yaml`、`scripts/deploy/check-observability.py`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补结构化日志与 rotation；不新增公开日志字段。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 只记录聚合事件和 request_id；禁止 secret、payload、私有地址与签名 URL。
+
+**Performance budget:** 日志单文件 20MiB、最多 5 个，不在请求路径同步写大型 payload。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=结构化脱敏日志与 rotation; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=3; prod-files=5; scope=M; deps=PRD-57,DEP-PRD-01; writeset=序列化于 PRD-57; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-26: 外部信号生成
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只产生 probe、容器退出/重启、停机和依赖信号，不负责 textfile 的安全发布。
+
+**Out of scope:** textfile 发布由 PRD-33 承接；采集由 PRD-29 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| server 无指标端点，启动失败和停机超时需要外部信号 | `crates/orion-server/src/http.rs:78-87` |
+
+**Acceptance criteria:**
+
+- [ ] blackbox exporter 只监听 `127.0.0.1:9115`。
+- [ ] blackbox 实际探测内部 `/v1/ready`。
+- [ ] `orion-monitor.service` 产生容器退出/重启事件。
+- [ ] monitor 产生 shutdown deadline 事件。
+- [ ] monitor 产生脱敏 dependency_kind 事件。
+- [ ] 四类信号先由 `monitor.sh` 写入非 `.prom` 中间文件，路径只经 `/etc/orion2/ops.env` 的 `${ORION_OPS_ROOT}/current`，不引用字面安装根或开发者 checkout。
+- [ ] `ss -H -ltnp` 只检查本栈容器 PID 与子进程。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-observability.py signals` 退出码 0，校验四类信号来源。
+- [ ] `export RUN_ID="prd-26-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh signals` 退出码 0，验证四类信号和 stack-PID 监听范围。
+
+**Full-suite trigger:** T-5：外部信号生成。
+
+**Dependencies:** PRD-10、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/compose.yaml`、`deploy/blackbox.yaml`、`deploy/orion-monitor.service`、`scripts/deploy/monitor.sh`、`scripts/deploy/check-observability.py`、`scripts/deploy/monitor-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确四类信号与 stack-PID 检查范围；不改变 server API。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 信号只含低基数状态，不含 token、私有地址、payload 或签名 URL。
+
+**Performance budget:** 信号发布有界，不保存正文或无限历史。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=外部信号生成; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=6; scope=M; deps=PRD-10,DEP-PRD-01; writeset=序列化于 PRD-10; release=independent; split-from=PRD-10; exception=N/A`
+
+### Task PRD-33: textfile ACL 与身份
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只负责 textfile 目录/文件属主和 mode，保证 node-exporter 的实际身份可读取。
+
+**Out of scope:** 原子发布由 PRD-42 承接；信号生成由 PRD-26 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 常见 `mktemp` 文件为 root:root/0600，node-exporter 无法读取 | PRD-26 的 textfile 发布需求 |
+
+**Acceptance criteria:**
+
+- [ ] textfile 目录的完整 ACL 快照等于 `root:65534/0750`。
+- [ ] 临时文件与最终 `.prom` 的完整 ACL 快照等于 `root:65534/0640`。
+- [ ] 实际 65534:65534 身份能读取最终文件。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-observability.py textfile` 退出码 0，校验目录/文件属主与 mode。
+- [ ] `export RUN_ID="prd-33-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh textfile` 退出码 0，验证实际身份读取和 stat。
+
+**Full-suite trigger:** T-5：textfile ACL 与身份。
+
+**Dependencies:** PRD-26、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/monitor.sh`、`scripts/deploy/check-observability.py`、`scripts/deploy/monitor-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确目录/文件属主、mode 与实际身份读取；不改变信号语义。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 发布内容只含非敏感状态，node-exporter 只有只读权限。
+
+**Performance budget:** 目录和文件身份只允许 root 写入、65534 组读取。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=textfile ACL 与身份; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=1; prod-files=3; scope=M; deps=PRD-26,DEP-PRD-01; writeset=序列化于 PRD-26; release=independent; split-from=PRD-26; exception=N/A`
+
+### Task PRD-42: textfile 原子发布
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只负责临时文件隐藏、完整性校验与原子 rename，不重复 ACL 验证。
+
+**Out of scope:** ACL 由 PRD-33 承接；采集由 PRD-29 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 未完成文件若以 `.prom` 暴露会被 scrape 为有效指标 | PRD-33 的 ACL 与 node-exporter 身份 |
+
+**Acceptance criteria:**
+
+- [ ] 临时文件不以 `.prom` 结尾。
+- [ ] 部分写入的内容不会被 scrape 为有效指标。
+- [ ] 校验失败时不执行 rename。
+- [ ] 校验通过后以原子 rename 发布可读的 `.prom`。
+- [ ] 并发读者看不到半成品。
+- [ ] 失败或成功后的残留临时文件均被清理。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-observability.py publish` 退出码 0，校验临时文件与原子发布协议。
+- [ ] `export RUN_ID="prd-42-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh publish` 退出码 0，验证部分隐藏、失败不发布、完成可读、并发读者无半成品和残留临时文件清理。
+
+**Full-suite trigger:** T-5：textfile 原子发布。
+
+**Dependencies:** PRD-33、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/monitor.sh`、`scripts/deploy/check-observability.py`、`scripts/deploy/monitor-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确临时文件、完整校验与原子发布；不改变信号语义。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 发布内容只含非敏感状态，部分写入不暴露为指标。
+
+**Performance budget:** 只保留当前完整快照，未完成文件不占指标位置。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=textfile 原子发布; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=1; prod-files=3; scope=M; deps=PRD-33,DEP-PRD-01; writeset=序列化于 PRD-33; release=independent; split-from=PRD-33; exception=N/A`
+
+### Task PRD-29: 监控栈采集
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只用固定 digest 的 node-exporter 以 `user: "65534:65534"` 和只读挂载读取 PRD-33 的 textfile，不包含 Prometheus 配置。
+
+**Out of scope:** Prometheus 采集由 PRD-34 承接；告警规则由 PRD-27 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| node-exporter 默认用户与默认 collectors 会扩大数据面，textfile 必须可读且仅 loopback | PRD-33 的文件权限与 host-network 拓扑 |
+
+**Acceptance criteria:**
+
+- [ ] node-exporter 的不可变身份与挂载配置快照等于 Description 的固定 digest、65534:65534 和只读要求。
+- [ ] collector 集合只含 textfile。
+- [ ] 实际 65534:65534 身份可读取发布后的 `.prom`。
+- [ ] stack-PID 的监听集合只含 `127.0.0.1:9100`。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-observability.py node` 退出码 0，校验 digest、UID/GID、collector、挂载与监听地址。
+- [ ] `export RUN_ID="prd-29-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh node` 退出码 0，验证实际身份读取与 stack-PID 监听范围。
+
+**Full-suite trigger:** T-5：node-exporter 采集。
+
+**Dependencies:** PRD-42、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/compose.yaml`、`scripts/deploy/check-observability.py`、`scripts/deploy/monitor-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补 node-exporter 身份、textfile-only collector、挂载与 loopback；不改变 server API。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 监控端口仅 loopback，node-exporter 不能写 textfile，采集内容不含敏感信息。
+
+**Performance budget:** 只采集当前 textfile，不启用默认 host collectors。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=node-exporter 采集; recovery=revert; complete=yes; self-contained=yes; AC=4/8; VER=2/8; landing=2; prod-files=3; scope=M; deps=PRD-42,DEP-PRD-01; writeset=序列化于 PRD-42; release=independent; split-from=PRD-26; exception=N/A`
+
+### Task PRD-34: Prometheus 采集与保留
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只用 Prometheus 采集 probe 与 node-exporter，并限制监听和保留，不混入告警规则。
+
+**Out of scope:** node-exporter 由 PRD-29 承接；告警规则由 PRD-27 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 监控默认端口与无界 retention 不能进入生产 | host-network 拓扑与 PRD-26/29 的信号 |
+
+**Acceptance criteria:**
+
+- [ ] Prometheus 固定 digest。
+- [ ] Prometheus 只监听 `127.0.0.1:9090`。
+- [ ] retention time 为 7 天。
+- [ ] retention size 最多 1GiB。
+- [ ] 实际 scrape blackbox。
+- [ ] 实际 scrape node-exporter。
+- [ ] `monitor-smoke.sh stack` 验证目标可用且 stack-PID 无其他非 loopback listener。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-observability.py stack` 退出码 0，校验 digest、retention 与监听地址。
+- [ ] `export RUN_ID="prd-34-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh stack` 退出码 0，验证两个 scrape 目标和监听范围。
+
+**Full-suite trigger:** T-5：Prometheus 采集与保留。
+
+**Dependencies:** PRD-29、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/compose.yaml`、`deploy/prometheus.yaml`、`scripts/deploy/check-observability.py`、`scripts/deploy/monitor-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补 Prometheus retention、scrape 与 loopback；不改变 server API。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 监控端口仅 loopback，不采集用户正文或 secret。
+
+**Performance budget:** Prometheus 最多保留 7 天且不超过 1GiB。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=Prometheus 采集与保留; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-29,DEP-PRD-01; writeset=序列化于 PRD-29; release=independent; split-from=PRD-26; exception=N/A`
+
+### Task PRD-27: 告警规则
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只定义依赖与启动告警、严重度与恢复条件，不包含 readiness/停机规则或触发验收。
+
+**Out of scope:** readiness/停机规则由 PRD-43 承接；触发与恢复验收由 PRD-35/41 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 没有依赖与启动告警规则或统一的严重度/恢复定义 | PRD-34 的实际监控信号 |
+
+**Acceptance criteria:**
+
+- [ ] DB outage 规则由 dependency_kind=db 驱动。
+- [ ] S3 outage 规则由 dependency_kind=s3 驱动。
+- [ ] 启动失败/重启耗尽规则由容器状态驱动。
+- [ ] 每条规则都有明确严重度。
+- [ ] 每条规则都有明确恢复条件。
+- [ ] Compose 将本卡 `alerts.yaml` 以只读方式挂载到 Prometheus。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-observability.py alerts` 退出码 0，校验依赖/启动规则、严重度与恢复条件。
+- [ ] `export RUN_ID="prd-27-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh definitions` 退出码 0，验证规则定义非零覆盖。
+
+**Full-suite trigger:** T-5：依赖与启动告警定义。
+
+**Dependencies:** PRD-34、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/compose.yaml`、`deploy/prometheus.yaml`、`deploy/alerts.yaml`、`scripts/deploy/check-observability.py`、`scripts/deploy/alert-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补依赖/启动规则、严重度与恢复；不包含触发或通知。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 规则只引用非敏感状态与计数，不包含 secret 或用户正文。
+
+**Performance budget:** 规则只使用 PRD-34 的有界监控数据。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=依赖与启动告警定义; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=5; scope=M; deps=PRD-34,DEP-PRD-01; writeset=序列化于 PRD-34; release=independent; split-from=PRD-10; exception=N/A`
+
+### Task PRD-43: readiness 与停机告警定义
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只定义 readiness 与停机告警、严重度与恢复条件，不包含依赖/启动规则或触发验收。
+
+**Out of scope:** 依赖/启动规则由 PRD-27 承接；触发与恢复验收由 PRD-35/41 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| readiness/停机告警需要独立定义严重度和恢复条件 | PRD-27 的依赖/启动规则 |
+
+**Acceptance criteria:**
+
+- [ ] 连续 readiness 失败规则由 blackbox probe 驱动。
+- [ ] shutdown timeout 规则由 monitor deadline 状态驱动。
+- [ ] 每条规则都有明确严重度。
+- [ ] 每条规则都有明确恢复条件。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-observability.py alerts` 退出码 0，校验 readiness/停机规则、严重度与恢复条件。
+- [ ] `export RUN_ID="prd-43-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh definitions` 退出码 0，验证规则定义非零覆盖。
+
+**Full-suite trigger:** T-5：readiness 与停机告警定义。
+
+**Dependencies:** PRD-27、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/alerts.yaml`、`scripts/deploy/check-observability.py`、`scripts/deploy/alert-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补 readiness/停机规则、严重度与恢复；不包含触发或通知。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 规则只引用非敏感状态与计数，不包含 secret 或用户正文。
+
+**Performance budget:** 规则只使用 PRD-34 的有界监控数据。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=readiness 与停机告警定义; recovery=revert; complete=yes; self-contained=yes; AC=4/8; VER=2/8; landing=2; prod-files=3; scope=M; deps=PRD-27,DEP-PRD-01; writeset=序列化于 PRD-27; release=independent; split-from=PRD-27; exception=N/A`
+
+### Task PRD-35: 告警触发验收
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 逐一执行五类告警的实际触发场景，不混入恢复断言、规则定义或通知。
+
+**Out of scope:** 恢复验收由 PRD-41 承接；规则定义由 PRD-27/43 承接；通知由 PRD-30 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 规则存在不能证明每个故障都会触发 | PRD-27/43 的规则定义 |
+
+**Acceptance criteria:**
+
+- [ ] DB outage 场景实际触发。
+- [ ] S3 outage 场景实际触发。
+- [ ] 启动失败/重启耗尽场景实际触发。
+- [ ] 连续 readiness 失败场景实际触发。
+- [ ] shutdown timeout 场景实际触发。
+- [ ] `alert-smoke.sh trigger` 对五类场景逐项记录非零结果，skip 不算通过。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-35-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh trigger` 退出码 0，逐项验证五类触发场景。
+
+**Full-suite trigger:** T-5：告警触发验收。
+
+**Dependencies:** PRD-43、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/alert-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补五类触发场景证据；不修改规则或通知。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 故障场景只记录非敏感状态，不包含 token、私有地址或用户正文。
+
+**Performance budget:** 每个场景有界超时，不使用永久告警冒充触发。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=告警触发验收; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=1/8; landing=1; prod-files=1; scope=M; deps=PRD-43,DEP-PRD-01; writeset=序列化于 PRD-43; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-41: 告警恢复验收
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 逐一执行五类告警的实际恢复场景，不混入触发断言、规则定义或通知。
+
+**Out of scope:** 触发验收由 PRD-35 承接；规则定义由 PRD-27/43 承接；通知由 PRD-30 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 已触发告警不会自动证明依赖恢复后能够清除 | PRD-35 的触发场景 |
+
+**Acceptance criteria:**
+
+- [ ] DB outage 恢复后告警清除。
+- [ ] S3 outage 恢复后告警清除。
+- [ ] 启动/重启恢复后告警清除。
+- [ ] readiness 恢复后告警清除。
+- [ ] shutdown 完成后超时告警清除。
+- [ ] `alert-smoke.sh recover` 对五类场景逐项记录非零结果，skip 不算通过。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-41-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh recover` 退出码 0，逐项验证五类恢复场景。
+
+**Full-suite trigger:** T-5：告警恢复验收。
+
+**Dependencies:** PRD-35、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/alert-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补五类恢复场景证据；不修改规则或通知。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 恢复场景只记录非敏感状态，不包含 token、私有地址或用户正文。
+
+**Performance budget:** 每个场景有界超时，不使用永久告警冒充恢复。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=告警恢复验收; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=1/8; landing=1; prod-files=1; scope=M; deps=PRD-35,DEP-PRD-01; writeset=序列化于 PRD-35; release=independent; split-from=PRD-35; exception=N/A`
+
+### Task PRD-30: 告警通知通道
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 用固定 digest 的 Alertmanager 交付 PRD-35/41 的告警，HTTP 仅监听 `127.0.0.1:9093`，`--cluster.listen-address=` 为空，分别验证通知与恢复。
+
+**Out of scope:** 告警规则由 PRD-27/43 承接；备份年龄规则由 PRD-28 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| Alertmanager 默认 HTTP 与集群端口在 host-network 下可能暴露，且无安全通知配置 | 当前无 Alertmanager 部署 |
+
+**Acceptance criteria:**
+
+- [ ] Alertmanager 的不可变单节点配置快照等于 Description 的 digest、HTTP 与空 cluster 配置。
+- [ ] `alerting.alertmanagers` 指向 `127.0.0.1:9093`。
+- [ ] 通知配置只从受保护 secret 文件渲染。
+- [ ] 告警 payload 只含非敏感计数与状态。
+- [ ] `alert-smoke.sh notify` 实际送达一条触发通知。
+- [ ] `alert-smoke.sh notify` 实际送达一条恢复通知。
+- [ ] stack-PID 在 `127.0.0.1:9093` 监听 Alertmanager HTTP。
+- [ ] stack-PID 不监听 Alertmanager cluster 端口 9094。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-observability.py notify` 退出码 0，校验 digest、Alertmanager 目标、secret-file 渲染、payload 与监听地址。
+- [ ] `export RUN_ID="prd-30-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh notify` 退出码 0，验证通知、恢复与 stack-PID 端口。
+
+**Full-suite trigger:** T-5：告警通知通道。
+
+**Dependencies:** PRD-41、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/compose.yaml`、`deploy/prometheus.yaml`、`deploy/alertmanager.yaml`、`scripts/deploy/check-observability.py`、`scripts/deploy/alert-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补通知、secret-file、脱敏与 loopback；不开放 Alertmanager 集群端口。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更。
+
+**Security and privacy:** 通知只含非敏感计数与状态，secret 仅在受保护渲染路径使用。
+
+**Performance budget:** 通知只处理 PRD-35/41 的有界告警，不采集用户正文。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=告警通知通道; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=5; scope=M; deps=PRD-41,DEP-PRD-01; writeset=序列化于 PRD-41; release=independent; split-from=PRD-10; exception=N/A`
+
+### Task PRD-20: staging 真实 WS 客户端
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在候选镜像发布前交付固定版本的 `staging-worker` 安全客户端，配置真实 HTTP/JWT/WS、TLS 信任与 binary 定位，供 PRD-58/48 验收。
+
+**Out of scope:** 不执行真实 Buck2，不实现生产 runner、KVM 或新的协议消息，不进入生产镜像或生产环境；协议闭环由 PRD-58 承接，续租与重连由 PRD-48 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 现有测试 adapter 不是经私网反代连接候选镜像的独立客户端；`orion-test-support` 尚无 staging-worker | `crates/orion-test-support/Cargo.toml`、`src/bin/` |
+
+**Acceptance criteria:**
+
+- [ ] `staging-worker` 的完整实现边界快照只含既有 DTO、`CARGO_PKG_VERSION` 与客户端协议，不复制 server 状态机。
+- [ ] 固定版本 Tokio/rustls 与本次 RUN_ID CA 的完整信任配置快照禁止 insecure TLS。
+- [ ] 短效 JWT 只从受保护 fd 取得。
+- [ ] 错误 scope 的 token 被拒绝。
+- [ ] 过期 token 被拒绝。
+- [ ] 错误 trust domain 的 token 被拒绝。
+- [ ] `staging_worker` 的完整 binary 定位快照使用自身 bin 与显式 `ORION_SERVER_BIN`，不依赖跨 crate 的 `CARGO_BIN_EXE_*`。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-20-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh cargo test -p orion-test-support --test staging_worker -- --ignored --test-threads=1 prd20_` 退出码 0 且 prd20_* passed >= 1，覆盖 TLS/CA、JWT 拒绝与 binary 定位。
+- [ ] `export RUN_ID="prd-20-worker-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh secure` 退出码 0，验证 TLS/JWT 与受保护凭证路径。
+
+**Full-suite trigger:** T-4、T-5：新增 ignored target 与安全客户端。
+
+**Dependencies:** PRD-30、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-test-support/Cargo.toml`、`crates/orion-test-support/src/bin/staging-worker.rs`、`crates/orion-test-support/tests/staging_worker.rs`、`scripts/deploy/gen-test-ca.sh`、`scripts/deploy/staging-worker-smoke.sh`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`Cargo.lock`（由 Cargo 更新）、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** `Cargo.lock`（依赖变化时）
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** staging 文档明确真实 WS 测试客户端、版本、JWT、生命周期与非生产边界；不改变协议 DTO。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更；仅清理本 RUN_ID 测试资源。
+
+**Security and privacy:** 独立 staging 凭证只经受保护 fd 提供；真实 token、payload、私有地址与签名 URL 不进入日志或证据。
+
+**Performance budget:** 有界 WS 队列、task/log 数和超时；完成或失败后关闭 socket 与子进程。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=staging 真实 WS 客户端; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=3; prod-files=8; scope=M; deps=PRD-30,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-30; release=independent; split-from=PRD-15; exception=N/A`
+
+### Task PRD-69: 发布角色 ACL
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在首次发布前交付 `gh-as.sh` 的静态角色与命令 allow-list，所有未知或不匹配的调用都在读取凭证前失败。
+
+**Out of scope:** 凭证子进程由 PRD-70 承接；CI 选择与判定由 PRD-71/78 承接；不发布镜像或 bundle。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 现有 CI 没有发布角色命令边界 | `.github/workflows/ci.yml`、`scripts/ci/validate-workflow.py` |
+
+**Acceptance criteria:**
+
+- [ ] 缺失角色在读取受保护凭证 fd 前非零退出。
+- [ ] 未知角色在读取受保护凭证 fd 前非零退出。
+- [ ] `dispatch` 仅允许 `release.yml --ref main` 且唯一 input 为 `candidate_sha`，或 `operations-release.yml --ref main` 且 inputs 仅为 `mode`、`deployment_source_sha`；mode 仅 core/monitoring/control/backup/final，其他 workflow/ID/input/value 拒绝。
+- [ ] `variable set` 仅允许 `ORION_CANDIDATE_SHA`、`OPERATIONS_SOURCE_SHA`、`OPERATIONS_RELEASE_HEAD_SHA`、`ORION_IMAGE_RESOLVER_TOOL_SHA`、`ORION_OPERATIONS_RESOLVER_TOOL_SHA`、`ORION_INSTALLER_BLOB_ID`、`ORION_GH_AS_SHA`、`ORION_CI_GREEN_SHA`、`ORION_PIN_TOOL_SHA`，必须 `--env production` 且 body 为完整 40 位十六进制，其他名称、环境、值或 flags 拒绝。
+- [ ] `read` 的 gh 子命令仅为 `run list`、`run watch`、`run download`、`variable get`；`variable get` 只允许与 set 相同的九名称、`--env production` 且无额外 flags，其他名称、缺失/错误 environment 或额外参数均在读取凭证前拒绝。
+- [ ] `read` 的 API 仅为 `api --method GET repos/gitmono-dev/orion2/actions/runs`，host 固定 `github.com`；查询参数仅 `head_sha`、`branch=main`、`event=push`、`per_page=2`，禁止其他 repo/host/endpoint/参数。
+- [ ] `read -- variable set` 与其他写命令在读取凭证前拒绝，写后回读只用 `read -- variable get`。
+- [ ] `read` 的 aliases、extensions、GraphQL、method override、`-f`、`--raw-field`、`-F`、`--field`、`-R`、`--repo` 与 `--hostname` 均在读取凭证前拒绝，不影响 dispatch 已声明的 `-f` inputs。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-identity.sh --acl-fixtures` 退出码 0，逐项覆盖八类 ACL 结果并断言 fixture 数非零，负例包含其他 workflow/ID、read/write variable 名称、缺失/错误 environment、非 40 位值和额外 flags。
+- [ ] `bash -n scripts/deploy/gh-as.sh scripts/deploy/check-release-identity.sh` 通过，静态 allow-list 快照与 AC 完全相等。
+
+**Full-suite trigger:** T-2：发布角色 ACL。
+
+**Dependencies:** PRD-74、DEP-02、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/gh-as.sh`、`scripts/deploy/check-release-identity.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明列出完整角色、子命令、endpoint 与 GET-only 边界；不改变业务 API。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：失败不读取凭证、不发布。
+
+**Security and privacy:** 无效调用不得探测或读取任何角色凭证，Environment 审批不可绕过。
+
+**Performance budget:** 本地静态校验先于网络或凭证读取，不执行任意 gh 扩展。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=发布角色 ACL; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-74,DEP-02,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-74; release=independent; split-from=PRD-11; exception=N/A`
+
+### Task PRD-70: 凭证子进程隔离
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 为已匹配的 gh-as 角色命令交付三个角色专属受保护 fd、单次子进程凭证隔离与 `exec gh` 语义，不复用跨角色认证上下文；`ORION_GH_AS_SHA` 由 PRD-83 在完整 CI verdict 后登记。
+
+**Out of scope:** 角色 ACL 由 PRD-69 承接；CI 选择与状态判定由 PRD-71/78 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 单一继承 fd 无法证明 read、dispatch、variable 使用不同最小权限身份 | PRD-69 的 ACL fixture 与发布命令的角色切换 |
+
+**Acceptance criteria:**
+
+- [ ] 仅接受 `ORION_RELEASE_DISPATCH_TOKEN_FD`、`ORION_RELEASE_VARIABLE_TOKEN_FD`、`ORION_RELEASE_READ_TOKEN_FD` 三个角色专属来源，拒绝继承的 `GH_TOKEN`、`GITHUB_TOKEN`、`GH_REPO`、`GH_HOST` 与 `GH_CONFIG_DIR`。
+- [ ] 所选 fd 的 owner/mode 校验失败时，在读取 token 或调用 gh 前退出。
+- [ ] wrapper 只选择当前角色对应 fd，缺失、复用或多选均失败；token 只注入该次 gh 子进程，并自行固定 `gitmono-dev/orion2` 与 `github.com`，不依赖 git remote 或共享配置。
+- [ ] `exec gh` 原样移交参数，不在父 shell 展开查询结果或拼接凭证参数。
+- [ ] gh 的退出码原样成为执行器退出码。
+- [ ] exec 后的信号直接作用于 gh 子进程，不遗留 wrapper 进程。
+- [ ] 三个不同 token canary 在各自 stdout、stderr 与证据中的出现次数均为零，且不发生跨角色输出。
+- [ ] 完整执行配置快照不包含 `set -x`、环境打印或 token 命令行参数。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-identity.sh --acl-fixtures && scripts/deploy/check-release-identity.sh --credential-fixtures` 全部退出码 0，先重验 ACL，再用三个不同 canary 证明 read 不能 dispatch/set、dispatch 不能 set/read、variable 不能 dispatch/read，并覆盖缺失、复用、多选、参数、退出码和信号。
+- [ ] `bash -n scripts/deploy/gh-as.sh scripts/deploy/check-release-identity.sh` 通过，执行配置快照与 AC 完全相等。
+
+**Full-suite trigger:** T-2：凭证子进程隔离。
+
+**Dependencies:** PRD-69、DEP-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/gh-as.sh`、`scripts/deploy/check-release-identity.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确三个角色专属 fd、交叉权限拒绝、exec 与输出脱敏；`ORION_GH_AS_SHA` 由 PRD-83 在完整 CI verdict 后登记。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：失败不调用 gh、不留下 wrapper 或凭证副本。
+
+**Security and privacy:** token 只在对应角色的受保护 fd 与单次子进程间传递，不进入日志、证据或环境转储。
+
+**Performance budget:** 每次调用只启动一个 gh 子进程，不生成中间凭证文件或共享认证上下文。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=凭证子进程隔离; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-69,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-69; release=independent; split-from=PRD-69; exception=N/A`
+
+### Task PRD-84: 同角色可重复凭证存取
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 为三个角色 fd 增加密封 regular-file 正例和实际 `pread-token.py` helper，以 Python3 `os.pread` 保证同一角色的连续 gh 调用不共享文件 offset。
+
+**Out of scope:** 角色 ACL 与初次子进程隔离由 PRD-69/70 承接；五类不合规来源由 PRD-87 承接；CI 与工具 pin 由后续卡承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 普通 pipe 或共享文件 offset 会让第二次同角色 read 得到 EOF | PRD-70 的三角色 fd 与 PRD-12/49 的连续读取命令 |
+
+**Acceptance criteria:**
+
+- [ ] 每个角色正例只从 owner/mode 校验通过的密封 regular file 读取；五类负例由 PRD-87 独立验收。
+- [ ] `pread-token.py` 实际调用 `os.pread(fd, size, 0)`，每次 gh-as 调用独立零偏移读取，不推进共享 offset，也不把 token 写入命令行或临时明文文件。
+- [ ] `check-ci → variable set → variable get` 的 fixture 依次使用 read、variable、read 凭证，同角色第二次读取不返回 EOF。
+- [ ] `resolve → watch → resolve → download` 的 fixture 连续使用 read 凭证，不跨角色提权或发生第二次读取失败。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-identity.sh --acl-fixtures && scripts/deploy/check-release-identity.sh --credential-fixtures && scripts/deploy/check-release-identity.sh --sequential-fixtures` 全部退出码 0，实际执行两条连续命令序列并校验各自角色 canary。
+- [ ] `python3 scripts/deploy/pread-token.py --self-test` 退出码 0，真实临时 regular file 经两次 `os.pread` 返回相同内容且共享 offset 不变；`bash -n scripts/deploy/gh-as.sh scripts/deploy/check-release-identity.sh` 只用于 shell 语法检查，不冒充 pread 语义验证。
+
+**Full-suite trigger:** T-2：同角色可重复凭证存取。
+
+**Dependencies:** PRD-70、DEP-02、DEP-PRD-01、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/gh-as.sh`、`scripts/deploy/pread-token.py`、`scripts/deploy/check-release-identity.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确密封 regular-file、Python3 `os.pread` 与连续调用语义；不改变三角色 allow-list。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：来源不合规或读取失败均不调用 gh、不保留 token 副本。
+
+**Security and privacy:** token 只经当前角色密封来源和当前子进程传递，不进入日志、证据、命令行或共享 offset。
+
+**Performance budget:** 每次调用只有一次零偏移读取和一个 gh 子进程，无后台 broker 或持久明文缓存。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=同角色可重复凭证存取; recovery=revert; complete=yes; self-contained=yes; AC=4/8; VER=2/8; landing=1; prod-files=3; scope=S; deps=PRD-70,DEP-02,DEP-PRD-01,DEP-PRD-04; writeset=序列化于 PRD-70; release=independent; split-from=PRD-70; exception=N/A`
+
+### Task PRD-71: CI run 选择
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 交付 `check-ci-green.sh` 的精确 CI run 查询与唯一选择，输入完整 SHA，不以当前 HEAD、其他分支或其他 workflow 代替；`ORION_GH_AS_SHA` 由 PRD-83 在完整 CI verdict 后登记。
+
+**Out of scope:** 凭证隔离与重复读取由 PRD-70/84 承接；run 状态判定由 PRD-78 承接；工具 pin 断言与登记由 PRD-83 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 当前没有按提交固定发布前置 CI run 的查询 | `.github/workflows/ci.yml` |
+
+**Acceptance criteria:**
+
+- [ ] 非完整 40 位十六进制 SHA 在查询前拒绝。
+- [ ] 查询只接受响应 head SHA 等于输入 SHA 的 run。
+- [ ] 查询只接受 main 分支的 run。
+- [ ] 查询只接受 `push` 事件的 run。
+- [ ] 查询只接受 `orion2 CI` workflow 的 run。
+- [ ] 缺 run 时非零退出。
+- [ ] 多个同条件 run 时非零退出，不任选其一。
+- [ ] 只有一个完全匹配的 run 时返回其正整数 run ID，不按创建时间从多结果中任选。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-ci-green.sh --self-test selection` 退出码 0，覆盖 SHA、main、push、workflow、缺失、多结果与唯一 ID fixture。
+- [ ] `bash -n scripts/deploy/check-ci-green.sh` 通过，API endpoint、GET 方法与过滤参数快照符合 PRD-69。
+
+**Full-suite trigger:** T-2：CI run 选择。
+
+**Dependencies:** PRD-87、DEP-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/check-ci-green.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确 CI run 的输入、过滤与唯一选择；不判定 run 是否成功。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：失败不 dispatch、不登记变量。
+
+**Security and privacy:** 只使用 DEP-PRD-04 只读查询，不输出 token 或私有地址。
+
+**Performance budget:** 查询有界且只读精确过滤结果，不扫描无界历史。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=CI run 选择; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=1; scope=S; deps=PRD-87,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-87; release=independent; split-from=PRD-69; exception=N/A`
+
+### Task PRD-78: CI 成功判定
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 对已选择的 CI run 重新核对身份字段与完成状态，只有精确提交的 main push CI 为 completed/success 才允许发布；`ORION_CI_GREEN_SHA` 由 PRD-83 登记并用独立 pin checker 验证。
+
+**Out of scope:** run 查询与唯一选择由 PRD-71 承接；工具 pin 断言与登记由 PRD-83 承接；resolver 由 PRD-72/73/76/77 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 唯一 run 仍可能 queued、失败或属于错误提交 | PRD-71 的 run 选择契约 |
+
+**Acceptance criteria:**
+
+- [ ] `completed/success` 返回成功。
+- [ ] queued 非零退出。
+- [ ] in_progress 非零退出。
+- [ ] `completed/failure` 非零退出。
+- [ ] `completed/cancelled` 非零退出。
+- [ ] 响应 head SHA 与请求不一致时非零退出。
+- [ ] 响应分支不是 main 时非零退出。
+- [ ] 响应事件不是 push 时非零退出。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-ci-green.sh --self-test verdict` 退出码 0，覆盖成功、四种非成功状态及 SHA/分支/事件错配。
+- [ ] `scripts/deploy/check-ci-green.sh --self-test` 退出码 0，同时运行 selection 与 verdict，断言没有 fixture 被跳过。
+
+**Full-suite trigger:** T-2：CI 成功判定。
+
+**Dependencies:** PRD-71、DEP-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/check-ci-green.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确只接受 completed/success，不把排队或运行中当作绿灯。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：非成功状态不发布、不切换。
+
+**Security and privacy:** 不重试权限失败，不扩大 token 权限，不输出凭证。
+
+**Performance budget:** 状态判定有界，确定失败不等待；超时由调用方限制。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=CI 成功判定; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=1; scope=S; deps=PRD-71,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-71; release=independent; split-from=PRD-69; exception=N/A`
+
+### Task PRD-83: 发布工具 pin 断言与登记
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在完整 CI verdict 后交付独立 `check-release-pins.sh`，以 `--assert-gh-as`、`--assert-ci-green` 和授权 `--authorized` 模式验证 gh-as 与 check-ci-green 的固定 blob，登记并回读 `ORION_GH_AS_SHA` 与 `ORION_CI_GREEN_SHA`。离线 fixture 不需要凭证，Environment 只在授权步骤读取。
+
+**Out of scope:** 三角色凭证与连续读取由 PRD-70/84 承接；CI 选择与 verdict 由 PRD-71/78 承接；独立信任根与授权入口由 PRD-86 承接；resolver 由后续卡承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| pin 断言不能没有 owner 或负例，且只有在 verdict 完整后才能登记 | PRD-70/71/78 的工具与 CI 行为 |
+
+**Acceptance criteria:**
+
+- [ ] `--assert-gh-as` 验证 gh-as 实际 blob 与登记的 `ORION_GH_AS_SHA` 一致。
+- [ ] `--assert-ci-green` 验证 check-ci-green 实际 blob 与登记的 `ORION_CI_GREEN_SHA` 一致。
+- [ ] 缺少 `ORION_GH_AS_SHA` 时，在发布或写入前 fail-closed。
+- [ ] 缺少 `ORION_CI_GREEN_SHA` 时，在发布或写入前 fail-closed。
+- [ ] gh-as 实际 blob 与已登记 pin 不一致时拒绝，不允许以当前 HEAD 自行替代。
+- [ ] check-ci-green 实际 blob 与已登记 pin 不一致时拒绝，不允许以当前 HEAD 自行替代。
+- [ ] `ORION_GH_AS_SHA` 非完整 40 位十六进制时被拒绝。
+- [ ] `ORION_CI_GREEN_SHA` 非完整 40 位十六进制时被拒绝。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-pins.sh --offline-fixtures` 退出码 0，覆盖两类 blob 正例、缺值、错配和非 40 位负例，不需要 Environment 或 token。
+- [ ] 在本卡精确提交的独立 `BOOTSTRAP_TOOL_ROOT`，以 out-of-band `ORION_BOOTSTRAP_TOOL_SHA` 执行 `bash -euo pipefail -c 'test -n "${BOOTSTRAP_TOOL_ROOT}" && test -n "${ORION_BOOTSTRAP_TOOL_SHA}" && export BOOTSTRAP_TOOL_ROOT ORION_BOOTSTRAP_TOOL_SHA && check_root() { q="$1"; while :; do test "${q:0:1}" = "/" && test -d "${q}" && ! test -L "${q}" && test "$(stat -c "%u" "${q}")" -eq 0 && test -z "$(find "${q}" -maxdepth 0 -perm /022)" || return 1; if test "${q}" = "/"; then return 0; fi; q="$(dirname "${q}")"; done; }; check_root "${BOOTSTRAP_TOOL_ROOT}" && test -z "$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra status --short)" && ! (cd "${BOOTSTRAP_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && GH_AS_SHA="$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra rev-parse HEAD)" && test "${GH_AS_SHA}" = "${ORION_BOOTSTRAP_TOOL_SHA}" && export GH_AS_SHA && EXPECTED_PIN_CHECKER_BLOB="$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_BOOTSTRAP_TOOL_SHA}" scripts/deploy/check-release-pins.sh)" && test "$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/check-release-pins.sh)" = "${EXPECTED_PIN_CHECKER_BLOB}" && test "$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_PIN_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${BOOTSTRAP_TOOL_ROOT}/scripts/deploy/check-release-pins.sh" | cut -d\  -f1)" && (cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/check-ci-green.sh "${GH_AS_SHA}") && (cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/gh-as.sh variable -- variable set ORION_GH_AS_SHA --env production --body "${GH_AS_SHA}") && test "$(cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/gh-as.sh read -- variable get ORION_GH_AS_SHA --env production)" = "${GH_AS_SHA}" && (cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/check-release-pins.sh --assert-gh-as)'`；缺值、任一祖先权限、checkout 或 checker blob 不符均在 GH 前停止。
+- [ ] 在同一外部锚定 root 独立重验后执行 `bash -euo pipefail -c 'test -n "${BOOTSTRAP_TOOL_ROOT}" && test -n "${ORION_BOOTSTRAP_TOOL_SHA}" && export BOOTSTRAP_TOOL_ROOT ORION_BOOTSTRAP_TOOL_SHA && check_root() { q="$1"; while :; do test "${q:0:1}" = "/" && test -d "${q}" && ! test -L "${q}" && test "$(stat -c "%u" "${q}")" -eq 0 && test -z "$(find "${q}" -maxdepth 0 -perm /022)" || return 1; if test "${q}" = "/"; then return 0; fi; q="$(dirname "${q}")"; done; }; check_root "${BOOTSTRAP_TOOL_ROOT}" && test -z "$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra status --short)" && ! (cd "${BOOTSTRAP_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && CI_GREEN_SHA="$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra rev-parse HEAD)" && test "${CI_GREEN_SHA}" = "${ORION_BOOTSTRAP_TOOL_SHA}" && export CI_GREEN_SHA && EXPECTED_PIN_CHECKER_BLOB="$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_BOOTSTRAP_TOOL_SHA}" scripts/deploy/check-release-pins.sh)" && test "$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/check-release-pins.sh)" = "${EXPECTED_PIN_CHECKER_BLOB}" && test "$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_PIN_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${BOOTSTRAP_TOOL_ROOT}/scripts/deploy/check-release-pins.sh" | cut -d\  -f1)" && (cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/check-ci-green.sh "${CI_GREEN_SHA}") && (cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/gh-as.sh variable -- variable set ORION_CI_GREEN_SHA --env production --body "${CI_GREEN_SHA}") && test "$(cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/gh-as.sh read -- variable get ORION_CI_GREEN_SHA --env production)" = "${CI_GREEN_SHA}" && (cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/check-release-pins.sh --assert-ci-green)'`，两次登记都独立完成完整校验，任一 out-of-band 输入缺失均 blocked。
+
+**Full-suite trigger:** T-2：发布工具 pin 断言与登记。
+
+**Dependencies:** PRD-78、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/check-release-pins.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确 pin 正例、缺值/错配/格式负例、离线 fixture 与授权 Environment 边界；不再调用未实现的 assert 模式。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：pin 不匹配不发布、不登记、不切换；修复后重新测试、推送并登记。
+
+**Security and privacy:** Environment 只保存非秘密 SHA，token 仅由对应角色 fd 提供，离线 fixture 不读取凭证。
+
+**Performance budget:** 只做有界 Libra/blob 与登记值比对，不扫描无界历史。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=发布工具 pin 断言与登记; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=1; prod-files=1; scope=S; deps=PRD-78,DEP-02,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-78; release=independent; split-from=PRD-78; exception=N/A`
+
+### Task PRD-72: 镜像 run 选择
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 交付 `resolve-image-release.sh` 的 dispatch 后唯一 run 选择，只匹配 candidate、release head 与镜像发布标题，不支持 installed-record 模式。
+
+**Out of scope:** CI 守门由 PRD-71/78 承接；run 状态由 PRD-76 承接；镜像发布由 PRD-12 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 没有镜像 release resolver，不能安全关联 dispatch 与实际 run | 当前无 `resolve-image-release.sh` |
+
+**Acceptance criteria:**
+
+- [ ] 空 run 集合 fail-closed。
+- [ ] 多个匹配 run fail-closed。
+- [ ] `displayTitle` 的 candidate/head 与输入不符时 fail-closed。
+- [ ] 非正整数 run ID fail-closed。
+- [ ] 等待唯一 run 超时 fail-closed。
+- [ ] 非 `workflow_dispatch` run 不被选择。
+- [ ] candidate SHA 不等于 Environment 的 `ORION_CANDIDATE_SHA` 时不被选择。
+- [ ] release head 不等于命令参数 `--release-head` 提供的完整 SHA 时不被选择。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-resolvers.sh --image-selection` 退出码 0，逐项覆盖八类选择结果且 fixture 数非零。
+- [ ] `bash -n scripts/deploy/resolve-image-release.sh scripts/deploy/check-release-resolvers.sh` 通过，普通赋值接收结果后才 export，不在命令替换中同时 export。
+
+**Full-suite trigger:** T-2：镜像 run 选择。
+
+**Dependencies:** PRD-93、DEP-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/resolve-image-release.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确镜像 resolver 只支持 candidate/release-head，不虚构 installed-record 模式。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：选择失败不发布镜像。
+
+**Security and privacy:** 仅通过 gh-as read 读取 Environment 和 run，不输出 token。
+
+**Performance budget:** 有界轮询与临时响应，失败不等待完整 release 超时。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=镜像 run 选择; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-93,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-93; release=independent; split-from=PRD-12; exception=N/A`
+
+### Task PRD-81: 镜像 wait-created 状态
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 为镜像 resolver 的 `--wait-created` 分别验证 queued 与 in_progress 的有界等待，不把等待状态合并为一个成功结果。
+
+**Out of scope:** 唯一选择由 PRD-72 承接；completed-success 与记录校验由 PRD-76 承接；operations 等待由 PRD-82 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| queued 与 in_progress 是两个独立可观察的等待行为 | PRD-72 的 dispatch 后唯一 run 选择 |
+
+**Acceptance criteria:**
+
+- [ ] queued fixture 在有界等待后出现唯一匹配 run，再核对其身份，不直接当作 completed/success。
+- [ ] in_progress fixture 在有界等待后出现唯一匹配 run，再核对其身份，不直接当作 completed/success。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-resolvers.sh --image-wait && scripts/deploy/check-release-resolvers.sh --image-selection` 全部退出码 0，分别证明 queued 与 in_progress 两个等待场景并重验唯一选择。
+- [ ] `bash -n scripts/deploy/resolve-image-release.sh scripts/deploy/check-release-resolvers.sh` 通过，等待次数与 timeout 均有界。
+
+**Full-suite trigger:** T-2：镜像 wait-created 状态。
+
+**Dependencies:** PRD-72、DEP-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/resolve-image-release.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明分别列出 queued 与 in_progress 的等待语义，不合并为 completed-success。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：等待失败或超时均不发布，不修改 run。
+
+**Security and privacy:** 仅使用 DEP-PRD-04 只读查询，不输出 token 或私有地址。
+
+**Performance budget:** 每种状态都有独立有界轮询和确定超时，不无限等待。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=镜像 wait-created 状态; recovery=revert; complete=yes; self-contained=yes; AC=2/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-72,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-72; release=independent; split-from=PRD-76; exception=N/A`
+
+### Task PRD-76: 镜像 run 状态与记录校验
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 为镜像 resolver 增加 completed-success 重验，并校验 Environment candidate 和 run metadata 中的 candidate/head；PRD-81 已分别覆盖 queued/in_progress，PRD-12 在 watch 后、下载前实际调用 completed-success，不假定 resolver 已下载 artifact。
+
+**Out of scope:** 唯一选择由 PRD-72 承接；实际镜像发布与 artifact 校验由 PRD-12 承接；operations installed-record 不属于镜像 resolver。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 选中 run 不代表可以等待创建或安全重验成功 | PRD-72 的选择契约 |
+
+**Acceptance criteria:**
+
+- [ ] `--completed-success` 对精确匹配且 completed/success 的唯一 run 返回原正整数 run ID。
+- [ ] `--completed-success` 拒绝 in_progress。
+- [ ] `--completed-success` 拒绝 failure。
+- [ ] `--completed-success` 拒绝 cancelled。
+- [ ] Environment 缺少 `ORION_CANDIDATE_SHA` 时 fail-closed。
+- [ ] 请求缺少显式 `--release-head` 时 fail-closed，不要求 release head 预先写入 Environment。
+- [ ] run metadata 的 candidate 与 Environment 不一致时 fail-closed。
+- [ ] run metadata 的 release head 与请求不一致时 fail-closed。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-resolvers.sh --image-state` 退出码 0，覆盖 completed-success 正例、三种状态拒绝、Environment 缺值、显式 head 缺值和 metadata/head 不符。
+- [ ] `scripts/deploy/check-release-resolvers.sh --image-wait && scripts/deploy/check-release-resolvers.sh --image` 全部退出码 0，同时重验 PRD-81 两种等待状态、selection 与 state，未复用空成功 fixture。
+- [ ] 在本卡精确实现提交且 CI 成功后，执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$(libra rev-parse HEAD)" && export RESOLVER_TOOL_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RESOLVER_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set ORION_IMAGE_RESOLVER_TOOL_SHA --env production --body "${RESOLVER_TOOL_SHA}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_IMAGE_RESOLVER_TOOL_SHA --env production)" = "${RESOLVER_TOOL_SHA}"'`，只作初始登记；PRD-89/101 不写 protected variable，最终由 PRD-95 重新登记并替换固定 root。
+
+**Full-suite trigger:** T-2：镜像 run 状态与记录。
+
+**Dependencies:** PRD-81、DEP-02、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/resolve-image-release.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确镜像 resolver 的状态模式、run metadata 与登记的固定工具 SHA；不引入安装记录。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：重验失败不下载或接受发布 artifact。
+
+**Security and privacy:** 只读 Environment 与 run，不读取 secret，不扩大 PRD-18 权限。
+
+**Performance budget:** 轮询有界，失败状态立即拒绝，不重复下载 artifact。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=镜像 run 状态与记录; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=1; prod-files=2; scope=S; deps=PRD-81,DEP-02,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-81; release=independent; split-from=PRD-12; exception=N/A`
+
+### Task PRD-11: 不可变容器镜像
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 建立固定依赖 digest 的多阶段生产镜像，使用根 `.dockerignore`、非 root、exec-form PID 1、内建 healthcheck、启动宽限与可复现构建；本卡 CI 成功后在 production Environment 登记完整 `ORION_CANDIDATE_SHA`。
+
+**Out of scope:** 不推送 registry，不打包 runner、scheduler、测试凭证或构建缓存。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 只有测试 Compose；没有生产 Dockerfile 或根 `.dockerignore` | 当前无生产 Dockerfile/根 `.dockerignore` |
+
+**Acceptance criteria:**
+
+- [ ] workspace version 为 `0.1.1`。
+- [ ] `Cargo.lock` 仅由 Cargo 更新。
+- [ ] 完整构建配置快照包含固定 digest、`cargo build --locked --release` 与 path remap。
+- [ ] 根 `.dockerignore` 的敏感路径 canary 全部被排除。
+- [ ] 完整运行配置快照包含非 root、exec-form `orion-server` PID 1、内建 readiness healthcheck、120 秒 start_period 与 45 秒 stop grace period。
+- [ ] 镜像内容的完整排除集合不包含 secret、测试凭证、Libra metadata、构建缓存或 staging-worker。
+- [ ] 同一 source/toolchain 的重复构建产生相同应用二进制 checksum。
+- [ ] 镜像内实际 health-check 成功。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-identity.sh --acl-fixtures && scripts/deploy/check-release-identity.sh --credential-fixtures && scripts/deploy/check-release-identity.sh --sequential-fixtures && scripts/deploy/check-release-identity.sh --source-rejection-fixtures && scripts/deploy/check-ci-green.sh --self-test && scripts/deploy/check-release-resolvers.sh --image && scripts/deploy/check-image.sh` 全部退出码 0，重验身份、连续凭证、来源拒绝、CI 与 aggregate resolver，再验证版本、可复现 checksum、镜像构建/内容/healthcheck 与启停；不要求尚未生成的提交 SHA。
+- [ ] 在本卡精确实现提交且 CI 成功后，以 DEP-PRD-03 写权限执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && CANDIDATE_SHA="$(libra rev-parse HEAD)" && export CANDIDATE_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${CANDIDATE_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set ORION_CANDIDATE_SHA --env production --body "${CANDIDATE_SHA}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_CANDIDATE_SHA --env production)" = "${CANDIDATE_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/check-release-pins.sh" --assert-gh-as && "${PIN_TOOL_ROOT}/scripts/deploy/check-release-pins.sh" --assert-ci-green'`，在同一 fail-closed 命令先验证 pin 与 CI，再登记回读 candidate，最后重验两个工具 blob；不得先登记再验证。
+
+**Full-suite trigger:** T-1、T-5：workspace version 与镜像生命周期。
+
+**Dependencies:** PRD-95、DEP-02、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `Cargo.toml`、`Cargo.lock`、`deploy/Dockerfile`、`.dockerignore`、`scripts/deploy/check-image.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** `Cargo.lock`
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补版本、工作树验证、可复现构建、非 root、readiness healthcheck 与启停；不改变 API。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：无 schema 变更；版本退回只能作为未发布候选的 revert，不改写已发布镜像。
+
+**Security and privacy:** 构建日志与镜像扫描不得泄露 secret；不得把 `.env.test`、生产凭证或 staging-worker 放进生产镜像。
+
+**Performance budget:** 多阶段构建，运行镜像不含 Rust toolchain、测试依赖或 staging client。
+
+**Estimated scope:** M
+
+**Version increment:** patch（`0.1.0` → `0.1.1`，本卡唯一版本变更点）
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=不可变镜像; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=3; prod-files=4; scope=M; deps=PRD-95,DEP-02,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-95; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-12: 不可变 registry 发布
+
+**Task type:** release
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 用专用 release validator 和受 GitHub Environment 保护的手工 workflow 发布 `orion-server-v0.1.1`，不修改 workspace version、`Cargo.*` 或运行时源文件。candidate 是 PRD-11 已推送且 CI 成功的提交；candidate 到 `github.sha` 的 diff 只允许 `.github/workflows/release.yml`、`scripts/ci/validate-release-workflow.py`、`scripts/deploy/verify-release.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md` 与本计划。PRD-69 至 PRD-72、PRD-76/78、PRD-81/83/84/86/87/89 的身份、pread、CI、pin、信任根与 resolver 工具及 fixture 的 blob ID 必须匹配已登记 candidate/source，不得在本卡修改。
+
+**Out of scope:** 不执行流量切换，不使用 mutable latest，不把 registry secret 写入日志，不要求首次回滚有不存在的旧 digest，不创建 Git 分支，不重复前置身份或 resolver fixture。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 当前 version 为 0.1.0，无 release workflow；现有 CI validator 不适用于 release | `Cargo.toml:11-16`、`scripts/ci/validate-workflow.py` |
+
+**Acceptance criteria:**
+
+- [ ] candidate/tag 输入符合 Description，candidate 是 release head 的祖先或相等。
+- [ ] `RELEASE_TOOL_ROOT` 的 HEAD 等于本卡 `release_head_sha`，`verify-release.sh` 的 blob 在执行前匹配该提交。
+- [ ] workflow 安全配置快照仅含 main dispatch、批准的 Environment、最小 registry 权限和固定完整 SHA 的 actions。
+- [ ] source 到 release head 的完整 diff 不超出 Description 的 allow-list，其他路径一律拒绝。
+- [ ] 推送的镜像与 candidate 干净 checkout 经完整 `check-image.sh --source-sha "${candidate_sha}"` 验证的镜像相同。
+- [ ] 不可变发布记录包含 digest、checksum、candidate source SHA、release head、构建时间及首次 `bootstrap-no-prior-release` 或旧 digest。
+- [ ] registry 只读 inspect 的 digest 和 candidate label 与发布记录一致。
+
+**Verification:**
+
+- [ ] 从本卡 release checkout 启动，另以 PRD-95 精确提交的 clean detached `FIXED_RESOLVER_ROOT` 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_IMAGE_RESOLVER_TOOL_SHA --env production)" && CALLER_CHECKOUT_ROOT="$(pwd -P)" && CALLER_GH_AS_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export CALLER_CHECKOUT_ROOT CALLER_GH_AS_BLOB && CALLER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-image-release.sh)" && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export RESOLVER_TOOL_SHA CALLER_RESOLVER_BLOB EXPECTED_GH_AS_BLOB && test -n "${FIXED_RESOLVER_ROOT}" && test "${FIXED_RESOLVER_ROOT:0:1}" = "/" && test -d "${FIXED_RESOLVER_ROOT}" && ! test -L "${FIXED_RESOLVER_ROOT}" && test -f "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-image-release.sh" && ! test -L "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-image-release.sh" && cd "${FIXED_RESOLVER_ROOT}" && test "$(libra rev-parse HEAD)" = "${RESOLVER_TOOL_SHA}" && test -z "$(libra status --short)" && ! libra symbolic-ref HEAD >/dev/null 2>&1 && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-image-release.sh)" = "${CALLER_RESOLVER_BLOB}" && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && test "${CALLER_GH_AS_BLOB}" = "${EXPECTED_GH_AS_BLOB}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_CONSUMER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-image-release.sh)" && EXPECTED_CONSUMER_CHECKER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/check-release-resolvers.sh)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_RESOLVER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-image-release.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && libra ls-tree HEAD scripts/deploy/check-release-resolvers.sh scripts/deploy/resolve-image-release.sh scripts/deploy/gh-as.sh && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --image && scripts/deploy/check-release-resolvers.sh --image-root-fixtures'`，实际比对 caller/fixed-root resolver blob 与 fixed/pinned-root gh-as blob，不经本卡可变 wrapper 自证。
+- [ ] `RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_RELEASE_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-release.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-release.sh)" = "${EXPECTED_VERIFY_RELEASE_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_RELEASE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-release.sh" | cut -d\  -f1)" && python3 scripts/ci/validate-release-workflow.py .github/workflows/release.yml && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-release.sh" --offline` 全部退出码 0，先以受信 root 验证 release checkout 并核对 verifier 的固定 blob 与磁盘 SHA-256，再验证正向 allow-list、工具链/任意路径拒绝与 candidate 等于 head，不提供可变 resolver-fixtures 旁路。
+- [ ] 以 DEP-PRD-03 dispatch、DEP-PRD-04 只读 watch/download 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && CANDIDATE_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_CANDIDATE_SHA --env production)" && export CANDIDATE_SHA && RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RELEASE_HEAD_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_RELEASE_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-release.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-release.sh)" = "${EXPECTED_VERIFY_RELEASE_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_RELEASE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-release.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" dispatch -- workflow run release.yml --ref main -f candidate_sha="${CANDIDATE_SHA}" && IMAGE_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-image-release.sh" --wait-created --candidate "${CANDIDATE_SHA}" --release-head "${RELEASE_HEAD_SHA}" --environment production)" && export IMAGE_RUN_ID && timeout 20m "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run watch "${IMAGE_RUN_ID}" --exit-status && VERIFIED_IMAGE_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-image-release.sh" --completed-success --candidate "${CANDIDATE_SHA}" --release-head "${RELEASE_HEAD_SHA}" --environment production)" && export VERIFIED_IMAGE_RUN_ID && test "${VERIFIED_IMAGE_RUN_ID}" = "${IMAGE_RUN_ID}" && RUN_DIR="$(mktemp -d)" && export RUN_DIR && trap "rm -rf -- \"${RUN_DIR}\"" EXIT && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run download "${IMAGE_RUN_ID}" --dir "${RUN_DIR}" && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-release.sh" --run-id "${IMAGE_RUN_ID}" --artifact-root "${RUN_DIR}"'` 退出码 0，watch 后重验 completed-success，artifact 的 candidate/head、digest、label 与 checksum 一致。
+
+**Full-suite trigger:** T-2：release 卡与发布点。
+
+**Dependencies:** PRD-11、PRD-95、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `.github/workflows/release.yml`、`scripts/ci/validate-release-workflow.py`、`scripts/deploy/verify-release.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** `.github/workflows/release.yml`
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 更新发布说明，区分 candidate source SHA、`release_head_sha` 与 PRD-31 的最终 `deployment_sha`；source inventory 包含 PRD-81/83/84/86/91-93 及 PRD-95 固定 resolver，不在本卡修改前置工具。
+
+**Rollback mode:** immutable-release
+
+**Migration and rollback:** 发布失败保留原 registry 与调用路径；只有显式批准的新候选才能重试，不改写已发布 digest。
+
+**Security and privacy:** registry credentials 仅由 Environment secret manager 提供；读取与写入权限分离，不得打印或进入镜像。
+
+**Performance budget:** 只发布 PRD-11 candidate 的运行镜像，不附带测试层或额外 runner。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=release; axis=digest 发布; recovery=immutable-release; complete=yes; self-contained=yes; AC=7/12; VER=3/12; landing=3; prod-files=3; scope=M; deps=PRD-11,PRD-95,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-11; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-13: 生产依赖部署
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 用发布 run 的完整 `ORION_IMAGE_DIGEST` 和 host-network Compose 部署 server、独立 PostgreSQL、私有 RustFS、反代与告警组件，所有第三方镜像固定 digest。唯一项目名为 `orion2`，非 proxy listener 仅 loopback，console/cluster 禁用；secret 只经受保护的 `*_FILE` 提供。启动顺序为 lock → migration → preflight → bind，120 秒 start_period 覆盖 90 秒启动预算，stop grace period 为 45 秒，`restart: on-failure:5`。本卡是部署 artifact、身份、CI 与镜像 resolver checker 的集中 CI 接线步骤；operations checker 由后续 PRD-77 接入。
+
+**Out of scope:** 不修改测试 Compose，不部署真实 runner/scheduler，不开放 DB/bucket 公网端口，不继承测试匿名下载、关闭 fsync 或 `RUSTFS_UNSAFE_BYPASS_DISK_CHECK`；staging 隔离由 PRD-59 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 只有测试依赖，无生产 manifests；第三方镜像也须固定 digest | `docker-compose.test.yml`、无生产部署目录 |
+| mega2 提供健康检查、幂等 rc 初始化与隔离模式；其 RustFS/rc 固定 digest，但 Postgres 仅为 tag，匿名下载/unsafe bypass 仅属测试 | `mega2/docker/docker-compose.test.yml:1-90`（2026-10-30 核对） |
+
+**Acceptance criteria:**
+
+- [ ] registry 只读 inspect 的 digest/candidate SHA 与发布 run 的镜像身份一致。
+- [ ] Compose 的完整运行拓扑与 secret-file 配置快照等于 Description。
+- [ ] 预发布安装入口只渲染/验证/readiness，路径配置符合 OPS-RELEASE-CONTRACT，最终安装只由 PRD-49 执行。
+- [ ] 实际启动在预算内依次完成 lock、migration、preflight、bind。
+- [ ] 停止与重启策略的完整配置快照等于 Description。
+- [ ] 重启耗尽后触发外部告警并保留持久数据。
+- [ ] 部署后的内部 readiness 成功。
+- [ ] stack-PID 没有非 loopback 的业务依赖 listener。
+
+**Verification:**
+
+- [ ] `scripts/ci/check-deployment-artifacts.sh && scripts/deploy/check-release-identity.sh --acl-fixtures && scripts/deploy/check-release-identity.sh --credential-fixtures && scripts/deploy/check-release-pins.sh --offline-fixtures && scripts/deploy/check-ci-green.sh --self-test && scripts/deploy/check-release-resolvers.sh --image && python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml && python3 scripts/ci/validate-release-workflow.py .github/workflows/release.yml` 全部退出码 0；这些已存在 checker 同时接入 `run-integration.sh` 与证据收集，pin 只跑离线 fixture，`pt01` 不读取 Environment，不提前调用 PRD-73/77 的 operations 模式，且各 deploy validator 有非零场景通过，`pt01` 的 `timeout-minutes` 调为 180 以覆盖两次 Docker build。
+- [ ] `export RUN_ID="prd-13-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/install-control-plane.sh` 退出码 0，验证发布 digest、registry 只读 inspect、host topology、私有监听、启停、`health-check --ready` 和资源清理，并以 `ss -H -ltnp` 仅检查本栈 PID 的非 loopback 监听。
+
+**Full-suite trigger:** T-1、T-5：workflow 与生产部署拓扑。
+
+**Dependencies:** PRD-12、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/compose.yaml`、`deploy/orion-server.env.example`、`scripts/deploy/install-control-plane.sh`、`scripts/ci/check-deployment-artifacts.sh`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`.github/workflows/ci.yml`、`scripts/ci/validate-workflow.py`、`docs/operations/server.md`、`docs/operations/ci.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档补生产依赖、namespace、持久卷、启停、registry 权限、digest 来源、固定身份/CI/resolver checker 的 integration 门与回滚；不修改测试 Compose。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** 部署失败停止候选并恢复原调用路径；首次没有旧 digest，不虚构回滚。恢复已登记旧 digest 前必须验证旧 binary 支持当前 schema；不兼容则保留原路径并前滚修复，不强行运行旧 binary，持久卷与 bucket 不随 revert 删除。
+
+**Security and privacy:** DB、bucket、upstream、Prometheus、Alertmanager、blackbox-exporter 与 node-exporter 仅监听 loopback，proxy 仅接受批准私网；secret 不进入 Compose、镜像或日志。
+
+**Performance budget:** 持久卷独立于容器生命周期；server/Postgres/RustFS/nginx/Prometheus/Alertmanager/blackbox-exporter/node-exporter 分别限制 512MiB/1GiB/1GiB/128MiB/512MiB/128MiB/128MiB/256MiB，host monitor `MemoryMax=64MiB`，pool 不超过 PRD-06 上限。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=生产依赖部署; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=4; prod-files=9; scope=M; deps=PRD-12,DEP-PRD-01; writeset=序列化于 PRD-12; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-32: 备份 repository、完成协议与保留
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 建立独立故障域的备份 repository、原子完成协议和保留，不负责来源端只读身份。manifest 包含水位、schema、key、size 与 SHA-256；保留 7 个日备份和 4 个周备份，旧解密密钥保留到对应备份过期。
+
+**Out of scope:** 来源端只读身份由 PRD-36 承接；正文备份由 PRD-14 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 同一业务 bucket/磁盘不能构成独立故障域，且没有实际保留执行脚本 | 当前无生产备份配置 |
+
+**Acceptance criteria:**
+
+- [ ] repository 位于不同 object-store endpoint 或独立文件系统。
+- [ ] repository 的完整权限快照仅含备份 namespace 写入身份与独立只读 restore 身份，不含业务 bucket 写权限。
+- [ ] 合成写入者仅在全部加密内容 checksum 完整后原子发布 `.complete`。
+- [ ] manifest 的完整 schema 等于 Description。
+- [ ] `prune-backups.sh` 只按 Description 的保留规则删除自有过期完整备份。
+- [ ] 容量低于实际数据量加 2GiB 余量时阻止备份，不降级为 root。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-backup.py repository && scripts/ci/check-deployment-artifacts.sh` 退出码 0，校验故障域、身份、原子完成、保留与容量。
+- [ ] `export RUN_ID="prd-32-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh repository` 退出码 0，验证独立故障域、合成完成、部分结果不可见、7 日/4 周保留和容量检查。
+
+**Full-suite trigger:** T-5：备份 repository 与完成协议。
+
+**Dependencies:** PRD-59、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/backup-repository.env.example`、`scripts/deploy/bootstrap-backup.sh`、`scripts/deploy/prune-backups.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 备份 runbook 明确独立故障域、完成协议、保留、身份与容量。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 失败仅清理本 RUN_ID 的未完成备份，不删除既有备份或业务 namespace。
+
+**Security and privacy:** 凭证由 secret manager 提供并分权；不记录 secret、连接串或对象正文。
+
+**Performance budget:** 容量按实际数据量加 2GiB 余量检查；按数量保留 7 个日备份与 4 个周备份，部分备份不占用有效恢复位置。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=备份 repository 完成协议与保留; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=3; prod-files=6; scope=M; deps=PRD-59,DEP-PRD-01; writeset=序列化于 PRD-59; release=independent; split-from=PRD-14; exception=N/A`
+
+### Task PRD-36: 来源端只读身份
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只实现 DB dump 与业务对象来源的只读身份和越权拒绝，不包含 repository 的完成或保留协议。
+
+**Out of scope:** repository/完成协议由 PRD-32 承接；正文备份由 PRD-14 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 备份来源必须不能被写入，且不能只凭 credential 名称推断只读 | 当前无生产备份角色 |
+
+**Acceptance criteria:**
+
+- [ ] DB dump role 的有效权限快照仅含 CONNECT 与业务表 SELECT。
+- [ ] DB dump role 的实际 INSERT 被拒绝。
+- [ ] DB dump role 的实际 UPDATE 被拒绝。
+- [ ] DB dump role 的实际 DDL 被拒绝。
+- [ ] 对象备份 role 的有效权限快照仅含 GET/LIST。
+- [ ] 对象备份 role 的实际 PUT 被拒绝。
+- [ ] 对象备份 role 的实际 DELETE 被拒绝。
+- [ ] smoke 记录两个独立的非 root 来源身份。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-backup.py identities && scripts/ci/check-deployment-artifacts.sh` 退出码 0，校验 DB/object 只读权限。
+- [ ] `export RUN_ID="prd-36-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh identities` 退出码 0，验证 DB 写入/DDL 拒绝、对象 PUT/DELETE 拒绝与独立角色。
+
+**Full-suite trigger:** T-5：来源端只读身份。
+
+**Dependencies:** PRD-32、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/bootstrap-backup.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 备份 runbook 明确 DB/object 只读权限、越权拒绝和独立角色。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 失败仅撤销本 RUN_ID 的角色与权限，不改变业务数据。
+
+**Security and privacy:** 来源身份只有只读权限，secret 由 secret manager 管理且禁止 root 降级。
+
+**Performance budget:** 只读角色不获得额外写权限，失败有界且不修改来源数据。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=来源端只读身份; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-32,DEP-PRD-01; writeset=序列化于 PRD-32; release=independent; split-from=PRD-32; exception=N/A`
+
+### Task PRD-14: 正文加密备份与成功解冻
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 只交付 DB/对象正文加密备份、原子完成与成功解冻，不包含排程与保留策略。
+
+**Out of scope:** 写入冻结由 PRD-60 承接；失败解冻由 PRD-61 承接；保留由 PRD-32 承接，调度由 PRD-28 承接；隔离恢复由 PRD-23 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 当前只有空库启动与对象 roundtrip，没有跨存储正文备份 | 无生产备份协议 |
+
+**Acceptance criteria:**
+
+- [ ] 备份只使用 PRD-36 的 DB dump 与对象只读身份。
+- [ ] `backup.sh` 使用版本匹配的 `pg_dump` 流式导出 DB。
+- [ ] 备份使用 secret manager 密钥和固定版本工具加密。
+- [ ] 所有 manifest/chunk 正文均复制并加密到独立 repository。
+- [ ] 清单记录每个对象的 key、size 与 SHA-256。
+- [ ] 完整备份集最后原子发布 `.complete`。
+- [ ] 只有完整备份集发布成功后才执行 `unfreeze-writes.sh`。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-backup.py backup && scripts/ci/check-deployment-artifacts.sh` 退出码 0，校验只读身份、正文复制、加密与成功解冻。
+- [ ] `export RUN_ID="prd-14-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh backup` 退出码 0，以至少 1 GiB 代表数据验证正文、加密清单、原子完成与成功解冻。
+
+**Full-suite trigger:** T-5：正文加密备份与成功解冻。
+
+**Dependencies:** PRD-60、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/unfreeze-writes.sh`、`scripts/deploy/backup.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 备份 runbook 明确只读凭证、正文、冻结与成功/失败解冻。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 原 namespace 不变；部分备份不视为有效，失败丢弃后恢复原调用路径并告警。
+
+**Security and privacy:** 备份正文加密，备份凭证只读，密钥由 secret manager 管理；证据不含 secret 或原始正文。
+
+**Performance budget:** 1 GiB 基线冻结 <=15 分钟，流式处理 DB/对象，不把整份日志读入内存。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=正文加密备份与成功解冻; recovery=compensating; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=5; scope=M; deps=PRD-60,DEP-PRD-01; writeset=序列化于 PRD-60; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-23: 隔离恢复与 RTO
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在新 RUN_ID DB/bucket 恢复 PRD-14 的加密正文并验证跨存储关系，以至少 1 GiB 代表数据测量 RTO。`bootstrap-storage.sh` 建立新 bucket 的私有 policy、readiness sentinel、lifecycle、独立凭证和锁 key。
+
+**Out of scope:** 不修改原 namespace，不执行生产流量切换；DB 权限生命周期由 PRD-62 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 清单本身不能恢复对象正文；必须验证实际 DB/chunk 内容和恢复耗时 | PRD-14 加密备份与对象清单 |
+
+**Acceptance criteria:**
+
+- [ ] 恢复只接受工具版本和清单 checksum 均已验证的 `.complete` 备份集。
+- [ ] 恢复后的 DB/object 关系图与清单的 key、size、SHA-256、watermark 和 attempt sequences 完全相等。
+- [ ] 原 namespace 的内容保持不变。
+- [ ] 隔离候选通过 proxy health。
+- [ ] 隔离候选通过内部 ready。
+- [ ] 隔离候选在验收结束后关闭。
+- [ ] 代表数据的完整恢复 RTO 不超过 60 分钟。
+- [ ] 候选镜像支持恢复后的 schema。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-backup.py restore && scripts/ci/check-deployment-artifacts.sh` 退出码 0，校验正文回灌、checksum、schema、隔离与离线接入。
+- [ ] `export RUN_ID="prd-23-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh restore` 退出码 0，以至少 1 GiB 数据验证 RTO <=60min、sentinel、DB/对象正文关系、独立锁与清理，并记录本卡干净、已推送且 CI 成功的 `verification_tool_sha` 与工具 blob ID。
+
+**Full-suite trigger:** T-5：隔离恢复与 RTO。
+
+**Dependencies:** PRD-62、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/restore.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 恢复 runbook 明确正文回灌、隔离、checksum、RTO 与 schema 兼容性。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 原 namespace 保持不变；失败清理仅限新 RUN_ID namespace，恢复后继续使用 forward-only schema。
+
+**Security and privacy:** 解密仅写入隔离 namespace；证据只含计数、非敏感 ID 与耗时，不保存 secret、私有地址或原始日志正文。
+
+**Performance budget:** 至少 1 GiB 数据完整恢复 <=60 分钟，流式处理正文，不覆盖原对象。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=隔离恢复与 RTO; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-62,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-62; release=independent; split-from=PRD-14; exception=N/A`
+
+### Task PRD-28: 备份调度与年龄告警
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在恢复实现齐备后交付备份调度与年龄告警，不包含不可变 bundle 发布。timer 每 12 小时运行，`Persistent=true`、`RandomizedDelaySec=900`，路径遵循 OPS-RELEASE-CONTRACT 的 ops.env 规则，并在 PRD-28 精确实现提交登记完整 `OPERATIONS_SOURCE_SHA`。
+
+**Out of scope:** repository/保留由 PRD-32 承接；维护静默由 PRD-63、lease 恢复由 PRD-74 承接；不可变 bundle 由 PRD-31 承接；生产 timer 启用由 PRD-50 当次授权。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 备份需要可执行调度、年龄告警和恢复维护窗口，host bundle 必须另走 release | PRD-14/23 的实现与模板 ER-08 |
+
+**Acceptance criteria:**
+
+- [ ] timer/service 的完整调度与路径配置快照等于 Description。
+- [ ] 调度满足 RPO <=24 小时。
+- [ ] 成功时间戳经 PRD-33 ACL 与 PRD-42 原子发布协议写入 textfile。
+- [ ] 备份年龄 >20 小时触发告警。
+- [ ] 备份失败触发告警。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-backup.py schedule && scripts/ci/check-deployment-artifacts.sh` 退出码 0，校验 timer、年龄告警与失败告警。
+- [ ] `export RUN_ID="prd-28-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh schedule` 退出码 0，验证调度与告警。
+- [ ] 在本卡精确实现提交且 CI 成功后，以 DEP-PRD-03 写身份执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && DEPLOYMENT_SOURCE_SHA="$(libra rev-parse HEAD)" && export DEPLOYMENT_SOURCE_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${DEPLOYMENT_SOURCE_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set OPERATIONS_SOURCE_SHA --env production --body "${DEPLOYMENT_SOURCE_SHA}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_SOURCE_SHA --env production)" = "${DEPLOYMENT_SOURCE_SHA}"'`，全部退出码 0。
+
+**Full-suite trigger:** T-5：备份调度与年龄告警。
+
+**Dependencies:** PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/orion-backup.service`、`deploy/orion-backup.timer`、`deploy/alerts.yaml`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 备份 runbook 明确调度与年龄告警；维护静默由 PRD-63、lease 恢复由 PRD-74 文档化，不宣称发布 bundle。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 调度失败保留原调用路径与 repository；生产 timer 未获授权不得启用。
+
+**Security and privacy:** 告警与证据只含非敏感状态、计数和耗时，不含 secret 或正文。
+
+**Performance budget:** 每 12 小时调度，RPO <=24h，年龄 >20h 告警，静默最多 20 分钟。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=备份调度与年龄告警; recovery=compensating; complete=yes; self-contained=yes; AC=5/8; VER=3/8; landing=3; prod-files=6; scope=M; deps=PRD-96,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-96; release=independent; split-from=PRD-14; exception=N/A`
+
+### Task PRD-37: 核心部署 manifests 发布
+
+**Task type:** release
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 按 OPS-RELEASE-CONTRACT 从 PRD-28 的已推送提交发布 core component 的不可变 manifest，不包含监控/备份 manifests 或运行脚本。
+
+**Out of scope:** 监控/备份 manifests 由 PRD-38 承接；运行脚本由 PRD-39/40 承接；最终安装由 PRD-49 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| core 成员集合等于这六个路径；Dockerfile 不属于该集合 | `deploy/compose.yaml`、`deploy/orion-server.env.example`、`deploy/nginx.conf`、`deploy/logging.yaml`、`deploy/blackbox.yaml`、`deploy/prometheus.yaml` |
+
+**Acceptance criteria:**
+
+- [ ] source、release head 与 diff 精确符合 OPS-RELEASE-CONTRACT。
+- [ ] `RELEASE_TOOL_ROOT` 的 HEAD 等于本卡 `release_head_sha`，`verify-operations.sh` 与 artifact checker 的 blob 均在执行前匹配该提交。
+- [ ] `release_tool_sha=release_head_sha` 等于本卡已推送且 CI 成功的精确提交。
+- [ ] workflow 的 dispatch/main/Environment/action-pin 配置符合 OPS-RELEASE-CONTRACT 的安全发布要求。
+- [ ] core manifest 与 Current evidence 的完整成员集合相等。
+- [ ] manifest 的 blob ID 与内容 SHA-256 和 source 的 Libra tree/blob 对象一致。
+- [ ] `--component core` 的正反例有非零结果并拒绝其他类别。
+- [ ] 实际 core run 产生 component 证据，不产生最终 `deployment_sha`。
+
+**Verification:**
+
+- [ ] 从本卡 release checkout 启动，另以 PRD-96 精确提交的 clean detached `FIXED_RESOLVER_ROOT` 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" && CALLER_CHECKOUT_ROOT="$(pwd -P)" && CALLER_GH_AS_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export CALLER_CHECKOUT_ROOT CALLER_GH_AS_BLOB && CALLER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export RESOLVER_TOOL_SHA CALLER_RESOLVER_BLOB EXPECTED_GH_AS_BLOB && test -n "${FIXED_RESOLVER_ROOT}" && test "${FIXED_RESOLVER_ROOT:0:1}" = "/" && test -d "${FIXED_RESOLVER_ROOT}" && ! test -L "${FIXED_RESOLVER_ROOT}" && test -f "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && ! test -L "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && cd "${FIXED_RESOLVER_ROOT}" && test "$(libra rev-parse HEAD)" = "${RESOLVER_TOOL_SHA}" && test -z "$(libra status --short)" && ! libra symbolic-ref HEAD >/dev/null 2>&1 && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" = "${CALLER_RESOLVER_BLOB}" && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && test "${CALLER_GH_AS_BLOB}" = "${EXPECTED_GH_AS_BLOB}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_CONSUMER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-operations-run.sh)" && EXPECTED_CONSUMER_CHECKER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/check-release-resolvers.sh)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_RESOLVER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && libra ls-tree HEAD scripts/deploy/check-release-resolvers.sh scripts/deploy/resolve-operations-run.sh scripts/deploy/gh-as.sh && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --operations && scripts/deploy/check-release-resolvers.sh --operations-root-fixtures'`，实际比对 caller/fixed-root resolver blob 与 fixed/pinned-root gh-as blob，不经本卡可变 wrapper 自证。
+- [ ] `RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && EXPECTED_ARTIFACT_CHECKER_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/ci/check-deployment-artifacts.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/ci/check-deployment-artifacts.sh)" = "${EXPECTED_ARTIFACT_CHECKER_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_ARTIFACT_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/ci/check-deployment-artifacts.sh" | cut -d\  -f1)" && python3 scripts/ci/validate-operations-release.py .github/workflows/operations-release.yml --component core && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --offline --component core && "${RELEASE_TOOL_ROOT}/scripts/ci/check-deployment-artifacts.sh" --component core` 全部退出码 0，工具内部断言本类场景非零，不提供可变 resolver-fixtures 旁路。
+- [ ] 以 DEP-PRD-03 dispatch、DEP-PRD-04 只读 watch/download 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && MODE="core" && export MODE && RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RELEASE_HEAD_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && DEPLOYMENT_SOURCE_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_SOURCE_SHA --env production)" && export DEPLOYMENT_SOURCE_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" dispatch -- workflow run operations-release.yml --ref main -f mode="${MODE}" -f deployment_source_sha="${DEPLOYMENT_SOURCE_SHA}" && ORION_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --wait-created --component "${MODE}" --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export ORION_OPERATIONS_RUN_ID && timeout 20m "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run watch "${ORION_OPERATIONS_RUN_ID}" --exit-status && VERIFIED_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --component "${MODE}" --completed-success --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export VERIFIED_OPERATIONS_RUN_ID && test "${VERIFIED_OPERATIONS_RUN_ID}" = "${ORION_OPERATIONS_RUN_ID}" && RUN_DIR="$(mktemp -d)" && export RUN_DIR && trap "rm -rf -- \"${RUN_DIR}\"" EXIT && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run download "${ORION_OPERATIONS_RUN_ID}" --dir "${RUN_DIR}" && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --component "${MODE}" --run-id "${ORION_OPERATIONS_RUN_ID}" --artifact-root "${RUN_DIR}"'` 退出码 0；resolver 有界轮询且唯一选择 run，artifact 的 mode/source/head 与 manifest/checksum 一致。
+
+**Full-suite trigger:** T-2：核心 manifests 发布。
+
+**Dependencies:** PRD-28、PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `.github/workflows/operations-release.yml`、`scripts/ci/validate-operations-release.py`、`scripts/deploy/verify-operations.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** `.github/workflows/operations-release.yml`
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确核心成员、blob checksum、component 发布与最终 bundle 的区别；resolver 由 PRD-73/77/90/96 固定，不在本卡修改。
+
+**Rollback mode:** immutable-release
+
+**Migration and rollback:** 失败保留原调用路径，不发布部分 manifest，不覆盖旧 bundle。
+
+**Security and privacy:** 成员不包含 secret、token、私有地址或签名 URL。
+
+**Performance budget:** 只处理六个核心 manifests，不复制 Dockerfile 或开发缓存。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=release; axis=核心部署 manifests 发布; recovery=immutable-release; complete=yes; self-contained=yes; AC=8/12; VER=3/12; landing=3; prod-files=4; scope=M; deps=PRD-28,PRD-96,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-28; release=independent; split-from=PRD-31; exception=N/A`
+
+### Task PRD-38: 监控与备份 manifests 发布
+
+**Task type:** release
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 按 OPS-RELEASE-CONTRACT 从同一 PRD-28 source 发布 monitoring component 的不可变 manifest，不修改核心 manifests 或运行脚本。
+
+**Out of scope:** 核心 manifests 由 PRD-37 承接；运行脚本由 PRD-39/40 承接；最终安装由 PRD-49 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| monitoring 成员集合等于这六个路径 | `deploy/alerts.yaml`、`deploy/alertmanager.yaml`、`deploy/orion-monitor.service`、`deploy/orion-backup.service`、`deploy/orion-backup.timer`、`deploy/backup-repository.env.example` |
+
+**Acceptance criteria:**
+
+- [ ] source、release head 与 diff 精确符合 OPS-RELEASE-CONTRACT。
+- [ ] `RELEASE_TOOL_ROOT` 的 HEAD 等于本卡 `release_head_sha`，`verify-operations.sh` 与 artifact checker 的 blob 均在执行前匹配该提交。
+- [ ] `release_tool_sha=release_head_sha` 等于本卡已推送且 CI 成功的精确提交。
+- [ ] workflow 的 dispatch/main/Environment/action-pin 配置符合 OPS-RELEASE-CONTRACT 的安全发布要求。
+- [ ] monitoring manifest 与 Current evidence 的完整成员集合相等。
+- [ ] manifest 的 blob ID 与内容 SHA-256 和 source 的 Libra tree/blob 对象一致。
+- [ ] `--component monitoring` 的正反例有非零结果并拒绝其他类别。
+- [ ] 实际 monitoring run 产生 component 证据，不产生最终 `deployment_sha`。
+
+**Verification:**
+
+- [ ] 从本卡 release checkout 启动，另以 PRD-96 精确提交的 clean detached `FIXED_RESOLVER_ROOT` 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" && CALLER_CHECKOUT_ROOT="$(pwd -P)" && CALLER_GH_AS_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export CALLER_CHECKOUT_ROOT CALLER_GH_AS_BLOB && CALLER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export RESOLVER_TOOL_SHA CALLER_RESOLVER_BLOB EXPECTED_GH_AS_BLOB && test -n "${FIXED_RESOLVER_ROOT}" && test "${FIXED_RESOLVER_ROOT:0:1}" = "/" && test -d "${FIXED_RESOLVER_ROOT}" && ! test -L "${FIXED_RESOLVER_ROOT}" && test -f "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && ! test -L "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && cd "${FIXED_RESOLVER_ROOT}" && test "$(libra rev-parse HEAD)" = "${RESOLVER_TOOL_SHA}" && test -z "$(libra status --short)" && ! libra symbolic-ref HEAD >/dev/null 2>&1 && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" = "${CALLER_RESOLVER_BLOB}" && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && test "${CALLER_GH_AS_BLOB}" = "${EXPECTED_GH_AS_BLOB}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_CONSUMER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-operations-run.sh)" && EXPECTED_CONSUMER_CHECKER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/check-release-resolvers.sh)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_RESOLVER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && libra ls-tree HEAD scripts/deploy/check-release-resolvers.sh scripts/deploy/resolve-operations-run.sh scripts/deploy/gh-as.sh && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --operations && scripts/deploy/check-release-resolvers.sh --operations-root-fixtures'`，实际比对 caller/fixed-root resolver blob 与 fixed/pinned-root gh-as blob，不经本卡可变 wrapper 自证。
+- [ ] `RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && EXPECTED_ARTIFACT_CHECKER_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/ci/check-deployment-artifacts.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/ci/check-deployment-artifacts.sh)" = "${EXPECTED_ARTIFACT_CHECKER_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_ARTIFACT_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/ci/check-deployment-artifacts.sh" | cut -d\  -f1)" && python3 scripts/ci/validate-operations-release.py .github/workflows/operations-release.yml --component monitoring && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --offline --component monitoring && "${RELEASE_TOOL_ROOT}/scripts/ci/check-deployment-artifacts.sh" --component monitoring` 全部退出码 0，工具内部断言本类场景数非零。
+- [ ] 以 DEP-PRD-03 dispatch、DEP-PRD-04 只读 watch/download 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && MODE="monitoring" && export MODE && RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RELEASE_HEAD_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && DEPLOYMENT_SOURCE_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_SOURCE_SHA --env production)" && export DEPLOYMENT_SOURCE_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" dispatch -- workflow run operations-release.yml --ref main -f mode="${MODE}" -f deployment_source_sha="${DEPLOYMENT_SOURCE_SHA}" && ORION_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --wait-created --component "${MODE}" --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export ORION_OPERATIONS_RUN_ID && timeout 20m "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run watch "${ORION_OPERATIONS_RUN_ID}" --exit-status && VERIFIED_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --component "${MODE}" --completed-success --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export VERIFIED_OPERATIONS_RUN_ID && test "${VERIFIED_OPERATIONS_RUN_ID}" = "${ORION_OPERATIONS_RUN_ID}" && RUN_DIR="$(mktemp -d)" && export RUN_DIR && trap "rm -rf -- \"${RUN_DIR}\"" EXIT && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run download "${ORION_OPERATIONS_RUN_ID}" --dir "${RUN_DIR}" && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --component "${MODE}" --run-id "${ORION_OPERATIONS_RUN_ID}" --artifact-root "${RUN_DIR}"'` 退出码 0；resolver 有界轮询且唯一选择 run，artifact 的 mode/source/head 与 manifest/checksum 一致。
+
+**Full-suite trigger:** T-2：监控与备份 manifests 发布。
+
+**Dependencies:** PRD-37、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `.github/workflows/operations-release.yml`、`scripts/ci/validate-operations-release.py`、`scripts/deploy/verify-operations.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** `.github/workflows/operations-release.yml`
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确监控与备份成员、blob checksum 和最终 bundle 组成。
+
+**Rollback mode:** immutable-release
+
+**Migration and rollback:** 失败保留原调用路径，不覆盖旧 bundle 或业务 namespace。
+
+**Security and privacy:** 成员不包含 secret、token、私有地址或签名 URL。
+
+**Performance budget:** 只处理六个监控/备份 manifests，不复制开发缓存或 Dockerfile。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=release; axis=监控与备份 manifests 发布; recovery=immutable-release; complete=yes; self-contained=yes; AC=8/12; VER=3/12; landing=3; prod-files=4; scope=M; deps=PRD-37,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-37; release=independent; split-from=PRD-31; exception=N/A`
+
+### Task PRD-39: 控制面运行脚本发布
+
+**Task type:** release
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 按 OPS-RELEASE-CONTRACT 从同一 PRD-28 source 发布 control component 的不可变 manifest，不包含备份运行脚本或最终安装。
+
+**Out of scope:** 备份运行脚本由 PRD-40 承接；最终安装由 PRD-49 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| control 成员集合等于这三个路径；安装入口只做配置渲染/验证/readiness，signer 仅从受保护 secret 文件取钥 | `scripts/deploy/install-control-plane.sh`、`scripts/deploy/monitor.sh`、`scripts/deploy/issue-token.py` |
+
+**Acceptance criteria:**
+
+- [ ] source、release head 与 diff 精确符合 OPS-RELEASE-CONTRACT。
+- [ ] `RELEASE_TOOL_ROOT` 的 HEAD 等于本卡 `release_head_sha`，`verify-operations.sh` 与 artifact checker 的 blob 均在执行前匹配该提交。
+- [ ] `release_tool_sha=release_head_sha` 等于本卡已推送且 CI 成功的精确提交。
+- [ ] workflow 的 dispatch/main/Environment/action-pin 配置符合 OPS-RELEASE-CONTRACT 的安全发布要求。
+- [ ] control manifest 与 Current evidence 的完整成员集合相等。
+- [ ] manifest 的 blob ID 与内容 SHA-256 和 source 的 Libra tree/blob 对象一致。
+- [ ] `--component control` 的正反例有非零结果并拒绝其他类别。
+- [ ] 实际 control run 产生 component 证据，不产生最终 `deployment_sha`。
+
+**Verification:**
+
+- [ ] 从本卡 release checkout 启动，另以 PRD-96 精确提交的 clean detached `FIXED_RESOLVER_ROOT` 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" && CALLER_CHECKOUT_ROOT="$(pwd -P)" && CALLER_GH_AS_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export CALLER_CHECKOUT_ROOT CALLER_GH_AS_BLOB && CALLER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export RESOLVER_TOOL_SHA CALLER_RESOLVER_BLOB EXPECTED_GH_AS_BLOB && test -n "${FIXED_RESOLVER_ROOT}" && test "${FIXED_RESOLVER_ROOT:0:1}" = "/" && test -d "${FIXED_RESOLVER_ROOT}" && ! test -L "${FIXED_RESOLVER_ROOT}" && test -f "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && ! test -L "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && cd "${FIXED_RESOLVER_ROOT}" && test "$(libra rev-parse HEAD)" = "${RESOLVER_TOOL_SHA}" && test -z "$(libra status --short)" && ! libra symbolic-ref HEAD >/dev/null 2>&1 && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" = "${CALLER_RESOLVER_BLOB}" && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && test "${CALLER_GH_AS_BLOB}" = "${EXPECTED_GH_AS_BLOB}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_CONSUMER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-operations-run.sh)" && EXPECTED_CONSUMER_CHECKER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/check-release-resolvers.sh)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_RESOLVER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && libra ls-tree HEAD scripts/deploy/check-release-resolvers.sh scripts/deploy/resolve-operations-run.sh scripts/deploy/gh-as.sh && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --operations && scripts/deploy/check-release-resolvers.sh --operations-root-fixtures'`，实际比对 caller/fixed-root resolver blob 与 fixed/pinned-root gh-as blob，不经本卡可变 wrapper 自证。
+- [ ] `RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && EXPECTED_ARTIFACT_CHECKER_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/ci/check-deployment-artifacts.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/ci/check-deployment-artifacts.sh)" = "${EXPECTED_ARTIFACT_CHECKER_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_ARTIFACT_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/ci/check-deployment-artifacts.sh" | cut -d\  -f1)" && python3 scripts/ci/validate-operations-release.py .github/workflows/operations-release.yml --component control && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --offline --component control && "${RELEASE_TOOL_ROOT}/scripts/ci/check-deployment-artifacts.sh" --component control` 全部退出码 0，工具内部断言本类场景数非零。
+- [ ] 以 DEP-PRD-03 dispatch、DEP-PRD-04 只读 watch/download 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && MODE="control" && export MODE && RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RELEASE_HEAD_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && DEPLOYMENT_SOURCE_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_SOURCE_SHA --env production)" && export DEPLOYMENT_SOURCE_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" dispatch -- workflow run operations-release.yml --ref main -f mode="${MODE}" -f deployment_source_sha="${DEPLOYMENT_SOURCE_SHA}" && ORION_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --wait-created --component "${MODE}" --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export ORION_OPERATIONS_RUN_ID && timeout 20m "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run watch "${ORION_OPERATIONS_RUN_ID}" --exit-status && VERIFIED_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --component "${MODE}" --completed-success --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export VERIFIED_OPERATIONS_RUN_ID && test "${VERIFIED_OPERATIONS_RUN_ID}" = "${ORION_OPERATIONS_RUN_ID}" && RUN_DIR="$(mktemp -d)" && export RUN_DIR && trap "rm -rf -- \"${RUN_DIR}\"" EXIT && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run download "${ORION_OPERATIONS_RUN_ID}" --dir "${RUN_DIR}" && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --component "${MODE}" --run-id "${ORION_OPERATIONS_RUN_ID}" --artifact-root "${RUN_DIR}"'` 退出码 0；resolver 有界轮询且唯一选择 run，artifact 的 mode/source/head 与 manifest/checksum 一致。
+
+**Full-suite trigger:** T-2：控制面运行脚本发布。
+
+**Dependencies:** PRD-38、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `.github/workflows/operations-release.yml`、`scripts/ci/validate-operations-release.py`、`scripts/deploy/verify-operations.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** `.github/workflows/operations-release.yml`
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确控制面脚本、工具分类、blob checksum 与安装边界。
+
+**Rollback mode:** immutable-release
+
+**Migration and rollback:** 失败保留原调用路径，不覆盖旧 bundle 或业务 namespace。
+
+**Security and privacy:** signer 仅从受保护 secret 文件取钥，不把 secret 放进 bundle、manifest 或证据。
+
+**Performance budget:** 只处理三个控制面脚本，不包含操作者工具或开发缓存。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=release; axis=控制面运行脚本发布; recovery=immutable-release; complete=yes; self-contained=yes; AC=8/12; VER=3/12; landing=3; prod-files=4; scope=M; deps=PRD-38,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-38; release=independent; split-from=PRD-31; exception=N/A`
+
+### Task PRD-40: 备份运行脚本发布
+
+**Task type:** release
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 按 OPS-RELEASE-CONTRACT 从同一 PRD-28 source 发布 backup component 的不可变 manifest，不包含控制面脚本或最终安装。
+
+**Out of scope:** 控制面脚本由 PRD-39 承接；最终安装由 PRD-49 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| backup 成员集合等于这八个路径 | `scripts/deploy/freeze-writes.sh`、`scripts/deploy/unfreeze-writes.sh`、`scripts/deploy/backup.sh`、`scripts/deploy/restore.sh`、`scripts/deploy/bootstrap-storage.sh`、`scripts/deploy/bootstrap-backup.sh`、`scripts/deploy/bootstrap-restore-db.sh`、`scripts/deploy/prune-backups.sh` |
+
+**Acceptance criteria:**
+
+- [ ] source、release head 与 diff 精确符合 OPS-RELEASE-CONTRACT。
+- [ ] `RELEASE_TOOL_ROOT` 的 HEAD 等于本卡 `release_head_sha`，`verify-operations.sh` 与 artifact checker 的 blob 均在执行前匹配该提交。
+- [ ] `release_tool_sha=release_head_sha` 等于本卡已推送且 CI 成功的精确提交。
+- [ ] workflow 的 dispatch/main/Environment/action-pin 配置符合 OPS-RELEASE-CONTRACT 的安全发布要求。
+- [ ] backup manifest 与 Current evidence 的完整成员集合相等。
+- [ ] manifest 的 blob ID 与内容 SHA-256 和 source 的 Libra tree/blob 对象一致。
+- [ ] `--component backup` 的正反例有非零结果并拒绝其他类别。
+- [ ] 实际 backup run 产生 component 证据，不产生最终 `deployment_sha`。
+
+**Verification:**
+
+- [ ] 从本卡 release checkout 启动，另以 PRD-96 精确提交的 clean detached `FIXED_RESOLVER_ROOT` 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" && CALLER_CHECKOUT_ROOT="$(pwd -P)" && CALLER_GH_AS_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export CALLER_CHECKOUT_ROOT CALLER_GH_AS_BLOB && CALLER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export RESOLVER_TOOL_SHA CALLER_RESOLVER_BLOB EXPECTED_GH_AS_BLOB && test -n "${FIXED_RESOLVER_ROOT}" && test "${FIXED_RESOLVER_ROOT:0:1}" = "/" && test -d "${FIXED_RESOLVER_ROOT}" && ! test -L "${FIXED_RESOLVER_ROOT}" && test -f "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && ! test -L "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && cd "${FIXED_RESOLVER_ROOT}" && test "$(libra rev-parse HEAD)" = "${RESOLVER_TOOL_SHA}" && test -z "$(libra status --short)" && ! libra symbolic-ref HEAD >/dev/null 2>&1 && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" = "${CALLER_RESOLVER_BLOB}" && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && test "${CALLER_GH_AS_BLOB}" = "${EXPECTED_GH_AS_BLOB}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_CONSUMER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-operations-run.sh)" && EXPECTED_CONSUMER_CHECKER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/check-release-resolvers.sh)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_RESOLVER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && libra ls-tree HEAD scripts/deploy/check-release-resolvers.sh scripts/deploy/resolve-operations-run.sh scripts/deploy/gh-as.sh && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --operations && scripts/deploy/check-release-resolvers.sh --operations-root-fixtures'`，实际比对 caller/fixed-root resolver blob 与 fixed/pinned-root gh-as blob，不经本卡可变 wrapper 自证。
+- [ ] `RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && EXPECTED_ARTIFACT_CHECKER_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/ci/check-deployment-artifacts.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/ci/check-deployment-artifacts.sh)" = "${EXPECTED_ARTIFACT_CHECKER_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_ARTIFACT_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/ci/check-deployment-artifacts.sh" | cut -d\  -f1)" && python3 scripts/ci/validate-operations-release.py .github/workflows/operations-release.yml --component backup && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --offline --component backup && "${RELEASE_TOOL_ROOT}/scripts/ci/check-deployment-artifacts.sh" --component backup` 全部退出码 0，工具内部断言本类场景数非零。
+- [ ] 以 DEP-PRD-03 dispatch、DEP-PRD-04 只读 watch/download 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && MODE="backup" && export MODE && RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RELEASE_HEAD_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && DEPLOYMENT_SOURCE_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_SOURCE_SHA --env production)" && export DEPLOYMENT_SOURCE_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" dispatch -- workflow run operations-release.yml --ref main -f mode="${MODE}" -f deployment_source_sha="${DEPLOYMENT_SOURCE_SHA}" && ORION_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --wait-created --component "${MODE}" --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export ORION_OPERATIONS_RUN_ID && timeout 20m "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run watch "${ORION_OPERATIONS_RUN_ID}" --exit-status && VERIFIED_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --component "${MODE}" --completed-success --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export VERIFIED_OPERATIONS_RUN_ID && test "${VERIFIED_OPERATIONS_RUN_ID}" = "${ORION_OPERATIONS_RUN_ID}" && RUN_DIR="$(mktemp -d)" && export RUN_DIR && trap "rm -rf -- \"${RUN_DIR}\"" EXIT && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run download "${ORION_OPERATIONS_RUN_ID}" --dir "${RUN_DIR}" && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --component "${MODE}" --run-id "${ORION_OPERATIONS_RUN_ID}" --artifact-root "${RUN_DIR}"'` 退出码 0；resolver 有界轮询且唯一选择 run，artifact 的 mode/source/head 与 manifest/checksum 一致。
+
+**Full-suite trigger:** T-2：备份运行脚本发布。
+
+**Dependencies:** PRD-39、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `.github/workflows/operations-release.yml`、`scripts/ci/validate-operations-release.py`、`scripts/deploy/verify-operations.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** `.github/workflows/operations-release.yml`
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确备份运行脚本、blob checksum 和最终 bundle 组成。
+
+**Rollback mode:** immutable-release
+
+**Migration and rollback:** 失败保留原调用路径，不覆盖旧 bundle 或业务 namespace。
+
+**Security and privacy:** 成员不包含 secret、token、私有地址或签名 URL。
+
+**Performance budget:** 只处理八个备份运行脚本，不包含操作者工具或开发缓存。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=release; axis=备份运行脚本发布; recovery=immutable-release; complete=yes; self-contained=yes; AC=8/12; VER=3/12; landing=3; prod-files=4; scope=M; deps=PRD-39,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-39; release=independent; split-from=PRD-31; exception=N/A`
+
+### Task PRD-31: 不可变 operations bundle 发布
+
+**Task type:** release
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 按 OPS-RELEASE-CONTRACT，以 PRD-31 精确实现提交的 release 工具组合四个不可变 component，生成最终 deployment，登记 `OPERATIONS_RELEASE_HEAD_SHA` 与 final artifact。
+
+**Out of scope:** 不改变 server 镜像/candidate SHA，不切换生产 caller，不把 Dockerfile、操作者工具或 secret 放进 bundle；安装由 PRD-49 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 最终 bundle 只能由本卡精确提交的 release 工具生成；component 工具不能冒充最终工具 | OPS-RELEASE-CONTRACT、PRD-37 至 PRD-40 的成员验证与 run 记录 |
+
+**Acceptance criteria:**
+
+- [ ] source、release head 与 diff 的完整配置快照精确符合 OPS-RELEASE-CONTRACT，head 等于本卡实现提交。
+- [ ] workflow 的安全配置与 final run-name 符合 OPS-RELEASE-CONTRACT。
+- [ ] 最终 manifest 的成员、分类、blob ID 与内容 SHA-256 和四个已发布 component 的 source 对象图完全相等。
+- [ ] host 以显式成员路径重建 `libra archive "${deployment_source_sha}"`。
+- [ ] source checkout 的 HEAD 等于预期 source SHA。
+- [ ] release-tool checkout 的 HEAD 等于预期 release head SHA。
+- [ ] 最终输出 `deployment_sha=deployment_source_sha`。
+- [ ] `release_tool_sha=release_head_sha`，`RELEASE_TOOL_ROOT` 为独立 clean detached checkout，`verify-operations.sh` 与 artifact checker 的绝对路径和 blob 均匹配该提交。
+- [ ] 下载的 artifact 明确标记 `mode=final`。
+- [ ] 仅在 PRD-31 或其 workflow 中将 run-name 的 source 与 Environment 交叉校验一致；共享 `--assert-unchanged` 与 PRD-18 不读取 Environment。
+- [ ] `verify-operations.sh --final --assert-unchanged <run-id>` 拒绝 dirty worktree。
+- [ ] `deployment_source_sha..HEAD` 的成员路径 diff 为空。
+
+**Verification:**
+
+- [ ] 从本卡 release checkout 启动，另以 PRD-96 精确提交的 clean detached `FIXED_RESOLVER_ROOT` 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" && CALLER_CHECKOUT_ROOT="$(pwd -P)" && CALLER_GH_AS_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export CALLER_CHECKOUT_ROOT CALLER_GH_AS_BLOB && CALLER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export RESOLVER_TOOL_SHA CALLER_RESOLVER_BLOB EXPECTED_GH_AS_BLOB && test -n "${FIXED_RESOLVER_ROOT}" && test "${FIXED_RESOLVER_ROOT:0:1}" = "/" && test -d "${FIXED_RESOLVER_ROOT}" && ! test -L "${FIXED_RESOLVER_ROOT}" && test -f "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && ! test -L "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && cd "${FIXED_RESOLVER_ROOT}" && test "$(libra rev-parse HEAD)" = "${RESOLVER_TOOL_SHA}" && test -z "$(libra status --short)" && ! libra symbolic-ref HEAD >/dev/null 2>&1 && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" = "${CALLER_RESOLVER_BLOB}" && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && test "${CALLER_GH_AS_BLOB}" = "${EXPECTED_GH_AS_BLOB}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_CONSUMER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-operations-run.sh)" && EXPECTED_CONSUMER_CHECKER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/check-release-resolvers.sh)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_RESOLVER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && libra ls-tree HEAD scripts/deploy/check-release-resolvers.sh scripts/deploy/resolve-operations-run.sh scripts/deploy/gh-as.sh && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --operations && scripts/deploy/check-release-resolvers.sh --operations-root-fixtures'`，实际比对 caller/fixed-root resolver blob 与 fixed/pinned-root gh-as blob，不经本卡可变 wrapper 自证。
+- [ ] `RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && EXPECTED_ARTIFACT_CHECKER_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/ci/check-deployment-artifacts.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/ci/check-deployment-artifacts.sh)" = "${EXPECTED_ARTIFACT_CHECKER_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_ARTIFACT_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/ci/check-deployment-artifacts.sh" | cut -d\  -f1)" && python3 scripts/ci/validate-operations-release.py .github/workflows/operations-release.yml --final && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --offline --final && "${RELEASE_TOOL_ROOT}/scripts/ci/check-deployment-artifacts.sh" --final` 全部退出码 0，覆盖四类 component、最终工具，以及未分类文件、字面安装根、硬编码 SHA、开发者路径和错误 EnvironmentFile 负例，不提供可变 resolver-fixtures 旁路。
+- [ ] 在本卡精确实现提交的干净 detached checkout，以 DEP-PRD-03 dispatch/变量写、DEP-PRD-04 只读 watch/download 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RELEASE_HEAD_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && DEPLOYMENT_SOURCE_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_SOURCE_SHA --env production)" && export DEPLOYMENT_SOURCE_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" dispatch -- workflow run operations-release.yml --ref main -f mode=final -f deployment_source_sha="${DEPLOYMENT_SOURCE_SHA}" && ORION_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --wait-created --final --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export ORION_OPERATIONS_RUN_ID && timeout 20m "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run watch "${ORION_OPERATIONS_RUN_ID}" --exit-status && VERIFIED_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --final --completed-success --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export VERIFIED_OPERATIONS_RUN_ID && test "${VERIFIED_OPERATIONS_RUN_ID}" = "${ORION_OPERATIONS_RUN_ID}" && RUN_DIR="$(mktemp -d)" && export RUN_DIR && trap "rm -rf -- \"${RUN_DIR}\"" EXIT && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run download "${ORION_OPERATIONS_RUN_ID}" --dir "${RUN_DIR}" && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --final --assert-unchanged "${ORION_OPERATIONS_RUN_ID}" --artifact-root "${RUN_DIR}" && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set OPERATIONS_RELEASE_HEAD_SHA --env production --body "${RELEASE_HEAD_SHA}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_RELEASE_HEAD_SHA --env production)" = "${RELEASE_HEAD_SHA}"'` 退出码 0，artifact 的 final mode/source/head、archive 与 manifest/checksum 一致。
+
+**Full-suite trigger:** T-2：不可变 operations bundle 发布点。
+
+**Dependencies:** PRD-40、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `.github/workflows/operations-release.yml`、`scripts/ci/validate-operations-release.py`、`scripts/deploy/verify-operations.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** `.github/workflows/operations-release.yml`
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确成员、release 工具身份、final run-name、manifest 与 unchanged 验证；resolver 由 PRD-73/77/90/96 固定，installer 由 PRD-79 交付，PRD-75/85 建立守门，PRD-88 交付 fixture guard，PRD-80 完成拒绝恢复并登记最终 blob，PRD-49 文档化两个 host 的执行。
+
+**Rollback mode:** immutable-release
+
+**Migration and rollback:** 失败保留旧 bundle、原 release 记录与调用路径，不重写已发布路径或删除业务 namespace。
+
+**Security and privacy:** secret manager 只提供部署凭证；bundle、manifest 和证据不包含 secret、token、私有地址或签名 URL。
+
+**Performance budget:** manifest 只含显式成员与 blob checksum；不复制测试证据、开发缓存或 Dockerfile。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=release; axis=不可变 operations bundle 发布; recovery=immutable-release; complete=yes; self-contained=yes; AC=12/12; VER=3/12; landing=3; prod-files=4; scope=M; deps=PRD-40,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-40; release=independent; split-from=PRD-28; exception=N/A`
+
+### Task PRD-15: staging 核心验收
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 用 PRD-12 的精确 digest、独立 staging trust domain 和真实 WS 客户端完成正式协议闭环，证明 staging 与生产凭证和数据不共享。
+
+**Out of scope:** 不做真实 Buck2/KVM/MegaUI，不在生产创建 smoke 数据或运行 staging-worker，不切换生产流量；retry/targets 由 PRD-64 承接，SSE 由 PRD-65 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| PT-04 只验证库内协议，尚无候选镜像经反代的 staging 验收 | PT-04 执行证据、PRD-12 候选 digest、PRD-20 staging-worker |
+
+**Acceptance criteria:**
+
+- [ ] 发布输入的完整静态快照只含匹配的 digest/candidate SHA、WS 客户端版本与最终 `deployment_sha`。
+- [ ] 候选 proxy health 成功。
+- [ ] host 内 `health-check --ready` 成功。
+- [ ] 客户端实际完成 WS register。
+- [ ] 客户端实际完成 WS ack。
+- [ ] 客户端实际写入 output。
+- [ ] 客户端实际写入 target-status。
+- [ ] 客户端实际完成 complete。
+
+**Verification:**
+
+- [ ] `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && export RUN_ID="prd-15-$(date -u +%Y%m%dt%H%M%Sz)" && test -n "${STAGING_TOOL_ROOT}" && export STAGING_TOOL_ROOT && STAGING_TOOL_SHA="$(cd "${STAGING_TOOL_ROOT}" && libra rev-parse HEAD)" && export STAGING_TOOL_SHA && test -n "${ORION_EXPECTED_STAGING_TOOL_SHA}" && export ORION_EXPECTED_STAGING_TOOL_SHA && test "${STAGING_TOOL_SHA}" = "${ORION_EXPECTED_STAGING_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${STAGING_TOOL_ROOT}" --expected-head "${STAGING_TOOL_SHA}" && EXPECTED_STAGING_HELPER_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/with-staging-tool.sh)" && EXPECTED_STAGING_SMOKE_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/staging-smoke.sh)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" | cut -d\  -f1)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_SMOKE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/staging-smoke.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${STAGING_TOOL_SHA}" && "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" --root "${STAGING_TOOL_ROOT}" --expected-sha "${STAGING_TOOL_SHA}" -- core'` 退出码 0，覆盖 trust domain、health/ready、真实 WS 与本卡工具 SHA/path/blob。
+- [ ] `export RUN_ID="prd-15-integration-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/ci/run-integration.sh && scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}" && scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 全部退出码 0。
+
+**Full-suite trigger:** T-5：staging 独立环境与核心验收。
+
+**Dependencies:** PRD-107、PRD-59、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 新建 staging 核心验收与 trust domain 记录；不改变协议或生产 runner 范围。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** 任一 core 失败则不晋升，只清理本 RUN_ID staging 资源；生产调用路径不变。
+
+**Security and privacy:** staging 凭证独立；不输出真实 token、payload、私有地址或签名 URL。
+
+**Performance budget:** 使用有界 task/log 数与超时，不得以无限等待掩盖 dispatch 或 SSE 失败。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=staging 核心验收; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=1; scope=M; deps=PRD-107,PRD-59,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-107; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-16: staging 故障恢复
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在同一 staging digest 下验证临时 DB/S3 故障、锁失效、readiness 与有界退出，不以核心成功路径掩盖故障。
+
+**Out of scope:** 不执行生产切换或真实 runner shutdown；租约恢复由 PRD-67 承接，安装后执行由 PRD-66 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 核心路径不能证明故障时的 lease、readiness 和恢复行为 | PRD-15 staging 核心场景 |
+
+**Acceptance criteria:**
+
+- [ ] 临时 S3 故障使 readiness 返回 503。
+- [ ] 普通 DB pool 故障使 readiness 返回 503。
+- [ ] 普通依赖恢复后自动 ready。
+- [ ] DB restart/锁连接失效关闭 listener。
+- [ ] 锁连接失效后有界非零退出。
+- [ ] 故障期间不伪造成功 chunk。
+- [ ] 故障期间不伪造成功 manifest。
+- [ ] 故障期间不伪造 task 完成状态。
+
+**Verification:**
+
+- [ ] `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && export RUN_ID="prd-16-$(date -u +%Y%m%dt%H%M%Sz)" && test -n "${STAGING_TOOL_ROOT}" && export STAGING_TOOL_ROOT && STAGING_TOOL_SHA="$(cd "${STAGING_TOOL_ROOT}" && libra rev-parse HEAD)" && export STAGING_TOOL_SHA && test -n "${ORION_EXPECTED_STAGING_TOOL_SHA}" && export ORION_EXPECTED_STAGING_TOOL_SHA && test "${STAGING_TOOL_SHA}" = "${ORION_EXPECTED_STAGING_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${STAGING_TOOL_ROOT}" --expected-head "${STAGING_TOOL_SHA}" && EXPECTED_STAGING_HELPER_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/with-staging-tool.sh)" && EXPECTED_STAGING_SMOKE_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/staging-smoke.sh)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" | cut -d\  -f1)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_SMOKE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/staging-smoke.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${STAGING_TOOL_SHA}" && "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" --root "${STAGING_TOOL_ROOT}" --expected-sha "${STAGING_TOOL_SHA}" -- recovery'` 退出码 0，覆盖 pool/S3 故障、锁失效、readiness、有界退出与本卡工具 SHA/path/blob。
+- [ ] `export RUN_ID="prd-16-integration-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/ci/run-integration.sh && scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}" && scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 全部退出码 0。
+
+**Full-suite trigger:** T-5：staging 故障恢复。
+
+**Dependencies:** PRD-65、PRD-107、PRD-57、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** staging 文档补故障矩阵、恢复与 digest 失效条件；不改变 API。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 任一 recovery 失败则不晋升，只清理本 RUN_ID staging 资源，保留生产调用路径。
+
+**Security and privacy:** 不输出真实 token、payload、私有地址或签名 URL；故障诊断只含非敏感状态。
+
+**Performance budget:** 所有故障与重连有界超时，不能用永久挂起作为容错。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=staging 故障恢复; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=1; scope=M; deps=PRD-65,PRD-107,PRD-57,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-65; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-24: 首次回滚演练
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在正式切换前，以 staging 的同一候选执行授权的生产部署和首次回滚演练，证明恢复原调用路径不会删除业务 namespace。
+
+**Out of scope:** 不切换其他生产业务 caller，只允许 DEP-PRD-02 维护 smoke client 做 A→B→A；离线契约由 PRD-68 承接；首次备份由 PRD-50 承接；不虚构先前 digest。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 当前没有生产目标 host、候选部署或首次回滚证据 | 无生产回滚 runbook |
+
+**Acceptance criteria:**
+
+- [ ] 维护 smoke client 从原路径 A 切到候选 B。
+- [ ] 候选 proxy health 成功。
+- [ ] 候选 host 内 `health-check --ready` 成功。
+- [ ] 任一时刻只有一个 active control plane。
+- [ ] 首次 `bootstrap-no-prior-release` 回滚将维护 client 从 B 切回 A。
+- [ ] 回滚关闭候选。
+- [ ] 任一失败有界停止候选。
+- [ ] `operator_tool_sha=PRD-97 SHA`，绝对调用路径与全部 blob 均通过 operator gate。
+
+**Verification:**
+
+- [ ] 经授权执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" --operator-root "${OPERATOR_TOOL_ROOT}" && export RUN_ID="prd-24-$(date -u +%Y%m%dt%H%M%Sz)" && "${OPERATOR_TOOL_ROOT}/scripts/deploy/check-cutover.sh" rehearse'` 退出码 0，先验证 pin/operator root，再完成 A→B→A、health/ready、回滚与 namespace 保留。
+
+**Full-suite trigger:** T-5：生产首次回滚演练。
+
+**Dependencies:** PRD-97、DEP-PRD-01、DEP-PRD-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 切换 runbook 明确候选部署、首次回滚、schema 兼容和授权边界；不修改外部仓库或冻结工具。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 首次关闭候选并恢复原调用路径；旧 digest 需先验证 schema 兼容，业务 namespace 不删除。
+
+**Security and privacy:** 不创建 smoke task/log，不运行 staging-worker；记录不含 token、私有地址、签名 URL 或 payload。
+
+**Performance budget:** 候选启动与回滚均有界超时，失败不得留下两个 active control plane。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=首次回滚演练; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=1/8; landing=1; prod-files=0; scope=M; deps=PRD-97,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-97; release=independent; split-from=PRD-17; exception=N/A`
+
+### Task PRD-17: 生产正式切换
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在 PRD-24 回滚演练后重新部署同一候选，将获准生产 caller 切到私网 `/v1`，完成签名只读验收。
+
+**Out of scope:** 首次回滚演练由 PRD-24 承接；首次备份与观察由 PRD-50 承接；不做历史数据切换/双写，不创建 smoke task 或部署 staging-worker。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| PRD-24 只证明可恢复原调用路径，尚未证明正式 caller 切换后持续 ready | PRD-24 回滚演练记录 |
+
+**Acceptance criteria:**
+
+- [ ] 当次授权的 caller、host 引用、candidate/digest/deployment_sha 匹配发布记录，`operator_tool_sha=PRD-97 SHA` 且调用路径/blob 与 PRD-24 完全一致。
+- [ ] 重新部署后的 proxy health 成功。
+- [ ] 重新部署后的内部 ready 成功。
+- [ ] 获准 caller 只走新私网 `/v1`。
+- [ ] 切换后只有一个 active control plane。
+- [ ] 空库的合法 `task.read` 或 `log.read` 请求返回预期 404。
+- [ ] 错误 scope 的签名请求返回 401。
+- [ ] 切换失败时有界停止候选。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-cutover.sh cutover --offline && scripts/ci/check-deployment-artifacts.sh` 退出码 0，覆盖 digest、空库 404、错误 scope 401 与候选有界停止正反例；原 caller 恢复由 PRD-105 独立验收。
+- [ ] 经授权执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" --operator-root "${OPERATOR_TOOL_ROOT}" && export RUN_ID="prd-17-$(date -u +%Y%m%dt%H%M%Sz)" && "${OPERATOR_TOOL_ROOT}/scripts/deploy/check-cutover.sh" cutover'` 退出码 0，先通过 operator gate，再验证 health/ready、签名只读与单一 active control plane，未创建 smoke 数据。
+
+**Full-suite trigger:** T-5：生产正式切换。
+
+**Dependencies:** PRD-24、DEP-PRD-01、DEP-PRD-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 切换 runbook 明确正式 caller、最终 redeploy、首次备份与观察窗口；不修改外部仓库或冻结工具。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 失败时停止候选并恢复原调用路径，保留业务 namespace；正式完成必须重新部署候选并 ready。
+
+**Security and privacy:** 只使用批准私网 control path；生产不制造 smoke 数据，记录不含 token、私有地址、签名 URL 或 payload。
+
+**Performance budget:** 切换、备份与观察窗口均有界，失败不得留下两个 active control plane。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=生产正式切换; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=0; scope=M; deps=PRD-24,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-24; release=independent; split-from=N/A; exception=N/A`
+
+### Task PRD-18: 上线证据收口
+
+**Task type:** audit
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 审核所有上线卡、CI artifact、部署/恢复/staging/生产证据与文档；实现提交不把本计划写成已实现，远端与环境全绿后的文档提交才更新长期状态。
+
+**Out of scope:** 不新增业务路由，不新建 evidence 目录，不宣称 PT-05 至 PT-10 已完成。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 上线实现证据由 PRD-01 至 PRD-107 提供 | 本文件实施证据汇总 |
+
+**Acceptance criteria:**
+
+- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`、`validate-release-workflow.py` 与 `validate-operations-release.py` 退出码 0。
+- [ ] closeout integration、collect-evidence 与 check-evidence 全为 0，所有 ignored target passed >= 1、failed = 0。
+- [ ] 镜像/发布/部署校验、备份恢复、staging core/recovery 和生产切换证据均与同一候选 digest/candidate SHA/deployment_sha 对应，PRD-31 的实际 final run、manifest 与 archive checksum 完整。
+- [ ] `deployment_source_sha..HEAD` 的 bundle 成员路径 diff 为空，`verify-operations.sh` 记录 `release_tool_sha`，staging 记录各卡 `staging_tool_sha`，生产 PRD-24/17/50 才记录 PRD-97 `operator_tool_sha`。
+- [ ] final unchanged 验证使用独立 `RELEASE_TOOL_ROOT`，HEAD 等于 installed-record final head，verifier blob 匹配该提交；run selection 只读本地记录。
+- [ ] 生产切换记录含非测试 caller、空库 404、错误 scope 401、观察窗口、首次回滚后 redeploy、单一 active control plane 与首次备份；未创建生产 smoke 数据。
+- [ ] 必要的 OpenAPI、运维文档和 snapshot 已更新，secret/签名 URL/私有地址未进入证据。
+- [ ] 实现提交推送后，本卡 Acceptance 为 `remote-pending`，等待 PRD-50 的环境证据齐全；本卡 no-release 且从 PRD-50 继承 C/D，不另设自有发布或 D。
+- [ ] 远端 CI 与环境门全绿后的文档提交仅补记证据，将本计划在 `plan-long.md` 标为已实现并同步 `plan-status.md`，其 CI 由后续例行同步观察，不形成新的发布或 D。
+- [ ] 所有 rollback 路径已验证；首次回滚不虚构先前 digest，备份恢复针对实际 namespace。
+
+**Verification:**
+
+- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml && python3 scripts/ci/validate-release-workflow.py .github/workflows/release.yml && python3 scripts/ci/validate-operations-release.py .github/workflows/operations-release.yml` 退出码 0。
+- [ ] `export RUN_ID="prd-closeout-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/ci/run-integration.sh && scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}" && scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 全部退出码 0，使用同一 RUN_ID。
+- [ ] 在读取安装记录的同一 host 仅以 DEP-PRD-04 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" && export RESOLVER_TOOL_SHA && test -n "${FIXED_RESOLVER_ROOT}" && test "${FIXED_RESOLVER_ROOT:0:1}" = "/" && test -d "${FIXED_RESOLVER_ROOT}" && ! test -L "${FIXED_RESOLVER_ROOT}" && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra rev-parse HEAD)" = "${RESOLVER_TOOL_SHA}" && test -z "$(cd "${FIXED_RESOLVER_ROOT}" && libra status --short)" && ! (cd "${FIXED_RESOLVER_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export EXPECTED_GH_AS_BLOB && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_CLOSEOUT_RESOLVER_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-operations-run.sh)" && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra cat-file -p "${EXPECTED_CLOSEOUT_RESOLVER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" | cut -d\  -f1)" && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && RELEASE_HEAD_SHA="$(python3 -I -c '"'"'import json,sys; print(json.load(open(sys.argv[1]))["release_head_sha"])'"'"' /etc/orion2/operations-release.json)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && ORION_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --final --completed-success --installed-record /etc/orion2/operations-release.json)" && export ORION_OPERATIONS_RUN_ID && timeout 20m "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run watch "${ORION_OPERATIONS_RUN_ID}" --exit-status && VERIFIED_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --final --completed-success --installed-record /etc/orion2/operations-release.json)" && export VERIFIED_OPERATIONS_RUN_ID && test "${VERIFIED_OPERATIONS_RUN_ID}" = "${ORION_OPERATIONS_RUN_ID}" && RUN_DIR="$(mktemp -d)" && export RUN_DIR && trap "rm -rf -- \"${RUN_DIR}\"" EXIT && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run download "${ORION_OPERATIONS_RUN_ID}" --dir "${RUN_DIR}" && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --final --assert-unchanged "${ORION_OPERATIONS_RUN_ID}" --artifact-root "${RUN_DIR}"'` 退出码 0；wrapper 只读授权工具 pin，resolver 只从本地 record 取得 run/source/head，禁止 dispatch、candidate/final-head/source Environment variable get 或变量写。
+
+**Full-suite trigger:** T-5：计划要求的最终上线证据核对。
+
+**Dependencies:** PRD-50、DEP-02、DEP-PRD-04
+
+**Deliverables:** `docs/operations/ci.md`、`docs/operations/cutover.md`、`docs/plan/plan-long.md`、`docs/plan/plan-status.md` 的上线证据与状态。
+
+**Implementation write set:** `docs/operations/ci.md`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总；最终文档提交另加 `docs/plan/plan-long.md` 的本计划状态行
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** CI/切换文档列出新增 ignored target、发布、恢复与生产证据；最终只更新本计划状态。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** 实现与文档提交分别 revert，先文档后实现；不回滚已验证的业务 namespace。
+
+**Security and privacy:** Inherited。证据只含计数、digest、RUN_ID、CI URL 与非敏感 ID。
+
+**Performance budget:** Inherited
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** no-release
+
+**C/D coverage from:** PRD-50
+
+**Granularity:** `type=audit; axis=上线证据收口; recovery=revert; complete=yes; self-contained=yes; AC=10/20; VER=3/20; landing=2; prod-files=0; scope=M; deps=PRD-50,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-50; release=no-release; split-from=N/A; exception=N/A`
+
+### Task PRD-47: preflight 对象 roundtrip 与清理
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在获锁并完成 migration 后，以 `.preflight/<boot-id>` 小对象验证 signed roundtrip，成功与失败均尽力清理。
+
+**Out of scope:** bucket/policy bootstrap 与 sentinel 由 PRD-04 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 私有 bucket 可访问不等于专用前缀能完整读写与清理 | PRD-04 的 preflight 边界 |
+
+**Acceptance criteria:**
+
+- [ ] signed PUT 成功写入本次 boot 的小对象。
+- [ ] signed GET 读回相同内容。
+- [ ] 成功路径删除本次 boot 的临时对象。
+- [ ] 失败路径尽力清理本次 boot 的临时对象。
+- [ ] lifecycle expiry 只处理 `.preflight/` 的 per-boot 残留。
+- [ ] roundtrip 在获锁并完成 migration 后才执行。
+- [ ] roundtrip 失败时不 bind。
+- [ ] roundtrip 失败时非零退出。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-47-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd47_` 退出码 0 且 prd47_* passed >= 1。
+- [ ] `export RUN_ID="prd-47-logs-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-logs --test rustfs -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
+
+**Full-suite trigger:** T-1：preflight 对象生命周期。
+
+**Dependencies:** PRD-04、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/main.rs`、`crates/orion-logs/src/s3.rs`、`scripts/deploy/bootstrap-storage.sh`、`crates/orion-server/tests/production_bootstrap.rs`、`crates/orion-logs/tests/rustfs.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确 signed roundtrip 与成功/失败清理，不改变对象 key。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：仅清理本次 boot 的临时对象。
+
+**Security and privacy:** 不输出签名 URL、secret 或对象正文。
+
+**Performance budget:** 每次启动只处理一个有超时的小对象。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=preflight 对象 roundtrip 与清理; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=3; prod-files=3; scope=M; deps=PRD-04,DEP-02; writeset=序列化于 PRD-04; release=independent; split-from=PRD-04; exception=N/A`
+
+### Task PRD-45: 启动阶段信号取消
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 以 90 秒总启动预算与 60 秒 migration 子预算编排启动取消，SIGTERM/SIGINT 在任一启动阶段均 fail-closed。
+
+**Out of scope:** 服务阶段停机由 PRD-05 承接；租约重放由 PRD-46 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 启动各阶段需要独立证明取消后不会留下 listener 或锁 | `crates/orion-server/src/main.rs` |
+
+**Acceptance criteria:**
+
+- [ ] 启动预算配置为总预算 90 秒、migration 子预算 60 秒。
+- [ ] migration 阶段的信号触发有界取消。
+- [ ] lock wait 阶段的信号触发有界取消。
+- [ ] preflight 阶段的信号触发有界取消。
+- [ ] 启动取消不 bind。
+- [ ] 启动取消释放锁连接。
+- [ ] 启动取消诊断不含 secret。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-45-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd45_` 退出码 0 且 prd45_* passed >= 1，逐一覆盖 migration、lock wait 与 preflight。
+
+**Full-suite trigger:** T-1：启动阶段 OS signal 与取消。
+
+**Dependencies:** PRD-47、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `Cargo.toml`、`Cargo.lock`、`crates/orion-server/Cargo.toml`、`crates/orion-server/src/main.rs`、`config.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** `Cargo.lock`（依赖变化时）
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确启动预算与各阶段取消，不改变 API。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** 取消只中止当前启动，不删除业务数据。
+
+**Security and privacy:** 错误只含变量名与脱敏原因。
+
+**Performance budget:** 总启动预算 90 秒，migration 子预算 60 秒。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=启动阶段信号取消; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=1/8; landing=2; prod-files=4; scope=M; deps=PRD-47,DEP-02; writeset=序列化于 PRD-47; release=independent; split-from=PRD-05; exception=N/A`
+
+### Task PRD-46: 停止后的租约重放
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在停止阶段冻结 janitor 的新到期处理，释放旧锁，并在重启获锁后重放未过期 lease。
+
+**Out of scope:** WS/SSE/DB 资源关闭由 PRD-05 承接；真实 staging 重连由 PRD-67 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 停止与重启可能遗留 janitor 写入或重复 lease | `crates/orion-server/src/janitor.rs` |
+
+**Acceptance criteria:**
+
+- [ ] 停止阶段 janitor 不处理新的到期 lease。
+- [ ] 停止阶段释放 advisory lock。
+- [ ] 重启重新获锁后执行 session fence。
+- [ ] 重启只重放未过期 lease。
+- [ ] 重放不新增 lease 行。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-46-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd46_` 退出码 0 且 prd46_* passed >= 1。
+
+**Full-suite trigger:** T-1：停止与租约重放。
+
+**Dependencies:** PRD-05、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/lib.rs`、`janitor.rs`、`ws.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确停止后的锁与租约恢复，不改变 lease DTO。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：不删除 lease 或业务数据。
+
+**Security and privacy:** 重放诊断不包含 token 或 payload。
+
+**Performance budget:** 重放使用既有有界队列，不新增控制面副本。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=停止后的租约重放; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=1/8; landing=1; prod-files=3; scope=M; deps=PRD-05,DEP-02; writeset=序列化于 PRD-05; release=independent; split-from=PRD-05; exception=N/A`
+
+### Task PRD-51: secret file 重启轮换
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 通过 secret file 与 old/new 并存窗口轮换 DB/S3 凭证，重启加载新凭证，不假称支持热加载。
+
+**Out of scope:** 通用配置与 pool 由 PRD-06 承接；JWT key ring 由 PRD-52 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 通用 secret file 不等于凭证可在不中断旧请求的情况下轮换 | PRD-06 的配置入口 |
+
+**Acceptance criteria:**
+
+- [ ] DB old/new 凭证仅在配置的重叠窗口同时有效。
+- [ ] S3 old/new 凭证仅在配置的重叠窗口同时有效。
+- [ ] 重启后的新连接使用新凭证。
+- [ ] 重叠窗口外旧凭证被拒绝。
+- [ ] 轮换过程不输出明文凭证。
+- [ ] 配置明确重启轮换而非热加载。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-config.py rotation` 退出码 0 并验证 old/new 窗口、重启与脱敏。
+- [ ] `export RUN_ID="prd-51-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd51_` 退出码 0 且 prd51_* passed >= 1。
+
+**Full-suite trigger:** T-1：凭证重启轮换。
+
+**Dependencies:** PRD-06、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/config.rs`、`crates/orion-db/src/connect.rs`、`scripts/deploy/check-config.py`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确 DB/S3 重启轮换窗口，不改变公开 API。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：失败恢复旧 secret file 并重启，不删除业务数据。
+
+**Security and privacy:** 凭证只经受保护文件读取，不进入日志或证据。
+
+**Performance budget:** 轮换只作用于新连接，不创建额外 pool。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=secret file 重启轮换; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=3; prod-files=3; scope=M; deps=PRD-06,DEP-02; writeset=序列化于 PRD-06; release=independent; split-from=PRD-06; exception=N/A`
+
+### Task PRD-52: JWT key ring 重叠轮换
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 以 current/previous key ring 与重叠窗口轮换生产 HMAC，重启按明确顺序加载密钥。
+
+**Out of scope:** 通用 DB/S3 轮换由 PRD-51 承接；生产 trust 与 signer 由 PRD-19 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 单个 HMAC 配置不能证明 previous 在窗口外失效 | `crates/orion-contracts/src/jwt.rs` |
+
+**Acceptance criteria:**
+
+- [ ] current key id 的 token 被接受。
+- [ ] previous key id 的 token 在重叠窗口内被接受。
+- [ ] previous key id 的 token 在窗口外被拒绝。
+- [ ] 未知 key id 的 token 被拒绝。
+- [ ] 重启按规定顺序加载 current/previous key ring。
+- [ ] key ring 只经受保护 secret file 读取。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-jwt.py rotation` 退出码 0 并覆盖窗口内外、未知 key id 与重启顺序。
+- [ ] `export RUN_ID="prd-52-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd52_` 退出码 0 且 prd52_* passed >= 1。
+
+**Full-suite trigger:** T-1：JWT key ring 轮换。
+
+**Dependencies:** PRD-19、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-contracts/src/jwt.rs`、`crates/orion-server/src/config.rs`、`scripts/deploy/issue-token.py`、`scripts/deploy/check-jwt.py`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确 current/previous 与窗口外拒绝，不改变 scope DTO。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：失败恢复原 key ring 并重启。
+
+**Security and privacy:** 密钥与真实 token 不进入日志或证据。
+
+**Performance budget:** 验签不引入网络调用或无限 TTL。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=JWT key ring 重叠轮换; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=3; prod-files=4; scope=M; deps=PRD-19,DEP-02; writeset=序列化于 PRD-19; release=independent; split-from=PRD-19; exception=N/A`
+
+### Task PRD-44: 内建 health-check
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 提供不依赖 curl/wget 的 `health-check` 子命令。
+
+**Out of scope:** readiness 路由由 PRD-09 承接；镜像 healthcheck 由 PRD-11 承接；测试进程生命周期由 PRD-01 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 正式入口尚无可复用的健康检查命令 | PRD-01 的正式入口 |
+
+**Acceptance criteria:**
+
+- [ ] `health-check` 直接检查 loopback `/v1/health`。
+- [ ] `health-check` 不调用 curl/wget 子进程。
+- [ ] 健康检查失败时非零退出且诊断脱敏。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-44-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_healthcheck -- --ignored --test-threads=1 prd44_` 退出码 0 且 prd44_* passed >= 1。
+- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出码 0。
+
+**Full-suite trigger:** T-4：新增 production_healthcheck ignored target。
+
+**Dependencies:** PRD-52、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/main.rs`、`crates/orion-server/tests/production_healthcheck.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/operations/server.md`、`docs/operations/ci.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 仅同步内建 health-check 的命令、超时和脱敏诊断；测试清理由 PRD-01 文档化，不改变 HTTP 路由。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：仅清理本次测试资源。
+
+**Security and privacy:** 不输出凭证、连接串或私有地址。
+
+**Performance budget:** 每次健康检查只发起一个有超时的 loopback 请求。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=内建 health-check; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-52,DEP-02; writeset=序列化于 PRD-52; release=independent; split-from=PRD-01; exception=N/A`
+
+### Task PRD-53: 私网 TLS 与来源拒绝
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 使用批准 profile 的 TLS 证书与 NTP 保护私网 proxy，校验权限、到期、轮换和来源拒绝。
+
+**Out of scope:** host 拓扑与 allowlist 由 PRD-07 承接；headers 转发由 PRD-54 承接；不强制 mTLS。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| host-network 下证书错误或来源过宽会直接暴露控制面 | PRD-07 的 proxy 边界 |
+
+**Acceptance criteria:**
+
+- [ ] 权限不合规的证书被拒绝。
+- [ ] 过期证书被拒绝。
+- [ ] 轮换后 proxy 使用新证书。
+- [ ] NTP 未同步时启动检查失败。
+- [ ] 非私网来源被拒绝。
+- [ ] 无效 Host 被拒绝。
+- [ ] 私网 client 经 TLS proxy 获得 health 成功响应。
+- [ ] 测试结束清理本次 RUN_ID CA/证书。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-proxy.py tls` 退出码 0 并覆盖证书、NTP 与来源拒绝。
+- [ ] `export RUN_ID="prd-53-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh tls` 退出码 0 并验证 health 与清理。
+
+**Full-suite trigger:** T-5：私网 TLS 与来源控制。
+
+**Dependencies:** PRD-07、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/nginx.conf`、`scripts/deploy/gen-test-ca.sh`、`scripts/deploy/check-proxy.py`、`scripts/deploy/proxy-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确 TLS profile、NTP 与来源拒绝，不新增公网入口。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：失败恢复原 proxy 配置并清理测试证书。
+
+**Security and privacy:** 证书与真实 token 不进入日志或证据。
+
+**Performance budget:** TLS 与来源检查均有超时，不开放额外 listener。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=私网 TLS 与来源拒绝; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-07,DEP-PRD-01; writeset=序列化于 PRD-07; release=independent; split-from=PRD-07; exception=N/A`
+
+### Task PRD-54: proxy 转发与三段可达
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 验证 Authorization、X-Request-Id、Last-Event-ID、Upgrade/Connection 的正确转发及 proxy/server/bucket 三段可达。
+
+**Out of scope:** TLS 来源控制由 PRD-53 承接；流式反压由 PRD-08/22 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 仅监听正确地址不能证明认证与流式请求能穿过 proxy | PRD-07 的 nginx 配置 |
+
+**Acceptance criteria:**
+
+- [ ] Authorization 按契约转发。
+- [ ] X-Request-Id 按契约转发。
+- [ ] Last-Event-ID 按契约转发。
+- [ ] Upgrade/Connection 按 WS 契约转发。
+- [ ] proxy 到 server 的请求可达。
+- [ ] server 到 bucket 的请求可达。
+- [ ] 转发与访问日志不泄露 secret。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-proxy.py forwarding` 退出码 0 并覆盖四类 header 与脱敏。
+- [ ] `export RUN_ID="prd-54-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh forwarding` 退出码 0 并验证三段可达。
+
+**Full-suite trigger:** T-5：proxy 转发与网络可达。
+
+**Dependencies:** PRD-53、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/nginx.conf`、`scripts/deploy/check-proxy.py`、`scripts/deploy/proxy-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确 header 与三段可达，不改变既有 DTO。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：仅清理本次 RUN_ID 测试资源。
+
+**Security and privacy:** 不向 client 或日志泄露凭证、签名 URL 或正文。
+
+**Performance budget:** 只转发 allowlist 请求，不增加额外连接或缓冲。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=proxy 转发与三段可达; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=3; scope=M; deps=PRD-53,DEP-PRD-01; writeset=序列化于 PRD-53; release=independent; split-from=PRD-07; exception=N/A`
+
+### Task PRD-55: SSE 缺口失败与断连清理
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 对 SSE gap timeout、满载缺 next、lagged、慢 client 与断连执行有界失败和 upstream 清理。
+
+**Out of scope:** 队列上限、keepalive 与 proxy buffering 由 PRD-08 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 有界缓冲仍需证明每种缺口都关闭流并释放任务 | `crates/orion-server/src/sse.rs` |
+
+**Acceptance criteria:**
+
+- [ ] 15 秒 gap timeout 输出 `unavailable`。
+- [ ] 满载缺 next 输出 `unavailable`。
+- [ ] lagged 输出 `unavailable`。
+- [ ] 缺口失败后关闭流。
+- [ ] 慢 client 释放 upstream 任务。
+- [ ] 客户端断连释放 upstream 任务。
+- [ ] 清理后的任务与内存保持有界。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-55-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd55_` 退出码 0 且 prd55_* passed >= 1。
+- [ ] `export RUN_ID="prd-55-stream-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh failure` 退出码 0 并验证关闭与清理。
+
+**Full-suite trigger:** T-5：SSE 缺口失败与清理。
+
+**Dependencies:** PRD-08、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/sse.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`scripts/deploy/check-streaming.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确缺口失败与清理，不改变错误帧契约。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：仅关闭本测试连接与任务。
+
+**Security and privacy:** 错误帧不携带 secret 或正文。
+
+**Performance budget:** 缺口 timeout 为 15 秒，清理后无后台任务残留。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=SSE 缺口失败与断连清理; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-08,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-08; release=independent; split-from=PRD-08; exception=N/A`
+
+### Task PRD-56: WS 协议心跳与超时
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 用 WS 协议 Ping/Pong 维护空闲连接，在 Pong 超时与断连时关闭 upstream，不借协议心跳续租。
+
+**Out of scope:** outbound 饱和由 PRD-22 承接；业务续租由 PRD-48 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 协议心跳与业务租约是两条独立路径 | `crates/orion-server/src/ws.rs` |
+
+**Acceptance criteria:**
+
+- [ ] idle 时发送协议 Ping。
+- [ ] 客户端 Pong 维持协议连接。
+- [ ] 协议 Ping/Pong 不写业务 `WsMessage::Heartbeat`。
+- [ ] Pong 超时关闭 upstream 任务。
+- [ ] 客户端断连不更新 lease。
+- [ ] proxy 超时与协议心跳周期相容。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-56-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd56_` 退出码 0 且 prd56_* passed >= 1。
+- [ ] `export RUN_ID="prd-56-stream-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh heartbeat` 退出码 0 并验证超时与断连。
+
+**Full-suite trigger:** T-5：WS 协议心跳与超时。
+
+**Dependencies:** PRD-22、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/ws.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`deploy/nginx.conf`、`scripts/deploy/check-streaming.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确协议心跳不续租，不新增业务消息。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：仅关闭本测试连接。
+
+**Security and privacy:** 心跳不包含 token、payload 或签名 URL。
+
+**Performance budget:** 心跳与超时均有界，慢 client 不保留后台任务。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=WS 协议心跳与超时; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=3; prod-files=3; scope=M; deps=PRD-22,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-22; release=independent; split-from=PRD-22; exception=N/A`
+
+### Task PRD-57: 运行期依赖故障与 janitor 退避
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 区分普通 pool/S3 临时故障与锁连接失效，分别执行 readiness 503、恢复、fail-closed 退出和 janitor 有界退避。
+
+**Out of scope:** readiness endpoint 与 probe 由 PRD-09 承接；staging 故障演练由 PRD-16 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 临时依赖错误不应与锁失效共用退出策略 | `crates/orion-server/src/janitor.rs`、`lib.rs` |
+
+**Acceptance criteria:**
+
+- [ ] 普通 pool 临时故障使 ready 返回 503。
+- [ ] S3 临时故障使 ready 返回 503。
+- [ ] 普通依赖恢复后自动 ready。
+- [ ] 锁连接失效关闭 listener。
+- [ ] 锁连接失效后有界非零退出。
+- [ ] janitor 对临时故障有界退避。
+- [ ] 不可恢复配置错误 fail-closed。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-57-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd57_` 退出码 0 且 prd57_* passed >= 1。
+- [ ] `export RUN_ID="prd-57-proxy-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh` 退出码 0 并验证内部 ready 与 proxy 404。
+
+**Full-suite trigger:** T-1：运行期依赖故障语义。
+
+**Dependencies:** PRD-09、DEP-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/lib.rs`、`http.rs`、`janitor.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确临时故障与失锁的区别，不改变错误 DTO。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：故障进程有界退出，不删除业务数据。
+
+**Security and privacy:** 诊断不输出连接串、token 或正文。
+
+**Performance budget:** 退避与退出均有界，不在故障时创建额外任务。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=运行期依赖故障与 janitor 退避; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=1; prod-files=3; scope=M; deps=PRD-09,DEP-02; writeset=序列化于 PRD-09; release=independent; split-from=PRD-09; exception=N/A`
+
+### Task PRD-58: staging WS 协议闭环
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 让 staging-worker 经 TLS proxy 完成 register、ack、output、target-status 与 complete，并保证队列、清理与日志有界。
+
+**Out of scope:** TLS/JWT/依赖配置由 PRD-20 承接；续租与重连由 PRD-48 承接；不执行真实 Buck2。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 安全客户端不等于真实协议闭环已执行 | PRD-20 的 staging-worker |
+
+**Acceptance criteria:**
+
+- [ ] 客户端实际完成 register。
+- [ ] 客户端实际完成 ack。
+- [ ] 客户端实际写入 output。
+- [ ] 客户端实际写入 target-status。
+- [ ] 客户端实际完成 complete。
+- [ ] WS 队列始终有界。
+- [ ] 退出关闭 socket 与子进程。
+- [ ] 日志不含 token 或正文。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-58-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh cargo test -p orion-test-support --test staging_worker -- --ignored --test-threads=1 prd58_` 退出码 0 且 prd58_* passed >= 1。
+- [ ] `export RUN_ID="prd-58-worker-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh protocol` 退出码 0 并完成实际协议闭环。
+
+**Full-suite trigger:** T-5：staging WS 协议闭环。
+
+**Dependencies:** PRD-20、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-test-support/src/bin/staging-worker.rs`、`crates/orion-test-support/tests/staging_worker.rs`、`scripts/deploy/staging-worker-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** staging 文档明确真实协议闭环，不新增 DTO 或生产 runner。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：仅清理本次 RUN_ID 资源。
+
+**Security and privacy:** 不输出 token、payload 或签名 URL。
+
+**Performance budget:** 队列、task/log 数和超时均有界。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=staging WS 协议闭环; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-20,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-20; release=independent; split-from=PRD-20; exception=N/A`
+
+### Task PRD-48: staging 业务续租与重连
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 让长任务每 20 秒以业务 `WsMessage::Heartbeat` 续租，并在有界重连后恢复，不把协议 Ping/Pong 当续租。
+
+**Out of scope:** 基础 WS 协议闭环由 PRD-58 承接；真实 runner 由 PT-05 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 业务租约需要在长任务与重连下单独验证 | PRD-58 的真实 WS 客户端 |
+
+**Acceptance criteria:**
+
+- [ ] 长任务每 20 秒发送业务 heartbeat 续租。
+- [ ] 协议 Ping/Pong 不延长业务 lease。
+- [ ] WS 重连在配置上限内完成。
+- [ ] 重连后的续租不产生重复 lease 行。
+- [ ] 重连后的 WS 队列保持有界。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-48-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh cargo test -p orion-test-support --test staging_worker -- --ignored --test-threads=1 prd48_` 退出码 0 且 prd48_* passed >= 1。
+- [ ] `export RUN_ID="prd-48-worker-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh reconnect` 退出码 0 并验证续租与重连。
+
+**Full-suite trigger:** T-5：staging 业务续租与重连。
+
+**Dependencies:** PRD-58、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-test-support/src/bin/staging-worker.rs`、`crates/orion-test-support/tests/staging_worker.rs`、`scripts/deploy/staging-worker-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** staging 文档明确业务续租与协议心跳的区别，不改变 DTO。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：仅清理本次 RUN_ID 资源。
+
+**Security and privacy:** 不输出 token、payload 或签名 URL。
+
+**Performance budget:** 20 秒业务 heartbeat，重连次数、队列与超时均有界。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=staging 业务续租与重连; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-58,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-58; release=independent; split-from=PRD-20; exception=N/A`
+
+### Task PRD-59: staging 隔离与匿名拒绝
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在独立 host 或隔离 network namespace 建立 staging 的持久 DB/bucket、hostname、端口与凭证，并验证匿名与跨 trust domain 拒绝。
+
+**Out of scope:** 生产 Compose 拓扑由 PRD-13 承接；staging 协议验收由 PRD-15 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 同一持久 namespace 或匿名权限会污染 staging/生产隔离 | PRD-13 的生产与 staging 配置 |
+
+**Acceptance criteria:**
+
+- [ ] staging 与生产使用独立持久 DB/bucket namespace、hostname、端口与凭证。
+- [ ] 匿名 PUT 被拒绝。
+- [ ] 匿名 LIST 被拒绝。
+- [ ] 匿名 GET 被拒绝。
+- [ ] 配置不包含 unsafe bypass。
+- [ ] staging token 不能通过生产验证。
+- [ ] 生产 token 不能通过 staging 验证。
+- [ ] staging 数据不写入生产持久 namespace。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-59-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/install-control-plane.sh --staging` 退出码 0，验证隔离、匿名拒绝、trust domain 与清理。
+
+**Full-suite trigger:** T-5：staging 隔离与匿名拒绝。
+
+**Dependencies:** PRD-13、DEP-02、DEP-PRD-01、DEP-PRD-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/compose.yaml`、`deploy/orion-server.env.example`、`scripts/deploy/install-control-plane.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** staging 文档明确隔离与匿名拒绝，不开放生产入口。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 仅清理本次 RUN_ID staging 资源，不删除生产 namespace。
+
+**Security and privacy:** staging 与生产凭证不共享，证据不含 token 或私有地址。
+
+**Performance budget:** 持久 namespace 独立于容器生命周期，测试资源有界。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=staging 隔离与匿名拒绝; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=1/8; landing=2; prod-files=3; scope=M; deps=PRD-13,DEP-02,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-13; release=independent; split-from=PRD-13; exception=N/A`
+
+### Task PRD-60: 写入冻结与一致性水位
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 有界停止 server/janitor 的写入，关闭 listener 与写入连接，并记录 DB watermark 与每个 attempt 的 committed sequence。
+
+**Out of scope:** 正文加密备份由 PRD-14 承接；失败解冻由 PRD-61 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 未冻结的 DB/object 写入不能形成一致备份水位 | PRD-14 的备份协议 |
+
+**Acceptance criteria:**
+
+- [ ] server 在冻结期限内停止接受新写入。
+- [ ] janitor 停止处理新到期 lease。
+- [ ] listener 已关闭。
+- [ ] 写入连接已关闭。
+- [ ] 快照记录一致的 DB watermark。
+- [ ] 快照记录每个 attempt 的 committed sequence。
+- [ ] 1 GiB 基线的冻结窗口不超过 15 分钟。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-backup.py freeze && scripts/ci/check-deployment-artifacts.sh` 退出码 0。
+- [ ] `export RUN_ID="prd-60-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh freeze` 退出码 0 并验证停止、连接与水位。
+
+**Full-suite trigger:** T-5：写入冻结与一致性水位。
+
+**Dependencies:** PRD-36、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/freeze-writes.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 备份 runbook 明确冻结与水位，不改变业务 DTO。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 冻结失败恢复原调用路径，不修改原 namespace。
+
+**Security and privacy:** 证据不含 secret 或原始正文。
+
+**Performance budget:** 1 GiB 基线冻结 <=15 分钟。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=写入冻结与一致性水位; recovery=compensating; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-36,DEP-PRD-01; writeset=序列化于 PRD-36; release=independent; split-from=PRD-14; exception=N/A`
+
+### Task PRD-61: 备份失败解冻与告警
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在备份失败时丢弃部分结果，恢复原调用路径并发出告警，不把部分备份视为有效。
+
+**Out of scope:** 成功备份由 PRD-14 承接；隔离恢复由 PRD-23 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 失败备份若不解冻会扩大停机，若保留部分结果会伪装可恢复 | PRD-14 的成功完成协议 |
+
+**Acceptance criteria:**
+
+- [ ] 失败路径丢弃部分备份结果。
+- [ ] 失败路径恢复原调用路径并解冻。
+- [ ] 失败路径触发告警。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-backup.py failure && scripts/ci/check-deployment-artifacts.sh` 退出码 0。
+- [ ] `export RUN_ID="prd-61-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh failure` 退出码 0 并验证丢弃、解冻与告警。
+
+**Full-suite trigger:** T-5：备份失败恢复。
+
+**Dependencies:** PRD-14、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/unfreeze-writes.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 备份 runbook 明确失败解冻与告警，不伪造完成状态。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 原 namespace 不变，仅丢弃本次部分备份。
+
+**Security and privacy:** 告警不含 secret 或原始正文。
+
+**Performance budget:** 失败清理与解冻均有界，不保留部分有效备份。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=备份失败解冻与告警; recovery=compensating; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-14,DEP-PRD-01; writeset=序列化于 PRD-14; release=independent; split-from=PRD-14; exception=N/A`
+
+### Task PRD-62: 恢复 DB 权限生命周期
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 用短效管理身份创建隔离空库与限定 restore role，完成 `pg_restore` 后撤销临时权限并签发新库专用 runtime credential。
+
+**Out of scope:** 对象正文恢复与 RTO 由 PRD-23 承接；来源只读身份由 PRD-36 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 恢复不能遗留长期管理或高权限 restore role | PRD-23 的恢复边界 |
+
+**Acceptance criteria:**
+
+- [ ] 短效管理身份创建隔离空 DB。
+- [ ] restore role 仅能写入隔离恢复 DB。
+- [ ] `pg_restore` 实际恢复到隔离 DB。
+- [ ] 恢复后撤销管理身份。
+- [ ] 恢复后撤销 restore role。
+- [ ] runtime credential 仅能访问新 DB。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-backup.py restore-db && scripts/ci/check-deployment-artifacts.sh` 退出码 0。
+- [ ] `export RUN_ID="prd-62-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh restore-db` 退出码 0 并验证实际恢复与权限撤销。
+
+**Full-suite trigger:** T-5：恢复 DB 权限生命周期。
+
+**Dependencies:** PRD-61、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/bootstrap-restore-db.sh`、`scripts/deploy/restore.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 恢复 runbook 明确短效管理、role 撤销与 runtime credential，不修改原库。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 仅清理新 RUN_ID DB 与临时角色，不修改原 namespace。
+
+**Security and privacy:** 管理身份短效，证据不含连接串或 secret。
+
+**Performance budget:** 建库、恢复与撤权均有界，不保留长期高权限身份。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=恢复 DB 权限生命周期; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=5; scope=M; deps=PRD-61,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-61; release=independent; split-from=PRD-23; exception=N/A`
+
+### Task PRD-74: TTL 停止后的客户端恢复
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在候选镜像前证明停止超过 lease TTL 后真实 WS 客户端能有界重连，且不伪造完成状态。
+
+**Out of scope:** 重新获锁 fence 与未过期 replay 由 PRD-46 承接；维护静默由 PRD-63 承接；staging 环境故障演练由 PRD-67 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| TTL 停止后的客户端恢复不能重复用 fence/replay 结果冒充，也不能混入备份告警验收 | PRD-46 的租约重放与 PRD-48 的真实 WS 客户端 |
+
+**Acceptance criteria:**
+
+- [ ] 停止超过 lease TTL 后，真实 WS 客户端在有界时间内实际重连。
+- [ ] 已过期的 attempt 不因重连或恢复而伪造完成状态。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-74-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd74_` 退出码 0 且 prd74_* passed >= 1，分别覆盖 TTL 停止重连与过期完成拒绝。
+- [ ] `export RUN_ID="prd-74-worker-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh recovery` 退出码 0，验证真实 WS 客户端 TTL 停止重连与不伪造完成。
+
+**Full-suite trigger:** T-1：TTL 停止后的客户端恢复。
+
+**Dependencies:** PRD-46、PRD-48、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `crates/orion-server/src/lib.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`scripts/deploy/staging-worker-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 运维文档明确 TTL 停止后的客户端恢复；fence/replay 由 PRD-46 文档化，不改变备份静默。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 本卡必须在 PRD-11 候选前完成；恢复失败停止候选并保留未完成任务。后续运行时缺陷只能由镜像前新运行卡修复并发布新 candidate。
+
+**Security and privacy:** 重连与恢复诊断不包含 token、payload 或连接凭证。
+
+**Performance budget:** 重连有界，只处理 TTL 停止场景，不重复全量 lease replay。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=TTL 停止客户端恢复; recovery=compensating; complete=yes; self-contained=yes; AC=2/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-46,PRD-48,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-48; release=independent; split-from=PRD-63; exception=N/A`
+
+### Task PRD-63: 维护静默与告警失败观察
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 由 `orion-backup.service` 的 ExecStartPre 调用 bundle 内的 `monitor.sh silence --seconds 1200`，通过 Alertmanager runtime API 建立仅覆盖预期 readiness/重启告警的 20 分钟静默。Alertmanager 不可达时经现有原子 textfile 协议递增 informational 的 `orion_backup_silence_failures_total` 并记录明确失败的脱敏日志，但继续备份，避免 RPO 依赖告警栈；该 counter 可在 Alertmanager 恢复后查询，不替代 PRD-28 备份失败告警。`ORION_TEST_SILENCE_SECONDS` 仅在 `ORION_SMOKE=1` 且存在本卡 `RUN_ID` 的 smoke 入口接受 1 至 1200 秒，systemd 生产路径忽略该变量。
+
+**Out of scope:** lease 恢复由 PRD-74 承接；timer 与备份年龄告警由 PRD-28 承接；staging 故障演练由 PRD-67 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 永久静默会掩盖真实故障，备份不能依赖 Alertmanager 可用 | 本卡的 ExecStartPre 与告警失败场景 |
+
+**Acceptance criteria:**
+
+- [ ] `monitor.sh silence` 创建的规则仅匹配预期 readiness/重启告警。
+- [ ] 静默在 20 分钟后自动过期。
+- [ ] 测试 TTL 仅在 `ORION_SMOKE=1` 且存在本卡 RUN_ID 时生效，范围为 1 至 1200 秒。
+- [ ] systemd 生产路径忽略 `ORION_TEST_SILENCE_SECONDS`。
+- [ ] `orion-backup.service` 在备份前实际执行静默创建。
+- [ ] Alertmanager 不可达时递增 informational 的 `orion_backup_silence_failures_total`。
+- [ ] Alertmanager 不可达时记录明确失败的脱敏日志，不记录静默成功。
+- [ ] Alertmanager 不可达时仍继续备份。
+
+**Verification:**
+
+- [ ] `python3 scripts/deploy/check-backup.py maintenance && scripts/ci/check-deployment-artifacts.sh` 退出码 0，校验生产值为 1200 秒、ExecStartPre、systemd 忽略测试 TTL、informational counter/log 与继续备份。
+- [ ] `export ORION_SMOKE=1 && export ORION_TEST_SILENCE_SECONDS=1 && export RUN_ID="prd-63-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh maintenance` 退出码 0，验证 smoke TTL 上限、缺失 RUN_ID 时拒绝 override、静默过期、API 失败 counter/log 与继续备份，不包含 lease 场景。
+
+**Full-suite trigger:** T-5：维护静默与告警失败观察。
+
+**Dependencies:** PRD-23、PRD-74、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `deploy/orion-backup.service`、`scripts/deploy/monitor.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 备份 runbook 明确生产静默期限、smoke TTL 限制、informational counter/log 与继续备份，不包含 lease 恢复。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 失败解除本 RUN_ID 静默并恢复原调用路径；告警创建失败本身不解除备份或阻断解冻。
+
+**Security and privacy:** 告警、counter 与证据不含 secret 或正文。
+
+**Performance budget:** 生产与测试静默均最多 1200 秒，告警失败不增加备份等待。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=维护静默与告警失败观察; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=3; prod-files=5; scope=M; deps=PRD-23,PRD-74,DEP-PRD-01; writeset=序列化于 PRD-23; release=independent; split-from=PRD-28; exception=N/A`
+
+### Task PRD-73: operations run 选择
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 交付 `resolve-operations-run.sh` 的 component/final 唯一 run 选择，精确匹配 mode、source、release head 与 `workflow_dispatch` 标题。
+
+**Out of scope:** 维护静默由 PRD-63 承接；状态与安装记录校验由 PRD-77 承接；operations 发布由 PRD-37 至 PRD-40/31 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 尚无 operations resolver，不能将 component/final dispatch 绑定唯一 run | 当前无 `resolve-operations-run.sh` |
+
+**Acceptance criteria:**
+
+- [ ] 空 run 集合 fail-closed。
+- [ ] 多个匹配 run fail-closed。
+- [ ] `displayTitle` 的 mode 与请求 component/final 不符时 fail-closed。
+- [ ] 标题中的 source/head 与输入不符时 fail-closed。
+- [ ] 非正整数 run ID fail-closed。
+- [ ] 非 `workflow_dispatch` run 不被选择。
+- [ ] 等待唯一 run 超时 fail-closed。
+- [ ] 精确 mode/source/head 的唯一 run 返回一个正整数 ID。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-resolvers.sh --operations-selection && scripts/deploy/check-release-resolvers.sh --image` 全部退出码 0，逐项覆盖本卡选择结果并重验既有镜像 fixture，防止共享 checker 回归。
+- [ ] `bash -n scripts/deploy/resolve-operations-run.sh scripts/deploy/check-release-resolvers.sh` 通过，普通赋值接收结果后才 export。
+
+**Full-suite trigger:** T-2：operations run 选择。
+
+**Dependencies:** PRD-63、DEP-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/resolve-operations-run.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确 component/final 的标题、source/head 与唯一 run 选择；不处理安装记录。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：选择失败不发布 component 或 final。
+
+**Security and privacy:** 仅通过 gh-as read 查询 run，不读取 secret 或输出私有地址。
+
+**Performance budget:** 有界轮询与精确过滤，失败不等待发布总超时。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=operations run 选择; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-63,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-63; release=independent; split-from=PRD-37; exception=N/A`
+
+### Task PRD-82: operations wait-created 状态
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 为 operations resolver 的 `--wait-created` 分别验证 queued 与 in_progress 的有界等待，不把两种状态合并为一个成功结果。
+
+**Out of scope:** component/final 唯一选择由 PRD-73 承接；completed-success 与记录校验由 PRD-77 承接；镜像等待由 PRD-81 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| queued 与 in_progress 是两个独立可观察的等待行为 | PRD-73 的 component/final 唯一 run 选择 |
+
+**Acceptance criteria:**
+
+- [ ] queued fixture 在有界等待后出现唯一匹配 run，再核对其身份，不直接当作 completed/success。
+- [ ] in_progress fixture 在有界等待后出现唯一匹配 run，再核对其身份，不直接当作 completed/success。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-resolvers.sh --operations-wait && scripts/deploy/check-release-resolvers.sh --operations-selection && scripts/deploy/check-release-resolvers.sh --image` 全部退出码 0，分别证明两种等待状态，重验唯一选择并防止镜像 resolver 回归。
+- [ ] `bash -n scripts/deploy/resolve-operations-run.sh scripts/deploy/check-release-resolvers.sh` 通过，等待次数与 timeout 均有界。
+
+**Full-suite trigger:** T-2：operations wait-created 状态。
+
+**Dependencies:** PRD-73、DEP-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/resolve-operations-run.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明分别列出 queued 与 in_progress 的等待语义，不合并为 completed-success。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：等待失败或超时均不发布，不修改 run。
+
+**Security and privacy:** 仅使用 DEP-PRD-04 只读查询，不输出 token 或私有地址。
+
+**Performance budget:** 每种状态都有独立有界轮询和确定超时，不无限等待。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=operations wait-created 状态; recovery=revert; complete=yes; self-contained=yes; AC=2/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-73,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-73; release=independent; split-from=PRD-77; exception=N/A`
+
+### Task PRD-77: operations run 状态与记录校验
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 为 operations resolver 增加 completed-success 模式，并校验 Environment source 以及 installed-record 的 source/head；PRD-82 已分别覆盖 queued/in_progress，只有本卡支持 installed-record 读取。
+
+**Out of scope:** 唯一选择由 PRD-73 承接；最终发布与安装分别由 PRD-31/75/49 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| component/final 的唯一 run 仍有状态与记录错配风险 | PRD-73 的选择契约 |
+
+**Acceptance criteria:**
+
+- [ ] `--completed-success` 对精确匹配且 completed/success 的唯一 run 返回原正整数 run ID。
+- [ ] `--completed-success` 拒绝 in_progress。
+- [ ] `--completed-success` 拒绝 failure。
+- [ ] `--completed-success` 拒绝 cancelled。
+- [ ] 使用 Environment 的模式缺少 `OPERATIONS_SOURCE_SHA` 时 fail-closed。
+- [ ] 非 installed-record 模式缺少显式 release/final head 时 fail-closed；本地记录模式的 head 从 record 读取。
+- [ ] installed-record 的 source 与本次请求已确定的 final source 不一致时 fail-closed；PRD-18 只使用本地记录与 final run 交叉校验，不读取 Environment。
+- [ ] installed-record 的 head 与实际 final run 的 head 不一致时 fail-closed。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-resolvers.sh --operations-state` 退出码 0，覆盖 completed-success 正例、三种状态拒绝、Environment 缺值、非记录模式 head 缺值和记录/head 不符。
+- [ ] `scripts/deploy/check-release-resolvers.sh --operations-wait && scripts/deploy/check-release-resolvers.sh --image && scripts/deploy/check-release-resolvers.sh --operations` 全部退出码 0，同时重跑 PRD-82 两种等待状态与两条 resolver 的 selection/state，并证明镜像 resolver 不接受 installed-record；`scripts/ci/run-integration.sh` 包含 operations checker 的非 root fixture 门。
+- [ ] 在本卡精确实现提交且 CI 成功后，执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$(libra rev-parse HEAD)" && export RESOLVER_TOOL_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RESOLVER_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production --body "${RESOLVER_TOOL_SHA}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" = "${RESOLVER_TOOL_SHA}"'`，只作初始登记；PRD-90/102 不写 protected variable，最终由 PRD-96 重新登记并替换固定 root。
+
+**Full-suite trigger:** T-2：operations run 状态与记录。
+
+**Dependencies:** PRD-82、DEP-02、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/resolve-operations-run.sh`、`scripts/deploy/check-release-resolvers.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确 operations 的 completed-success 与 installed-record；PRD-18 只读本地记录，不读取 Environment variable。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：记录或状态不符不下载、不安装 artifact。
+
+**Security and privacy:** installed-record 只读取本地非秘密记录；Environment 读取只属于显式 gh-as read 调用。
+
+**Performance budget:** 轮询有界，失败状态立即拒绝，不重复下载或安装。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=operations run 状态与记录; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=3; scope=S; deps=PRD-82,DEP-02,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-82; release=independent; split-from=PRD-37; exception=N/A`
+
+### Task PRD-79: installer 原子安装与记录
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 实现 bundle 外 `install-operations.sh` 的只读目录安装、ops.env 与 release record 写入、current 原子切换和失败恢复；以独立 rootful checker 验证实际安装行为。
+
+**Out of scope:** 工具来源与写入前守门由 PRD-75 承接；拒绝与 record 失败恢复由 PRD-80 承接；staging/生产 host 执行由 PRD-49 承接；bundle 生成由 PRD-31 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| final bundle 不会自行提供 root 权限、原子 current 或安装记录 | OPS-RELEASE-CONTRACT 的安装边界 |
+
+**Acceptance criteria:**
+
+- [ ] `${ORION_OPS_ROOT}/<deployment_sha>` 安装为 root:root/0755 的只读路径。
+- [ ] current 临时链接与 current 位于同一文件系统。
+- [ ] 成功安装以原子 rename 更新 current。
+- [ ] 失败安装保持旧 current。
+- [ ] 回切恢复原 current。
+- [ ] `/etc/orion2/ops.env` 以 root:root/0644 原子写入且仅含非敏感路径配置。
+- [ ] `operations-release.json` schema 完整包含 source/head/run ID、archive checksum、install_tool_sha、调用路径与 blob ID。
+- [ ] 成功写入的 record 与 current 指向的 deployment SHA、实际 final run 完全一致。
+
+**Verification:**
+
+- [ ] `test "$(id -u)" -eq 0 && scripts/deploy/check-installer-install.sh` 退出码 0，在 rootful 临时 root 分别覆盖八类安装结果与成功一致性，trap 清理且不依赖 PRD-49 包装安装行为；record 失败恢复由 PRD-80 验证。
+- [ ] `bash -n scripts/deploy/install-operations.sh scripts/deploy/verify-operations.sh scripts/deploy/check-installer-install.sh` 通过；`scripts/ci/run-integration.sh` 包含该 checker 的非 root fixture 门。
+
+**Full-suite trigger:** T-2：installer 原子安装与记录。
+
+**Dependencies:** PRD-31、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/install-operations.sh`、`scripts/deploy/verify-operations.sh`、`scripts/deploy/check-installer-install.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确只读安装树、ops.env、record schema、current 原子切换与失败恢复；不声明 host 已安装。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 本卡恢复原 current 与 ops.env，不重写已发布 deployment 目录；record 写入失败的恢复由 PRD-80 验证。
+
+**Security and privacy:** 仅安装显式成员，record 不含 secret、token、私有地址或签名 URL。
+
+**Performance budget:** 安装仅复制显式成员，临时文件与 current 位于同一文件系统，所有操作有界。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=installer 原子安装与记录; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-31,DEP-PRD-01; writeset=序列化于 PRD-31; release=independent; split-from=PRD-49; exception=N/A`
+
+### Task PRD-75: 安装工具来源与写入前守门
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 交付 `install-operations.sh --check-only` 与 installer 内置写入前守门，比对 HEAD、真实路径和外部提供的预期 blob；PRD-80 最后完成失败恢复并登记最终 `ORION_INSTALLER_BLOB_ID`，供 PRD-49 在自身干净 detached、CI 成功的提交执行。
+
+**Out of scope:** installer 原子安装与成功记录由 PRD-79 承接；写入前拒绝由 PRD-85 承接；拒绝、record 失败恢复与最终 blob 登记由 PRD-80 承接；staging/生产 host 执行由 PRD-49 承接；bundle 生成由 PRD-31 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| CI 成功不证明正在执行的 installer 干净、detached 或字节一致，blob 也不能由 installer 自证 | PRD-79 的 installer 与 OPS-RELEASE-CONTRACT 的 source/tooling checkout |
+
+**Acceptance criteria:**
+
+- [ ] `--check-only` 要求当前 HEAD 等于完整 `INSTALL_TOOL_SHA`，不相等时在任何 host 写入前退出。
+- [ ] `--check-only` 要求 HEAD 为 detached，才允许进入后续安装。
+- [ ] staged、unstaged 与 untracked 变更组成的完整状态快照必须为空。
+- [ ] 调用路径必须是 checkout 内 `scripts/deploy/install-operations.sh` 的 regular non-symlink 文件。
+- [ ] 调用文件的 `libra ls-tree` blob ID 必须匹配 `INSTALL_TOOL_SHA` 的树和外部提供的预期 blob，最终由 PRD-80 登记为 `ORION_INSTALLER_BLOB_ID`，不允许 installer 自报期望值。
+- [ ] 调用文件内容 SHA-256 必须等于 `libra cat-file` 对该固定 blob 的内容计算结果。
+- [ ] installer 在首次 host 写入前以 `check-ci-green.sh` 验证 `INSTALL_TOOL_SHA`，不得只在安装后检查。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-installer-gate.sh` 退出码 0，覆盖正确 HEAD、固定 blob/内容、真实 non-symlink 调用路径与无写入正例；写入前拒绝由 PRD-85 执行，其他拒绝与 record 失败恢复由 PRD-80 执行。
+- [ ] `bash -n scripts/deploy/install-operations.sh scripts/deploy/verify-operations.sh scripts/deploy/check-installer-gate.sh` 通过，`--check-only` 不产生安装状态变更；`scripts/ci/run-integration.sh` 包含该 checker 的非 root fixture 门。
+
+**Full-suite trigger:** T-2：安装工具来源与写入前守门。
+
+**Dependencies:** PRD-79、DEP-PRD-01、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/install-operations.sh`、`scripts/deploy/verify-operations.sh`、`scripts/deploy/check-installer-gate.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明明确外部预期 blob、PRD-49 实际 install_tool_sha、detached/clean/non-symlink 和写入前 CI 守门；最终 blob 登记由 PRD-80 文档化。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** 守门失败不进入安装；拒绝与 record 失败恢复由 PRD-80 验证。
+
+**Security and privacy:** 不接受替换路径或 dirty 工具，不读取 secret；最终 Environment 只登记非秘密 blob ID。
+
+**Performance budget:** 只读取 Libra 对象与当前文件，不复制 bundle、不写 host，所有检查有界。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=安装工具写入前守门; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-79,DEP-PRD-01,DEP-PRD-04; writeset=序列化于 PRD-79; release=independent; split-from=PRD-49; exception=N/A`
+
+### Task PRD-85: installer 写入前拒绝
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 实现并验证 installer 在首次 host 写入前的四类拒绝，分别处理 HEAD 不符、预期 blob 不符、内容 hash 不符和 CI 非绿，不改变任何安装状态。
+
+**Out of scope:** 来源守门正例由 PRD-75 承接；dirty/attached/symlink、installed 错配与 record 失败恢复由 PRD-80 承接；最终 blob 登记由 PRD-80 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 正确的守门不能只验证正例，拒绝必须发生在任何 host 写入之前 | PRD-75 的 `--check-only` 与 PRD-79 的安装路径 |
+
+**Acceptance criteria:**
+
+- [ ] `--check-only` 的 HEAD 与 `INSTALL_TOOL_SHA` 不一致时，在任何 host 写入前拒绝，安装根、ops.env、current 与 record 完全不变。
+- [ ] installer blob 与预期 blob 不一致时，在任何 host 写入前拒绝，安装根、ops.env、current 与 record 完全不变。
+- [ ] installer 内容 SHA-256 与固定 blob 的 `libra cat-file` 内容不一致时，在任何 host 写入前拒绝，安装根、ops.env、current 与 record 完全不变。
+- [ ] `check-ci-green.sh` 非绿时，在任何 host 写入前拒绝，安装根、ops.env、current 与 record 完全不变。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-installer-gate.sh && scripts/deploy/check-installer-gate.sh --prewrite-rejection-fixtures` 全部退出码 0，先重跑 PRD-75 正例，再分别注入四类拒绝并逐一断言安装状态前后相等。
+- [ ] `bash -n scripts/deploy/install-operations.sh scripts/deploy/verify-operations.sh scripts/deploy/check-installer-gate.sh` 通过；`scripts/ci/run-integration.sh` 包含该模式的非 root fixture 门。
+
+**Full-suite trigger:** T-2：installer 写入前拒绝。
+
+**Dependencies:** PRD-75、DEP-PRD-01、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/install-operations.sh`、`scripts/deploy/verify-operations.sh`、`scripts/deploy/check-installer-gate.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明分别列出 HEAD、blob、内容 hash 和 CI 非绿的写入前拒绝与无状态变化；不重复 PRD-80 的失败恢复。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 任一拒绝保持安装根、ops.env、current 与 record 不变，修复后重新测试、推送并登记新 blob。
+
+**Security and privacy:** 不读取 secret，不输出 token、私有地址或签名 URL，fixture 只含非敏感标识。
+
+**Performance budget:** 拒绝在首次写入前有界完成，不复制 bundle，不留下临时安装状态。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=installer 写入前拒绝; recovery=compensating; complete=yes; self-contained=yes; AC=4/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-75,DEP-PRD-01,DEP-PRD-04; writeset=序列化于 PRD-75; release=independent; split-from=PRD-75; exception=N/A`
+
+### Task PRD-80: installer 拒绝与失败恢复
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 实现 installer 的独立拒绝与 record 写入失败恢复，成为最后允许修改 `install-operations.sh` 的卡；全部测试通过后才登记最终 `ORION_INSTALLER_BLOB_ID`。fixture-only fault guard 已由 PRD-88 交付。
+
+**Out of scope:** 原子安装与成功记录由 PRD-79 承接；来源守门由 PRD-75/85 承接；fault guard 由 PRD-88 承接；两个 host 执行由 PRD-49 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 拒绝与 record 失败恢复必须由可修改 installer 的卡拥有，不能提前固定 blob 或只补测试 | PRD-79/75/88 的安装、来源与 fault guard 契约 |
+
+**Acceptance criteria:**
+
+- [ ] staged 变更被拒绝，安装根、ops.env、current 与 record 完全不变。
+- [ ] unstaged 变更被拒绝，安装根、ops.env、current 与 record 完全不变。
+- [ ] untracked 变更被拒绝，安装根、ops.env、current 与 record 完全不变。
+- [ ] attached HEAD 被拒绝，安装根、ops.env、current 与 record 完全不变。
+- [ ] symlink 调用路径被拒绝，安装根、ops.env、current 与 record 完全不变。
+- [ ] `--installed` 发现 HEAD 与 install_tool_sha 不一致时失败，current 与 record 完全不变。
+- [ ] record 写入失败时恢复原 current 与原 record，不留下新 record 或指向新 deployment 的 current；注入只能通过 PRD-88/94 guard。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-installer-gate.sh && scripts/deploy/check-installer-gate.sh --prewrite-rejection-fixtures && scripts/deploy/check-installer-gate.sh --rejection-fixtures` 全部退出码 0，分别覆盖 staged、unstaged、untracked、attached HEAD、symlink 和 installed HEAD 错配。
+- [ ] `scripts/deploy/check-installer-install.sh --fault-guard-fixtures && scripts/deploy/check-installer-install.sh --fault-sentinel-fixtures && scripts/deploy/check-installer-install.sh && scripts/deploy/check-installer-install.sh --failure-fixtures` 全部退出码 0，先重验 PRD-88 五种与 PRD-94 六种 guard 结果及 PRD-79 成功模式，再注入 record 写入失败并验证恢复；CI 包含全部非 root fixture。
+- [ ] 在本卡精确实现提交且 CI 成功后，执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && INSTALL_TOOL_SHA="$(libra rev-parse HEAD)" && export INSTALL_TOOL_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${INSTALL_TOOL_SHA}" && INSTALLER_BLOB_ID="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/install-operations.sh)" && export INSTALLER_BLOB_ID && test "$(libra cat-file -p "${INSTALLER_BLOB_ID}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "$(pwd -P)/scripts/deploy/install-operations.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set ORION_INSTALLER_BLOB_ID --env production --body "${INSTALLER_BLOB_ID}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_INSTALLER_BLOB_ID --env production)" = "${INSTALLER_BLOB_ID}"'`，登记最终固定 blob 供 PRD-49 的 `--expected-blob-id` 比对。
+
+**Full-suite trigger:** T-2：installer 拒绝与失败恢复。
+
+**Dependencies:** PRD-94、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/install-operations.sh`、`scripts/deploy/verify-operations.sh`、`scripts/deploy/check-installer-gate.sh`、`scripts/deploy/check-installer-install.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明分别列出六类拒绝、record 失败恢复与最终 blob 登记；fault guard 由 PRD-88/94 文档化。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 失败恢复原 current 与 record，禁止只恢复其中一个或以事后错误状态冒充回滚成功；修复后重新测试、推送并登记新 blob。
+
+**Security and privacy:** 不读取 secret，不输出 token、私有地址或签名 URL，fixture 与 Environment 只含非秘密标识。
+
+**Performance budget:** 所有拒绝有界且不复制 bundle，失败恢复只处理本次安装临时状态。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=installer 拒绝与失败恢复; recovery=compensating; complete=yes; self-contained=yes; AC=7/8; VER=3/8; landing=2; prod-files=5; scope=M; deps=PRD-94,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-94; release=independent; split-from=PRD-75; exception=N/A`
+
+### Task PRD-49: staging 与生产安装执行
+
+**Task type:** release
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在批准的 staging 与生产 host 执行 PRD-79 的 installer，run 来源始终是 production Environment，安装目标单独指定。实际 `install_tool_sha` 是 PRD-49 的干净 detached、CI 成功提交，root HEAD 必须先匹配受保护输入 `ORION_EXPECTED_INSTALL_TOOL_SHA`，不得由 root 自行决定；installer blob 必须等于 PRD-80 最终登记值。每次执行先 `--check-only`，再 final unchanged 验证、安装和 `--installed` 重验。
+
+**Out of scope:** 最终 bundle 生成由 PRD-31 承接；installer 原子安装由 PRD-79 承接；工具来源与写入前守门由 PRD-75 承接；拒绝恢复与最终 blob 登记由 PRD-80 承接；生产流量切换由 PRD-17 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 离线的原子安装与守门 fixture 不等于两个目标 host 已执行同一 final run | PRD-79、PRD-75 与 OPS-RELEASE-CONTRACT |
+
+**Acceptance criteria:**
+
+- [ ] staging host 的默认根安装通过 stat、readlink 与 record 校验。
+- [ ] 生产 host 的默认根安装通过 stat、readlink 与 record 校验。
+- [ ] `--final --assert-unchanged` 只从 PRD-31 的 `RELEASE_TOOL_ROOT` 执行；`--final --installed` 只从 HEAD 匹配 `ORION_EXPECTED_INSTALL_TOOL_SHA` 的 PRD-49 clean detached、CI-green `INSTALL_TOOL_ROOT` 执行，且 verifier blob 与该提交一致。
+
+**Verification:**
+
+- [ ] 从本卡 release checkout 启动，另以 PRD-96 精确提交的 clean detached `FIXED_RESOLVER_ROOT` 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" && CALLER_CHECKOUT_ROOT="$(pwd -P)" && CALLER_GH_AS_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export CALLER_CHECKOUT_ROOT CALLER_GH_AS_BLOB && CALLER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export RESOLVER_TOOL_SHA CALLER_RESOLVER_BLOB EXPECTED_GH_AS_BLOB && test -n "${FIXED_RESOLVER_ROOT}" && test "${FIXED_RESOLVER_ROOT:0:1}" = "/" && test -d "${FIXED_RESOLVER_ROOT}" && ! test -L "${FIXED_RESOLVER_ROOT}" && test -f "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && ! test -L "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && cd "${FIXED_RESOLVER_ROOT}" && test "$(libra rev-parse HEAD)" = "${RESOLVER_TOOL_SHA}" && test -z "$(libra status --short)" && ! libra symbolic-ref HEAD >/dev/null 2>&1 && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" = "${CALLER_RESOLVER_BLOB}" && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && test "${CALLER_GH_AS_BLOB}" = "${EXPECTED_GH_AS_BLOB}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_CONSUMER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-operations-run.sh)" && EXPECTED_CONSUMER_CHECKER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/check-release-resolvers.sh)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_RESOLVER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && libra ls-tree HEAD scripts/deploy/check-release-resolvers.sh scripts/deploy/resolve-operations-run.sh scripts/deploy/gh-as.sh && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --operations && scripts/deploy/check-release-resolvers.sh --operations-root-fixtures'`，实际比对 caller/fixed-root resolver blob 与 fixed/pinned-root gh-as blob，不经本卡可变 wrapper 自证。
+- [ ] 在 staging host 以 DEP-PRD-04 只读证据身份执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && test "$(id -u)" -eq 0 && test -n "${FIXED_RESOLVER_ROOT}" && test "${FIXED_RESOLVER_ROOT:0:1}" = "/" && test -d "${FIXED_RESOLVER_ROOT}" && ! test -L "${FIXED_RESOLVER_ROOT}" && test -f "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && ! test -L "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && RESOLVER_TOOL_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" && export RESOLVER_TOOL_SHA && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra rev-parse HEAD)" = "${RESOLVER_TOOL_SHA}" && test -z "$(cd "${FIXED_RESOLVER_ROOT}" && libra status --short)" && ! (cd "${FIXED_RESOLVER_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export EXPECTED_GH_AS_BLOB && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_HOST_RESOLVER_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-operations-run.sh)" && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra cat-file -p "${EXPECTED_HOST_RESOLVER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" | cut -d\  -f1)" && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && test -n "${INSTALL_TOOL_ROOT}" && export INSTALL_TOOL_ROOT && INSTALL_TOOL_SHA="$(cd "${INSTALL_TOOL_ROOT}" && libra rev-parse HEAD)" && export INSTALL_TOOL_SHA && test -n "${ORION_EXPECTED_INSTALL_TOOL_SHA}" && export ORION_EXPECTED_INSTALL_TOOL_SHA && test "${INSTALL_TOOL_SHA}" = "${ORION_EXPECTED_INSTALL_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${INSTALL_TOOL_ROOT}" --expected-head "${INSTALL_TOOL_SHA}" && EXPECTED_INSTALLED_VERIFIER_BLOB="$(cd "${INSTALL_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${INSTALL_TOOL_SHA}" scripts/deploy/verify-operations.sh)" && test "$(cd "${INSTALL_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_INSTALLED_VERIFIER_BLOB}" && test "$(cd "${INSTALL_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_INSTALLED_VERIFIER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${INSTALL_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && EXPECTED_INSTALLER_BLOB_ID="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_INSTALLER_BLOB_ID --env production)" && export EXPECTED_INSTALLER_BLOB_ID && test "$(cd "${INSTALL_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${INSTALL_TOOL_SHA}" scripts/deploy/install-operations.sh)" = "${EXPECTED_INSTALLER_BLOB_ID}" && test "$(cd "${INSTALL_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_INSTALLER_BLOB_ID}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${INSTALL_TOOL_ROOT}/scripts/deploy/install-operations.sh" | cut -d\  -f1)" && "${INSTALL_TOOL_ROOT}/scripts/deploy/install-operations.sh" --check-only --install-tool-sha "${INSTALL_TOOL_SHA}" --expected-blob-id "${EXPECTED_INSTALLER_BLOB_ID}" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${INSTALL_TOOL_SHA}" && RELEASE_HEAD_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_RELEASE_HEAD_SHA --env production)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && DEPLOYMENT_SOURCE_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_SOURCE_SHA --env production)" && export DEPLOYMENT_SOURCE_SHA && ORION_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --final --completed-success --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export ORION_OPERATIONS_RUN_ID && timeout 20m "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run watch "${ORION_OPERATIONS_RUN_ID}" --exit-status && VERIFIED_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --final --completed-success --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export VERIFIED_OPERATIONS_RUN_ID && test "${VERIFIED_OPERATIONS_RUN_ID}" = "${ORION_OPERATIONS_RUN_ID}" && RUN_DIR="$(mktemp -d)" && export RUN_DIR && trap "rm -rf -- \"${RUN_DIR}\"" EXIT && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run download "${ORION_OPERATIONS_RUN_ID}" --dir "${RUN_DIR}" && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --final --assert-unchanged "${ORION_OPERATIONS_RUN_ID}" --artifact-root "${RUN_DIR}" && "${INSTALL_TOOL_ROOT}/scripts/deploy/install-operations.sh" --final --run-id "${ORION_OPERATIONS_RUN_ID}" --artifact-root "${RUN_DIR}" --install-tool-sha "${INSTALL_TOOL_SHA}" --expected-blob-id "${EXPECTED_INSTALLER_BLOB_ID}" --target staging && "${INSTALL_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --final --installed --run-id "${ORION_OPERATIONS_RUN_ID}" --install-root /opt/orion2 --etc-root /etc/orion2'` 退出码 0，校验默认安装目录 root:root/0755、ops.env root:root/0644、current、run ID、install_tool_sha 与 blob ID。
+- [ ] 在生产 host 以 DEP-PRD-04 只读证据身份执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && test "$(id -u)" -eq 0 && test -n "${FIXED_RESOLVER_ROOT}" && test "${FIXED_RESOLVER_ROOT:0:1}" = "/" && test -d "${FIXED_RESOLVER_ROOT}" && ! test -L "${FIXED_RESOLVER_ROOT}" && test -f "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && ! test -L "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && RESOLVER_TOOL_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" && export RESOLVER_TOOL_SHA && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra rev-parse HEAD)" = "${RESOLVER_TOOL_SHA}" && test -z "$(cd "${FIXED_RESOLVER_ROOT}" && libra status --short)" && ! (cd "${FIXED_RESOLVER_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export EXPECTED_GH_AS_BLOB && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_HOST_RESOLVER_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-operations-run.sh)" && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra cat-file -p "${EXPECTED_HOST_RESOLVER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" | cut -d\  -f1)" && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && test -n "${INSTALL_TOOL_ROOT}" && export INSTALL_TOOL_ROOT && INSTALL_TOOL_SHA="$(cd "${INSTALL_TOOL_ROOT}" && libra rev-parse HEAD)" && export INSTALL_TOOL_SHA && test -n "${ORION_EXPECTED_INSTALL_TOOL_SHA}" && export ORION_EXPECTED_INSTALL_TOOL_SHA && test "${INSTALL_TOOL_SHA}" = "${ORION_EXPECTED_INSTALL_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${INSTALL_TOOL_ROOT}" --expected-head "${INSTALL_TOOL_SHA}" && EXPECTED_INSTALLED_VERIFIER_BLOB="$(cd "${INSTALL_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${INSTALL_TOOL_SHA}" scripts/deploy/verify-operations.sh)" && test "$(cd "${INSTALL_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_INSTALLED_VERIFIER_BLOB}" && test "$(cd "${INSTALL_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_INSTALLED_VERIFIER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${INSTALL_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && EXPECTED_INSTALLER_BLOB_ID="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_INSTALLER_BLOB_ID --env production)" && export EXPECTED_INSTALLER_BLOB_ID && test "$(cd "${INSTALL_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${INSTALL_TOOL_SHA}" scripts/deploy/install-operations.sh)" = "${EXPECTED_INSTALLER_BLOB_ID}" && test "$(cd "${INSTALL_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_INSTALLER_BLOB_ID}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${INSTALL_TOOL_ROOT}/scripts/deploy/install-operations.sh" | cut -d\  -f1)" && "${INSTALL_TOOL_ROOT}/scripts/deploy/install-operations.sh" --check-only --install-tool-sha "${INSTALL_TOOL_SHA}" --expected-blob-id "${EXPECTED_INSTALLER_BLOB_ID}" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${INSTALL_TOOL_SHA}" && RELEASE_HEAD_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_RELEASE_HEAD_SHA --env production)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && DEPLOYMENT_SOURCE_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_SOURCE_SHA --env production)" && export DEPLOYMENT_SOURCE_SHA && ORION_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --final --completed-success --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export ORION_OPERATIONS_RUN_ID && timeout 20m "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run watch "${ORION_OPERATIONS_RUN_ID}" --exit-status && VERIFIED_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --final --completed-success --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export VERIFIED_OPERATIONS_RUN_ID && test "${VERIFIED_OPERATIONS_RUN_ID}" = "${ORION_OPERATIONS_RUN_ID}" && RUN_DIR="$(mktemp -d)" && export RUN_DIR && trap "rm -rf -- \"${RUN_DIR}\"" EXIT && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run download "${ORION_OPERATIONS_RUN_ID}" --dir "${RUN_DIR}" && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --final --assert-unchanged "${ORION_OPERATIONS_RUN_ID}" --artifact-root "${RUN_DIR}" && "${INSTALL_TOOL_ROOT}/scripts/deploy/install-operations.sh" --final --run-id "${ORION_OPERATIONS_RUN_ID}" --artifact-root "${RUN_DIR}" --install-tool-sha "${INSTALL_TOOL_SHA}" --expected-blob-id "${EXPECTED_INSTALLER_BLOB_ID}" --target production && "${INSTALL_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --final --installed --run-id "${ORION_OPERATIONS_RUN_ID}" --install-root /opt/orion2 --etc-root /etc/orion2'` 退出码 0，校验默认安装目录 root:root/0755、ops.env root:root/0644、current、run ID、install_tool_sha 与 blob ID。
+
+**Full-suite trigger:** T-2：staging 与生产安装执行。
+
+**Dependencies:** PRD-31、PRD-75、PRD-80、PRD-96、DEP-PRD-01、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明只补 staging/生产 host 的实际执行与记录；原子安装由 PRD-79 文档化，来源守门由 PRD-75 文档化，拒绝与失败恢复由 PRD-80 文档化，不修改实现或 verifier。
+
+**Rollback mode:** immutable-release
+
+**Migration and rollback:** 失败保留旧 current、release 记录与调用路径，不重写已发布路径。
+
+**Security and privacy:** 配置只含非敏感路径与 SHA，secret 不进入 bundle 或证据。
+
+**Performance budget:** 仅安装显式成员，不复制开发缓存或 Dockerfile。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=release; axis=staging 与生产安装执行; recovery=immutable-release; complete=yes; self-contained=yes; AC=3/12; VER=3/12; landing=2; prod-files=0; scope=M; deps=PRD-31,PRD-75,PRD-80,PRD-96,DEP-PRD-01,DEP-PRD-04; writeset=序列化于 PRD-80; release=independent; split-from=PRD-31; exception=N/A`
+
+### Task PRD-64: staging retry、token 与 targets
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在同一 staging 候选下验证失败 attempt 的 retry、原日志、lease、token 拒绝及 targets 与真实数据库的一致性。
+
+**Out of scope:** 核心 WS 流程由 PRD-15 承接；SSE 由 PRD-65 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 核心 WS 成功不能证明 retry、授权或 targets 正确 | PRD-15 的 staging 核心场景 |
+
+**Acceptance criteria:**
+
+- [ ] retry 创建新 attempt。
+- [ ] retry 保留原 attempt 日志。
+- [ ] retry 不越过原 lease 边界。
+- [ ] 过期 token 被拒绝。
+- [ ] 错误 scope 的 token 被拒绝。
+- [ ] targets 与真实数据库行一致。
+- [ ] `staging_tool_sha` 等于本卡已推送且 CI 成功的精确提交，绝对调用路径与 blob ID 匹配该提交。
+
+**Verification:**
+
+- [ ] `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && export RUN_ID="prd-64-$(date -u +%Y%m%dt%H%M%Sz)" && test -n "${STAGING_TOOL_ROOT}" && export STAGING_TOOL_ROOT && STAGING_TOOL_SHA="$(cd "${STAGING_TOOL_ROOT}" && libra rev-parse HEAD)" && export STAGING_TOOL_SHA && test -n "${ORION_EXPECTED_STAGING_TOOL_SHA}" && export ORION_EXPECTED_STAGING_TOOL_SHA && test "${STAGING_TOOL_SHA}" = "${ORION_EXPECTED_STAGING_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${STAGING_TOOL_ROOT}" --expected-head "${STAGING_TOOL_SHA}" && EXPECTED_STAGING_HELPER_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/with-staging-tool.sh)" && EXPECTED_STAGING_SMOKE_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/staging-smoke.sh)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" | cut -d\  -f1)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_SMOKE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/staging-smoke.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${STAGING_TOOL_SHA}" && "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" --root "${STAGING_TOOL_ROOT}" --expected-sha "${STAGING_TOOL_SHA}" -- retry-targets'` 退出码 0，实际验证 retry、token、targets 与本卡工具 SHA/path/blob。
+
+**Full-suite trigger:** T-5：staging retry 与 targets。
+
+**Dependencies:** PRD-15、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** staging 文档明确 retry、授权与 targets，不改变协议 DTO。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** 失败不晋升，仅清理本 RUN_ID staging 资源。
+
+**Security and privacy:** 不输出真实 token、payload 或私有地址。
+
+**Performance budget:** retry、token 与查询均有界。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=staging retry、token 与 targets; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=1/8; landing=1; prod-files=1; scope=M; deps=PRD-15,PRD-107,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-15; release=independent; split-from=PRD-15; exception=N/A`
+
+### Task PRD-65: staging SSE 断线续读
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在同一 staging 候选下验证 SSE 断线续读不重不漏，多页历史不造成无界缓冲。
+
+**Out of scope:** retry/targets 由 PRD-64 承接；SSE 实现由 PRD-25/08/55 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 真实反代后的断线续读需要独立证明 | PRD-15 的 staging 核心场景 |
+
+**Acceptance criteria:**
+
+- [ ] SSE 断线续读不重复事件。
+- [ ] SSE 断线续读不遗漏事件。
+- [ ] 多页历史读取的内存有界。
+- [ ] `staging_tool_sha` 等于本卡已推送且 CI 成功的精确提交，绝对调用路径与 blob ID 匹配该提交。
+
+**Verification:**
+
+- [ ] `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && export RUN_ID="prd-65-$(date -u +%Y%m%dt%H%M%Sz)" && test -n "${STAGING_TOOL_ROOT}" && export STAGING_TOOL_ROOT && STAGING_TOOL_SHA="$(cd "${STAGING_TOOL_ROOT}" && libra rev-parse HEAD)" && export STAGING_TOOL_SHA && test -n "${ORION_EXPECTED_STAGING_TOOL_SHA}" && export ORION_EXPECTED_STAGING_TOOL_SHA && test "${STAGING_TOOL_SHA}" = "${ORION_EXPECTED_STAGING_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${STAGING_TOOL_ROOT}" --expected-head "${STAGING_TOOL_SHA}" && EXPECTED_STAGING_HELPER_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/with-staging-tool.sh)" && EXPECTED_STAGING_SMOKE_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/staging-smoke.sh)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" | cut -d\  -f1)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_SMOKE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/staging-smoke.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${STAGING_TOOL_SHA}" && "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" --root "${STAGING_TOOL_ROOT}" --expected-sha "${STAGING_TOOL_SHA}" -- sse'` 退出码 0，实际验证断线续读、历史上限与本卡工具 SHA/path/blob。
+
+**Full-suite trigger:** T-5：staging SSE 断线续读。
+
+**Dependencies:** PRD-64、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** staging 文档明确断线续读与有界历史，不改变 SSE DTO。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** 失败不晋升，仅清理本 RUN_ID staging 资源。
+
+**Security and privacy:** 不输出真实 token、payload 或签名 URL。
+
+**Performance budget:** task/log 数、分页与超时均有界。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=staging SSE 断线续读; recovery=revert; complete=yes; self-contained=yes; AC=4/8; VER=1/8; landing=1; prod-files=1; scope=M; deps=PRD-64,PRD-107,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-64; release=independent; split-from=PRD-15; exception=N/A`
+
+### Task PRD-67: staging 租约恢复
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在 staging 验证 stale worker/过期 lease 拒绝，以及重启后的获锁、fence、replay 与真实 WS 重连。
+
+**Out of scope:** 临时依赖故障由 PRD-16 承接；安装后备份恢复由 PRD-66 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 进程恢复不能只凭 readiness 推断租约正确 | PRD-16 的故障场景 |
+
+**Acceptance criteria:**
+
+- [ ] stale worker 被拒绝。
+- [ ] 过期 lease 被拒绝。
+- [ ] 拒绝后不产生部分完成状态。
+- [ ] 重启后重新获锁。
+- [ ] 获锁后执行 session fence。
+- [ ] 只重放未过期 lease。
+- [ ] 真实 WS 客户端重连并完成恢复。
+- [ ] 重放不新增 lease 行。
+
+**Verification:**
+
+- [ ] `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && export RUN_ID="prd-67-$(date -u +%Y%m%dt%H%M%Sz)" && test -n "${STAGING_TOOL_ROOT}" && export STAGING_TOOL_ROOT && STAGING_TOOL_SHA="$(cd "${STAGING_TOOL_ROOT}" && libra rev-parse HEAD)" && export STAGING_TOOL_SHA && test -n "${ORION_EXPECTED_STAGING_TOOL_SHA}" && export ORION_EXPECTED_STAGING_TOOL_SHA && test "${STAGING_TOOL_SHA}" = "${ORION_EXPECTED_STAGING_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${STAGING_TOOL_ROOT}" --expected-head "${STAGING_TOOL_SHA}" && EXPECTED_STAGING_HELPER_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/with-staging-tool.sh)" && EXPECTED_STAGING_SMOKE_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/staging-smoke.sh)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" | cut -d\  -f1)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_SMOKE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/staging-smoke.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${STAGING_TOOL_SHA}" && "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" --root "${STAGING_TOOL_ROOT}" --expected-sha "${STAGING_TOOL_SHA}" -- lease-recovery'` 退出码 0，实际验证拒绝、获锁、fence、replay、重连与本卡工具 SHA/path/blob。
+
+**Full-suite trigger:** T-5：staging 租约恢复。
+
+**Dependencies:** PRD-16、PRD-107、PRD-74、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** staging 文档明确租约恢复与真实 WS 重连，不改变 lease DTO。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 失败不晋升，仅清理本 RUN_ID staging 资源。
+
+**Security and privacy:** 不输出 token、payload 或签名 URL。
+
+**Performance budget:** 重连、获锁与 replay 均有界。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=staging 租约恢复; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=1/8; landing=1; prod-files=1; scope=M; deps=PRD-16,PRD-107,PRD-74,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-16; release=independent; split-from=PRD-16; exception=N/A`
+
+### Task PRD-66: 安装后备份与恢复
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 直接执行只读安装路径中的备份、恢复与 timer 单元，使用不超过 64MiB 的代表数据，不依赖开发者 checkout。
+
+**Out of scope:** staging 故障与租约恢复由 PRD-16/67 承接；生产首次备份由 PRD-50 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| source 中的脚本验证不能证明安装后的相对路径可执行 | PRD-49 的只读安装 |
+
+**Acceptance criteria:**
+
+- [ ] 从只读安装路径实际完成备份。
+- [ ] 从只读安装路径实际恢复正文。
+- [ ] timer 单元实际执行同一安装路径。
+- [ ] 代表数据不超过 64MiB。
+- [ ] `staging_tool_sha` 等于本卡已推送且 CI 成功的精确提交，绝对调用路径与 blob ID 匹配该提交。
+
+**Verification:**
+
+- [ ] `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && export RUN_ID="prd-66-$(date -u +%Y%m%dt%H%M%Sz)" && test -n "${STAGING_TOOL_ROOT}" && export STAGING_TOOL_ROOT && STAGING_TOOL_SHA="$(cd "${STAGING_TOOL_ROOT}" && libra rev-parse HEAD)" && export STAGING_TOOL_SHA && test -n "${ORION_EXPECTED_STAGING_TOOL_SHA}" && export ORION_EXPECTED_STAGING_TOOL_SHA && test "${STAGING_TOOL_SHA}" = "${ORION_EXPECTED_STAGING_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${STAGING_TOOL_ROOT}" --expected-head "${STAGING_TOOL_SHA}" && EXPECTED_STAGING_HELPER_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/with-staging-tool.sh)" && EXPECTED_STAGING_SMOKE_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/staging-smoke.sh)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" | cut -d\  -f1)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_SMOKE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/staging-smoke.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${STAGING_TOOL_SHA}" && "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" --root "${STAGING_TOOL_ROOT}" --expected-sha "${STAGING_TOOL_SHA}" -- installed-ops'` 退出码 0，验证只读路径、timer、备份恢复与本卡工具 SHA/path/blob。
+
+**Full-suite trigger:** T-5：安装后备份与恢复。
+
+**Dependencies:** PRD-67、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** staging 文档明确安装后执行与工具身份，不依赖开发者路径。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 仅清理本 RUN_ID staging 资源，保留生产路径。
+
+**Security and privacy:** 不输出 token、正文或私有地址。
+
+**Performance budget:** 代表数据最多 64MiB，所有执行有界。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=安装后备份与恢复; recovery=compensating; complete=yes; self-contained=yes; AC=5/8; VER=1/8; landing=1; prod-files=1; scope=M; deps=PRD-67,PRD-107,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-67; release=independent; split-from=PRD-16; exception=N/A`
+
+### Task PRD-68: 离线切换契约与 schema 拒绝
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 交付 rehearse/cutover/observe 的离线 schema 与共享断言，拒绝不兼容旧 binary 与 staging/生产 trust 混用；线上实现与最终隔离由 PRD-98/99/100/104/105/106 完成。
+
+**Out of scope:** online 实现与最终隔离由 PRD-98/99/100/104/105/106 承接；实际维护回滚、正式切换与观察由 PRD-24/17/50 承接；最终冻结与 pin 由 PRD-97 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 未验证 schema 的旧 binary 不能在回滚时强行启动 | PRD-24 的恢复约束 |
+
+**Acceptance criteria:**
+
+- [ ] 离线输入精确匹配授权 candidate/digest/deployment_sha。
+- [ ] 不兼容当前 schema 的旧 binary 被拒绝。
+- [ ] rehearse、cutover 与 observe 共享相同的身份与清理断言。
+- [ ] staging/生产 trust 配置完全隔离。
+- [ ] 集中 CI 对三种离线模式的正反例均有非零结果。
+- [ ] 本卡离线契约由 PRD-98/99/100/104/105/106 的 fake-host 实现共享，PRD-106 是最后实现修改点，PRD-97 随后冻结最终 blob。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-cutover.sh rehearse --offline && scripts/deploy/check-cutover.sh cutover --offline && scripts/deploy/check-cutover.sh observe --offline && scripts/ci/check-deployment-artifacts.sh` 退出码 0，三种模式分别覆盖身份、schema、trust、备份与清理正反例。
+
+**Full-suite trigger:** T-5：离线切换契约。
+
+**Dependencies:** PRD-66、DEP-PRD-01、DEP-PRD-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 切换 runbook 明确离线输入、schema 与 trust，不修改外部仓库。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 离线失败不修改生产路径或业务 namespace。
+
+**Security and privacy:** 不创建生产 smoke 数据，不记录 secret 或私有地址。
+
+**Performance budget:** 离线检查有界，不启动真实生产流量。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=离线切换契约与 schema 拒绝; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=1/8; landing=2; prod-files=2; scope=M; deps=PRD-66,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-66; release=independent; split-from=PRD-24; exception=N/A`
+
+### Task PRD-50: 首次生产备份与切换后观察
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在正式切换后启用同一备份 service，完成首次备份与解冻，并观察候选持续 ready、无新增失败且无 secret 泄漏。
+
+**Out of scope:** 正式 caller 切换由 PRD-17 承接；staging 备份恢复由 PRD-66 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 切换成功不等于首次备份和持续服务已经成立 | PRD-17 的切换记录 |
+
+**Acceptance criteria:**
+
+- [ ] 经授权的 timer 由同一 service 完成首次备份。
+- [ ] 解冻后内部 ready 成功。
+- [ ] 观察窗口内持续 ready。
+- [ ] 观察窗口内保持同一候选。
+- [ ] 观察窗口内只有一个 active control plane。
+- [ ] 观察窗口内无新增失败。
+- [ ] 观察窗口内无 secret 泄漏。
+- [ ] `operator_tool_sha=PRD-97 SHA`，绝对调用路径与全部 blob 均通过 operator gate。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-cutover.sh observe --offline && scripts/ci/check-deployment-artifacts.sh` 退出码 0，覆盖备份、ready 与最终状态正反例。
+- [ ] 经授权执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" --operator-root "${OPERATOR_TOOL_ROOT}" && export RUN_ID="prd-50-$(date -u +%Y%m%dt%H%M%Sz)" && timeout 20m "${OPERATOR_TOOL_ROOT}/scripts/deploy/check-cutover.sh" observe'` 退出码 0，先通过 operator gate，再验证首次备份、观察窗口与最终 ready，不创建 smoke 数据。
+
+**Full-suite trigger:** T-5：首次生产备份与切换后观察。
+
+**Dependencies:** PRD-17、DEP-PRD-01、DEP-PRD-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 切换 runbook 明确首次备份与观察窗口，不以停机收口，不修改冻结工具。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 失败停止候选并恢复原调用路径，保留业务 namespace。
+
+**Security and privacy:** 不创建 smoke 数据，不记录 token、私有地址或正文。
+
+**Performance budget:** 备份、解冻与观察窗口均有界。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=首次生产备份与切换后观察; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=0; scope=M; deps=PRD-17,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-17; release=independent; split-from=PRD-17; exception=N/A`
+
+### Task PRD-86: 独立授权信任根与 pin 入口
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 交付只读授权入口 `with-release-pins.sh` 与只在旧固定根执行的 `rotate-release-pin.sh`；由外部锚定的 PRD-83 root 登记初始 pin，新 wrapper 永远没有 bootstrap 或变量写路径。
+
+**Out of scope:** root 路径、checkout/pin 与冒名拒绝分别由 PRD-91/92/93 承接；resolver 由后续卡承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 新 wrapper 若负责登记自身，仍可跳过检查并自证 | PRD-83 的外部信任锚与 R19 审查 |
+
+**Acceptance criteria:**
+
+- [ ] 合法 root 的 gh-as 只从 `PIN_TOOL_ROOT` 的绝对路径执行。
+- [ ] 合法 root 的 pin checker 只从 `PIN_TOOL_ROOT` 的绝对路径执行。
+- [ ] 合法 root 的 CI checker 只从 `PIN_TOOL_ROOT` 的绝对路径执行。
+- [ ] PRD-83 root 在任何 GH/token 读取前独立核对 PRD-86 HEAD 等于 out-of-band `ORION_EXPECTED_PIN_TOOL_SHA`。
+- [ ] PRD-83 root 在任何 GH/token 读取前独立核对新 root 的 wrapper blob 与 PRD-86 tree 对象。
+- [ ] 完整 CI 成功后，PRD-83 root 才用已 pin 的 gh-as 登记新 root HEAD。
+- [ ] read 角色回读的初始 pin 等于 out-of-band expected SHA。
+- [ ] 新 wrapper 不含 bootstrap、pin 登记、variable set 或其他写 Environment 的入口。
+
+**Verification:**
+
+- [ ] `scripts/deploy/with-release-pins.sh --offline-fixtures && scripts/deploy/rotate-release-pin.sh --offline-fixtures` 退出码 0，证明三个工具来自固定 root、CWD 不变，且候选 helper 不能在自身 root 登记；不需要 token/Environment。
+- [ ] `bash -n scripts/deploy/with-release-pins.sh scripts/deploy/rotate-release-pin.sh` 通过，wrapper 静态快照不含 `gh-as.sh variable`、Environment write 或 `--bootstrap` 分支。
+- [ ] 在本卡 CI 成功后，以 out-of-band PRD-83 pins 执行 `bash -euo pipefail -c 'test -n "${PRD83_TOOL_ROOT}" && test -n "${PIN_TOOL_ROOT}" && test -n "${ORION_GH_AS_SHA}" && test -n "${ORION_CI_GREEN_SHA}" && test -n "${ORION_EXPECTED_PIN_TOOL_SHA}" && export PRD83_TOOL_ROOT PIN_TOOL_ROOT ORION_GH_AS_SHA ORION_CI_GREEN_SHA ORION_EXPECTED_PIN_TOOL_SHA && check_root() { q="$1"; while :; do test "${q:0:1}" = "/" && test -d "${q}" && ! test -L "${q}" && test "$(stat -c "%u" "${q}")" -eq 0 && test -z "$(find "${q}" -maxdepth 0 -perm /022)" || return 1; if test "${q}" = "/"; then return 0; fi; q="$(dirname "${q}")"; done; }; test "${PRD83_TOOL_ROOT:0:1}" = "/" && test "${PIN_TOOL_ROOT:0:1}" = "/" && test "${PRD83_TOOL_ROOT}" != "${PIN_TOOL_ROOT}" && test -d "${PRD83_TOOL_ROOT}" && test -d "${PIN_TOOL_ROOT}" && ! test -L "${PRD83_TOOL_ROOT}" && ! test -L "${PIN_TOOL_ROOT}" && test "$(stat -c "%u" "${PRD83_TOOL_ROOT}")" -eq 0 && test "$(stat -c "%u" "${PIN_TOOL_ROOT}")" -eq 0 && check_root "${PRD83_TOOL_ROOT}" && check_root "${PIN_TOOL_ROOT}" && test -z "$(cd "${PRD83_TOOL_ROOT}" && libra status --short)" && test -z "$(cd "${PIN_TOOL_ROOT}" && libra status --short)" && ! (cd "${PRD83_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && ! (cd "${PIN_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && test "$(cd "${PRD83_TOOL_ROOT}" && libra rev-parse HEAD)" = "${ORION_GH_AS_SHA}" && test "${ORION_GH_AS_SHA}" = "${ORION_CI_GREEN_SHA}" && PIN_TOOL_SHA="$(cd "${PIN_TOOL_ROOT}" && libra rev-parse HEAD)" && test "${PIN_TOOL_SHA}" = "${ORION_EXPECTED_PIN_TOOL_SHA}" && export PIN_TOOL_SHA && EXPECTED_GH_AS_BLOB="$(cd "${PRD83_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_GH_AS_SHA}" scripts/deploy/gh-as.sh)" && test "$(cd "${PRD83_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && test "$(cd "${PRD83_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PRD83_TOOL_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && EXPECTED_CI_GREEN_BLOB="$(cd "${PRD83_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_CI_GREEN_SHA}" scripts/deploy/check-ci-green.sh)" && test "$(cd "${PRD83_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/check-ci-green.sh)" = "${EXPECTED_CI_GREEN_BLOB}" && test "$(cd "${PRD83_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_CI_GREEN_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PRD83_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" | cut -d\  -f1)" && EXPECTED_WRAPPER_BLOB="$(cd "${PRD83_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${PIN_TOOL_SHA}" scripts/deploy/with-release-pins.sh)" && test "$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/with-release-pins.sh)" = "${EXPECTED_WRAPPER_BLOB}" && test "$(cd "${PRD83_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_WRAPPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" | cut -d\  -f1)" && (cd "${PRD83_TOOL_ROOT}" && scripts/deploy/check-ci-green.sh "${PIN_TOOL_SHA}") && (cd "${PRD83_TOOL_ROOT}" && scripts/deploy/gh-as.sh variable -- variable set ORION_PIN_TOOL_SHA --env production --body "${PIN_TOOL_SHA}") && test "$(cd "${PRD83_TOOL_ROOT}" && scripts/deploy/gh-as.sh read -- variable get ORION_PIN_TOOL_SHA --env production)" = "${PIN_TOOL_SHA}"'`，新 wrapper 不参与自己的登记。
+
+**Full-suite trigger:** T-2：独立授权信任根。
+
+**Dependencies:** PRD-83、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/with-release-pins.sh`、`scripts/deploy/rotate-release-pin.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确外部锚定登记、旧 root rotation helper 与只读授权入口；不存在新工具自登记模式。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：外部预期缺失或不符时不读取 GH/token、不登记。
+
+**Security and privacy:** 只登记非秘密 SHA；信任来自 out-of-band 固定提交与独立 root，而非候选工具断言。
+
+**Performance budget:** 只做有界本地 tree/blob 检查和必要 Environment 读取。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=独立授权信任根与 pin 入口; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=1; prod-files=2; scope=S; deps=PRD-83,DEP-02,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-83; release=independent; split-from=PRD-83; exception=N/A`
+
+### Task PRD-87: 凭证来源写入前拒绝
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 将不合规凭证来源的拒绝独立成卡，确保每类来源在任何 token/gh 读取前 fail-closed。
+
+**Out of scope:** 密封 regular file 正例与同角色连续读取由 PRD-84 承接；CI 与 resolver 由后续卡承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| pipe、symlink、目录或 ambient token 不能提供可重读的密封角色边界 | PRD-70/84 的凭证契约 |
+
+**Acceptance criteria:**
+
+- [ ] owner/mode 不合规的 unsealed regular file 在 token/gh 读取前拒绝。
+- [ ] pipe 在 token/gh 读取前拒绝。
+- [ ] symlink 在 token/gh 读取前拒绝。
+- [ ] directory 在 token/gh 读取前拒绝。
+- [ ] ambient token、继承的 gh 认证或 host config 凭证在 token/gh 读取前拒绝，不作 fallback。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-identity.sh --source-rejection-fixtures` 退出码 0，五类负例各有非零计数，canary 证明没有 token 读取或 gh 调用，且不读取真实环境凭证。
+- [ ] `bash -n scripts/deploy/gh-as.sh scripts/deploy/check-release-identity.sh` 通过，并重跑 `--acl-fixtures`、`--credential-fixtures` 确认既有角色边界不回归。
+
+**Full-suite trigger:** T-2：凭证来源拒绝。
+
+**Dependencies:** PRD-84、DEP-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/gh-as.sh`、`scripts/deploy/check-release-identity.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 发布说明逐项列出五类拒绝；不增加凭证来源或角色权限。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：拒绝时不读取、不输出、不缓存 token。
+
+**Security and privacy:** 禁止 ambient fallback、秘密日志与跨角色共享认证。
+
+**Performance budget:** 所有来源检查有界并在打开凭证或启动 gh 前完成。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=凭证来源写入前拒绝; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-84,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-84; release=independent; split-from=PRD-84; exception=N/A`
+
+### Task PRD-88: fixture-only fault guard
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 为 installer fault-injection 增加双重 guard：只有 `ORION_TEST_FAULT_INJECTION=1` 与 checker 在临时 RUN_ID root 创建的 `orion-test-fault-ok` sentinel 同时有效才可注入。
+
+**Out of scope:** 安装来源拒绝由 PRD-85 承接；ambient/sentinel 负例由 PRD-94 承接；record 失败恢复与最终 blob 登记由 PRD-80 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 单独一个环境变量可能在 staging、生产或默认根意外启用故障路径 | PRD-80 的 failure fixture |
+
+**Acceptance criteria:**
+
+- [ ] 临时 RUN_ID root 中，启用变量与 checker 新建的 non-symlink regular sentinel 同时存在才允许注入。
+- [ ] staging root 即使请求注入也在任何安装、ops.env、current 或 record 写入前拒绝。
+- [ ] production root 即使请求注入也在任何安装、ops.env、current 或 record 写入前拒绝。
+- [ ] 默认安装根 `/opt/orion2` 即使请求注入也在任何写入前拒绝。
+- [ ] 默认配置根 `/etc/orion2` 即使请求注入也在任何写入前拒绝。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-installer-install.sh --fault-guard-fixtures` 退出码 0，逐一覆盖临时根正例、staging、production 与默认根，前后快照证明负例零写入；ambient 与 sentinel 负例由 PRD-94 独立运行。
+- [ ] `bash -n scripts/deploy/install-operations.sh scripts/deploy/check-installer-install.sh` 通过，sentinel 由 checker 在 teardown 清理，生产与 staging smoke 不设置测试启用变量。
+
+**Full-suite trigger:** T-2：fixture-only fault guard。
+
+**Dependencies:** PRD-85、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/install-operations.sh`、`scripts/deploy/check-installer-install.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确 sentinel 只能由测试 checker 创建，不是生产开关。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：guard 失败不改变旧安装或记录。
+
+**Security and privacy:** 故障注入不能经 ambient 环境进入真实环境，sentinel 不含秘密。
+
+**Performance budget:** guard 只做本地路径、类型与 RUN_ID 检查，不复制 bundle。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=fixture-only fault guard; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=2; prod-files=3; scope=M; deps=PRD-85,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-85; release=independent; split-from=PRD-80; exception=N/A`
+
+### Task PRD-89: 镜像 resolver 同 root 绑定
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 以 canonical `SCRIPT_DIR` 固定镜像 resolver 与 gh-as 的同 root 调用，验证 gh-as blob、gh-as 缺檔与 resolver 文件类型，不登记过渡 pin。
+
+**Out of scope:** aggregate wiring 由 PRD-101 承接；root 状态、hostile CWD 与最终登记由 PRD-95 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 固定 resolver 若经 CWD 寻找 gh-as，会把受信查询交给调用者树中的 canary | PRD-76 resolver 与 R20 审查 |
+
+**Acceptance criteria:**
+
+- [ ] resolver 以 canonical `SCRIPT_DIR` 定位自身，不用 caller CWD 决定工具路径。
+- [ ] gh-as 以同一 root 的绝对路径执行。
+- [ ] 同 root gh-as 的实际 blob 等于授权 pin 对应 tree 中的 blob。
+- [ ] 同 root gh-as 缺檔在 GH 调用前拒绝。
+- [ ] resolver 缺檔在 GH 调用前拒绝。
+- [ ] resolver 非 regular file 在 GH 调用前拒绝。
+- [ ] resolver symlink 在 GH 调用前拒绝。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-resolvers.sh --image-file-fixtures` 退出码 0，分别验证 SCRIPT_DIR、绝对 gh-as、blob、gh-as 缺檔与 resolver 缺檔/非 regular/symlink；aggregate 与独立 wait 由 PRD-101 实际执行。
+- [ ] `bash -n scripts/deploy/resolve-image-release.sh scripts/deploy/check-release-resolvers.sh` 通过，静态检查 gh-as 为同 root 绝对路径，离线 fixture 不需要凭证。
+
+**Full-suite trigger:** T-2：镜像 resolver 同 root 绑定。
+
+**Dependencies:** PRD-76、DEP-02、DEP-PRD-01、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/resolve-image-release.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 本卡不登记 pin；PRD-95 才确定最终镜像固定 root，run 选择与状态语义不变。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：root 或 blob 不符不查询、不发布、不下载。
+
+**Security and privacy:** hostile CWD 不能替换身份工具或读取凭证。
+
+**Performance budget:** 本地路径与 blob 校验有界，不增加 run 查询次数。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=镜像 resolver 同 root 绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-76,DEP-02,DEP-PRD-01,DEP-PRD-04; writeset=序列化于 PRD-76; release=independent; split-from=PRD-76; exception=N/A`
+
+### Task PRD-90: operations resolver 同 root 绑定
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 以 canonical `SCRIPT_DIR` 固定 operations resolver 与 gh-as 的同 root 调用，验证 gh-as blob、gh-as 缺檔与 resolver 文件类型，不登记过渡 pin。
+
+**Out of scope:** aggregate wiring 由 PRD-102 承接；root 状态、hostile CWD 与最终登记由 PRD-96 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| operations 固定 resolver 也不能从 caller CWD 解析 gh-as 或 checker | PRD-77 resolver 与 R20 审查 |
+
+**Acceptance criteria:**
+
+- [ ] resolver 以 canonical `SCRIPT_DIR` 定位自身，不用 caller CWD 决定工具路径。
+- [ ] gh-as 以同一 root 的绝对路径执行。
+- [ ] 同 root gh-as 的实际 blob 等于授权 pin 对应 tree 中的 blob。
+- [ ] 同 root gh-as 缺檔在 GH 调用前拒绝。
+- [ ] resolver 缺檔在 GH 调用前拒绝。
+- [ ] resolver 非 regular file 在 GH 调用前拒绝。
+- [ ] resolver symlink 在 GH 调用前拒绝。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-resolvers.sh --operations-file-fixtures` 退出码 0，分别验证 SCRIPT_DIR、绝对 gh-as、blob、gh-as 缺檔与 resolver 缺檔/非 regular/symlink；aggregate 与独立 wait 由 PRD-102 实际执行。
+- [ ] `bash -n scripts/deploy/resolve-operations-run.sh scripts/deploy/check-release-resolvers.sh` 通过，静态检查 gh-as 为同 root 绝对路径，离线 fixture 不需要凭证。
+
+**Full-suite trigger:** T-2：operations resolver 同 root 绑定。
+
+**Dependencies:** PRD-77、DEP-02、DEP-PRD-01、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/resolve-operations-run.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 本卡不登记 pin；PRD-96 才确定最终 operations 固定 root，本地 installed-record 语义不变。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：root 或 blob 不符不查询、不下载、不安装。
+
+**Security and privacy:** hostile CWD 不能替换身份工具或读取凭证。
+
+**Performance budget:** 本地路径与 blob 校验有界，不增加 run 查询次数。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=operations resolver 同 root 绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-77,DEP-02,DEP-PRD-01,DEP-PRD-04; writeset=序列化于 PRD-77; release=independent; split-from=PRD-77; exception=N/A`
+
+### Task PRD-91: pin root 路径与权限拒绝
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 交付共享 `release-root.sh` 路径/权限校验并接入授权 wrapper，逐项拒绝不安全的信任根。
+
+**Out of scope:** checkout/pin 状态由 PRD-92 承接；冒名工具由 PRD-93 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| clean/detached 不能防止可写 root 或父目录被替换 | R19 root 权限审查 |
+
+**Acceptance criteria:**
+
+- [ ] 相对 `PIN_TOOL_ROOT` 在任何 GH/token 读取前拒绝。
+- [ ] symlink `PIN_TOOL_ROOT` 在任何 GH/token 读取前拒绝。
+- [ ] 与 caller 相同的 `PIN_TOOL_ROOT` 在任何 GH/token 读取前拒绝。
+- [ ] root owner/mode 不符合授权身份及只读约束时，在任何 GH/token 读取前拒绝。
+- [ ] 任一父目录 group/world-writable 或 owner 不符时，在任何 GH/token 读取前拒绝。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-pins.sh --pin-root-path-fixtures` 退出码 0，五类结果分别非零，canary 证明无 GH/token 读取；生产要求 root-owned，非 root fixture 使用显式 fixture owner 与安全边界，不伪造 stat。
+- [ ] `bash -n scripts/deploy/release-root.sh scripts/deploy/with-release-pins.sh scripts/deploy/check-release-pins.sh` 通过，`scripts/ci/run-integration.sh` 纳入该离线门。
+
+**Full-suite trigger:** T-2：pin root 路径与权限。
+
+**Dependencies:** PRD-86、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/release-root.sh`、`scripts/deploy/with-release-pins.sh`、`scripts/deploy/check-release-pins.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 定义 host root/父目录权限与 fixture owner 边界。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：拒绝时不读取凭证、不改变环境。
+
+**Security and privacy:** 不信任可写或调用者自有的 root。
+
+**Performance budget:** 只检查固定路径的有限祖先，不递归遍历工作树。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=pin root 路径与权限拒绝; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-86,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-86; release=independent; split-from=PRD-86; exception=N/A`
+
+### Task PRD-92: pin root checkout 与预期 SHA 拒绝
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在任何 GH/token 读取前，以 out-of-band `ORION_EXPECTED_PIN_TOOL_SHA` 校验 root checkout；Environment 仅用于之后的交叉核对。
+
+**Out of scope:** 路径与权限由 PRD-91 承接；冒名工具与最终轮换由 PRD-93 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 让未验证 root 先读取自己的 pin 会形成循环信任 | R19 pin-read 顺序审查 |
+
+**Acceptance criteria:**
+
+- [ ] dirty root 在任何 GH/token 读取前拒绝。
+- [ ] attached HEAD 在任何 GH/token 读取前拒绝。
+- [ ] 缺少 out-of-band expected SHA 在任何 GH/token 读取前拒绝。
+- [ ] 非完整 40 位十六进制 expected SHA 在任何 GH/token 读取前拒绝。
+- [ ] root HEAD 与 out-of-band expected SHA 不符在任何 GH/token 读取前拒绝。
+- [ ] 本地验证后，Environment pin 缺失时在任何发布/写入前拒绝。
+- [ ] 本地验证后，Environment pin 与 out-of-band expected SHA 不符时在任何发布/写入前拒绝。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-pins.sh --pin-root-checkout-fixtures` 退出码 0，七类结果分别非零，前五类 canary 证明没有 GH/token 读取，后两类只在本地验证后使用 fake read。
+- [ ] `bash -n scripts/deploy/release-root.sh scripts/deploy/with-release-pins.sh scripts/deploy/check-release-pins.sh` 通过，全部离线 fixture 不读取真实 Environment。
+
+**Full-suite trigger:** T-2：pin root checkout 与预期 SHA。
+
+**Dependencies:** PRD-103、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/with-release-pins.sh`、`scripts/deploy/check-release-pins.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确 expected SHA 是每次执行必需的受保护非秘密输入，不是从候选 root 发现的值。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：缺值或不符时停止，不能退回当前 HEAD。
+
+**Security and privacy:** root 在处理 token 前已绑定外部预期 SHA。
+
+**Performance budget:** 本地校验先于至多一次 pin 回读，不扫描历史。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=pin root checkout 与预期 SHA 拒绝; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=1; prod-files=3; scope=S; deps=PRD-103,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-103; release=independent; split-from=PRD-86; exception=N/A`
+
+### Task PRD-93: 冒名工具拒绝与最终 pin 轮换
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 验证 hostile CWD、说谎 gh-as、自接受 checker 与说谎 wrapper 均不能绕过外部固定根，并将最终 pin 轮换到本卡。
+
+**Out of scope:** 路径与 checkout/pin 由 PRD-91/92 承接；resolver 由后续卡承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 自称成功的候选工具不能替代外部 root 的独立断言 | R19 self-attestation 审查 |
+
+**Acceptance criteria:**
+
+- [ ] hostile CWD 中的 canary gh-as/checker 不被调用。
+- [ ] candidate gh-as 谎报 pin 时，外部 root fail-closed。
+- [ ] candidate checker 自接受时，外部 root fail-closed。
+- [ ] 说谎的新 wrapper 不能登记自身，因为 rotation 只执行旧 root 的 helper。
+- [ ] PRD-86 root 在任何 GH/token 读取前通过完整 root/ancestor 权限、clean detached HEAD 与 helper blob 校验。
+- [ ] PRD-86 root 在任何 GH/token 读取前独立核对 PRD-93 HEAD 与 wrapper blob。
+- [ ] 完整 CI 成功后，旧 root 登记最终 `ORION_PIN_TOOL_SHA=PRD-93 SHA`。
+- [ ] read 角色回读的最终 pin 等于 PRD-93 SHA，新 wrapper 随后正常运行。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-pins.sh --pin-impersonation-fixtures` 退出码 0，分别证明 hostile CWD、说谎 gh-as、自接受 checker、说谎 wrapper 与正确外部路径；dirty/writable old root 在任何 token 读取前拒绝。
+- [ ] `scripts/deploy/check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 退出码 0；该模式必须用 Python3 `shlex.split` 实际解析所有卡的 `bash -euo pipefail -c`，断言每个授权包装恰好为 `bash`、`-euo`、`pipefail`、`-c`、解码后 script 五个 shell tokens，并对该 script 运行 `bash -n` 而非执行命令。只允许 PRD-83/86/93/97 的外部锚定登记例外，验证生产命令的 operator gate，并以负例拒绝嵌套引号错误、非五 token 包装及不带 `-p` 的 `libra cat-file`；不得只用正则截取 inner script。
+- [ ] 本卡 CI 成功后执行 `bash -euo pipefail -c 'test -n "${PRD86_TOOL_ROOT}" && test -n "${PIN_TOOL_ROOT}" && test -n "${ORION_PREVIOUS_PIN_TOOL_SHA}" && test -n "${ORION_EXPECTED_PIN_TOOL_SHA}" && export PRD86_TOOL_ROOT PIN_TOOL_ROOT ORION_PREVIOUS_PIN_TOOL_SHA ORION_EXPECTED_PIN_TOOL_SHA && check_root() { q="$1"; while :; do test "${q:0:1}" = "/" && test -d "${q}" && ! test -L "${q}" && test "$(stat -c "%u" "${q}")" -eq 0 && test -z "$(find "${q}" -maxdepth 0 -perm /022)" || return 1; if test "${q}" = "/"; then return 0; fi; q="$(dirname "${q}")"; done; }; test "${PRD86_TOOL_ROOT:0:1}" = "/" && test "${PIN_TOOL_ROOT:0:1}" = "/" && test "${PRD86_TOOL_ROOT}" != "${PIN_TOOL_ROOT}" && check_root "${PRD86_TOOL_ROOT}" && check_root "${PIN_TOOL_ROOT}" && test -z "$(cd "${PRD86_TOOL_ROOT}" && libra status --short)" && test -z "$(cd "${PIN_TOOL_ROOT}" && libra status --short)" && ! (cd "${PRD86_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && ! (cd "${PIN_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && test "$(cd "${PRD86_TOOL_ROOT}" && libra rev-parse HEAD)" = "${ORION_PREVIOUS_PIN_TOOL_SHA}" && test "$(cd "${PIN_TOOL_ROOT}" && libra rev-parse HEAD)" = "${ORION_EXPECTED_PIN_TOOL_SHA}" && EXPECTED_HELPER_BLOB="$(cd "${PRD86_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_PREVIOUS_PIN_TOOL_SHA}" scripts/deploy/rotate-release-pin.sh)" && test "$(cd "${PRD86_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/rotate-release-pin.sh)" = "${EXPECTED_HELPER_BLOB}" && test "$(cd "${PRD86_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PRD86_TOOL_ROOT}/scripts/deploy/rotate-release-pin.sh" | cut -d\  -f1)" && (cd "${PRD86_TOOL_ROOT}" && scripts/deploy/rotate-release-pin.sh --new-root "${PIN_TOOL_ROOT}" --expected-new-sha "${ORION_EXPECTED_PIN_TOOL_SHA}" --pin-name ORION_PIN_TOOL_SHA) && "${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh"'`，旧 root helper 登记后正常运行新 wrapper。
+
+**Full-suite trigger:** T-2：冒名工具拒绝与 pin 轮换。
+
+**Dependencies:** PRD-92、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/with-release-pins.sh`、`scripts/deploy/check-release-pins.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 最终 pin root 更新到 PRD-93，固定旧 root 的轮换例外不授予其他命令。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** 轮换失败保留旧 pin，不执行新 root 工具或发布。
+
+**Security and privacy:** 只允许非秘密 SHA 进入登记与证据。
+
+**Performance budget:** 离线 canary 与一次有界轮换，不扫描无界历史。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=冒名工具拒绝与最终 pin 轮换; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=1; prod-files=3; scope=S; deps=PRD-92,DEP-02,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-92; release=independent; split-from=PRD-86; exception=N/A`
+
+### Task PRD-94: fault sentinel 负例
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 独立验证 ambient 启用与 sentinel 缺失、错配、错误 RUN_ID 均在任何安装写入前拒绝。
+
+**Out of scope:** 临时根正例与 staging/生产/默认根由 PRD-88 承接；失败恢复由 PRD-80 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| sentinel 的存在、内容与命名空间是不同失败结果 | R19 G-03 审查 |
+
+**Acceptance criteria:**
+
+- [ ] 只有 ambient `ORION_TEST_FAULT_INJECTION=1` 时拒绝且安装状态不变。
+- [ ] sentinel 缺失时拒绝且安装状态不变。
+- [ ] sentinel 内容错配时拒绝且安装状态不变。
+- [ ] sentinel 非 regular file 时拒绝且安装状态不变。
+- [ ] sentinel 为 symlink 时拒绝且安装状态不变。
+- [ ] sentinel 属于其他 RUN_ID root 时拒绝且安装状态不变。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-installer-install.sh --fault-sentinel-fixtures` 退出码 0，六类结果分别非零，逐项比较安装根、ops.env、current 与 record 前后快照，installer 不自动创建 sentinel。
+- [ ] `bash -n scripts/deploy/install-operations.sh scripts/deploy/check-installer-install.sh` 通过，`scripts/ci/run-integration.sh` 包含此非 root fixture 门。
+
+**Full-suite trigger:** T-2：fault sentinel 负例。
+
+**Dependencies:** PRD-88、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/install-operations.sh`、`scripts/deploy/check-installer-install.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 逐项列出 sentinel 失败语义，不扩大故障注入范围。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：拒绝不改变旧安装。
+
+**Security and privacy:** ambient 环境不能制造写入或伪造测试授权。
+
+**Performance budget:** 只做本地 sentinel 与 RUN_ID 校验。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=fault sentinel 负例; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=3; scope=M; deps=PRD-88,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-88; release=independent; split-from=PRD-88; exception=N/A`
+
+### Task PRD-95: 镜像 resolver root 拒绝与最终登记
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 独立验证镜像 resolver 的 fixed-root 状态与 hostile CWD，使用 PRD-91 共享 root 校验，并登记、回读最终镜像工具 SHA。
+
+**Out of scope:** 同 root/文件绑定由 PRD-89 承接；aggregate 由 PRD-101 承接；operations 由 PRD-90/96/102 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| root 的每种非法状态都是独立运行时拒绝结果 | R20 G-03 审查 |
+
+**Acceptance criteria:**
+
+- [ ] 相对 `FIXED_RESOLVER_ROOT` 在 GH 调用前拒绝。
+- [ ] symlink `FIXED_RESOLVER_ROOT` 在 GH 调用前拒绝。
+- [ ] dirty resolver root 在 GH 调用前拒绝。
+- [ ] attached resolver root 在 GH 调用前拒绝。
+- [ ] resolver root HEAD 与登记 SHA 不符在 GH 调用前拒绝。
+- [ ] hostile CWD 的 canary gh-as 不被调用，只使用 fixed root。
+- [ ] 本卡 CI 成功后登记 `ORION_IMAGE_RESOLVER_TOOL_SHA=PRD-95 SHA`。
+- [ ] read 角色回读的值等于 PRD-95 SHA，固定 root 随后通过 aggregate/root/wait 检查。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-resolvers.sh --image && scripts/deploy/check-release-resolvers.sh --image-root-fixtures && scripts/deploy/check-release-resolvers.sh --image-wait` 全部退出码 0，六类 root 结果分别非零并重验 aggregate 与独立 wait。
+- [ ] `bash -n scripts/deploy/release-root.sh scripts/deploy/resolve-image-release.sh scripts/deploy/check-release-resolvers.sh` 通过，共享 root owner/parent 校验不复制实现。
+- [ ] 本卡 CI 成功后执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && test -n "${FIXED_RESOLVER_ROOT}" && export FIXED_RESOLVER_ROOT && RESOLVER_TOOL_SHA="$(cd "${FIXED_RESOLVER_ROOT}" && libra rev-parse HEAD)" && export RESOLVER_TOOL_SHA && test -n "${ORION_EXPECTED_RESOLVER_TOOL_SHA}" && export ORION_EXPECTED_RESOLVER_TOOL_SHA && test "${RESOLVER_TOOL_SHA}" = "${ORION_EXPECTED_RESOLVER_TOOL_SHA}" && ORION_GH_AS_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_GH_AS_SHA --env production)" && export ORION_GH_AS_SHA && test -n "${ORION_GH_AS_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RESOLVER_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_RESOLVER_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-image-release.sh)" && EXPECTED_RESOLVER_CHECKER_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/check-release-resolvers.sh)" && EXPECTED_ROOT_GUARD_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/release-root.sh)" && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_GH_AS_SHA}" scripts/deploy/gh-as.sh)" && EXPECTED_FIXED_GH_AS_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/gh-as.sh)" && test "${EXPECTED_FIXED_GH_AS_BLOB}" = "${EXPECTED_GH_AS_BLOB}" && export EXPECTED_RESOLVER_BLOB EXPECTED_RESOLVER_CHECKER_BLOB EXPECTED_ROOT_GUARD_BLOB EXPECTED_FIXED_GH_AS_BLOB && { verify_fixed_blob() { test "$(cd "${FIXED_RESOLVER_ROOT}" && libra cat-file -p "$1" | sha256sum | cut -d\  -f1)" = "$(sha256sum "$2" | cut -d\  -f1)"; }; check_fixed_root() { "${FIXED_RESOLVER_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && verify_fixed_blob "${EXPECTED_RESOLVER_BLOB}" "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-image-release.sh" && verify_fixed_blob "${EXPECTED_RESOLVER_CHECKER_BLOB}" "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" && verify_fixed_blob "${EXPECTED_ROOT_GUARD_BLOB}" "${FIXED_RESOLVER_ROOT}/scripts/deploy/release-root.sh" && verify_fixed_blob "${EXPECTED_FIXED_GH_AS_BLOB}" "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --image && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --image-root-fixtures && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --image-wait; }; check_fixed_root && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set ORION_IMAGE_RESOLVER_TOOL_SHA --env production --body "${RESOLVER_TOOL_SHA}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_IMAGE_RESOLVER_TOOL_SHA --env production)" = "${RESOLVER_TOOL_SHA}" && check_fixed_root; }'`，先由受信 pin root 独立验 root、CI 与 gh-as，再比对 resolver/checker/root guard 的固定 blob 和磁盘 SHA-256；登记前与回读后执行同一组检查，未登记 root 不得自证。
+
+**Full-suite trigger:** T-2：镜像 resolver root 拒绝与最终登记。
+
+**Dependencies:** PRD-101、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/resolve-image-release.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 镜像固定 root 最终更新到 PRD-95，登记与回读分别验证。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：非法 root 不查询、不发布。
+
+**Security and privacy:** hostile CWD 不能获得凭证或替换身份工具。
+
+**Performance budget:** 有界本地 root 校验与一次 pin 更新。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=镜像 resolver root 拒绝与最终登记; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=1; prod-files=2; scope=S; deps=PRD-101,DEP-02,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-101; release=independent; split-from=PRD-89; exception=N/A`
+
+### Task PRD-96: operations resolver root 拒绝与最终登记
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 独立验证 operations resolver 的 fixed-root 状态与 hostile CWD，复用 PRD-91 共享 root 校验，并登记、回读最终 operations 工具 SHA。
+
+**Out of scope:** 同 root/文件绑定由 PRD-90 承接；aggregate 由 PRD-102 承接；镜像由 PRD-89/95/101 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| root 状态不能压成一个 pass/fail 谓词 | R20 G-03 审查 |
+
+**Acceptance criteria:**
+
+- [ ] 相对 `FIXED_RESOLVER_ROOT` 在 GH 调用前拒绝。
+- [ ] symlink `FIXED_RESOLVER_ROOT` 在 GH 调用前拒绝。
+- [ ] dirty resolver root 在 GH 调用前拒绝。
+- [ ] attached resolver root 在 GH 调用前拒绝。
+- [ ] resolver root HEAD 与登记 SHA 不符在 GH 调用前拒绝。
+- [ ] hostile CWD 的 canary gh-as 不被调用，只使用 fixed root。
+- [ ] 本卡 CI 成功后登记 `ORION_OPERATIONS_RESOLVER_TOOL_SHA=PRD-96 SHA`。
+- [ ] read 角色回读的值等于 PRD-96 SHA，固定 root 随后通过 aggregate/root/wait 检查。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-resolvers.sh --operations && scripts/deploy/check-release-resolvers.sh --operations-root-fixtures && scripts/deploy/check-release-resolvers.sh --operations-wait` 全部退出码 0，六类 root 结果分别非零并重验 aggregate 与独立 wait。
+- [ ] `bash -n scripts/deploy/release-root.sh scripts/deploy/resolve-operations-run.sh scripts/deploy/check-release-resolvers.sh` 通过，共享 root owner/parent 校验不复制实现。
+- [ ] 本卡 CI 成功后执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && test -n "${FIXED_RESOLVER_ROOT}" && export FIXED_RESOLVER_ROOT && RESOLVER_TOOL_SHA="$(cd "${FIXED_RESOLVER_ROOT}" && libra rev-parse HEAD)" && export RESOLVER_TOOL_SHA && test -n "${ORION_EXPECTED_RESOLVER_TOOL_SHA}" && export ORION_EXPECTED_RESOLVER_TOOL_SHA && test "${RESOLVER_TOOL_SHA}" = "${ORION_EXPECTED_RESOLVER_TOOL_SHA}" && ORION_GH_AS_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_GH_AS_SHA --env production)" && export ORION_GH_AS_SHA && test -n "${ORION_GH_AS_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RESOLVER_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_RESOLVER_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-operations-run.sh)" && EXPECTED_RESOLVER_CHECKER_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/check-release-resolvers.sh)" && EXPECTED_ROOT_GUARD_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/release-root.sh)" && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_GH_AS_SHA}" scripts/deploy/gh-as.sh)" && EXPECTED_FIXED_GH_AS_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/gh-as.sh)" && test "${EXPECTED_FIXED_GH_AS_BLOB}" = "${EXPECTED_GH_AS_BLOB}" && export EXPECTED_RESOLVER_BLOB EXPECTED_RESOLVER_CHECKER_BLOB EXPECTED_ROOT_GUARD_BLOB EXPECTED_FIXED_GH_AS_BLOB && { verify_fixed_blob() { test "$(cd "${FIXED_RESOLVER_ROOT}" && libra cat-file -p "$1" | sha256sum | cut -d\  -f1)" = "$(sha256sum "$2" | cut -d\  -f1)"; }; check_fixed_root() { "${FIXED_RESOLVER_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && verify_fixed_blob "${EXPECTED_RESOLVER_BLOB}" "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && verify_fixed_blob "${EXPECTED_RESOLVER_CHECKER_BLOB}" "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" && verify_fixed_blob "${EXPECTED_ROOT_GUARD_BLOB}" "${FIXED_RESOLVER_ROOT}/scripts/deploy/release-root.sh" && verify_fixed_blob "${EXPECTED_FIXED_GH_AS_BLOB}" "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --operations && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --operations-root-fixtures && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --operations-wait; }; check_fixed_root && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production --body "${RESOLVER_TOOL_SHA}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" = "${RESOLVER_TOOL_SHA}" && check_fixed_root; }'`，先由受信 pin root 独立验 root、CI 与 gh-as，再比对 resolver/checker/root guard 的固定 blob 和磁盘 SHA-256；登记前与回读后执行同一组检查，未登记 root 不得自证。
+
+**Full-suite trigger:** T-2：operations resolver root 拒绝与最终登记。
+
+**Dependencies:** PRD-102、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/resolve-operations-run.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** operations 固定 root 最终更新到 PRD-96，登记与回读分别验证，本地记录语义不变。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：非法 root 不查询、不安装。
+
+**Security and privacy:** hostile CWD 不能获得凭证或替换身份工具。
+
+**Performance budget:** 有界本地 root 校验与一次 pin 更新。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=operations resolver root 拒绝与最终登记; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=1; prod-files=2; scope=S; deps=PRD-102,DEP-02,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-102; release=independent; split-from=PRD-90; exception=N/A`
+
+### Task PRD-97: 生产操作工具 provenance 与 pin
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 冻结 PRD-106 的最终线上脚本，交付 `check-operator-provenance.sh` 与 `--operator-root` 守门；release/operator 共用同一个 `ORION_PIN_TOOL_SHA`，不执行第二次远端变量写。
+
+**Out of scope:** 离线契约由 PRD-68 承接；线上实现与最终隔离由 PRD-98/99/100/104/105/106 承接；实际执行由 PRD-24/17/50 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 两次独立 Environment 写不能构成原子操作，线上脚本也必须先完成实现 | R20 operator/pin 审查 |
+
+**Acceptance criteria:**
+
+- [ ] 缺少 out-of-band expected operator SHA 时，在任何 operator 工具或 host 写入前拒绝。
+- [ ] `OPERATOR_TOOL_ROOT` HEAD 与 expected operator SHA 不符时，在任何工具或 host 写入前拒绝。
+- [ ] 任一操作工具 blob 与共享 pin tree 不符时，在任何工具或 host 写入前拒绝。
+- [ ] PRD-24/17/50 使用完全相同的 `check-cutover.sh` blob，且这些卡不再修改该文件。
+- [ ] PRD-93 root 在任何 GH/token 读取前通过完整 root/ancestor 权限、clean detached 与 helper blob 校验。
+- [ ] PRD-93 root 在任何 GH/token 读取前独立核对 PRD-97 HEAD 及 wrapper/operator checker blob。
+- [ ] 完整 CI 成功后，旧 root 只登记 `ORION_PIN_TOOL_SHA=PRD-97 SHA`。
+- [ ] read 角色回读同一共享 pin 等于 PRD-97 SHA，release/operator root 随后均通过守门。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-cutover.sh rehearse --offline && scripts/deploy/check-cutover.sh cutover --offline && scripts/deploy/check-cutover.sh observe --offline && scripts/deploy/check-cutover.sh isolation --offline && scripts/deploy/check-operator-provenance.sh --offline-fixtures && scripts/ci/check-deployment-artifacts.sh` 全部退出码 0，对 PRD-106 最终 blob 重跑三种线上模式及全模式 isolation，再验证 expected 缺值、HEAD/blob 错配、冻结集合、正确路径与 dirty/writable old root 在 token 前拒绝。
+- [ ] `bash -n scripts/deploy/with-release-pins.sh scripts/deploy/check-operator-provenance.sh` 通过，`check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 验证三个生产命令均有 operator gate。
+- [ ] 本卡 CI 成功后执行 `bash -euo pipefail -c 'test -n "${PRD93_TOOL_ROOT}" && test -n "${PIN_TOOL_ROOT}" && test -n "${OPERATOR_TOOL_ROOT}" && test -n "${ORION_PREVIOUS_PIN_TOOL_SHA}" && test -n "${ORION_EXPECTED_PIN_TOOL_SHA}" && test -n "${ORION_EXPECTED_OPERATOR_TOOL_SHA}" && export PRD93_TOOL_ROOT PIN_TOOL_ROOT OPERATOR_TOOL_ROOT ORION_PREVIOUS_PIN_TOOL_SHA ORION_EXPECTED_PIN_TOOL_SHA ORION_EXPECTED_OPERATOR_TOOL_SHA && check_root() { q="$1"; while :; do test "${q:0:1}" = "/" && test -d "${q}" && ! test -L "${q}" && test "$(stat -c "%u" "${q}")" -eq 0 && test -z "$(find "${q}" -maxdepth 0 -perm /022)" || return 1; if test "${q}" = "/"; then return 0; fi; q="$(dirname "${q}")"; done; }; test "${PRD93_TOOL_ROOT:0:1}" = "/" && test "${PIN_TOOL_ROOT:0:1}" = "/" && test "${PIN_TOOL_ROOT}" = "${OPERATOR_TOOL_ROOT}" && test "${PRD93_TOOL_ROOT}" != "${PIN_TOOL_ROOT}" && check_root "${PRD93_TOOL_ROOT}" && check_root "${PIN_TOOL_ROOT}" && test -z "$(cd "${PRD93_TOOL_ROOT}" && libra status --short)" && test -z "$(cd "${PIN_TOOL_ROOT}" && libra status --short)" && ! (cd "${PRD93_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && ! (cd "${PIN_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && test "$(cd "${PRD93_TOOL_ROOT}" && libra rev-parse HEAD)" = "${ORION_PREVIOUS_PIN_TOOL_SHA}" && test "$(cd "${PIN_TOOL_ROOT}" && libra rev-parse HEAD)" = "${ORION_EXPECTED_PIN_TOOL_SHA}" && test "${ORION_EXPECTED_OPERATOR_TOOL_SHA}" = "${ORION_EXPECTED_PIN_TOOL_SHA}" && EXPECTED_HELPER_BLOB="$(cd "${PRD93_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_PREVIOUS_PIN_TOOL_SHA}" scripts/deploy/rotate-release-pin.sh)" && test "$(cd "${PRD93_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/rotate-release-pin.sh)" = "${EXPECTED_HELPER_BLOB}" && test "$(cd "${PRD93_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PRD93_TOOL_ROOT}/scripts/deploy/rotate-release-pin.sh" | cut -d\  -f1)" && EXPECTED_OPERATOR_CHECKER_BLOB="$(cd "${PRD93_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_EXPECTED_PIN_TOOL_SHA}" scripts/deploy/check-operator-provenance.sh)" && test "$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/check-operator-provenance.sh)" = "${EXPECTED_OPERATOR_CHECKER_BLOB}" && test "$(cd "${PRD93_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_OPERATOR_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PIN_TOOL_ROOT}/scripts/deploy/check-operator-provenance.sh" | cut -d\  -f1)" && (cd "${PRD93_TOOL_ROOT}" && scripts/deploy/rotate-release-pin.sh --new-root "${PIN_TOOL_ROOT}" --expected-new-sha "${ORION_EXPECTED_PIN_TOOL_SHA}" --pin-name ORION_PIN_TOOL_SHA) && "${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" --operator-root "${OPERATOR_TOOL_ROOT}"'`，旧 root 只登记一个共享 pin，新 root 只负责只读校验。
+
+**Full-suite trigger:** T-5：生产操作工具 provenance。
+
+**Dependencies:** PRD-106、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-03、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/with-release-pins.sh`、`scripts/deploy/check-operator-provenance.sh`、`scripts/ci/run-integration.sh`、`docs/operations/cutover.md`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确线上实现冻结点与单一共享 pin，不宣称两个远端写具有原子性。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 失败保留原调用路径，只有共享 pin 已回读一致才允许使用新 root。
+
+**Security and privacy:** 旧 root 的完整权限、checkout 与 helper blob 均在 write token 前验证；不记录秘密。
+
+**Performance budget:** 有界 root/ancestor/blob 校验与一次变量写，不增加业务请求。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=生产操作工具 provenance 与 pin; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=3; scope=M; deps=PRD-106,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-106; release=independent; split-from=PRD-24; exception=N/A`
+
+### Task PRD-98: online rehearsal 实现
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在 `check-cutover.sh` 实现维护 client A→B→A、候选 health/ready、首次回滚与失败恢复，使用 fake proxy/host 离线验证，不等待真实生产才发现缺陷。
+
+**Out of scope:** 离线 schema 契约由 PRD-68 承接；回滚终态由 PRD-104 承接；cutover 与失败恢复由 PRD-99/105 承接；观察由 PRD-100 承接；隔离由 PRD-106 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 冻结脚本前必须有线上 rehearsal 的实现与故障 fixture | R21 审查与 PRD-24 的实际命令 |
+
+**Acceptance criteria:**
+
+- [ ] 维护 client 可从原路径 A 切到候选 B。
+- [ ] 候选 proxy health 成功才允许继续。
+- [ ] 候选 host 内 readiness 成功才允许继续。
+- [ ] 切换期间只有一个 active control plane。
+- [ ] rehearsal 失败时有界停止，不继续后续切换。
+- [ ] rehearsal 不删除业务 namespace。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-98-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/check-cutover.sh rehearse --offline --fixture-root "artifacts/pt01/${RUN_ID}"` 退出码 0，验证 A→B、health/ready、单 active 与失败停止；PRD-104/105/106 分别重验回滚、恢复与隔离。
+- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通过，确认 rehearsal 有界超时、失败清理与只读证据脱敏。
+
+**Full-suite trigger:** T-5：online rehearsal 实现。
+
+**Dependencies:** PRD-68、DEP-PRD-01、DEP-PRD-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确 rehearsal 的 fake-host 行为与真实执行共享同一实现，不改变外部 caller API。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** fixture 失败不修改真实路径；实现必须恢复原 caller 并保留 namespace。
+
+**Security and privacy:** fixture 不含真实 token、私有地址或生产写入。
+
+**Performance budget:** 所有 fake-host 调用与失败恢复均有界，默认 rehearsal 超时可由 PRD-24 覆盖。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=online rehearsal 实现; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-68,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-68; release=independent; split-from=PRD-24; exception=N/A`
+
+### Task PRD-99: online cutover 实现
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在 `check-cutover.sh` 实现同候选重新部署、正式 caller 切换、签名只读 404/401 与失败恢复原路径，并用 fake proxy/host 验证。
+
+**Out of scope:** rehearsal 由 PRD-98 承接；首次备份观察由 PRD-100 承接；授权正式执行由 PRD-17 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 正式切换需要可执行的重新部署与 caller 切换逻辑，而非只有文档 | R20 审查与 PRD-17 的实际命令 |
+
+**Acceptance criteria:**
+
+- [ ] 重新部署保持同一 candidate/digest/deployment_sha。
+- [ ] 获准 caller 只走新私网 `/v1`。
+- [ ] 重新部署后的 proxy health 成功。
+- [ ] 重新部署后的内部 readiness 成功。
+- [ ] 空库合法 `task.read` 或 `log.read` 返回预期 404。
+- [ ] 错误 scope 的签名请求返回 401。
+- [ ] 切换后只有一个 active control plane。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-99-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/check-cutover.sh cutover --offline --fixture-root "artifacts/pt01/${RUN_ID}"` 退出码 0，fake proxy/host 验证同候选 redeploy、health/ready、caller、404、401 与单 active，未创建业务数据，并重跑 PRD-98 rehearsal 与 PRD-68 离线契约。
+- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通过，签名只读请求与证据不记录 token、payload 或私有地址。
+
+**Full-suite trigger:** T-5：online cutover 实现。
+
+**Dependencies:** PRD-104、DEP-PRD-01、DEP-PRD-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确正式 caller 与只读验收共享实现，不创建生产 smoke 数据。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 失败恢复原 caller，保留业务 namespace，最终成功必须 redeploy 同候选并 ready。
+
+**Security and privacy:** fake JWT 仅用于离线 fixture，真实执行只读，不记录 secret。
+
+**Performance budget:** redeploy、请求与恢复均有界，失败不得留下两个 active control plane。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=online cutover 实现; recovery=compensating; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-104,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-104; release=independent; split-from=PRD-17; exception=N/A`
+
+### Task PRD-100: online observe 实现
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在 `check-cutover.sh` 实现首次备份、解冻、明确观察窗口及 observe 的 fake-host 隔离；PRD-106 在全部线上模式齐备后完成最终隔离实现，PRD-97 随后冻结其 blob。
+
+**Out of scope:** rehearsal/cutover 由 PRD-98/99 承接；跨模式最终隔离由 PRD-106 承接；授权生产观察由 PRD-50 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 首次备份和持续 ready 需要实现与可重复的采样契约 | R20 审查与 PRD-50 的实际命令 |
+
+**Acceptance criteria:**
+
+- [ ] 经授权的 timer 由同一 installed service 完成首次备份。
+- [ ] 解冻后内部 readiness 成功才开始观察窗口。
+- [ ] 观察窗口固定为 15 分钟，采样间隔固定为 30 秒。
+- [ ] 每个采样点的内部 readiness 均成功。
+- [ ] 整个窗口保持同一 candidate/digest/deployment_sha。
+- [ ] 整个窗口只有一个 active control plane。
+- [ ] observe fixture 的真实生产 caller 与 host 访问数均为零。
+- [ ] 窗口证据不包含 secret。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-100-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/check-cutover.sh observe --offline --fixture-root "artifacts/pt01/${RUN_ID}" && scripts/deploy/check-cutover.sh isolation --offline --fixture-root "artifacts/pt01/${RUN_ID}" && scripts/deploy/check-cutover.sh rehearse --offline --fixture-root "artifacts/pt01/${RUN_ID}" && scripts/deploy/check-cutover.sh cutover --offline --fixture-root "artifacts/pt01/${RUN_ID}"` 全部退出码 0，先验证 observe 的首次备份、15 分钟/30 秒、连续 ready、同候选、单 active 与失败/提前结束负例，再以 isolation 断言 observe 的真实 caller/host 零访问，最后重跑三种线上模式与 PRD-68 契约。
+- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通过，生产 `observe` 不允许缩短窗口或跳过采样，最终脚本由 PRD-106 补齐跨模式隔离后交 PRD-97 比对。
+
+**Full-suite trigger:** T-5：online observe 实现。
+
+**Dependencies:** PRD-105、DEP-PRD-01、DEP-PRD-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确 15 分钟窗口、30 秒采样、首次备份与最终冻结点。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 失败停止候选并恢复原路径，保留业务 namespace，不能以缩短窗口伪成功。
+
+**Security and privacy:** 不创建 smoke 数据，不记录 token、私有地址或正文。
+
+**Performance budget:** 生产窗口 15 分钟、间隔 30 秒，离线使用加速时钟，不增加无界后台任务。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=online observe 实现; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-105,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-105; release=independent; split-from=PRD-50; exception=N/A`
+
+### Task PRD-101: 镜像 aggregate wiring
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 独立交付镜像 checker 的 selection、wait、state aggregate wiring，不登记过渡 pin。
+
+**Out of scope:** 同 root/文件绑定由 PRD-89 承接；root 拒绝与最终 pin 由 PRD-95 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 三类 aggregate 结果是独立动态谓词 | R20 G-03 审查 |
+
+**Acceptance criteria:**
+
+- [ ] `--image` 的 selection 场景集合非零且包含空、多结果与唯一正例。
+- [ ] `--image` 的 wait 场景集合非零且分别包含 queued 与 in_progress。
+- [ ] `--image` 的 state 场景集合非零且包含 completed-success 正例与状态/记录拒绝。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-resolvers.sh --image` 退出码 0，分别断言 selection、wait、state 三集合非零，随后实际执行 `scripts/deploy/check-release-resolvers.sh --image-wait` 验证独立 queued/in_progress 场景。
+- [ ] `bash -n scripts/deploy/resolve-image-release.sh scripts/deploy/check-release-resolvers.sh` 通过，aggregate 不读取真实 Environment，不以 selection 或 wait 替代 state。
+
+**Full-suite trigger:** T-2：镜像 aggregate wiring。
+
+**Dependencies:** PRD-89、DEP-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/resolve-image-release.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确 aggregate 与独立 wait 都必须实际执行，不设置 resolver pin。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：aggregate 缺场景即失败，不发布。
+
+**Security and privacy:** 只使用离线 fake read，不读取凭证。
+
+**Performance budget:** 有界 fixture 集合，不访问无界历史。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=镜像 aggregate wiring; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-89,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-89; release=independent; split-from=PRD-89; exception=N/A`
+
+### Task PRD-102: operations aggregate wiring
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 独立交付 operations checker 的 selection、wait、state aggregate wiring，不登记过渡 pin。
+
+**Out of scope:** 同 root/文件绑定由 PRD-90 承接；root 拒绝与最终 pin 由 PRD-96 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| selection、wait、state 不可压成一个动态结果 | R20 G-03 审查 |
+
+**Acceptance criteria:**
+
+- [ ] `--operations` 的 selection 场景集合非零且包含空、多结果与唯一正例。
+- [ ] `--operations` 的 wait 场景集合非零且分别包含 queued 与 in_progress。
+- [ ] `--operations` 的 state 场景集合非零且包含 completed-success 正例与状态/记录拒绝。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-resolvers.sh --operations` 退出码 0，分别断言 selection、wait、state 三集合非零，随后实际执行 `scripts/deploy/check-release-resolvers.sh --operations-wait` 验证独立 queued/in_progress 场景。
+- [ ] `bash -n scripts/deploy/resolve-operations-run.sh scripts/deploy/check-release-resolvers.sh` 通过，aggregate 不读取真实 Environment，不以 selection 或 wait 替代 state。
+
+**Full-suite trigger:** T-2：operations aggregate wiring。
+
+**Dependencies:** PRD-90、DEP-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/resolve-operations-run.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确 aggregate 与独立 wait 都必须实际执行，不设置 resolver pin。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：aggregate 缺场景即失败，不发布。
+
+**Security and privacy:** 只使用离线 fake read，不读取凭证。
+
+**Performance budget:** 有界 fixture 集合，不访问无界历史。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=operations aggregate wiring; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-90,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-90; release=independent; split-from=PRD-90; exception=N/A`
+
+### Task PRD-103: 通用 root checkout 守门
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 为 `release-root.sh --check-root <root> --expected-head <sha>` 交付通用实现与独立 fixture，覆盖 release、resolver 与 installed 工具根。
+
+**Out of scope:** pin root 路径与 expected pin 的凭证边界由 PRD-91/92 承接；具体 verifier blob 由使用卡验收。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 通用 root 接口若只有调用命令而没有实现与 fixture，无法作为验收门 | R21 root-interface 审查 |
+
+**Acceptance criteria:**
+
+- [ ] 合法 absolute non-symlink、root-owned、clean detached 且 HEAD 相等的 root 通过。
+- [ ] HEAD 与 `--expected-head` 不符在工具执行前拒绝。
+- [ ] dirty root 在工具执行前拒绝。
+- [ ] attached HEAD 在工具执行前拒绝。
+- [ ] symlink root 在工具执行前拒绝。
+- [ ] 非授权 owner 的 root 在工具执行前拒绝。
+- [ ] 任一 group/world-writable 祖先在工具执行前拒绝。
+
+**Verification:**
+
+- [ ] `scripts/deploy/check-release-pins.sh --generic-root-fixtures` 退出码 0，分别执行一个合法根与六类拒绝，canary 证明失败时不执行 verifier，支持 host root-owned 与显式 fixture owner 两种真实模式。
+- [ ] `bash -n scripts/deploy/release-root.sh scripts/deploy/check-release-pins.sh` 通过，`scripts/ci/run-integration.sh` 包含该离线门，接口快照与所有 `--check-root` 调用一致。
+
+**Full-suite trigger:** T-2：通用 root checkout 守门。
+
+**Dependencies:** PRD-91、DEP-02、DEP-PRD-01
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/release-root.sh`、`scripts/deploy/check-release-pins.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确通用接口、owner 模型与不支持的 symlink/可写祖先布局。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：拒绝时不执行验收工具或主机写入。
+
+**Security and privacy:** root 与全部祖先必须满足授权 owner/权限，禁止用 caller HEAD 代替 expected SHA。
+
+**Performance budget:** 只检查固定 root 的有限祖先，不递归工作树。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=通用 root checkout 守门; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=1; prod-files=3; scope=S; deps=PRD-91,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-91; release=independent; split-from=PRD-91; exception=N/A`
+
+### Task PRD-104: rehearsal 回滚终态
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在 `check-cutover.sh` 独立实现并验证首次回滚终态，不把 caller 恢复与候选关闭压成未定义的成功句。
+
+**Out of scope:** rehearsal 主流程由 PRD-98 承接；cutover 失败恢复由 PRD-105 承接；生产执行由 PRD-24 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 回滚终态需要独立可观察的 caller/candidate 状态 | R21 G-03 审查 |
+
+**Acceptance criteria:**
+
+- [ ] 回滚终态的维护 caller 已恢复为 A。
+- [ ] 回滚终态的 candidate 已停止。
+- [ ] 回滚终态保留业务 namespace，不创建或删除业务数据。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-104-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/check-cutover.sh rehearse --offline --fixture-root "artifacts/pt01/${RUN_ID}"` 退出码 0，分别断言 caller=A、candidate=stopped、namespace 保留与无业务写入，并重跑 PRD-98 主流程。
+- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通过，回滚后再次部署只能使用同一候选。
+
+**Full-suite trigger:** T-5：rehearsal 回滚终态。
+
+**Dependencies:** PRD-98、DEP-PRD-01、DEP-PRD-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确首次回滚终态与 namespace 保留，不虚构旧 digest。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 无法达到终态时保持原 caller，候选不得继续服务。
+
+**Security and privacy:** 不创建生产 smoke 数据，不记录秘密或私有地址。
+
+**Performance budget:** 回滚与状态断言有界，禁止两个 active control plane。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=rehearsal 回滚终态; recovery=compensating; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-98,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-98; release=independent; split-from=PRD-98; exception=N/A`
+
+### Task PRD-105: cutover 失败恢复
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 独立实现正式切换失败时的候选停止与原 caller 恢复，分别验证两个结果。
+
+**Out of scope:** 正常 cutover 由 PRD-99 承接；rehearsal 回滚由 PRD-104 承接；生产执行由 PRD-17 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 候选未停止与 caller 未恢复是独立失败 | R21 G-03 审查 |
+
+**Acceptance criteria:**
+
+- [ ] 任一 cutover 失败有界停止候选。
+- [ ] 同一失败路径恢复原 caller，不留下第二个 active control plane。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-105-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/check-cutover.sh cutover --offline --fixture-root "artifacts/pt01/${RUN_ID}"` 退出码 0，分别注入候选停止失败与 caller 恢复失败，断言有界停止、原 caller 与单 active，并重跑 PRD-99 正常 cutover 与 PRD-104 回滚终态。
+- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通过，失败恢复不创建业务数据。
+
+**Full-suite trigger:** T-5：cutover 失败恢复。
+
+**Dependencies:** PRD-99、DEP-PRD-01、DEP-PRD-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确失败停止与原 caller 恢复的独立验收，不修改外部 API。
+
+**Rollback mode:** compensating
+
+**Migration and rollback:** 失败保留业务 namespace 并恢复原 caller，不得以 candidate 仍 ready 伪装回滚成功。
+
+**Security and privacy:** 不创建 smoke 数据，不记录 token 或私有地址。
+
+**Performance budget:** 候选停止和 caller 恢复均有确定超时。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=cutover 失败恢复; recovery=compensating; complete=yes; self-contained=yes; AC=2/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-99,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-99; release=independent; split-from=PRD-99; exception=N/A`
+
+### Task PRD-106: fake-host 生产隔离
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 在 PRD-100 已实现 observe 后，为全部三种线上模式的 fake caller/host 完成生产隔离与独立调用计数，禁止用非零计数掩盖真实访问；本卡是 `check-cutover.sh` 最后的实现修改点。
+
+**Out of scope:** 线上行为由 PRD-98/99/100/104/105 承接；真实生产执行由 PRD-24/17/50 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 非零 fake 计数不能证明没有真实生产访问 | R21 fixture-isolation 审查 |
+
+**Acceptance criteria:**
+
+- [ ] 所有离线 fixture 的真实生产 caller 访问数为零。
+- [ ] 所有离线 fixture 的真实生产 host 访问数为零。
+- [ ] fake caller/host 的方法调用集合与场景声明完整相等，不能只用总计数非零通过。
+
+**Verification:**
+
+- [ ] `export RUN_ID="prd-106-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/check-cutover.sh isolation --offline --fixture-root "artifacts/pt01/${RUN_ID}" && scripts/deploy/check-cutover.sh rehearse --offline --fixture-root "artifacts/pt01/${RUN_ID}" && scripts/deploy/check-cutover.sh cutover --offline --fixture-root "artifacts/pt01/${RUN_ID}" && scripts/deploy/check-cutover.sh observe --offline --fixture-root "artifacts/pt01/${RUN_ID}"` 全部退出码 0，先对全部已实现的 rehearsal、cutover、observe 断言真实 caller/host 零访问与方法集合，再重跑三种线上模式及 PRD-104/105 的回滚与恢复 fixture。
+- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通过，任何真实地址、秘密或网络访问都使 fixture 失败；本卡最终 blob 交 PRD-97 冻结。
+
+**Full-suite trigger:** T-5：fake-host 生产隔离。
+
+**Dependencies:** PRD-100、DEP-PRD-01、DEP-PRD-02
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确 fake 方法集合与真实零访问证据，不降低线上行为验收。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：发现真实访问即拒绝并停止 fixture。
+
+**Security and privacy:** 不使用真实 token、地址、DNS 或网络连接。
+
+**Performance budget:** 所有 fake 调用有界，测试资源由 RUN_ID 清理。
+
+**Estimated scope:** M
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=fake-host 生产隔离; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-100,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-100; release=independent; split-from=PRD-98; exception=N/A`
+
+### Task PRD-107: staging 执行工具 provenance
+
+**Task type:** implementation
+
+**Lifecycle / Acceptance:** pending / 空
+
+**Description:** 交付 `with-staging-tool.sh`，让每张 staging 执行卡从独立、CI-green 的精确提交运行 `staging-smoke.sh`，并记录 `staging_tool_sha`、绝对路径与 blob。
+
+**Out of scope:** staging 业务场景由各执行卡承接；production operator pin 由 PRD-97 承接。
+
+**Current evidence:**
+
+| 事实 | 证据 |
+|---|---|
+| 各卡自己的 staging 工具提交不能由相对路径或未来 production pin 替代 | R21 staging provenance 审查 |
+
+**Acceptance criteria:**
+
+- [ ] 合法 `STAGING_TOOL_ROOT` 先通过外部 `PIN_TOOL_ROOT` 的 root、blob 与 CI 校验。
+- [ ] 通过校验后以绝对路径执行 `staging-smoke.sh`。
+- [ ] 成功证据记录本卡 `staging_tool_sha`、绝对调用路径与 blob。
+- [ ] root HEAD 与受保护的 `ORION_EXPECTED_STAGING_TOOL_SHA` 不符时，在工具执行前拒绝。
+- [ ] dirty root 在工具执行前拒绝。
+- [ ] attached root 在工具执行前拒绝。
+- [ ] `staging-smoke.sh` 的实际 blob 与 expected tree 不符时，在工具执行前拒绝。
+- [ ] 本卡 CI 非 completed/success 时，在工具执行前拒绝。
+
+**Verification:**
+
+- [ ] `scripts/deploy/with-staging-tool.sh --offline-fixtures` 退出码 0，分别覆盖合法根、HEAD 错配、dirty、attached、blob 错配与 CI 非绿且各结果独立非零；fixture 先由 fake `PIN_TOOL_ROOT` 的 `release-root.sh` 验证 owner/祖先/clean detached HEAD，比对 helper 与 smoke 的固定 blob 和磁盘 SHA-256，并只调用同一 pin root 的 `check-ci-green.sh`，证明失败不执行 smoke、成功记录本卡 SHA/path/blob。
+- [ ] `bash -n scripts/deploy/with-staging-tool.sh` 通过，`scripts/ci/run-integration.sh` 纳入该离线门；helper 不得以自身 root 自证，生产 operator 不使用此 helper 代替 PRD-97 pin。
+
+**Full-suite trigger:** T-5：staging 执行工具 provenance。
+
+**Dependencies:** PRD-49、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+
+**Deliverables:** N/A
+
+**Implementation write set:** `scripts/deploy/with-staging-tool.sh`、`scripts/ci/run-integration.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+
+**Release write set:** N/A
+
+**Files likely touched:** 上列写集
+
+**Docs and compatibility impact:** 明确每卡独立 staging tool root，不与 installed-record 或 PRD-97 production operator pin 混用。
+
+**Rollback mode:** revert
+
+**Migration and rollback:** N/A：来源不合法时不执行 staging 工具。
+
+**Security and privacy:** 只记录非秘密提交、路径与 blob，不读取业务凭证。
+
+**Performance budget:** 有界 root/blob 与一次 CI verdict 检查，不增加业务请求。
+
+**Estimated scope:** S
+
+**Version increment:** N/A
+
+**Release boundary:** independent
+
+**C/D coverage from:** self
+
+**Granularity:** `type=implementation; axis=staging 执行工具 provenance; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=2; scope=S; deps=PRD-49,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-49; release=independent; split-from=PRD-15; exception=N/A`
+
+## 测试矩阵
+
+| 类别 | 必须覆盖 | Target / command |
+|---|---|---|
+| 正式入口/取消 | 配置、锁、migration、共享取消、失败不监听、信号与重启 | `production_bootstrap` 的 prd01_、prd02_、prd21_、prd03_、prd04_、prd47_、prd45_、prd05_、prd46_、prd06_、prd51_、prd19_、prd52_、prd44_ 前缀 |
+| 数据/对象 | 空库/upgrade、单实例锁、私有 sentinel、signed roundtrip、DB/object 只读身份与 schema 兼容 | `forward_upgrade`、`rustfs`、`backup-restore-smoke.sh identities` |
+| proxy/TLS | host 拓扑、证书/NTP、来源拒绝、headers 与三段可达 | `check-proxy.py topology`、`check-proxy.py tls`、`check-proxy.py forwarding`、`proxy-smoke.sh tls`、`proxy-smoke.sh forwarding` |
+| SSE/WS | 历史分页、live 上限、缺口失败、WS 饱和与协议心跳 | `check-streaming.sh history`、`check-streaming.sh sse`、`check-streaming.sh failure`、`check-streaming.sh saturation`、`check-streaming.sh heartbeat` |
+| readiness/日志/信号 | SELECT/HeadObject、内部 ready/proxy 404、运行期故障、日志 rotation、外部信号与 stack-PID 监听 | `production_bootstrap` prd09_/prd57_/prd10_、`proxy-smoke.sh`、`check-observability.py signals`、`monitor-smoke.sh signals` |
+| textfile | root:65534 目录/文件、0640、临时文件隐藏、原子发布与实际身份读取 | `check-observability.py textfile`、`monitor-smoke.sh textfile`、`check-observability.py publish`、`monitor-smoke.sh publish` |
+| node-exporter | UID/GID、textfile-only、只读挂载、loopback 与实际身份读取 | `check-observability.py node`、`monitor-smoke.sh node` |
+| Prometheus | 固定 digest、loopback、7 天/1GiB、两个 scrape 目标 | `check-observability.py stack`、`monitor-smoke.sh stack` |
+| 告警 | 规则严重度/恢复条件、五类触发/恢复、Alertmanager 接线与通知 | `check-observability.py alerts`、`alert-smoke.sh definitions`、`alert-smoke.sh trigger`、`alert-smoke.sh recover`、`alert-smoke.sh notify` |
+| 发布身份/CI 守门 | 九名称 ACL、来源拒绝、真实 os.pread、CI 判定与离线 pin | `check-release-identity.sh --acl-fixtures`、`--credential-fixtures`、`--sequential-fixtures`、`--source-rejection-fixtures`、`pread-token.py --self-test`、`check-ci-green.sh --self-test selection/verdict`、`check-release-pins.sh --offline-fixtures` |
+| pin/通用 root | 路径/权限、checkout/expected SHA、通用接口、冒名工具与命令契约 | `with-release-pins.sh --offline-fixtures`、`rotate-release-pin.sh --offline-fixtures`、`check-release-pins.sh --pin-root-path-fixtures`、`--pin-root-checkout-fixtures`、`--pin-impersonation-fixtures`、`--generic-root-fixtures`、`--command-contract` |
+| resolver aggregate/文件 | 两类 selection/wait/state 与同 root 文件类型 | `check-release-resolvers.sh --image`、`--operations`、`--image-file-fixtures`、`--operations-file-fixtures` |
+| resolver root | root 状态、hostile CWD、缺失 gh-as、共享权限与最终 pin | `check-release-resolvers.sh --image-root-fixtures`、`--operations-root-fixtures` |
+| wait-created | 镜像/operations 各自 queued 与 in_progress 的有界等待；不因 aggregate 省略 | `check-release-resolvers.sh --image-wait`、`--operations-wait` |
+| 发布 | 非 root、canary、checksum、candidate/release_head/deployment SHA、release allow-list | `check-image.sh`、`validate-release-workflow.py`、`verify-release.sh`、`resolve-image-release.sh` |
+| repository | 独立故障域、原子完成、保留、容量与来源只读身份 | `check-backup.py repository`、`check-backup.py identities`、`backup-restore-smoke.sh repository`、`backup-restore-smoke.sh identities` |
+| 冻结/正文备份 | 停止写入、水位、DB/对象正文加密、原子完成与成功解冻 | `check-backup.py freeze`、`check-backup.py backup`、`backup-restore-smoke.sh freeze`、`backup-restore-smoke.sh backup` |
+| 失败/恢复 | 失败解冻、DB bootstrap 与 role 撤销、正文回灌、逐项 SHA-256、至少 1 GiB、RTO | `check-backup.py failure`、`check-backup.py restore-db`、`check-backup.py restore`、`backup-restore-smoke.sh failure`、`backup-restore-smoke.sh restore-db`、`backup-restore-smoke.sh restore` |
+| 调度/维护 | 12 小时 timer、年龄告警、20 分钟维护静默与告警失败 counter/log | `check-backup.py schedule`、`check-backup.py maintenance`、`backup-restore-smoke.sh schedule`、`backup-restore-smoke.sh maintenance` |
+| lease 恢复 | 客户端重连、重新获锁 fence、未过期 replay 与不伪造完成 | `production_bootstrap` prd74_、`staging-worker-smoke.sh recovery`、`staging-smoke.sh lease-recovery` |
+| bundle 发布 | source/tooling 分离、显式成员、blob manifest、final run-name、libra archive | `validate-operations-release.py`、`resolve-operations-run.sh`、`verify-operations.sh` 的 component/final 模式 |
+| 原子安装/守门/执行 | 安装树、current、record、写入前拒绝、目标 root guard、sentinel 负例、最终 blob、两个 host | `check-installer-gate.sh --prewrite-rejection-fixtures`、`--rejection-fixtures`、`check-installer-install.sh --fault-guard-fixtures`、`--fault-sentinel-fixtures`、`--failure-fixtures`、`install-operations.sh --check-only --expected-blob-id`、`verify-operations.sh --final --installed` |
+| staging 客户端 | 固定版本、TLS/CA、真实 JWT/WS、业务 heartbeat、重连 | `orion-test-support --test staging_worker`、`staging-worker-smoke.sh secure`、`staging-worker-smoke.sh protocol`、`staging-worker-smoke.sh reconnect` |
+| staging | 各卡 STAGING_TOOL_ROOT/SHA/blob、核心 WS、retry/targets、SSE、依赖故障、租约恢复与只读安装执行 | `with-staging-tool.sh --offline-fixtures`、固定根 `staging-smoke.sh core`、`retry-targets`、`sse`、`recovery`、`lease-recovery`、`installed-ops` |
+| online 实现/隔离 | fake proxy/host 的 rehearsal/cutover/observe 成功与失败恢复、真实 caller/host 零访问 | `check-cutover.sh rehearse/cutover/observe/isolation --offline`，加速时钟的 15 分钟/30 秒采样与提前结束拒绝 |
+| 生产 | 固定 operator root/blob、维护 client A→B→A、正式 caller、404/401、首次备份与持续服务 | `check-operator-provenance.sh --offline-fixtures`、`with-release-pins.sh --operator-root`、固定根 `check-cutover.sh rehearse/cutover/observe` |
+
+执行阶段只跑本卡相关行；最终由全量、CI integration 与指定环境覆盖，skip 不算通过。
+
+## 追溯表
+
+| 任务 | 来源/证据 | orion2 落点 | 文档 | 指定测试 |
+|---|---|---|---|---|
+| PRD-01 | `main.rs` 只 park，测试子进程与 teardown 未验证 | `orion-server`、test-infra | `operations/server.md`、`operations/ci.md` | prd01_、`with-run.sh` 子进程、EXIT teardown 与连续 RUN_ID 清理 |
+| PRD-02 | migration 与 bind 顺序 | `orion-server`、`orion-db` | `operations/server.md` | prd02_、`forward_upgrade` |
+| PRD-21 | 无共享取消原语 | `orion-server` | `operations/server.md` | prd21_、`app_state` |
+| PRD-03 | 进程内 guard 不足 | `orion-db`、`orion-server` | `operations/server.md` | prd03_、`app_state` |
+| PRD-04 | bucket/HeadObject/受限凭证未证明 | `orion-logs`、`orion-server` | `operations/server.md` | prd04_、`rustfs` |
+| PRD-05 | 无 OS 信号编排 | `orion-server` | `operations/server.md` | prd05_、`app_state` |
+| PRD-06 | 无生产配置/pool | `deploy/`、db/server | `operations/server.md` | `check-config.py`、prd06_ |
+| PRD-19 | 无生产 JWT trust/signer/rotation | contracts/server、deploy | `operations/server.md` | `check-jwt.py`、prd19_ |
+| PRD-07 | 容器 loopback 冲突 | `deploy/`、proxy | `operations/server.md`、`api/orion-v1.md` | `check-proxy.py`、`proxy-smoke.sh`、`gen-test-ca.sh` |
+| PRD-25 | SSE 历史 frames/seen 无界 | `orion-server` | `operations/server.md` | prd25_、`check-streaming.sh history` |
+| PRD-08 | SSE live 缓冲/缺口无界 | `orion-server`、proxy | `operations/server.md` | prd08_、`check-streaming.sh sse` |
+| PRD-22 | WS channel 无界/无协议心跳 | `orion-server`、proxy | `operations/server.md` | prd22_、`check-streaming.sh saturation` |
+| PRD-09 | 无 readiness/故障语义 | `orion-server`、contracts | `api/orion-v1.md`、`operations/server.md` | prd09_、`schema_snapshot`、`wire_fixtures`、`proxy-smoke.sh` |
+| PRD-10 | 无结构化日志与 rotation | server、deploy logging | `operations/server.md` | prd10_、`check-observability.py logs` |
+| PRD-26 | 无外部信号生成 | monitor、probe | `operations/server.md` | `check-observability.py signals`、`monitor-smoke.sh signals` |
+| PRD-33 | textfile 权限未锁定 | monitor textfile | `operations/server.md` | `check-observability.py textfile`、`monitor-smoke.sh textfile` |
+| PRD-42 | textfile 原子发布未定义 | monitor textfile | `operations/server.md` | `check-observability.py publish`、`monitor-smoke.sh publish` |
+| PRD-29 | 无 node-exporter 采集 | node-exporter | `operations/server.md` | `check-observability.py node`、`monitor-smoke.sh node` |
+| PRD-34 | 无 Prometheus 采集与保留 | Prometheus | `operations/server.md` | `check-observability.py stack`、`monitor-smoke.sh stack` |
+| PRD-27 | 无依赖/启动告警定义 | deploy alerts | `operations/server.md` | `check-observability.py alerts`、`alert-smoke.sh definitions` |
+| PRD-43 | 无 readiness/停机告警定义 | deploy alerts | `operations/server.md` | `check-observability.py alerts`、`alert-smoke.sh definitions` |
+| PRD-35 | 无实际告警触发 | alert scenarios | `operations/server.md` | `alert-smoke.sh trigger` |
+| PRD-41 | 无实际告警恢复 | alert scenarios | `operations/server.md` | `alert-smoke.sh recover` |
+| PRD-30 | 无告警通知通道 | Alertmanager | `operations/server.md` | `check-observability.py notify`、`alert-smoke.sh notify` |
+| PRD-20 | 无真实 WS staging 客户端 | `orion-test-support` | `operations/staging.md` | prd20_、`staging-worker-smoke.sh`、`ORION_SERVER_BIN` |
+| PRD-11 | 无生产镜像 | `deploy/Dockerfile`、根 `.dockerignore` | `operations/server.md` | `check-image.sh`；前置 `check-ci-green.sh --self-test` 与 `check-release-resolvers.sh --image` |
+| PRD-12 | 无不可变发布/candidate 规则 | release workflow/validator | `operations/release.md` | release validator、`verify-release.sh`、授权 run |
+| PRD-13 | 无生产部署 | `deploy/compose.yaml` | `operations/server.md`、`operations/ci.md` | `check-deployment-artifacts.sh`、`install-control-plane.sh` |
+| PRD-32 | 无 repository/完成协议/保留 | backup repository | `operations/backup-restore.md` | `check-backup.py repository`、`backup-restore-smoke.sh repository` |
+| PRD-36 | 无来源端只读身份 | DB/object roles | `operations/backup-restore.md` | `check-backup.py identities`、`backup-restore-smoke.sh identities` |
+| PRD-14 | 无正文备份 | DB/object namespace | `operations/backup-restore.md` | `check-backup.py backup`、`backup-restore-smoke.sh backup` |
+| PRD-23 | 无隔离恢复/DB bootstrap | DB/object namespace | `operations/backup-restore.md` | `check-backup.py restore`、`backup-restore-smoke.sh restore` |
+| PRD-28 | 无调度与年龄告警 | deploy units | `operations/backup-restore.md` | `check-backup.py schedule`、`backup-restore-smoke.sh schedule` |
+| PRD-37 | 核心 manifests 未独立发布验证 | core manifests/blob checksum | `operations/release.md` | operations release validator、core 授权 run |
+| PRD-38 | 监控/备份 manifests 未独立发布验证 | monitoring/backup manifests/blob checksum | `operations/release.md` | operations release validator、monitoring/backup 授权 run |
+| PRD-39 | 控制面脚本未独立发布验证 | control scripts/blob checksum | `operations/release.md` | operations release validator、control-script 授权 run |
+| PRD-40 | 备份脚本未独立发布验证 | backup scripts/blob checksum | `operations/release.md` | operations release validator、backup-script 授权 run |
+| PRD-31 | 无不可变 operations bundle | release workflow、成员/checksum | `operations/release.md` | operations release validator、`verify-operations.sh`、授权 run |
+| PRD-15 | 无 staging 核心 | staging trust domain | `operations/staging.md` | `staging-smoke.sh core`、CI integration |
+| PRD-16 | 无 staging 依赖故障恢复 | staging recovery | `operations/staging.md` | `staging-smoke.sh recovery`、CI integration；`installed-ops` 由 PRD-66 承接 |
+| PRD-24 | 无维护 client 回滚演练 | cutover runbook | `operations/cutover.md` | `check-cutover.sh rehearse`、授权演练 |
+| PRD-17 | 无正式切换与持续服务 | cutover runbook | `operations/cutover.md` | `check-cutover.sh cutover`、授权切换 |
+| PRD-47 | 对象 roundtrip 与清理未验证 | orion-server、orion-logs | `operations/server.md` | prd47_、`rustfs` |
+| PRD-45 | 启动阶段信号取消未验证 | orion-server | `operations/server.md` | prd45_ |
+| PRD-46 | 停止后的租约重放未验证 | orion-server | `operations/server.md` | prd46_ |
+| PRD-51 | secret file 重启轮换未验证 | server、db、deploy | `operations/server.md` | `check-config.py rotation`、prd51_ |
+| PRD-52 | JWT key ring 轮换未验证 | contracts/server、deploy | `operations/server.md` | `check-jwt.py rotation`、prd52_ |
+| PRD-44 | 内建 health-check 未验证 | orion-server | `operations/server.md`、`operations/ci.md` | `production_healthcheck` prd44_ |
+| PRD-53 | TLS 与来源拒绝未验证 | proxy、test CA | `operations/server.md` | `check-proxy.py tls`、`proxy-smoke.sh tls` |
+| PRD-54 | 转发与三段可达未验证 | proxy | `operations/server.md` | `check-proxy.py forwarding`、`proxy-smoke.sh forwarding` |
+| PRD-55 | SSE 缺口失败与清理未验证 | orion-server | `operations/server.md` | prd55_、`check-streaming.sh failure` |
+| PRD-56 | WS 协议心跳与超时未验证 | orion-server、proxy | `operations/server.md` | prd56_、`check-streaming.sh heartbeat` |
+| PRD-57 | 运行期依赖故障与退避未验证 | orion-server | `operations/server.md` | prd57_ |
+| PRD-58 | staging WS 协议闭环未验证 | orion-test-support | `operations/staging.md` | prd58_、`staging-worker-smoke.sh protocol` |
+| PRD-48 | staging 业务续租与重连未验证 | orion-test-support | `operations/staging.md` | prd48_、`staging-worker-smoke.sh reconnect` |
+| PRD-69 | 发布角色 ACL 未验证 | `gh-as.sh`、`check-release-identity.sh` | `operations/release.md` | `check-release-identity.sh --acl-fixtures` |
+| PRD-70 | 三个角色 fd 与凭证子进程隔离未验证 | `gh-as.sh`、dispatch/variable/read 专属 fd | `operations/release.md` | `check-release-identity.sh --credential-fixtures`、三组 canary |
+| PRD-84 | 同角色连续凭证存取未验证 | 密封 regular file、零偏移 `pread`、连续命令序列 | `operations/release.md` | `check-release-identity.sh --sequential-fixtures` |
+| PRD-71 | CI run 唯一选择未验证 | `check-ci-green.sh` | `operations/release.md` | `check-ci-green.sh --self-test selection` |
+| PRD-78 | CI 成功判定未验证 | `check-ci-green.sh` | `operations/release.md` | `check-ci-green.sh --self-test verdict` |
+| PRD-83 | gh-as/CI 工具 pin 断言与登记未验证 | `check-release-pins.sh`、GH_AS/CI_GREEN blob | `operations/release.md` | `check-release-pins.sh --offline-fixtures`、`--assert-gh-as`、`--assert-ci-green`、授权 `--authorized` |
+| PRD-72 | 镜像 run 唯一选择未验证 | `resolve-image-release.sh` | `operations/release.md` | `check-release-resolvers.sh --image-selection` |
+| PRD-81 | 镜像 wait-created 状态未验证 | `resolve-image-release.sh`、queued/in_progress | `operations/release.md` | `check-release-resolvers.sh --image-wait` |
+| PRD-76 | 镜像 run 状态与记录未验证 | `resolve-image-release.sh`、`ORION_IMAGE_RESOLVER_TOOL_SHA` | `operations/release.md` | `check-release-resolvers.sh --image-state`、completed-success 正例与固定 SHA 登记 |
+| PRD-59 | staging 隔离与匿名拒绝未验证 | staging namespace | `operations/staging.md` | `install-control-plane.sh --staging` |
+| PRD-60 | 写入冻结与水位未验证 | DB/object watermark | `operations/backup-restore.md` | `check-backup.py freeze`、`backup-restore-smoke.sh freeze` |
+| PRD-61 | 备份失败解冻未验证 | backup failure path | `operations/backup-restore.md` | `check-backup.py failure`、`backup-restore-smoke.sh failure` |
+| PRD-62 | 恢复 DB 权限生命周期未验证 | restore DB/roles | `operations/backup-restore.md` | `check-backup.py restore-db`、`backup-restore-smoke.sh restore-db` |
+| PRD-74 | TTL 停止后的客户端恢复未验证 | server、staging WS client | `operations/server.md` | prd74_、正式 binary、`with-run.sh`、`staging-worker-smoke.sh recovery` |
+| PRD-63 | 维护静默与告警失败观察未验证 | maintenance window、informational counter/log | `operations/backup-restore.md` | `check-backup.py maintenance`、`backup-restore-smoke.sh maintenance` |
+| PRD-73 | operations run 唯一选择未验证 | `resolve-operations-run.sh` | `operations/release.md` | `check-release-resolvers.sh --operations-selection` |
+| PRD-82 | operations wait-created 状态未验证 | `resolve-operations-run.sh`、queued/in_progress | `operations/release.md` | `check-release-resolvers.sh --operations-wait` |
+| PRD-77 | operations run 状态与记录未验证 | `resolve-operations-run.sh`、installed-record、`ORION_OPERATIONS_RESOLVER_TOOL_SHA` | `operations/release.md` | `check-release-resolvers.sh --operations-state`、completed-success 正例与固定 SHA 登记 |
+| PRD-79 | installer 原子安装与成功记录未验证 | install-operations、current、ops.env、record | `operations/release.md` | `check-installer-install.sh`、rootful 临时 root、record schema 与成功一致性 |
+| PRD-75 | installer 来源与写入前守门未验证 | install-operations、detached/clean checkout | `operations/release.md` | `check-installer-gate.sh`、`install-operations.sh --check-only`、外部预期 blob |
+| PRD-85 | installer 写入前拒绝未验证 | HEAD/blob/hash/CI 非绿、无安装状态变化 | `operations/release.md` | `check-installer-gate.sh --prewrite-rejection-fixtures` |
+| PRD-86 | 外部锚定授权入口未验证 | 只读 wrapper、旧 root rotation helper、初始 pin | `operations/release.md` | 外部 HEAD/blob 核对、旧 root 登记回读、无 bootstrap/write 入口 |
+| PRD-87 | 五类凭证来源拒绝未验证 | unsealed file、pipe、symlink、directory、ambient credential | `operations/release.md` | `check-release-identity.sh --source-rejection-fixtures` 的读取前 canary |
+| PRD-88 | fixture 正例与目标 root 拒绝未验证 | 临时 RUN_ID root、sentinel、staging/生产/默认根 | `operations/release.md` | `check-installer-install.sh --fault-guard-fixtures` 与零写入快照 |
+| PRD-89 | 镜像 resolver 同 root 与文件类型未验证 | SCRIPT_DIR、absolute gh-as、blob、gh-as/resolver file | `operations/release.md` | `--image-file-fixtures`，不登记 pin |
+| PRD-90 | operations resolver 同 root 与文件类型未验证 | SCRIPT_DIR、absolute gh-as、blob、gh-as/resolver file | `operations/release.md` | `--operations-file-fixtures`，不登记 pin |
+| PRD-91 | pin root 路径与权限拒绝未验证 | 相对/symlink/caller root、owner/mode、父目录 | `operations/release.md` | `check-release-pins.sh --pin-root-path-fixtures` 与 GH 前 canary |
+| PRD-92 | pin root checkout 与 expected SHA 拒绝未验证 | dirty/attached、missing/malformed/mismatch、Environment 交叉核对 | `operations/release.md` | `check-release-pins.sh --pin-root-checkout-fixtures` |
+| PRD-93 | 冒名工具与最终 pin 轮换未验证 | hostile CWD、说谎工具、外部 rotation、命令契约 | `operations/release.md` | `--pin-impersonation-fixtures`、`--command-contract`、旧 root 轮换 |
+| PRD-94 | fault sentinel 负例未验证 | ambient、missing/mismatched/wrong-RUN_ID sentinel | `operations/release.md` | `check-installer-install.sh --fault-sentinel-fixtures` 与零写入快照 |
+| PRD-95 | 镜像 resolver root 与最终 pin 未验证 | root 状态、hostile CWD、最终 SHA | `operations/release.md` | `--image-root-fixtures`、共享 root 校验、登记与回读 |
+| PRD-96 | operations resolver root 与最终 pin 未验证 | root 状态、hostile CWD、最终 SHA | `operations/release.md` | `--operations-root-fixtures`、共享 root 校验、登记与回读 |
+| PRD-98 | online rehearsal 实现未验证 | A→B、health/ready、单 active 与失败停止 | `operations/cutover.md` | fake proxy/host 主流程 fixture，回滚由 PRD-104 验收 |
+| PRD-99 | online cutover 实现未验证 | 同候选 redeploy、caller、404/401、单 active | `operations/cutover.md` | fake proxy/host cutover fixture，不创建业务数据，恢复由 PRD-105 验收 |
+| PRD-100 | online observe 实现未验证 | 首次备份、解冻、15 分钟/30 秒采样 | `operations/cutover.md` | 加速时钟、连续 ready 与提前结束/失败负例 |
+| PRD-101 | 镜像 aggregate wiring 未验证 | selection、wait、state 独立结果集 | `operations/release.md` | `--image`、`--image-wait` 实际调用，不登记 pin |
+| PRD-102 | operations aggregate wiring 未验证 | selection、wait、state 独立结果集 | `operations/release.md` | `--operations`、`--operations-wait` 实际调用，不登记 pin |
+| PRD-103 | 通用 root checkout 守门未验证 | clean detached、expected HEAD、owner/ancestor | `operations/release.md` | `check-release-pins.sh --generic-root-fixtures` 的正反例 |
+| PRD-104 | rehearsal 回滚终态未验证 | caller=A、candidate=stopped、namespace 保留 | `operations/cutover.md` | 回滚终态断言与 PRD-98 主流程重验 |
+| PRD-105 | cutover 失败恢复未验证 | 候选停止、原 caller 恢复、单 active | `operations/cutover.md` | 两类失败注入与正常/回滚重验 |
+| PRD-106 | fake-host 生产隔离未验证 | 真实 caller/host 零访问、方法集合相等 | `operations/cutover.md` | `check-cutover.sh isolation --offline` 与全模式重验 |
+| PRD-107 | staging 执行工具 provenance 未验证 | 每卡 STAGING_TOOL_ROOT/SHA/path/blob | `operations/staging.md` | `with-staging-tool.sh --offline-fixtures` 与 CI 非绿拒绝 |
+| PRD-97 | 生产操作工具 provenance 未验证 | 最终线上脚本、operator root、共享 production pin | `operations/cutover.md`、`operations/release.md` | operator offline fixtures、单一 pin 轮换与三卡 operator gate |
+| PRD-80 | installer 拒绝恢复与最终 blob 登记未验证 | staged/unstaged/untracked、attached/symlink、record 失败、`ORION_INSTALLER_BLOB_ID` | `operations/release.md` | `check-installer-gate.sh --rejection-fixtures`、`check-installer-install.sh --failure-fixtures`、PRD-88/94 guard 重验与最终 blob 登记 |
+| PRD-49 | staging 与生产安装执行未验证 | install-operations、两个目标 host | `operations/release.md` | `--check-only --expected-blob-id`、固定 resolver checker、watch、completed-success ID 比对、staging/生产默认根安装、`verify-operations.sh --final --installed` |
+| PRD-64 | staging retry/token/targets 未验证 | staging retry | `operations/staging.md` | `staging-smoke.sh retry-targets` |
+| PRD-65 | staging SSE 断线续读未验证 | staging SSE | `operations/staging.md` | `staging-smoke.sh sse` |
+| PRD-67 | staging 租约恢复未验证 | staging lease recovery | `operations/staging.md` | `staging-smoke.sh lease-recovery` |
+| PRD-66 | 安装后备份恢复未验证 | installed operations | `operations/staging.md` | `staging-smoke.sh installed-ops` |
+| PRD-68 | 离线切换与 schema 拒绝未验证 | cutover offline contract | `operations/cutover.md` | `check-cutover.sh rehearse --offline`、`check-cutover.sh cutover --offline` |
+| PRD-50 | 首次生产备份与观察未验证 | production observation | `operations/cutover.md` | `check-cutover.sh observe`、授权观察 |
+| PRD-18 | 未收口 | CI/计划文档 | `operations/ci.md`、`operations/cutover.md`、`plan-long.md` | closeout validators、final bundle unchanged 检查与同一 RUN_ID integration 命令链 |
+
+## 里程碑验收与回滚
+
+| 里程碑 | 完成条件 | 发布/证据 | 回滚或前滚 |
+|---|---|---|---|
+| M0 | 共享取消、依赖就绪、单实例且有界停止 | PRD-01、PRD-02、PRD-21、PRD-03、PRD-04、PRD-47、PRD-45、PRD-05、PRD-46 | revert，失败不监听 |
+| M1 | signer、私网、SSE/WS、readiness、日志、信号、安全发布、采集、告警、真实 WS staging 客户端与 TTL 停止恢复完成 | PRD-06、PRD-51、PRD-19、PRD-52、PRD-44、PRD-07、PRD-53、PRD-54、PRD-25、PRD-08、PRD-55、PRD-22、PRD-56、PRD-09、PRD-57、PRD-10、PRD-26、PRD-33、PRD-42、PRD-29、PRD-34、PRD-27、PRD-43、PRD-35、PRD-41、PRD-30、PRD-20、PRD-58、PRD-48、PRD-74 | revert，未构建镜像 |
+| M2 | 发布角色、真实 pread、外部信任根、通用 root 守门、最终镜像 resolver 与不可变镜像/部署完成 | PRD-69、PRD-70、PRD-84、PRD-87、PRD-71、PRD-78、PRD-83、PRD-86、PRD-91、PRD-103、PRD-92、PRD-93、PRD-72、PRD-81、PRD-76、PRD-89、PRD-101、PRD-95、PRD-11 至 PRD-13 | 保留原调用路径，失败不读取凭证、不发布、不切换 |
+| M3 | repository、正文备份、最终 operations resolver、bundle、完整 fault guard、staging provenance、安装/恢复与 staging 通过 | PRD-59、PRD-32、PRD-36、PRD-60、PRD-14、PRD-61、PRD-62、PRD-23、PRD-63、PRD-73、PRD-82、PRD-77、PRD-90、PRD-102、PRD-96、PRD-28、PRD-37 至 PRD-40、PRD-31、PRD-79、PRD-75、PRD-85、PRD-88、PRD-94、PRD-80、PRD-49、PRD-107、PRD-15、PRD-64、PRD-65、PRD-16、PRD-67、PRD-66 | 仅清理 RUN_ID 新资源，生产路径不变 |
+| M4 | online 实现/回滚/恢复/隔离冻结、固定 operator 工具、维护 client 回滚、正式切换后持续服务与证据齐全 | PRD-68、PRD-98、PRD-104、PRD-99、PRD-105、PRD-100、PRD-106、PRD-97、PRD-24、PRD-17、PRD-50、PRD-18 | A→B→A 后重新部署同一候选并 ready，后续仅回退 schema 兼容的已登记 digest |
+
+### 故障恢复矩阵
+
+| 故障点 | 可接受残留 | 恢复动作 | 禁止结果 |
+|---|---|---|---|
+| 配置/migration 失败 | 无 listener、无新业务写入 | 修复配置/schema 后重启 | health/ready 成功或半初始化服务 |
+| 锁冲突 | 原实例继续，候选无 listener/migration/fence | 停止旧实例释放锁后重启 | 两个 active control plane 或先 fence |
+| 锁连接失效/DB restart | 原 listener 关闭、WS/SSE/janitor 停止 | 有界退出，重新获锁后再启动 | 失锁后继续 serving 或仅报 readiness 503 |
+| bucket 不可用或匿名可读写 | preflight 失败、同前缀对象尽力清理 | 修正权限/网络后有界重试 | 公开 bucket、任意删除、输出签名 URL 或继续监听 |
+| 进程收到 SIGTERM | 停止 accept，旧 lease 可重放 | 各启动阶段取消或服务有界关闭，释放锁后重启 | janitor 继续到期、无限等待或永久锁 |
+| 普通 pool/S3 临时故障 | readiness 503、请求按错误契约失败 | 有界退避，恢复后 ready | 伪装成功、泄漏凭证或把锁失效混入此类 |
+| 镜像/发布失败 | 原 registry 与调用路径不变 | 修复后新候选重试 | mutable latest、错误 digest 或自动切换 |
+| 备份/恢复失败 | 原 namespace 不变，新 RUN_ID 残留可清理 | 仅清理新 namespace 并重做隔离恢复 | 删除原数据、跨水位伪成功或空库冒充恢复 |
+| staging/生产切换失败 | 原调用路径与业务 namespace 保留 | 停止候选或恢复原配置并观察 | 两个 active control plane、生产 smoke 数据或 secret 入证据 |
+
+## 风险登记
+
+| 风险 | 影响 | 缓解 | 任务 |
+|---|---|---|---|
+| 正式入口未覆盖导致空壳上线 | 高 | 正式二进制 smoke 与失败不监听 | PRD-01 至 PRD-04 |
+| 多进程控制面冲突或锁连接失效 | 高 | 专用非池化锁连接、watchdog fail-closed、重新获锁后 fence | PRD-03、PRD-16 |
+| secret 进入镜像、配置或证据 | 高 | secret file、signer/rotation、canary 与脱敏 | PRD-06、PRD-19、PRD-11 至 PRD-13、PRD-18 |
+| 容器或监控端口越过 loopback | 高 | 所有非 proxy listener 固定 loopback，`ss -H -ltnp` 只检查本栈 PID | PRD-07、PRD-26、PRD-29、PRD-30、PRD-13 |
+| 无界流式连接或历史缓冲导致 OOM | 高 | 逐页懒加载、常数高水位、HUB_CAPACITY 上限与断连 | PRD-25、PRD-08、PRD-22 |
+| 故障被误判成功或锁失效后继续服务 | 高 | readiness 503、锁 watchdog、有界退出与恢复验证 | PRD-03、PRD-09、PRD-16 |
+| 发布与 staging/生产代码或部署输入不一致 | 高 | 客户端与运行时先于镜像，candidate/release_head/deployment SHA 分离，digest 与 bundle manifest 贯穿验收 | PRD-20、PRD-11 至 PRD-13、PRD-31、PRD-15、PRD-16、PRD-24、PRD-17 |
+| 备份跨存储不一致、越权或只有清单无正文 | 高 | 独立 repository、DB/object 只读身份、原子完成、正文加密与至少 1 GiB 恢复演练 | PRD-32、PRD-14、PRD-23 |
+| 首次无旧 digest 无法回滚 | 中 | 维护 client A→B→A，再 redeploy 候选并保留业务数据 | PRD-24、PRD-17 |
+| 未授权生产操作或生产数据污染 | 高 | 当次授权、非测试 caller、只读生产验证 | PRD-12、PRD-24、PRD-17 |
+
+## 性能与容量摘要
+
+| 操作 | 单次成本 | 累积成本 | 预算/上限 | 验证 |
+|---|---|---|---|---|
+| migration/启动 | migration 子预算最多 60 秒 | 锁、migration、preflight 总启动预算最多 90 秒，health start_period 120 秒 | 超时取消，不删业务数据 | PRD-02、PRD-03、PRD-45、PRD-11 |
+| 对象 preflight | 一个小对象 roundtrip 与 sentinel HEAD | 每次启动一次，鉴权失败不重试 | 有超时与同前缀清理，sentinel 不过期 | PRD-04 |
+| DB pool/锁 | 请求共享 pool，锁用独立连接 | 默认 10，合法 2 至 50；锁不占 pool | 不在请求路径创建 pool，失锁即关闭服务 | PRD-03、PRD-06 |
+| HTTP body | 按请求读取 | 单请求最大 65536 bytes | 超限 400，不写 task | 既有契约、PRD-09 |
+| pending attempt | DB 计数加锁 | 每 environment 最多 100 | cap 拒绝，不无界排队 | 既有契约、PRD-09 |
+| 日志读取/SSE 历史 | 按 chunk/cursor 逐页懒加载 | 默认 50，最大 100/页，常数高水位状态 | 不聚合 frames 或全历史 seen | 既有契约、PRD-25 |
+| WS/SSE live | 每连接有界写队列/缓冲 | 队列/live buffered <= HUB_CAPACITY（256），gap timeout 15 秒 | 溢出 unavailable 并终止，慢 client 有界断连 | PRD-08、PRD-22 |
+| readiness | SELECT 1 与 sentinel HeadObject | 有超时，不重跑 preflight | 不做全表扫描或对象写入 | PRD-09 |
+| shutdown | 停止 accept 与后台任务 | 默认最多 30 秒，部署 45 秒宽限 | 超时非零退出 | PRD-21、PRD-05、PRD-11、PRD-13 |
+| textfile 发布 | 当前完整快照 | 目录 root:65534/0750，文件 root:65534/0640 | 临时文件不可见，完成后原子 rename | PRD-33、PRD-42 |
+| node-exporter | textfile-only 读取 | 实际 65534:65534 身份只读 | 仅 loopback，不启用默认 collectors | PRD-29 |
+| Prometheus | 有界 probe/textfile 快照 | 7 天且最多 1GiB | 仅 loopback，实际 scrape 两个目标 | PRD-34 |
+| repository | 独立故障域 namespace、原子完成与容量检查 | 实际数据量加 2GiB 余量，按数量保留 7 日 + 4 周 | 越权/容量不足 blocked，部分结果不可见 | PRD-32 |
+| 来源身份 | DB/object 只读 | 禁止 DB 写入/DDL 与对象 PUT/DELETE | 禁止 root 降级，来源不可修改 | PRD-36 |
+| 正文备份 | 流式 DB/对象正文与加密清单 | 1 GiB 基线冻结 <=15min | 只读凭证，成功/失败解冻分离 | PRD-60、PRD-14、PRD-61 |
+| 调度 | 每 12 小时调度与年龄告警 | RPO <=24h，年龄 >20h 告警，静默 <=20min | 成功时间戳与告警失败 counter/log | PRD-28、PRD-63 |
+| lease 恢复 | TTL 停止重连、fence 与未过期 replay | 只处理未过期 lease，不伪造完成 | 客户端真实重连且重新获锁 | PRD-46、PRD-74、PRD-67 |
+| bundle 发布 | 显式成员与 blob checksum | source/tooling 分离，root-owned 只读路径与原子 current 链接 | manifest 等于显式 libra ls-tree 集合，不覆盖旧 bundle | PRD-31、PRD-49 |
+| 工具信任/provenance | 有限 root/祖先权限、HEAD 与 blob 校验 | 每次授权有界本地检查与必要 pin 回读，候选工具不参与自身登记 | 非法 root/GH 前拒绝，最终 pin 对应最后修改卡 | PRD-83、PRD-86、PRD-91 至 PRD-93、PRD-95 至 PRD-97 |
+| 原子安装/守门 | 有界成员复制、current 切换与来源检查 | 安装/record 失败恢复；fault 需启用变量与临时 RUN_ID sentinel 双重 guard | 安装/拒绝/fault fixture 与两个 host 状态一致，staging/生产/默认根/ambient 均零写入拒绝 | PRD-79、PRD-75、PRD-85、PRD-88、PRD-94、PRD-80、PRD-49 |
+| 隔离恢复 | 解密、回灌与校验至少 1 GiB 代表数据 | RTO <= 60 分钟 | 原 namespace 不覆盖，逐项 SHA-256 | PRD-62、PRD-23 |
+| staging/切换 | 有限 task、重连、<=64MiB 安装后恢复、15 分钟观察窗口/30 秒采样 | 有界超时与 operator root/blob 守门，失败不晋升，不缩短窗口 | 最终 redeploy 同一候选且只有一个 active control plane | PRD-15、PRD-64、PRD-65、PRD-16、PRD-67、PRD-66、PRD-68、PRD-98 至 PRD-100、PRD-97、PRD-24、PRD-17、PRD-50 |
+
+## 兼容与文档收口
+
+- [ ] `docs/api/orion-v1.md` 已同步，或写 `N/A`。
+- [ ] `docs/operations/` 已同步，或写 `N/A`。
+- [ ] OpenAPI 与 JSON Schema snapshot 已同步，或写 `N/A`。
+- [ ] `plan-long.md` 与 `plan-status.md` 已同步，或写 `N/A`。
+- [ ] `.gitignore` 与 `.libraignore` 无新增差异，或已同批更新；`.dockerignore` 另按 PRD-11 验证。
+
+## Codex 与 Claude review log
+
+Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提交本计划。
+
+| Round | Scope | Result | P0/P1 | P2 处置 | Evidence |
+|---|---|---|---|---|---|
+| R1 | 初版十四卡 | FAIL | Codex P0 4/P1 7；Claude P0 2/P1 15 | 全部纳入 R2 修订 | 运行时先于镜像、单实例、signer、拓扑、备份与生产证据 |
+| R2 | 十八卡与状态视图 | FAIL | Codex P0 0/P1 5；Claude P0 0/P1 8 | 全部纳入 R3 修订 | 命令真实性、锁失效、版本/镜像一致、SSE 有界性、日志/备份落地与粒度 |
+| R3 | 二十卡与状态视图 | FAIL | Codex P0 0/P1 5；Claude P0 0/P1 4 | P2 全部纳入 R4 修订 | 取消原语前置、SSE/WS 与备份/恢复/回滚拆卡、HeadObject、外部告警、candidate SHA、对象正文、内部 ready、测试清理与备份窗口 |
+| R4 | 二十四卡与状态视图 | FAIL | Codex P0 0/P1 4；Claude P0 0/P1 1 | P2 全部纳入 R5 修订 | 独立谓词拆卡、监控 loopback、最终 deployment bundle、release 白名单、closeout C/D 与实现细节 |
+| R5 | 二十八卡与状态视图 | FAIL | Codex P0 0/P1 4；Claude P0 0/P1 1 | P2 全部纳入 R6 修订 | 信号/采集/规则/通知拆卡、真实 repository 与 DB bootstrap、operations release、成员/工具边界与文件计数 |
+| R6 | 三十二卡与状态视图 | FAIL | Codex FAIL（P1 3）；Claude PASS（P1 0） | 双方 P2 全部纳入 R7 修订 | textfile 最终权限、独立谓词、祖先方向、完整成员与 blob 校验、安装/操作者工具边界 |
+| R7 | 三十六卡与状态视图 | FAIL | Codex FAIL（P1 4）；Claude PASS（P1 0） | 双方 P2 全部纳入 R8 修订 | 拆独立谓词、统一安装根、定义操作者工具 SHA 与实际 run ID、同步全部依赖与粒度 |
+| R8 | 四十三卡与状态视图 | FAIL | Codex FAIL（P1 5）；Claude PASS（P1 0） | 双方 P2 全部纳入 R9 修订 | 原子 AC、component 专属模式、工具身份、精确 release head、唯一 run 查询、ops.env 与元数据 |
+| R9 | 四十三卡与状态视图 | FAIL | Codex FAIL（P1 4）；Claude PASS（P1 0） | 双方 P2 全部纳入 R10 修订 | 动态行为拆卡、完整授权 run 命令、final-only resolver、release_tool_sha、textfile publish 与静态配置边界 |
+| R10 | 六十八卡与状态视图 | FAIL | Codex FAIL（P1 4）；Claude FAIL（P1 2） | 双方 P2 全部纳入 R11 修订 | source 前移、真实主机安装、分权身份、Environment 登记、resolver 模式与 fixture、原子发布和文档边界 |
+| R11 | 六十八卡与状态视图 | FAIL | Codex FAIL（P1 3）；Claude FAIL（P1 2） | 双方 P2 全部纳入 R12 修订 | gh-as 逐命令角色、check-ci-green、PRD-37 直接依赖 source、install_tool_sha、resolver 状态矩阵与陈旧引用清理 |
+| R12 | 六十八卡与状态视图 | FAIL | Codex FAIL；Claude FAIL | 双方意见全部纳入 R13 修订 | 前置 PRD-69、只读 Environment 查询、禁止发布卡修改自身身份工具、migration 独立结果、resolver 全状态、smoke TTL、安装记录与文档边界 |
+| R13 | 六十九卡与状态视图 | FAIL | Codex FAIL（P1 4）；Claude FAIL（P1 2） | 双方 P2 全部纳入 R14 修订 | 前置工具拆卡、resolver 独立实现与 fixture、lease/静默拆分、安装写入前守门、PRD-11 直接依赖与全部陈旧引用清理 |
+| R14 | 七十八卡与状态视图 | FAIL | Codex FAIL（P0 1/P1 3）；Claude FAIL（P0 0/P1 2） | 双方 P2 全部纳入 R15 修订 | 镜像前 lease、TTL smoke、PRD-79 原子安装、PRD-75 固定 blob 与 PRD-49 实际 SHA、固定 checker 直验、纯本地记录与 CI 门 |
+| R15 | 七十九卡与状态视图 | FAIL | Codex FAIL（P0 1/P1 4）；Claude FAIL（P0 0/P1 3） | 双方 P2 全部纳入 R16 修订 | 依赖图闭合、精确 ACL、PRD-80 拒绝恢复、Libra 工具链、固定 SHA/blob 登记、所有 release 直验与 run ID 重验 |
+| R16 | 八十卡与状态视图 | FAIL | Codex FAIL（P0 0/P1 4）；Claude FAIL（P0 0/P1 2） | 双方 P2 全部纳入 R17 修订 | 三角色 fd、PRD-81/82 独立等待、PRD-80 最终实现与 blob 登记、PRD-49 固定 resolver 实际执行、精确 read 与 checkout 契约 |
+| R17 | 八十二卡与状态视图 | FAIL | Codex FAIL（P0 0/P1 3）；Claude FAIL（P0 0/P1 2） | 双方 P2 全部纳入 R18 修订 | PRD-83 pin 断言与登记、PRD-84 连续 FD 存取、PRD-85 写入前拒绝、离线/授权 pin 边界、fixture-only fault-injection |
+| R18 | 八十五卡与状态视图 | FAIL | Codex P0 0/P1 4；Claude P0 0/P1 1 | P1 与 P2 全部纳入 R19 修订 | 独立信任根、全命令 pin、真实 pread、aggregate wait、fixture sentinel、同 root resolver 与实际 blob 比对 |
+| R19 | 九十卡与状态视图 | FAIL | Codex P0 0/P1 5；Claude P0 0/P1 2 | P1 与 P2 全部纳入 R20 修订 | 十名称 ACL、外部锚定轮换、动态拒绝拆卡、root 权限、fixed-root 实际调用、操作工具冻结与 operator gate |
+| R20 | 九十七卡与状态视图 | FAIL | Codex P0 0/P1 5；Claude P0 0/P1 2 | P1 与 P2 全部纳入 R21 修订 | online 实现卡、aggregate wiring、旧 root 完整校验、caller/fixed blob、单一共享 pin、staging/release-tool provenance、观察窗口 |
+| R21 | 一百零二卡与状态视图 | FAIL | Codex P0 0/P1 4；Claude P0 0/P1 2 | P1 与 P2 全部纳入 R22 修订 | 通用 root 接口、回滚/恢复/隔离、staging provenance、installed verifier root、先验后写与独立内容 SHA-256 |
+| R22 | 一百零七卡、授权命令与信任链 | FAIL | Codex P0 0/P1 5；Claude P0 0/P1 2 | P1 与来源、内容、ownership、顺序类 P2 全部纳入 R23；独立行为卡不因数量较多而重新合并 | `cat-file -p` 与 shlex 五 token/bash -n、独立 pre-pin root、installer/staging 绝对路径与内容校验、G-03 拆分、observe 后及最终 blob isolation、PRD-103 与 PRD-16 盘点修正 |
+| R23 | 一百零七卡、信任链与冻结命令 | FAIL | Codex FAIL（P0 0/P1 2）；Claude PASS（P0/P1 0，非阻塞 P2 7） | 两个 P1 与 Claude P2-1/2/3/4/6 纳入 R24；PRD-107 AC 拆分；其余重验合并与卡数观察保留结构门，不伪装成新实现轴 | 每次 verifier/checker 内容验证、外部 expected tool SHA、consumer 受信 root、PRD-80 内容登记与守卫分组修正 |
+| R24 | 一百零七卡、完整发布与工具信任链 | PASS | Codex PASS（P0/P1 0，非阻塞 P2 1）；Claude PASS（P0/P1 0，非阻塞 P2 8） | 双方确认无阻断项；Codex 的 PRD-18 意见按只验证实际执行工具理解，Claude 的收紧建议与 G-03/卡数观察保留为非阻塞记录，不新增任务卡或虚构完成证据 | 双方核对同一 SHA-256 `30168f1567620b680dee5e0b48bab9ba38420d53b6013d712747499b781417a8`；全部任务、授权命令、依赖与冻结检查通过 |
+
+## 非目标与延后项
+
+| ID | 延后内容 | 原因 | 重启条件 | 承接位置 |
+|---|---|---|---|---|
+| DEFER-PRD-01 | 真实 Buck2 runner 与真实 build | 本计划只验证 server 协议与运行环境 | PT-05 立项 | `plan-long.md` PT-05 |
+| DEFER-PRD-02 | image catalog、presign、KVM/scheduler | 独立安全边界与部署面 | PT-06 至 PT-08 立项 | `plan-long.md` |
+| DEFER-PRD-03 | MegaUI BFF、RBAC、浏览器页面 | 本期不修改 megaui | PT-09 立项 | `plan-long.md` PT-09 |
+| DEFER-PRD-04 | 多 scheduler HA、跨 host VM、强制 mTLS | 本期单 host 私网最小上线 | 独立网络/HA 计划 | `plan-long.md` DEFER-ORION-01、05 |
+| DEFER-PRD-05 | 多 region 日志复制与灾难恢复 | 本期只做单 namespace 备份恢复 | 独立存储弹性计划 | `plan-long.md` DEFER-ORION-02 |
+| DEFER-PRD-06 | Mega 历史数据迁移或旧 API 兼容 | 明确不做 | 无 | `plan-long.md` DEFER-ORION-03、04 |
+
+## 实施证据汇总
+
+新计划的运行证据只写在这里。成稿时只有表头，不新建证据目录或证据文件。
+
+| 时间 | 任务 | 命令或 CI | 结果 | 备注 |
+|---|---|---|---|---|
+
+## 完成判据
+
+- [ ] 所有任务卡满足 `G-*`，粒度审计表已填。
+- [ ] 所有非 `DEFER-*` 任务为 `Lifecycle=done` 且 `Acceptance=complete`。
+- [ ] 每张卡的 `Verification` 已运行，结果写在「实施证据汇总」。
+- [ ] 收口全量已跑：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`。适用的 ignored 集成测试由 CI integration 证明 `passed >= 1` 且 `failed = 0`。
+- [ ] 全量或集成暴露的失败已修复，或已用基线复现登记为既有失败。
+- [ ] 必要的 API、运维文档和 snapshot 已更新。
+- [ ] 每张卡的 `Rollback mode` 已验证，或写明为何不能在本环境验证。
+- [ ] Codex 与 Claude review 最终均为 `PASS`，P0/P1 已关闭。
+- [ ] 本计划未新建证据目录或证据文件。
+- [ ] `plan-long.md` 与 `plan-status.md` 已同步。
+- [ ] 新 DB/object namespace 的回滚与恢复证据针对该 namespace，而不是只证明空库能启动。
+- [ ] staging 与生产切换使用同一候选 digest/candidate SHA/deployment_sha，生产切换有非测试 caller 与首次回滚证据。

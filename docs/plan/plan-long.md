@@ -143,6 +143,8 @@ schema 變更不可透過歷史資料回填恢復，採 `forward-only` migration
 
 2026-10-30 已實現。現行日期計劃是 [`plan-20261027-basic-control-plane.md`](plan-20261027-basic-control-plane.md)，六十二張任務卡均已完成。遠端 CI：https://github.com/gitmono-dev/orion2/actions/runs/41011364559 （`headSha=0b8680fd834d18d5073b6df26ebe509387e3cd4d`，`conclusion=success`）。`plan-20260915.md` 已關閉，不得再派工。
 
+後續生產上線計劃為 [`plan-20261030-production-rollout.md`](plan-20261030-production-rollout.md)，狀態為已排期、未實現。
+
 ## PT-05：新 runner agent
 
 ### 目標
