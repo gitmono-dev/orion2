@@ -3969,7 +3969,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 以 current/previous key ring 与重叠窗口轮换生产 HMAC，重启按明确顺序加载密钥。
 
@@ -3984,6 +3984,7 @@
 | signer 支持 `--key-id`；真实 server 在重叠窗口接受 current/previous，重启移除 previous 后返回 401 | `scripts/deploy/issue-token.py`、`check-jwt.py`、`crates/orion-server/tests/production_bootstrap.rs` 的 `prd52_*` |
 | 配置与 contracts 各 1/1、真实重叠/重启场景 1/1 通过 | RUN_ID `prd-52-20261031t151431z` |
 | 全量配置、两种 signer 检查、fmt、Clippy、workspace 与整合证据通过；完整 `production_bootstrap` 28/28 通过 | RUN_ID `p52-int-20261031t152028z` |
+| 实现提交 `ee80702efab5654a77ce11d6d145648a17022516` 的远端 orion2 CI 为 completed/success | [CI run 41214835299](https://github.com/gitmono-dev/orion2/actions/runs/41214835299) |
 
 **Acceptance criteria:**
 
