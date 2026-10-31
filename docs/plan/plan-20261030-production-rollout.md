@@ -485,6 +485,7 @@
 |---|---|
 | 正式入口在 bind 前完成有界 forward migration；空库、v1 升级、失败与超时均有独立进程验证 | `crates/orion-server/src/main.rs`、`http.rs`、`tests/production_bootstrap.rs` |
 | 默认 migration 子期限为 60 秒，错误脱敏且不删除业务行 | `crates/orion-server/src/config.rs`、`docs/operations/server.md` |
+| 并行 fixture 由 target 级 `PROCESS_DB_LOCK` 串行化，避免默认 Cargo 并发重建同一 schema | `crates/orion-server/tests/production_bootstrap.rs` |
 
 **Acceptance criteria:**
 
@@ -7371,6 +7372,7 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 05:39:58 UTC | PRD-01 | 两轮 `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd01_`；`validate-workflow.py`；fmt、clippy、workspace test/build | 两轮各 3 passed、0 failed，成功与失败命令的 Compose/manifest 目录均清理；workflow ok；全量退出码 0 | RUN_ID 为 `prd-01-1-20261031t053429z`、`prd-01-2-20261031t053535z`；故意失败命令保留退出码 23；Codex review `01a19077-06d2-7e23-9251-819382833ca5` PASS。实现提交 `7098a835b755f8dac0d13458f293e60500b5e9ab` |
 | 2026-10-31 06:03:47 UTC | PRD-01 本地集成与 D 组 | `scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh`；https://github.com/gitmono-dev/orion2/actions/runs/41173755416 | 本地全部退出码 0；远端 completed/success，headSha `7098a835b755f8dac0d13458f293e60500b5e9ab`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；本地 RUN_ID `prd-01-integration-20261031t054810z` |
 | 2026-10-31 06:24:46 UTC | PRD-02 | `with-run.sh cargo test ... production_bootstrap ... prd02_`；`with-run.sh cargo test -p orion-db --test forward_upgrade -- --ignored --test-threads=1`；fmt、clippy、workspace test/build | 4 个 prd02_* 通过；forward_upgrade 2 passed；全量退出码 0 | RUN_ID `prd-02-20261031t061913z`；失败与超时均不监听且保留业务行；Codex review `01a19097-758b-72a0-913b-d5b91aae07b2` PASS。Acceptance 为 remote-pending |
+| 2026-10-31 07:06:23 UTC | PRD-02 CI 并行 fixture 修复 | 远端 run `41176649555` 的 Integration profile 失败；默认并行 `production_bootstrap`；完整 integration、collect/check evidence；fmt、clippy、workspace test/build | 远端失败根因是并行 schema reset/migration 冲突；修复后 target 7 passed、0 failed，完整集成与全量均退出码 0 | 加入 `PROCESS_DB_LOCK`，不以单线程掩盖竞争；Codex 修复审查 PASS。本地 RUN_ID `prd-02-ci-fix-20261031t065733z`。等待新远端 CI，Acceptance 保持 remote-pending |
 
 ## 完成判据
 

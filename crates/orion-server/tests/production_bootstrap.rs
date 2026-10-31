@@ -7,6 +7,8 @@ use std::time::Duration;
 use orion_server::AppState;
 use orion_test_support::InfraSession;
 
+static PROCESS_DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct TestProcess(Child);
 
 impl Drop for TestProcess {
@@ -117,6 +119,7 @@ fn wait_output(mut process: TestProcess) -> Output {
 #[ignore = "requires test infrastructure"]
 async fn prd01_production_binary_serves_health_with_shared_configuration() {
     let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
     let address = available_address();
     let mut config = process_config(&session);
     config.insert("ORION_LISTEN".to_owned(), address.to_string());
@@ -242,6 +245,7 @@ async fn environment_count(config: &HashMap<String, String>) -> i64 {
 #[ignore = "requires test infrastructure"]
 async fn prd02_empty_database_migrates_before_accepting_health() {
     let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
     let config = isolated_config(&session).await;
     let (mut process, address) = spawn_at(&config);
     let response = wait_healthy(&mut process.0, address);
@@ -262,6 +266,7 @@ async fn prd02_empty_database_migrates_before_accepting_health() {
 #[ignore = "requires test infrastructure"]
 async fn prd02_existing_schema_upgrades_before_accepting_health() {
     let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
     let config = isolated_config(&session).await;
     let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
         .await
@@ -324,6 +329,7 @@ async fn prd02_existing_schema_upgrades_before_accepting_health() {
 #[ignore = "requires test infrastructure"]
 async fn prd02_migration_failure_never_binds_and_preserves_data() {
     let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
     let config = isolated_config(&session).await;
     let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
         .await
@@ -357,6 +363,7 @@ async fn prd02_migration_failure_never_binds_and_preserves_data() {
 #[ignore = "requires test infrastructure"]
 async fn prd02_migration_timeout_never_binds_and_preserves_data() {
     let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
     let mut config = isolated_config(&session).await;
     config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
     let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");

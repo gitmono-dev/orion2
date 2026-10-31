@@ -52,3 +52,7 @@ the child processes they create. Run the focused command twice with different
 `RUN_ID` values to verify that neither run leaves Compose resources, endpoint
 manifests, or the run-specific manifest directory behind. The CI integration
 profile additionally checks cleanup after a deliberately failing command.
+Tests that migrate or reset the shared per-run database hold the target-wide
+`PROCESS_DB_LOCK`, so the complete integration target is also safe under
+Cargo's default parallel test threads; focused `--test-threads=1` is not used
+to hide fixture races.
