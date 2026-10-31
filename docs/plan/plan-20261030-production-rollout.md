@@ -409,7 +409,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 用正式二进制构造 AppState、log store 和 HTTP/WS/SSE，不再停在 park；新增 `production_bootstrap` ignored target 并接入四份 CI 脚本。
 
@@ -7367,7 +7367,8 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 
 | 时间 | 任务 | 命令或 CI | 结果 | 备注 |
 |---|---|---|---|---|
-| 2026-10-31 05:39:58 UTC | PRD-01 | 两轮 `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd01_`；`validate-workflow.py`；fmt、clippy、workspace test/build | 两轮各 3 passed、0 failed，成功与失败命令的 Compose/manifest 目录均清理；workflow ok；全量退出码 0 | RUN_ID 为 `prd-01-1-20261031t053429z`、`prd-01-2-20261031t053535z`；故意失败命令保留退出码 23；Codex review `01a19077-06d2-7e23-9251-819382833ca5` PASS。实现提交等待远端 CI，Acceptance 为 remote-pending |
+| 2026-10-31 05:39:58 UTC | PRD-01 | 两轮 `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd01_`；`validate-workflow.py`；fmt、clippy、workspace test/build | 两轮各 3 passed、0 failed，成功与失败命令的 Compose/manifest 目录均清理；workflow ok；全量退出码 0 | RUN_ID 为 `prd-01-1-20261031t053429z`、`prd-01-2-20261031t053535z`；故意失败命令保留退出码 23；Codex review `01a19077-06d2-7e23-9251-819382833ca5` PASS。实现提交 `7098a835b755f8dac0d13458f293e60500b5e9ab` |
+| 2026-10-31 06:03:47 UTC | PRD-01 本地集成与 D 组 | `scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh`；https://github.com/gitmono-dev/orion2/actions/runs/41173755416 | 本地全部退出码 0；远端 completed/success，headSha `7098a835b755f8dac0d13458f293e60500b5e9ab`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；本地 RUN_ID `prd-01-integration-20261031t054810z` |
 
 ## 完成判据
 
