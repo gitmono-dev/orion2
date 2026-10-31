@@ -168,6 +168,32 @@ impl ObjectStore for AwsS3Store {
         }
     }
 
+    async fn head_object(&self, key: &str) -> Result<()> {
+        let result = self
+            .client
+            .head_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .send()
+            .await;
+        match result {
+            Ok(_) => Ok(()),
+            Err(err) => {
+                if let Some(raw) = err.raw_response() {
+                    let status = raw.status().as_u16();
+                    if status == 404 {
+                        return Err(ErrorEnvelope::new(
+                            ErrorEnvelope::NOT_FOUND,
+                            "object was not found",
+                        ));
+                    }
+                    return Err(http_envelope(status));
+                }
+                Err(map_sdk(err))
+            }
+        }
+    }
+
     async fn delete(&self, key: &str) -> Result<()> {
         let result = self
             .client

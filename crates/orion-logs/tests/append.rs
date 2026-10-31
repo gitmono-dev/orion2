@@ -168,6 +168,10 @@ impl ObjectStore for CrashAfterCreate {
         self.inner.get(key).await
     }
 
+    async fn head_object(&self, key: &str) -> orion_contracts::Result<()> {
+        self.inner.head_object(key).await
+    }
+
     async fn delete(&self, key: &str) -> orion_contracts::Result<()> {
         self.inner.delete(key).await
     }
@@ -189,9 +193,29 @@ impl ObjectStore for DelayStore {
         self.inner.get(key).await
     }
 
+    async fn head_object(&self, key: &str) -> orion_contracts::Result<()> {
+        tokio::time::sleep(self.delay).await;
+        self.inner.head_object(key).await
+    }
+
     async fn delete(&self, key: &str) -> orion_contracts::Result<()> {
         self.inner.delete(key).await
     }
+}
+
+#[tokio::test]
+async fn prd04_head_object_timeout_is_bounded() {
+    let store = orion_logs::RetryingStore::with_timeout(
+        DelayStore {
+            inner: MemoryObjectStore::new(),
+            delay: Duration::from_millis(50),
+        },
+        Duration::from_millis(5),
+    );
+    let started = tokio::time::Instant::now();
+    let err = store.head_object("delayed").await.expect_err("timeout");
+    assert_eq!(err.code(), ErrorEnvelope::UNAVAILABLE);
+    assert!(started.elapsed() < Duration::from_secs(1));
 }
 
 #[tokio::test]

@@ -18,19 +18,29 @@ pub enum PutOutcome {
 pub trait ObjectStore: Send + Sync {
     async fn put_if_absent(&self, key: &str, body: &[u8]) -> Result<PutOutcome>;
     async fn get(&self, key: &str) -> Result<Vec<u8>>;
+    async fn head_object(&self, key: &str) -> Result<()>;
     async fn delete(&self, key: &str) -> Result<()>;
 }
 
 /// In-memory store for unit and ignored tests. Not a durable truth source.
 pub struct MemoryObjectStore {
     objects: Mutex<HashMap<String, Vec<u8>>>,
+    head_error: Mutex<Option<ErrorEnvelope>>,
 }
 
 impl MemoryObjectStore {
     pub fn new() -> Self {
         Self {
             objects: Mutex::new(HashMap::new()),
+            head_error: Mutex::new(None),
         }
+    }
+
+    pub fn set_head_error(&self, error: Option<ErrorEnvelope>) {
+        *self
+            .head_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = error;
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<u8>>> {
@@ -65,6 +75,25 @@ impl ObjectStore for MemoryObjectStore {
                 "object was not found in memory store",
             )
         })
+    }
+
+    async fn head_object(&self, key: &str) -> Result<()> {
+        if let Some(error) = self
+            .head_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+        {
+            return Err(error);
+        }
+        if self.lock().contains_key(key) {
+            Ok(())
+        } else {
+            Err(ErrorEnvelope::new(
+                ErrorEnvelope::NOT_FOUND,
+                "object was not found",
+            ))
+        }
     }
 
     async fn delete(&self, key: &str) -> Result<()> {

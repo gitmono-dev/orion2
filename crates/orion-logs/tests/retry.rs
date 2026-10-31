@@ -44,6 +44,15 @@ impl ObjectStore for Injected {
         self.inner.get(key).await
     }
 
+    async fn head_object(&self, key: &str) -> orion_contracts::Result<()> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.remaining_failures.load(Ordering::SeqCst) > 0 {
+            self.remaining_failures.fetch_sub(1, Ordering::SeqCst);
+            return Err(self.error.clone());
+        }
+        self.inner.head_object(key).await
+    }
+
     async fn delete(&self, key: &str) -> orion_contracts::Result<()> {
         self.inner.delete(key).await
     }
@@ -145,4 +154,26 @@ async fn unrelated_unavailable_is_not_retried() {
     let err = store.put_if_absent("k", b"v").await.expect_err("unrelated");
     assert_eq!(err.code(), ErrorEnvelope::UNAVAILABLE);
     assert_eq!(store.inner().calls(), 1);
+}
+
+#[tokio::test]
+async fn prd04_head_object_preserves_missing_and_authorization_semantics() {
+    let memory = MemoryObjectStore::new();
+    memory.put_if_absent("present", b"v").await.expect("seed");
+    memory.head_object("present").await.expect("present");
+    let missing = memory.head_object("missing").await.expect_err("missing");
+    let retry_missing = RetryingStore::new(MemoryObjectStore::new())
+        .head_object("missing")
+        .await
+        .expect_err("retry missing");
+    assert_eq!(missing, retry_missing);
+
+    let expected = ErrorEnvelope::new(ErrorEnvelope::INVALID_REQUEST, "http 403");
+    memory.set_head_error(Some(expected.clone()));
+    let memory_error = memory.head_object("present").await.expect_err("denied");
+    let retry = RetryingStore::new(Injected::new(u32::MAX, expected.clone()));
+    let retry_error = retry.head_object("present").await.expect_err("denied");
+    assert_eq!(memory_error, expected);
+    assert_eq!(retry_error, expected);
+    assert_eq!(retry.inner().calls(), 1);
 }

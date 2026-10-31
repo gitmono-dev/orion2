@@ -5,7 +5,9 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
-use orion_contracts::{JwtClaims, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, WsMessage};
+use orion_contracts::{
+    ErrorEnvelope, JwtClaims, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, WsMessage,
+};
 use orion_db::{Clock, OrionDb, RandomIdGenerator, RegisterSession, SubmitTask, SystemClock};
 use orion_server::AppState;
 use orion_test_support::{InfraSession, encode_test_jwt, postgres_connect_url};
@@ -169,6 +171,7 @@ async fn prd01_production_binary_serves_health_with_shared_configuration() {
     );
     assert_eq!(snapshot.object_store, "AwsS3");
 
+    seed_readiness(&config).await;
     let mut process = spawn_server(&config);
     let response = wait_healthy(&mut process.0, address);
     let body = response.split_once("\r\n\r\n").expect("health body").1;
@@ -244,7 +247,28 @@ async fn isolated_config(session: &InfraSession) -> HashMap<String, String> {
     config
 }
 
-fn spawn_at(config: &HashMap<String, String>) -> (TestProcess, SocketAddr) {
+fn config_store(config: &HashMap<String, String>) -> orion_logs::AwsS3Store {
+    orion_logs::AwsS3Store::new(orion_logs::AwsS3Config {
+        endpoint: config["ORION_S3_ENDPOINT"].clone(),
+        bucket: config["ORION_S3_BUCKET"].clone(),
+        access_key_id: config["ORION_S3_ACCESS_KEY_ID"].clone(),
+        secret: config["ORION_S3_SECRET_ACCESS_KEY"].clone(),
+    })
+    .expect("fixture object store")
+}
+
+async fn seed_readiness(config: &HashMap<String, String>) {
+    orion_logs::ObjectStore::put_if_absent(
+        &config_store(config),
+        orion_logs::READINESS_SENTINEL_KEY,
+        b"orion2 readiness\n",
+    )
+    .await
+    .expect("readiness sentinel");
+}
+
+async fn spawn_at(config: &HashMap<String, String>) -> (TestProcess, SocketAddr) {
+    seed_readiness(config).await;
     let address = available_address();
     let mut config = config.clone();
     config.insert("ORION_LISTEN".to_owned(), address.to_string());
@@ -281,7 +305,7 @@ async fn prd02_empty_database_migrates_before_accepting_health() {
     let session = InfraSession::from_env().expect("test infra");
     let _lock = PROCESS_DB_LOCK.lock().await;
     let config = isolated_config(&session).await;
-    let (mut process, address) = spawn_at(&config);
+    let (mut process, address) = spawn_at(&config).await;
     let response = wait_healthy(&mut process.0, address);
     assert!(response.starts_with("HTTP/1.1 200"));
     assert_eq!(schema_version(&config).await, 2);
@@ -340,7 +364,7 @@ async fn prd02_existing_schema_upgrades_before_accepting_health() {
     .expect("record applied version one");
     pool.close().await;
 
-    let (mut process, address) = spawn_at(&config);
+    let (mut process, address) = spawn_at(&config).await;
     let response = wait_healthy(&mut process.0, address);
     assert!(response.starts_with("HTTP/1.1 200"));
     assert_eq!(schema_version(&config).await, 2);
@@ -386,7 +410,7 @@ async fn prd02_migration_failure_never_binds_and_preserves_data() {
     .expect("unsupported future migration");
     pool.close().await;
 
-    let (process, address) = spawn_at(&config);
+    let (process, address) = spawn_at(&config).await;
     let output = wait_output(process);
     assert!(!output.status.success());
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
@@ -424,7 +448,7 @@ async fn prd02_migration_timeout_never_binds_and_preserves_data() {
     config.insert("ORION_MIGRATION_TIMEOUT_SECONDS".to_owned(), "1".to_owned());
     let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
     assert_eq!(loaded.migration_timeout(), Duration::from_secs(1));
-    let (process, address) = spawn_at(&config);
+    let (process, address) = spawn_at(&config).await;
     std::thread::sleep(Duration::from_millis(100));
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
     let output = wait_output(process);
@@ -993,7 +1017,7 @@ async fn prd03_lock_conflict_neither_fences_nor_binds() {
     let session = InfraSession::from_env().expect("test infra");
     let _lock = PROCESS_DB_LOCK.lock().await;
     let config = lock_config(isolated_config(&session).await, &session, "conflict");
-    let (mut first, first_address) = spawn_at(&config);
+    let (mut first, first_address) = spawn_at(&config).await;
     wait_healthy(&mut first.0, first_address);
     let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
         .await
@@ -1011,7 +1035,7 @@ async fn prd03_lock_conflict_neither_fences_nor_binds() {
         .await
         .expect("connected session");
 
-    let (second, second_address) = spawn_at(&config);
+    let (second, second_address) = spawn_at(&config).await;
     let output = wait_output(second);
     assert!(!output.status.success());
     assert!(TcpStream::connect_timeout(&second_address, Duration::from_millis(100)).is_err());
@@ -1031,7 +1055,7 @@ async fn prd03_lock_loss_closes_listener_and_exits_nonzero() {
     let session = InfraSession::from_env().expect("test infra");
     let _lock = PROCESS_DB_LOCK.lock().await;
     let config = lock_config(isolated_config(&session).await, &session, "loss");
-    let (mut process, address) = spawn_at(&config);
+    let (mut process, address) = spawn_at(&config).await;
     wait_healthy(&mut process.0, address);
     let pid = lock_pid(&config).await;
     let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
@@ -1074,7 +1098,7 @@ async fn prd03_restart_reacquires_lock_before_session_fence() {
         .await
         .expect("connected session");
 
-    let (mut first, first_address) = spawn_at(&config);
+    let (mut first, first_address) = spawn_at(&config).await;
     wait_healthy(&mut first.0, first_address);
     assert_eq!(session_status(&config, &session_id).await, "disconnected");
     first.0.kill().expect("stop first process");
@@ -1096,7 +1120,7 @@ async fn prd03_restart_reacquires_lock_before_session_fence() {
         "connected"
     );
 
-    let (mut second, second_address) = spawn_at(&config);
+    let (mut second, second_address) = spawn_at(&config).await;
     wait_healthy(&mut second.0, second_address);
     assert_eq!(
         session_status(&config, &restarted_session_id).await,
@@ -1123,7 +1147,7 @@ async fn prd03_lock_loss_during_migration_never_binds() {
         .await
         .expect("block startup migration");
 
-    let (process, address) = spawn_at(&config);
+    let (process, address) = spawn_at(&config).await;
     let pid = lock_pid(&config).await;
     let terminated = sqlx::query_scalar::<_, bool>("SELECT pg_terminate_backend($1)")
         .bind(pid)
@@ -1145,6 +1169,7 @@ async fn prd03_stalled_lock_probe_times_out_and_exits_nonzero() {
     let _lock = PROCESS_DB_LOCK.lock().await;
     let proxy = start_fault_proxy(&session).await;
     let mut config = lock_config(isolated_config(&session).await, &session, "proxy-stall");
+    config.insert("ORION_SHUTDOWN_TIMEOUT_SECONDS".to_owned(), "1".to_owned());
     config.insert(
         "ORION_DATABASE_URL".to_owned(),
         postgres_connect_url(
@@ -1157,7 +1182,7 @@ async fn prd03_stalled_lock_probe_times_out_and_exits_nonzero() {
         .expect("proxy database URL")
         .as_url(),
     );
-    let (mut process, address) = spawn_at(&config);
+    let (mut process, address) = spawn_at(&config).await;
     wait_healthy_async(&mut process.0, address).await;
     let _ = proxy.stall.send(true);
 
@@ -1165,4 +1190,295 @@ async fn prd03_stalled_lock_probe_times_out_and_exits_nonzero() {
     assert!(!output.status.success());
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
     proxy.stop().await;
+}
+
+fn storage_container(session: &InfraSession) -> String {
+    format!("orion2-{}-rustfs-init-1", session.run_id())
+}
+
+fn storage_exec(session: &InfraSession, environment: &[(&str, &str)], script: &str) -> Output {
+    let mut command = Command::new("docker");
+    command.arg("exec");
+    for (name, value) in environment {
+        command.arg("-e").arg(format!("{name}={value}"));
+    }
+    command
+        .arg(storage_container(session))
+        .args(["/bin/sh", "-c", script]);
+    command.output().expect("storage container command")
+}
+
+fn write_storage_secret(container: &str, path: &str, value: &str) {
+    let mut child = Command::new("docker")
+        .args(["exec", "-i", container, "/bin/sh", "-c"])
+        .arg(format!("umask 077; cat > {path}"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("write test secret");
+    child
+        .stdin
+        .take()
+        .expect("secret stdin")
+        .write_all(value.as_bytes())
+        .expect("secret bytes");
+    assert!(child.wait().expect("secret write status").success());
+}
+
+fn bootstrap_attempt(session: &InfraSession, server_id: &str, server_secret: &str) -> Output {
+    let container = storage_container(session);
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/deploy/bootstrap-storage.sh");
+    let copied = Command::new("docker")
+        .arg("cp")
+        .arg(script)
+        .arg(format!("{container}:/tmp/bootstrap-storage.sh"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("copy bootstrap script");
+    assert!(copied.success());
+    for (path, value) in [
+        (
+            "/tmp/orion2-admin-id",
+            session.s3_access_key_id().expect("admin id"),
+        ),
+        (
+            "/tmp/orion2-admin-secret",
+            session.s3_secret_access_key().expect("admin secret"),
+        ),
+        ("/tmp/orion2-server-id", server_id.to_owned()),
+        ("/tmp/orion2-server-secret", server_secret.to_owned()),
+    ] {
+        write_storage_secret(&container, path, &value);
+    }
+    let policy_name = format!("orion2-{}-server", session.run_id());
+    let output = storage_exec(
+        session,
+        &[("POLICY_NAME", &policy_name)],
+        "export ORION_STORAGE_ADMIN_ACCESS_KEY_FILE=/tmp/orion2-admin-id
+         export ORION_STORAGE_ADMIN_SECRET_KEY_FILE=/tmp/orion2-admin-secret
+         export ORION_STORAGE_SERVER_ACCESS_KEY_FILE=/tmp/orion2-server-id
+         export ORION_STORAGE_SERVER_SECRET_KEY_FILE=/tmp/orion2-server-secret
+         export ORION_STORAGE_BUCKET=\"${ORION_TEST_S3_BUCKET}\"
+         export ORION_STORAGE_POLICY_NAME=\"${POLICY_NAME}\"
+         /tmp/bootstrap-storage.sh",
+    );
+    let cleanup = storage_exec(
+        session,
+        &[],
+        "rm -f /tmp/orion2-admin-id /tmp/orion2-admin-secret /tmp/orion2-server-id /tmp/orion2-server-secret",
+    );
+    assert!(cleanup.status.success());
+    output
+}
+
+fn bootstrap_storage(session: &InfraSession, server_id: &str, server_secret: &str) {
+    let output = bootstrap_attempt(session, server_id, server_secret);
+    assert!(output.status.success(), "storage bootstrap failed");
+}
+
+fn normalize_policy(mut policy: serde_json::Value) -> serde_json::Value {
+    for statement in policy["Statement"]
+        .as_array_mut()
+        .expect("policy statements")
+    {
+        for key in ["Action", "Resource"] {
+            if statement[key].is_string() {
+                statement[key] = serde_json::Value::Array(vec![statement[key].take()]);
+            }
+            if let Some(values) = statement[key].as_array_mut() {
+                values.sort_by_key(|value| value.to_string());
+            }
+        }
+        if let Some(prefixes) = statement
+            .pointer_mut("/Condition/StringLike/s3:prefix")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            prefixes.sort_by_key(|value| value.to_string());
+        }
+    }
+    policy
+}
+
+fn storage_policy(session: &InfraSession) -> serde_json::Value {
+    let policy_name = format!("orion2-{}-server", session.run_id());
+    let output = storage_exec(
+        session,
+        &[("POLICY_NAME", &policy_name)],
+        "home=$(mktemp -d)
+         trap 'rm -rf -- \"${home}\"' EXIT
+         export HOME=\"${home}\"
+         /usr/bin/rc --quiet alias set inspect http://rustfs:9000 \"${ORION_TEST_S3_ACCESS_KEY_ID}\" \"${ORION_TEST_S3_SECRET_ACCESS_KEY}\"
+         /usr/bin/rc --json admin policy info inspect \"${POLICY_NAME}\"",
+    );
+    assert!(output.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("policy JSON");
+    value["policy"]["policy"].clone()
+}
+
+async fn anonymous_status(endpoint: &str, method: &str, target: &str) -> u16 {
+    let host = endpoint
+        .strip_prefix("http://")
+        .expect("loopback HTTP endpoint");
+    let mut stream = tokio::net::TcpStream::connect(host)
+        .await
+        .expect("anonymous connection");
+    let body = if method == "PUT" { "denied" } else { "" };
+    let request = format!(
+        "{method} {target} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.expect("request");
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), stream.read_to_end(&mut response))
+        .await
+        .expect("anonymous response timeout")
+        .expect("anonymous response");
+    String::from_utf8_lossy(&response)
+        .split_whitespace()
+        .nth(1)
+        .expect("HTTP status")
+        .parse()
+        .expect("numeric HTTP status")
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd04_private_bootstrap_enforces_least_privilege() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = lock_config(isolated_config(&session).await, &session, "policy");
+    let admin_id = session.s3_access_key_id().expect("admin id");
+    let admin_secret = session.s3_secret_access_key().expect("admin secret");
+    let rejected = bootstrap_attempt(&session, &admin_id, &admin_secret);
+    assert!(!rejected.status.success());
+    let diagnostics = format!(
+        "{}{}",
+        String::from_utf8_lossy(&rejected.stdout),
+        String::from_utf8_lossy(&rejected.stderr)
+    );
+    assert!(!diagnostics.contains(&admin_secret));
+
+    let server_id = format!("orion2-{}-server", session.run_id());
+    let server_secret = format!("server-secret-{}", session.run_id());
+    bootstrap_storage(&session, &server_id, &server_secret);
+    bootstrap_storage(&session, &server_id, &server_secret);
+    let bucket = config["ORION_S3_BUCKET"].clone();
+    let expected_policy = serde_json::json!({
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "Orion2ObjectAccess",
+                "Effect": "Allow",
+                "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+                "Resource": [
+                    format!("arn:aws:s3:::{bucket}/environment/*"),
+                    format!("arn:aws:s3:::{bucket}/.preflight/*"),
+                    format!("arn:aws:s3:::{bucket}/.readiness/sentinel")
+                ]
+            },
+            {
+                "Sid": "Orion2ScopedList",
+                "Effect": "Allow",
+                "Action": ["s3:ListBucket"],
+                "Resource": format!("arn:aws:s3:::{bucket}"),
+                "Condition": {
+                    "StringLike": {
+                        "s3:prefix": [".preflight/*", "environment/*", ".readiness/sentinel"]
+                    }
+                }
+            }
+        ]
+    });
+    assert_eq!(
+        normalize_policy(storage_policy(&session)),
+        normalize_policy(expected_policy)
+    );
+
+    config.insert("ORION_S3_ACCESS_KEY_ID".to_owned(), server_id.clone());
+    config.insert(
+        "ORION_S3_SECRET_ACCESS_KEY".to_owned(),
+        server_secret.clone(),
+    );
+    let store = config_store(&config);
+    orion_logs::ObjectStore::head_object(&store, orion_logs::READINESS_SENTINEL_KEY)
+        .await
+        .expect("server reads sentinel");
+    for key in [
+        format!(".preflight/{}", unique_id("boot-prd04")),
+        format!(
+            "environment/{}/{}/log/1.json",
+            unique_id("env-prd04"),
+            unique_id("attempt-prd04")
+        ),
+    ] {
+        orion_logs::ObjectStore::put_if_absent(&store, &key, b"allowed")
+            .await
+            .expect("allowed prefix");
+        orion_logs::ObjectStore::delete(&store, &key)
+            .await
+            .expect("delete allowed prefix");
+    }
+    for result in [
+        orion_logs::ObjectStore::head_object(&store, "forbidden").await,
+        orion_logs::ObjectStore::put_if_absent(&store, "forbidden", b"denied")
+            .await
+            .map(|_| ()),
+    ] {
+        let err = result.expect_err("forbidden object access");
+        assert_eq!(err.code(), ErrorEnvelope::INVALID_REQUEST);
+        assert_eq!(err.error.message, "http 403");
+    }
+    let admin_denied = storage_exec(
+        &session,
+        &[
+            ("SERVER_ID", &server_id),
+            ("SERVER_SECRET", &server_secret),
+        ],
+        "home=$(mktemp -d)
+         trap 'rm -rf -- \"${home}\"' EXIT
+         export HOME=\"${home}\"
+         /usr/bin/rc --quiet alias set server http://rustfs:9000 \"${SERVER_ID}\" \"${SERVER_SECRET}\"
+         if /usr/bin/rc admin user ls server >/dev/null 2>&1; then
+           exit 1
+         fi",
+    );
+    assert!(admin_denied.status.success());
+
+    for (method, target) in [
+        ("PUT", format!("/{bucket}/.readiness/anonymous")),
+        ("GET", format!("/{bucket}?list-type=2")),
+        ("GET", format!("/{bucket}/.readiness/sentinel")),
+    ] {
+        let status = anonymous_status(&config["ORION_S3_ENDPOINT"], method, &target).await;
+        assert!(
+            matches!(status, 401 | 403),
+            "anonymous {method} returned {status}"
+        );
+    }
+    let (mut process, address) = spawn_at(&config).await;
+    wait_healthy(&mut process.0, address);
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd04_missing_readiness_sentinel_never_binds() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = lock_config(
+        isolated_config(&session).await,
+        &session,
+        "missing-sentinel",
+    );
+    orion_logs::ObjectStore::delete(&config_store(&config), orion_logs::READINESS_SENTINEL_KEY)
+        .await
+        .expect("remove readiness sentinel");
+    let address = available_address();
+    config.insert("ORION_LISTEN".to_owned(), address.to_string());
+    let process = spawn_server(&config);
+    let output = wait_output(process);
+    assert!(!output.status.success());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
 }

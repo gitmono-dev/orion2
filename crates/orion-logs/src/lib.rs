@@ -29,6 +29,8 @@ pub use retry::{RetryingStore, STORE_TIMEOUT_MESSAGE, StoreRetryClass, classify_
 pub use s3::{AwsS3Config, AwsS3Store};
 pub use store::{MemoryObjectStore, ObjectStore, PutOutcome};
 
+pub const READINESS_SENTINEL_KEY: &str = ".readiness/sentinel";
+
 /// Build-log library entry point. PT-04 HTTP servers call this, not ObjectStore directly.
 pub struct LogService<C, G, S> {
     pub(crate) db: OrionDb<C, G>,

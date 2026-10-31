@@ -92,6 +92,29 @@ impl AppState {
         }
     }
 
+    pub async fn preflight_readiness(&self) -> Result<(), ErrorEnvelope> {
+        let store = self.logs()?.store();
+        tokio::select! {
+            _ = self.shutdown().cancelled() => {
+                Err(ErrorEnvelope::new(
+                    ErrorEnvelope::UNAVAILABLE,
+                    "object store preflight cancelled",
+                ))
+            }
+            result = orion_logs::ObjectStore::head_object(
+                store,
+                orion_logs::READINESS_SENTINEL_KEY,
+            ) => {
+                result.map_err(|_| {
+                    ErrorEnvelope::new(
+                        ErrorEnvelope::UNAVAILABLE,
+                        "object store preflight failed",
+                    )
+                })
+            }
+        }
+    }
+
     pub fn production_snapshot(&self) -> ProductionStateSnapshot {
         ProductionStateSnapshot {
             database_max_connections: self.db.pool().options().get_max_connections(),

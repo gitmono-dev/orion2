@@ -4,12 +4,13 @@ The production `orion-server` binary loads all seven required variables before
 binding. It creates one `AppState`, with the same PostgreSQL pool and HMAC used
 by the HTTP/WS/SSE handlers and an `AwsS3` log store, then serves the existing
 `/v1` routes. `/v1/health` is available only after the configured orion2
-PostgreSQL database finishes its forward-only migrations. A migration failure
-or timeout prevents listener creation and exits non-zero without deleting
-business data. Migrations retain sqlx's per-migration transaction semantics;
-there is no down migration and no access to Mega databases. Storage preflight
-and operating-system signal handling are separate rollout stages; this
-entrypoint is not yet a complete production deployment.
+PostgreSQL database finishes its forward-only migrations and the private object
+store accepts a HeadObject probe for `.readiness/sentinel`. Migration or
+preflight failure prevents listener creation and exits non-zero without
+deleting business data. Migrations retain sqlx's per-migration transaction
+semantics; there is no down migration and no access to Mega databases.
+Operating-system signal handling is a separate rollout stage; this entrypoint
+is not yet a complete production deployment.
 
 `ORION_LOCK_KEY` defaults to `orion2-production` and accepts 1–128 alphanumeric,
 dot, underscore, or dash bytes. Tests use keys containing their `RUN_ID`. The
@@ -22,6 +23,36 @@ instance. The watchdog checks the dedicated connection every second with a
 five-second probe bound. Lock loss or probe failure triggers shared
 cancellation, closes the listener, and exits non-zero. After a restart, the
 process reacquires the lock before fencing old sessions.
+
+## Storage bootstrap and preflight
+
+`scripts/deploy/bootstrap-storage.sh` runs with POSIX `/bin/sh`, `jq`, and
+`timeout` inside the pinned `rustfs/rc:v0.1.36` client image at digest
+`sha256:ab024bfebee49a750ce886b4c70963ccd9ddaa03f491704a90710641d7a26699`.
+It reads `ORION_STORAGE_ADMIN_ACCESS_KEY_FILE`,
+`ORION_STORAGE_ADMIN_SECRET_KEY_FILE`, `ORION_STORAGE_SERVER_ACCESS_KEY_FILE`,
+and `ORION_STORAGE_SERVER_SECRET_KEY_FILE`. Direct secret environment variables
+are rejected. `ORION_STORAGE_BUCKET` and `ORION_STORAGE_POLICY_NAME` select the
+private bucket and policy; `ORION_STORAGE_ENDPOINT` defaults to
+`http://rustfs:9000`, and `ORION_STORAGE_RC` defaults to `/usr/bin/rc`.
+Management commands have a 30-second bound and use a temporary home and policy
+file, both removed on exit.
+
+Bootstrap is idempotent. It creates the bucket if needed, sets anonymous access
+to private, creates the server identity and policy, and writes the sentinel.
+The server identity and secret must differ from the admin identity and secret;
+reusing them fails before any management call. The server can get, put, and
+delete only `environment/*`, `.preflight/*`, and the exact sentinel. ListBucket
+is restricted to those prefixes. It cannot create buckets, change IAM policy,
+perform admin operations, or write other prefixes. There is no fallback to the
+admin identity. Anonymous PUT, LIST, and GET are rejected.
+
+The server probes only the sentinel after migration and before listener bind.
+A missing sentinel returns `not_found` through the object-store API and prevents
+startup. Memory, S3, and retry adapters preserve `not_found` and `http 403`
+authorization semantics; HeadObject operations have a bounded timeout and do
+not retry deterministic authorization errors. Signed per-boot roundtrip and
+`.preflight/` lifecycle cleanup are implemented in a later rollout stage.
 
 `ORION_MIGRATION_TIMEOUT_SECONDS` defaults to 60 and accepts 1–60 seconds. The
 bounded override supports deterministic timeout tests; production uses the

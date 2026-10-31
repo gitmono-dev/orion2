@@ -333,3 +333,36 @@ async fn complete_attempt_before_finalize_does_not_write_manifest() {
     let err = logs.store().get(&key).await.expect_err("no manifest");
     assert_eq!(err.code(), ErrorEnvelope::NOT_FOUND);
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn rustfs_head_object_distinguishes_missing_and_authentication_errors() {
+    let fx = store().await;
+    let key = format!("{}/head-present", fx.session.prefix());
+    fx.logs
+        .store()
+        .put_if_absent(&key, b"head")
+        .await
+        .expect("seed head object");
+    fx.logs.store().head_object(&key).await.expect("present");
+    let missing = fx
+        .logs
+        .store()
+        .head_object(&format!("{}/head-missing", fx.session.prefix()))
+        .await
+        .expect_err("missing");
+    assert_eq!(missing.code(), ErrorEnvelope::NOT_FOUND);
+    assert_eq!(missing.error.message, "object was not found");
+
+    let connect = fx.session.s3_connect().expect("s3 connect");
+    let invalid = AwsS3Store::new(AwsS3Config {
+        endpoint: connect.endpoint().to_owned(),
+        bucket: connect.bucket().to_owned(),
+        access_key_id: "missing-user".to_owned(),
+        secret: "not-a-valid-test-secret".to_owned(),
+    })
+    .expect("invalid credential fixture");
+    let auth = invalid.head_object(&key).await.expect_err("invalid user");
+    assert_eq!(auth.code(), ErrorEnvelope::INVALID_REQUEST);
+    assert_eq!(auth.error.message, "http 403");
+}

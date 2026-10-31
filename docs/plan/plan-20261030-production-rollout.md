@@ -301,7 +301,7 @@
 | PRD-02 | implementation | migration 后监听 | forward-only | yes | yes | 8/8 | 2/8 | 2/3 | M | PRD-01、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-21 | implementation | 共享运行期取消原语 | revert | yes | yes | 7/8 | 2/8 | 2/7 | M | PRD-02、DEP-02 | 序列化 | independent | PRD-05 | N/A |
 | PRD-03 | implementation | 跨进程单实例 | revert | yes | yes | 6/8 | 2/8 | 2/6 | M | PRD-02、PRD-21、DEP-02 | 序列化 | independent | N/A | N/A |
-| PRD-04 | implementation | 私有存储 preflight | revert | yes | yes | 8/8 | 2/8 | 3/6 | M | PRD-03、DEP-02 | 序列化 | independent | N/A | N/A |
+| PRD-04 | implementation | 私有存储 preflight | revert | yes | yes | 8/8 | 2/8 | 3/7 | M | PRD-03、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-47 | implementation | preflight 对象 roundtrip 与清理 | revert | yes | yes | 8/8 | 2/8 | 3/3 | M | PRD-04、DEP-02 | 序列化 | independent | PRD-04 | N/A |
 | PRD-45 | implementation | 启动阶段信号取消 | revert | yes | yes | 7/8 | 1/8 | 2/4 | M | PRD-47、DEP-02 | 序列化 | independent | PRD-05 | N/A |
 | PRD-05 | implementation | 有界优雅停机 | revert | yes | yes | 8/8 | 2/8 | 2/8 | M | PRD-45、DEP-02 | 序列化 | independent | N/A | N/A |
@@ -667,7 +667,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 以固定 digest 的 RustFS client 提供幂等 bucket/credential/policy bootstrap；管理凭证只由部署层读取，server 仅能访问业务日志、`.preflight/` 与固定 `.readiness/sentinel`，不能以 root 降级绕过权限。
 
@@ -677,23 +677,25 @@
 
 | 事实 | 证据 |
 |---|---|
-| `with_log_store` 只构造客户端，不能证明 bucket 可用或私有 | `crates/orion-server/src/http.rs:46-63` |
+| 固定 client 内的 POSIX bootstrap 以 `jq` 生成精确最小 policy、创建独立 server 身份与 sentinel；重复执行成功，重用管理身份被拒绝 | `scripts/deploy/bootstrap-storage.sh`、`crates/orion-server/tests/production_bootstrap.rs` |
+| memory/S3/retry 的 HeadObject 缺失/鉴权语义一致且超时有界；匿名 PUT/LIST/GET、越权对象与管理操作均被拒绝 | `crates/orion-logs/src/store.rs`、`s3.rs`、`retry.rs`、`tests/rustfs.rs`、`tests/retry.rs`、`tests/append.rs` |
+| 正式进程在 migration 后、bind 前检查固定 sentinel；缺失时非零退出且不监听 | `crates/orion-server/src/http.rs`、`main.rs`、`tests/production_bootstrap.rs` |
 
 **Acceptance criteria:**
 
-- [ ] bucket 与 server 最小权限的完整配置快照等于 Description。
-- [ ] 匿名 PUT 被拒绝。
-- [ ] 匿名 LIST 被拒绝。
-- [ ] 匿名 GET 被拒绝。
-- [ ] memory/S3/retry 的 `head_object` 对缺失对象返回相同语义。
-- [ ] memory/S3/retry 的 `head_object` 对鉴权错误返回相同语义。
-- [ ] `head_object` 的超时有界。
-- [ ] 缺失 `.readiness/sentinel` 的 HeadObject probe 失败。
+- [x] bucket 与 server 最小权限的完整配置快照等于 Description。
+- [x] 匿名 PUT 被拒绝。
+- [x] 匿名 LIST 被拒绝。
+- [x] 匿名 GET 被拒绝。
+- [x] memory/S3/retry 的 `head_object` 对缺失对象返回相同语义。
+- [x] memory/S3/retry 的 `head_object` 对鉴权错误返回相同语义。
+- [x] `head_object` 的超时有界。
+- [x] 缺失 `.readiness/sentinel` 的 HeadObject probe 失败。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-04-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd04_` 退出码 0 且 prd04_* passed >= 1，覆盖匿名 PUT/LIST/GET 拒绝、sentinel、最小权限 policy 与禁止 root 降级。
-- [ ] `export RUN_ID="prd-check-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-logs --test rustfs -- --ignored --test-threads=1` 退出码 0 且 passed >= 1，覆盖 HeadObject 成功、缺失与鉴权错误。
+- [x] `export RUN_ID="prd-04-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd04_` 退出码 0 且 prd04_* passed >= 1，覆盖匿名 PUT/LIST/GET 拒绝、sentinel、最小权限 policy 与禁止 root 降级。
+- [x] `export RUN_ID="prd-check-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-logs --test rustfs -- --ignored --test-threads=1` 退出码 0 且 passed >= 1，覆盖 HeadObject 成功、缺失与鉴权错误。
 
 **Full-suite trigger:** T-1：orion-logs 公开 preflight/head_object 行为。
 
@@ -701,7 +703,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-logs/src/s3.rs`、`store.rs`、`retry.rs`、`lib.rs`、`crates/orion-server/src/main.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`crates/orion-logs/tests/rustfs.rs`、`tests/retry.rs`、`tests/append.rs`、`scripts/deploy/bootstrap-storage.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `crates/orion-logs/src/s3.rs`、`store.rs`、`retry.rs`、`lib.rs`、`crates/orion-server/src/http.rs`、`main.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`crates/orion-logs/tests/rustfs.rs`、`tests/retry.rs`、`tests/append.rs`、`scripts/deploy/bootstrap-storage.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -725,7 +727,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=私有存储 preflight; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=3; prod-files=6; scope=M; deps=PRD-03,DEP-02; writeset=序列化于 PRD-03; release=independent; split-from=N/A; exception=N/A`
+**Granularity:** `type=implementation; axis=私有存储 preflight; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=3; prod-files=7; scope=M; deps=PRD-03,DEP-02; writeset=序列化于 PRD-03; release=independent; split-from=N/A; exception=N/A`
 
 ### Task PRD-05: 有界优雅停机
 
@@ -7385,6 +7387,10 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 09:43:12 UTC | PRD-03 全量验证 | fmt、clippy、workspace test/build；`run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh` | 全量与完整证据链退出码 0；默认并行 production_bootstrap 14 passed、0 failed；`evidence ok` | RUN_ID `p03-int-20261031t093829z`；所有测试 Compose 资源均已清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
 | 2026-10-31 09:49:07 UTC | PRD-21 D 组 | https://github.com/gitmono-dev/orion2/actions/runs/41188862685 | completed/success，headSha `651bebdb9dc4f648639918ae8fd7c93575ea039b`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；修复提交 `651bebdb9dc4f648639918ae8fd7c93575ea039b` |
 | 2026-10-31 10:04:15 UTC | PRD-03 D 组 | https://github.com/gitmono-dev/orion2/actions/runs/41190141395 | completed/success，headSha `2674569cb128b8db6bd43d7a48091d0b0d7a58ba`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；实现提交 `2674569cb128b8db6bd43d7a48091d0b0d7a58ba` |
+| 2026-10-31 10:21:29 UTC | PRD-04 | `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd04_`；`with-run.sh cargo test -p orion-logs --test rustfs -- --ignored --test-threads=1` | prd04_* 2 passed、0 failed；RustFS 4 passed、0 failed | RUN_ID `prd-04-20261031t102101z`、`prd-check-20261031t102129z`；bootstrap 重复执行成功，policy 精确匹配，匿名/越权/管理操作与管理身份重用均拒绝；缺 sentinel 不监听且非零退出。Acceptance 为 remote-pending |
+| 2026-10-31 10:22:26 UTC | PRD-03 证据提交 CI 诊断 | https://github.com/gitmono-dev/orion2/actions/runs/41191328671 | 证据提交 `052bb70f8b1208ef6ce3e3f8da988f1b8bfcf957` 的半开连接场景在 10 秒等待内未退出；该等待短于 5 秒 probe 加默认 30 秒关闭期 | 故障测试改用已支持的 1 秒关闭上限，不改生产默认值，保留 5 秒 probe、关闭 listener 与非零退出断言；由后续全量与远端 CI 验证 |
+| 2026-10-31 10:22:32 UTC | PRD-04 并行回归 | 默认并行 `production_bootstrap`，经 `with-run.sh` 独立 setup/teardown | 16 passed、0 failed；运行目录与 Compose 资源均清理 | RUN_ID `p04-parallel-20261031t102232z`；未用串行测试掩盖 fixture 竞争 |
+| 2026-10-31 10:38:11 UTC | PRD-04 全量验证 | `sh -n`；PRD-03 半开连接 focused；fmt、clippy、workspace test/build；完整 integration、collect/check evidence | 全部退出码 0；PRD-03 故障场景通过；默认并行 production_bootstrap 16 passed、0 failed；`evidence ok` | RUN_ID `p04-lock-20261031t102756z`、`p04-int-20261031t103317z`；所有测试资源均清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
 
 ## 完成判据
 
