@@ -102,7 +102,7 @@ pub(crate) async fn workers(
         &state,
         &headers,
         "runner.connect",
-        &orion_contracts::SERVER_RUNNER_JWT_POLICY,
+        state.runner_jwt_policy(),
     )?;
     Ok(upgrade.on_upgrade(move |socket| run_session(state, claims, socket)))
 }

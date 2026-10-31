@@ -15,12 +15,8 @@ pub(crate) async fn list(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<TargetStatusListResponse>, ApiError> {
-    let (claims, request_id) = authorize_with_policy(
-        &state,
-        &headers,
-        "task.read",
-        &orion_contracts::SERVER_HTTP_JWT_POLICY,
-    )?;
+    let (claims, request_id) =
+        authorize_with_policy(&state, &headers, "task.read", state.http_jwt_policy())?;
     validate_id("attempt_id", &attempt_id).map_err(|err| request_error(err, &request_id))?;
     let limit = query
         .get("limit")

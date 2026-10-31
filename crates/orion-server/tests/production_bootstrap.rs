@@ -5,9 +5,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
-use orion_contracts::{
-    ErrorEnvelope, JwtClaims, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, WsMessage,
-};
+use orion_contracts::{ErrorEnvelope, JwtClaims, WsMessage};
 use orion_db::{Clock, OrionDb, RandomIdGenerator, RegisterSession, SubmitTask, SystemClock};
 use orion_server::AppState;
 use orion_test_support::{InfraSession, encode_test_jwt, postgres_connect_url};
@@ -85,6 +83,14 @@ fn process_config(session: &InfraSession) -> HashMap<String, String> {
             session.rustfs_endpoint().expect("RustFS endpoint"),
         ),
         ("ORION_S3_BUCKET".to_owned(), session.s3_bucket().to_owned()),
+        (
+            "ORION_JWT_ISSUER".to_owned(),
+            "https://orion.staging.test/issuer".to_owned(),
+        ),
+        (
+            "ORION_JWT_AUDIENCE".to_owned(),
+            "orion.v1.staging.server".to_owned(),
+        ),
         ("ORION_S3_ACCESS_KEY_ID".to_owned(), access_key.clone()),
         (
             "ORION_S3_ACCESS_KEY_ID_FILE".to_owned(),
@@ -626,8 +632,8 @@ async fn connect_worker_with_id(
     worker_id: &str,
 ) -> WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
     let claims = claims(
-        SERVER_RUNNER_JWT_POLICY.iss,
-        SERVER_RUNNER_JWT_POLICY.aud,
+        "https://orion.staging.test/issuer",
+        "orion.v1.staging.server",
         environment_id,
         worker_id,
         "runner.connect",
@@ -718,8 +724,8 @@ async fn open_sse(
     attempt_id: &str,
 ) -> (tokio::net::TcpStream, Vec<u8>) {
     let claims = claims(
-        SERVER_HTTP_JWT_POLICY.iss,
-        SERVER_HTTP_JWT_POLICY.aud,
+        "https://orion.staging.test/issuer",
+        "orion.v1.staging.server",
         environment_id,
         "service01",
         "log.read",
@@ -2463,4 +2469,128 @@ export HOME="${home}"
     orion_logs::ObjectStore::head_object(&new_store, orion_logs::READINESS_SENTINEL_KEY)
         .await
         .expect("new storage after overlap");
+}
+
+async fn task_status(address: SocketAddr, token: &str) -> u16 {
+    let mut stream = tokio::net::TcpStream::connect(address)
+        .await
+        .expect("task status connection");
+    let request = format!(
+        "GET /v1/tasks/task01 HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nX-Request-Id: req-prd19\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.expect("request");
+    let mut response = String::new();
+    tokio::time::timeout(Duration::from_secs(3), stream.read_to_string(&mut response))
+        .await
+        .expect("task status timeout")
+        .expect("task status response");
+    response
+        .split_whitespace()
+        .nth(1)
+        .expect("HTTP status")
+        .parse()
+        .expect("numeric HTTP status")
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd19_production_trust_rejects_test_and_invalid_tokens() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    let staging_files = child_config(&config);
+    let staging_config = orion_server::load_config_with_secret_files(
+        |name| staging_files.get(name).cloned(),
+        |path| std::fs::read_to_string(path).ok(),
+    )
+    .expect("staging config");
+    let staging = AppState::from_config(&staging_config)
+        .await
+        .expect("staging state")
+        .production_snapshot();
+    let production_secret = format!("prd19-production-hmac-secret-{}", session.run_id());
+    config.insert(
+        "ORION_JWT_HMAC_SECRET".to_owned(),
+        production_secret.clone(),
+    );
+    config.insert(
+        "ORION_JWT_ISSUER".to_owned(),
+        "https://orion.production.test/issuer".to_owned(),
+    );
+    config.insert(
+        "ORION_JWT_AUDIENCE".to_owned(),
+        "orion.v1.production.server".to_owned(),
+    );
+    let production_files = child_config(&config);
+    let production_config = orion_server::load_config_with_secret_files(
+        |name| production_files.get(name).cloned(),
+        |path| std::fs::read_to_string(path).ok(),
+    )
+    .expect("production config");
+    let production = AppState::from_config(&production_config)
+        .await
+        .expect("production state")
+        .production_snapshot();
+    assert_eq!(
+        production.jwt_issuer,
+        "https://orion.production.test/issuer"
+    );
+    assert_eq!(production.jwt_audience, "orion.v1.production.server");
+    assert_ne!(production.jwt_issuer, staging.jwt_issuer);
+    assert_ne!(production.jwt_audience, staging.jwt_audience);
+    assert_eq!(production.jwt_hmac_secret_bytes, production_secret.len());
+    assert_eq!(
+        staging.jwt_hmac_secret_bytes,
+        session.jwt_hmac_secret().len()
+    );
+
+    let valid = claims(
+        "https://orion.production.test/issuer",
+        "orion.v1.production.server",
+        "env-prd19",
+        "service01",
+        "task.read",
+    );
+    let valid_token = encode_test_jwt(&production_secret, &valid).expect("valid token");
+    let (mut process, address) = spawn_at(&config).await;
+    wait_healthy(&mut process.0, address);
+    assert_eq!(task_status(address, &valid_token).await, 404);
+    let wrong_hmac = encode_test_jwt(session.jwt_hmac_secret(), &valid).expect("wrong HMAC");
+    assert_eq!(task_status(address, &wrong_hmac).await, 401);
+    for (issuer, audience, scope, expiry) in [
+        (
+            "https://orion.test/issuer",
+            "orion.v1.production.server",
+            "task.read",
+            valid.exp,
+        ),
+        (
+            "https://orion.production.test/issuer",
+            "orion.v1.staging.server",
+            "task.read",
+            valid.exp,
+        ),
+        (
+            "https://orion.production.test/issuer",
+            "orion.v1.production.server",
+            "runner.connect",
+            valid.exp,
+        ),
+        (
+            "https://orion.production.test/issuer",
+            "orion.v1.production.server",
+            "task.read",
+            valid.nbf,
+        ),
+    ] {
+        let mut invalid = valid.clone();
+        invalid.iss = issuer.to_owned();
+        invalid.aud = vec![audience.to_owned()];
+        invalid.scope = scope.to_owned();
+        invalid.exp = expiry;
+        invalid.jti = unique_id("jti-prd19");
+        let token = encode_test_jwt(&production_secret, &invalid).expect("invalid token fixture");
+        assert_eq!(task_status(address, &token).await, 401);
+    }
 }

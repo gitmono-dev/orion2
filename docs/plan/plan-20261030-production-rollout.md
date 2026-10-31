@@ -308,7 +308,7 @@
 | PRD-46 | implementation | 停止后的租约重放 | revert | yes | yes | 5/8 | 1/8 | 1/0 | M | PRD-05、DEP-02 | 序列化 | independent | PRD-05 | N/A |
 | PRD-06 | implementation | 配置与 pool | revert | yes | yes | 8/8 | 2/8 | 4/10 | M | PRD-46、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-51 | implementation | secret file 重启轮换 | revert | yes | yes | 6/8 | 2/8 | 3/3 | M | PRD-06、DEP-02 | 序列化 | independent | PRD-06 | N/A |
-| PRD-19 | implementation | 生产 JWT trust 与 signer | revert | yes | yes | 8/8 | 2/8 | 4/8 | M | PRD-51、DEP-02 | 序列化 | independent | PRD-06 | N/A |
+| PRD-19 | implementation | 生产 JWT trust 与 signer | revert | yes | yes | 8/8 | 2/8 | 4/11 | M | PRD-51、DEP-02 | 序列化 | independent | PRD-06 | N/A |
 | PRD-52 | implementation | JWT key ring 重叠轮换 | revert | yes | yes | 6/8 | 2/8 | 3/4 | M | PRD-19、DEP-02 | 序列化 | independent | PRD-19 | N/A |
 | PRD-44 | implementation | 内建 health-check | revert | yes | yes | 3/8 | 2/8 | 2/4 | M | PRD-52、DEP-02 | 序列化 | independent | PRD-01 | N/A |
 | PRD-07 | implementation | host 私网与反代 | revert | yes | yes | 2/8 | 1/8 | 2/3 | M | PRD-44、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
@@ -867,7 +867,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 提供可配置生产 issuer/audience 与 HMAC signer，保持测试专用 policy 独立。
 
@@ -877,23 +877,27 @@
 
 | 事实 | 证据 |
 |---|---|
-| server policy 固定 `https://orion.test/issuer`，没有生产 signer、key id 或重叠窗口 | `crates/orion-contracts/src/jwt.rs` |
+| `OwnedJwtPolicy` 以 owned issuer/audience/scope 驱动 HTTP、WS、SSE，原静态 policy、`JwtClaims::validate` 与 `AppState::connect` 保持兼容 | `crates/orion-contracts/src/jwt.rs`、`crates/orion-server/src/http.rs`、`ws.rs`、`sse.rs`、`targets.rs` |
+| secret-file 正式入口要求明确 issuer/audience 并拒绝测试 issuer；staging 与生产的 HMAC、DB、bucket、listen 和 trust 配置分别构造 | `crates/orion-server/src/config.rs`、`deploy/orion-server.env.example`、`docs/operations/server.md` |
+| 标准库 signer 限制 scope 与 1–900 秒 TTL，只写 owner-only protected fd；真实 server 接受生产 token，并以 401 拒绝错误 HMAC、issuer、audience、scope 与过期 token | `scripts/deploy/issue-token.py`、`check-jwt.py`、`crates/orion-server/tests/production_bootstrap.rs` 的 `prd19_*` |
+| 配置单元测试 2/2、contracts owned policy 1/1、真实 server 场景 1/1 通过 | RUN_ID `prd-19-20261031t145001z` |
+| 全量配置、signer、fmt、Clippy、workspace 与整合证据通过；完整 `production_bootstrap` 27/27 通过 | RUN_ID `p19-int-20261031t145616z` |
 
 **Acceptance criteria:**
 
-- [ ] `OwnedJwtPolicy` 与生产 issuer/audience 的配置快照保留既有静态 policy 和测试调用方。
-- [ ] 生产验证拒绝测试 issuer。
-- [ ] staging 与生产的 issuer、HMAC、DB、bucket、hostname 配置完全隔离。
-- [ ] `issue-token.py` 只用 Python 标准库 HMAC 按既有 scope/audience 签发 <=900 秒 token，输出限于受保护 fd。
-- [ ] 错误 scope 的 token 被拒绝。
-- [ ] 过期 token 被拒绝。
-- [ ] 错误 issuer 的 token 被拒绝。
-- [ ] 错误 audience 的 token 被拒绝。
+- [x] `OwnedJwtPolicy` 与生产 issuer/audience 的配置快照保留既有静态 policy 和测试调用方。
+- [x] 生产验证拒绝测试 issuer。
+- [x] staging 与生产的 issuer、HMAC、DB、bucket、hostname 配置完全隔离。
+- [x] `issue-token.py` 只用 Python 标准库 HMAC 按既有 scope/audience 签发 <=900 秒 token，输出限于受保护 fd。
+- [x] 错误 scope 的 token 被拒绝。
+- [x] 过期 token 被拒绝。
+- [x] 错误 issuer 的 token 被拒绝。
+- [x] 错误 audience 的 token 被拒绝。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-jwt.py` 退出码 0 并覆盖 owned policy、issuer/audience、stdlib signer、scope/TTL 与 staging 隔离。
-- [ ] `export RUN_ID="prd-19-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd19_` 退出码 0 且 prd19_* passed >= 1。
+- [x] `python3 scripts/deploy/check-jwt.py` 退出码 0 并覆盖 owned policy、issuer/audience、stdlib signer、scope/TTL 与 staging 隔离。
+- [x] `export RUN_ID="prd-19-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd19_` 退出码 0 且 prd19_* passed >= 1。
 
 **Full-suite trigger:** T-1：公开 JWT 配置与验证行为。
 
@@ -901,7 +905,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/issue-token.py`、`scripts/deploy/check-jwt.py`、`crates/orion-contracts/src/lib.rs`、`jwt.rs`、`crates/orion-server/src/config.rs`、`http.rs`、`ws.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`deploy/orion-server.env.example`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/issue-token.py`、`scripts/deploy/check-jwt.py`、`scripts/deploy/check-config.py`、`crates/orion-contracts/src/lib.rs`、`jwt.rs`、`crates/orion-server/src/config.rs`、`http.rs`、`ws.rs`、`sse.rs`、`targets.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`deploy/orion-server.env.example`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -925,7 +929,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=生产 JWT trust 与 signer; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=4; prod-files=8; scope=M; deps=PRD-51,DEP-02; writeset=序列化于 PRD-51; release=independent; split-from=PRD-06; exception=N/A`
+**Granularity:** `type=implementation; axis=生产 JWT trust 与 signer; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=4; prod-files=11; scope=M; deps=PRD-51,DEP-02; writeset=序列化于 PRD-51; release=independent; split-from=PRD-06; exception=N/A`
 
 ### Task PRD-07: host 私网与 reverse proxy
 

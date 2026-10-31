@@ -1,6 +1,6 @@
 # orion-server
 
-The production `orion-server` binary loads all seven required variables before
+The production `orion-server` binary loads all required configuration before
 binding. It creates one `AppState`, with the same PostgreSQL pool and HMAC used
 by the HTTP/WS/SSE handlers and an `AwsS3` log store, then serves the existing
 `/v1` routes. `/v1/health` is available only after the configured orion2
@@ -99,6 +99,8 @@ Required variables, without values or credentials in diagnostics:
 - `ORION_LISTEN` (loopback host and a non-zero port)
 - `ORION_S3_ENDPOINT`
 - `ORION_S3_BUCKET`
+- `ORION_JWT_ISSUER`
+- `ORION_JWT_AUDIENCE`
 - `ORION_DATABASE_URL_FILE`
 - `ORION_JWT_HMAC_SECRET_FILE` (the HMAC must contain at least 32 bytes)
 - `ORION_S3_ACCESS_KEY_ID_FILE`
@@ -124,6 +126,39 @@ the additive configuration tests with `python3 scripts/deploy/check-config.py`.
 The test runners delete their run-specific secret files on both successful and
 failed runs. `ORION_TEST_JWT_HMAC_SECRET` belongs to the test infrastructure
 only.
+
+### JWT trust and token issuance
+
+The secret-file production entrypoint requires explicit `ORION_JWT_ISSUER` and
+`ORION_JWT_AUDIENCE` values and rejects the test issuer. `OwnedJwtPolicy`
+carries those owned values into HTTP, WS, and SSE authorization while retaining
+the existing scope sets and 900-second maximum TTL. The static policies and
+`JwtClaims::validate` remain compatible for existing test callers;
+`AppState::connect` keeps that static behavior. Staging and production must use
+different issuer, audience, HMAC, database, bucket, and listen configuration;
+none of those values is inherited across trust domains.
+
+`scripts/deploy/issue-token.py` uses only the Python standard library. It reads
+an owner-only HMAC file and issues `task.write`, `task.read`, `log.read`, or
+`runner.connect` tokens with a TTL of 1–900 seconds. It rejects the test issuer,
+invalid IDs, and other scopes. Tokens are written only to an owner-only regular
+file supplied as a protected descriptor, never to a terminal or diagnostic
+stream. For example, with non-secret arguments and a previously protected HMAC
+file:
+
+```bash
+umask 077
+python3 scripts/deploy/issue-token.py \
+  --secret-file /run/secrets/orion_jwt_hmac_secret \
+  --issuer https://orion2.internal/issuer \
+  --audience orion.v1.server \
+  --subject service01 --environment-id env01 --scope task.read \
+  --ttl-seconds 60 --output-fd 3 3>/run/orion2/client-token
+```
+
+Run `python3 scripts/deploy/check-jwt.py` to verify signing, protected output,
+TTL and scope rejection, and owned-policy compatibility. The server rejects an
+incorrect HMAC, issuer, audience, or scope and expired tokens with HTTP 401.
 
 ### Database and storage credential rotation
 

@@ -49,6 +49,29 @@ pub const SERVER_RUNNER_JWT_POLICY: JwtPolicy = JwtPolicy {
     max_ttl_secs: 900,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedJwtPolicy {
+    pub iss: String,
+    pub aud: String,
+    pub allowed_scopes: Vec<String>,
+    pub max_ttl_secs: i64,
+}
+
+impl From<&JwtPolicy> for OwnedJwtPolicy {
+    fn from(policy: &JwtPolicy) -> Self {
+        Self {
+            iss: policy.iss.to_owned(),
+            aud: policy.aud.to_owned(),
+            allowed_scopes: policy
+                .allowed_scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect(),
+            max_ttl_secs: policy.max_ttl_secs,
+        }
+    }
+}
+
 impl JwtClaims {
     pub fn example(now: i64) -> Self {
         Self {
@@ -64,23 +87,46 @@ impl JwtClaims {
     }
 
     pub fn validate(&self, now: i64, policy: &JwtPolicy) -> Result<()> {
-        if self.iss != policy.iss {
+        self.validate_parts(
+            now,
+            policy.iss,
+            policy.aud,
+            policy.allowed_scopes.iter().copied(),
+            policy.max_ttl_secs,
+        )
+    }
+
+    pub fn validate_owned(&self, now: i64, policy: &OwnedJwtPolicy) -> Result<()> {
+        self.validate_parts(
+            now,
+            &policy.iss,
+            &policy.aud,
+            policy.allowed_scopes.iter().map(String::as_str),
+            policy.max_ttl_secs,
+        )
+    }
+
+    fn validate_parts<'a>(
+        &self,
+        now: i64,
+        issuer: &str,
+        audience: &str,
+        allowed_scopes: impl IntoIterator<Item = &'a str>,
+        max_ttl_secs: i64,
+    ) -> Result<()> {
+        if self.iss != issuer {
             return Err(ErrorEnvelope::new(
                 ErrorEnvelope::INVALID_JWT,
                 "jwt iss does not match policy",
             ));
         }
-        if !self.aud.iter().any(|aud| aud == policy.aud) {
+        if !self.aud.iter().any(|aud| aud == audience) {
             return Err(ErrorEnvelope::new(
                 ErrorEnvelope::INVALID_JWT,
                 "jwt aud does not match policy",
             ));
         }
-        if !policy
-            .allowed_scopes
-            .iter()
-            .any(|scope| *scope == self.scope)
-        {
+        if !allowed_scopes.into_iter().any(|scope| scope == self.scope) {
             return Err(ErrorEnvelope::new(
                 ErrorEnvelope::INVALID_JWT,
                 "jwt scope is not allowed",
@@ -107,12 +153,60 @@ impl JwtClaims {
             ));
         }
         let ttl = self.exp.saturating_sub(self.nbf);
-        if ttl <= 0 || ttl > policy.max_ttl_secs {
+        if ttl <= 0 || ttl > max_ttl_secs {
             return Err(ErrorEnvelope::new(
                 ErrorEnvelope::INVALID_JWT,
                 "jwt ttl is not a short-lived service token",
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JwtClaims, OwnedJwtPolicy, SERVER_HTTP_JWT_POLICY};
+
+    #[test]
+    fn prd19_owned_policy_keeps_static_behavior_and_rejects_wrong_trust() {
+        let policy = OwnedJwtPolicy {
+            iss: "https://orion.staging.test/issuer".to_owned(),
+            aud: "orion.v1.staging.server".to_owned(),
+            allowed_scopes: vec!["task.read".to_owned()],
+            max_ttl_secs: 900,
+        };
+        let mut claims = JwtClaims::example(100);
+        claims.iss = policy.iss.clone();
+        claims.aud = vec![policy.aud.clone()];
+        claims.scope = "task.read".to_owned();
+        assert!(claims.validate_owned(100, &policy).is_ok());
+        assert!(claims.validate(100, &SERVER_HTTP_JWT_POLICY).is_err());
+        for (issuer, audience, scope, expiry) in [
+            (
+                "https://orion.test/issuer",
+                policy.aud.as_str(),
+                "task.read",
+                160,
+            ),
+            (policy.iss.as_str(), "orion.v1.server", "task.read", 160),
+            (
+                policy.iss.as_str(),
+                policy.aud.as_str(),
+                "runner.connect",
+                160,
+            ),
+            (policy.iss.as_str(), policy.aud.as_str(), "task.read", 100),
+        ] {
+            claims.iss = issuer.to_owned();
+            claims.aud = vec![audience.to_owned()];
+            claims.scope = scope.to_owned();
+            claims.exp = expiry;
+            assert!(claims.validate_owned(100, &policy).is_err());
+        }
+        claims = JwtClaims::example(100);
+        claims.iss = SERVER_HTTP_JWT_POLICY.iss.to_owned();
+        claims.aud = vec![SERVER_HTTP_JWT_POLICY.aud.to_owned()];
+        claims.scope = "task.read".to_owned();
+        assert!(claims.validate(100, &SERVER_HTTP_JWT_POLICY).is_ok());
     }
 }

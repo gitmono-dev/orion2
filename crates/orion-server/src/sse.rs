@@ -42,12 +42,8 @@ async fn logs_inner(
     headers: HeaderMap,
     query: HashMap<String, String>,
 ) -> Result<Response, ApiError> {
-    let (claims, request_id) = authorize_with_policy(
-        &state,
-        &headers,
-        "log.read",
-        &orion_contracts::SERVER_HTTP_JWT_POLICY,
-    )?;
+    let (claims, request_id) =
+        authorize_with_policy(&state, &headers, "log.read", state.http_jwt_policy())?;
     validate_id("attempt_id", &attempt_id).map_err(|err| request_error(err, &request_id))?;
     let after = resume_after(&headers, &query, &request_id)?;
     let logs = state.logs().map_err(|err| submit_error(err, &request_id))?;

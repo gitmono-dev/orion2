@@ -26,6 +26,8 @@ type AppLogService = orion_logs::LogService<
 pub struct AppState {
     db: Arc<OrionDb<SystemClock, RandomIdGenerator>>,
     jwt_hmac_secret: Arc<str>,
+    http_jwt_policy: orion_contracts::OwnedJwtPolicy,
+    runner_jwt_policy: orion_contracts::OwnedJwtPolicy,
     workers: crate::ws::WorkerRegistry,
     logs: Option<Arc<AppLogService>>,
     shutdown: crate::Shutdown,
@@ -36,6 +38,8 @@ pub struct ProductionStateSnapshot {
     pub database_max_connections: u32,
     pub jwt_hmac_secret_bytes: usize,
     pub object_store: &'static str,
+    pub jwt_issuer: String,
+    pub jwt_audience: String,
 }
 
 impl AppState {
@@ -56,6 +60,10 @@ impl AppState {
         Ok(Self {
             db: Arc::new(OrionDb::new(pool, SystemClock, RandomIdGenerator)),
             jwt_hmac_secret: Arc::from(jwt_hmac_secret.to_owned()),
+            http_jwt_policy: orion_contracts::OwnedJwtPolicy::from(&SERVER_HTTP_JWT_POLICY),
+            runner_jwt_policy: orion_contracts::OwnedJwtPolicy::from(
+                &orion_contracts::SERVER_RUNNER_JWT_POLICY,
+            ),
             workers: crate::ws::WorkerRegistry::default(),
             logs: None,
             shutdown: crate::Shutdown::new(crate::ServerConfig::SHUTDOWN_TIMEOUT_DEFAULT),
@@ -70,6 +78,7 @@ impl AppState {
         )
         .await?
         .with_log_store(config.s3_config())?;
+        (state.http_jwt_policy, state.runner_jwt_policy) = config.jwt_policies();
         state.shutdown = crate::Shutdown::new(config.shutdown_timeout());
         Ok(state)
     }
@@ -80,6 +89,14 @@ impl AppState {
 
     pub fn database_is_closed(&self) -> bool {
         self.db.pool().is_closed()
+    }
+
+    pub(crate) fn http_jwt_policy(&self) -> &orion_contracts::OwnedJwtPolicy {
+        &self.http_jwt_policy
+    }
+
+    pub(crate) fn runner_jwt_policy(&self) -> &orion_contracts::OwnedJwtPolicy {
+        &self.runner_jwt_policy
     }
 
     pub async fn migrate(&self, deadline: std::time::Duration) -> Result<(), ErrorEnvelope> {
@@ -157,6 +174,8 @@ impl AppState {
             } else {
                 "unavailable"
             },
+            jwt_issuer: self.http_jwt_policy.iss.clone(),
+            jwt_audience: self.http_jwt_policy.aud.clone(),
         }
     }
 
@@ -348,14 +367,14 @@ fn authorize(
     headers: &HeaderMap,
     scope: &str,
 ) -> Result<(JwtClaims, String), ApiError> {
-    authorize_with_policy(state, headers, scope, &SERVER_HTTP_JWT_POLICY)
+    authorize_with_policy(state, headers, scope, state.http_jwt_policy())
 }
 
 pub(crate) fn authorize_with_policy(
     state: &AppState,
     headers: &HeaderMap,
     scope: &str,
-    policy: &orion_contracts::JwtPolicy,
+    policy: &orion_contracts::OwnedJwtPolicy,
 ) -> Result<(JwtClaims, String), ApiError> {
     let request_id = required_id_header(headers, "x-request-id", "")?;
     let token = headers
@@ -383,7 +402,7 @@ pub(crate) fn authorize_with_policy(
     .map_err(|err| jwt_error(err, request_id))?
     .claims;
     claims
-        .validate(unix_now(), policy)
+        .validate_owned(unix_now(), policy)
         .map_err(|err| jwt_error(err, request_id))?;
     if claims.scope != scope {
         return Err(error_response(

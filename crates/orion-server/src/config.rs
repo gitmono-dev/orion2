@@ -28,6 +28,8 @@ pub struct ServerConfig {
     shutdown_timeout: std::time::Duration,
     lock_key: String,
     database_max_connections: u32,
+    jwt_issuer: String,
+    jwt_audience: String,
 }
 
 impl ServerConfig {
@@ -79,6 +81,23 @@ impl ServerConfig {
         }
     }
 
+    pub(crate) fn jwt_policies(
+        &self,
+    ) -> (
+        orion_contracts::OwnedJwtPolicy,
+        orion_contracts::OwnedJwtPolicy,
+    ) {
+        let mut http =
+            orion_contracts::OwnedJwtPolicy::from(&orion_contracts::SERVER_HTTP_JWT_POLICY);
+        let mut runner =
+            orion_contracts::OwnedJwtPolicy::from(&orion_contracts::SERVER_RUNNER_JWT_POLICY);
+        http.iss = self.jwt_issuer.clone();
+        http.aud = self.jwt_audience.clone();
+        runner.iss = self.jwt_issuer.clone();
+        runner.aud = self.jwt_audience.clone();
+        (http, runner)
+    }
+
     fn is_complete(&self) -> bool {
         !self.listen.is_empty()
             && !self.database_url.is_empty()
@@ -87,6 +106,8 @@ impl ServerConfig {
             && !self.s3_bucket.is_empty()
             && !self.s3_access_key_id.is_empty()
             && !self.s3_secret_access_key.is_empty()
+            && !self.jwt_issuer.is_empty()
+            && !self.jwt_audience.is_empty()
     }
 }
 
@@ -103,6 +124,8 @@ impl fmt::Debug for ServerConfig {
             .field("migration_timeout", &self.migration_timeout)
             .field("shutdown_timeout", &self.shutdown_timeout)
             .field("lock_key", &self.lock_key)
+            .field("jwt_issuer", &self.jwt_issuer)
+            .field("jwt_audience", &self.jwt_audience)
             .finish()
     }
 }
@@ -210,6 +233,23 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
                     .to_owned(),
         });
     }
+    let jwt_issuer = get("ORION_JWT_ISSUER")
+        .unwrap_or_else(|| orion_contracts::SERVER_HTTP_JWT_POLICY.iss.to_owned());
+    let jwt_audience = get("ORION_JWT_AUDIENCE")
+        .unwrap_or_else(|| orion_contracts::SERVER_HTTP_JWT_POLICY.aud.to_owned());
+    if !jwt_issuer.starts_with("https://")
+        || jwt_issuer
+            .bytes()
+            .any(|byte| matches!(byte, b'\r' | b'\n' | 0))
+        || jwt_audience.is_empty()
+        || jwt_audience
+            .bytes()
+            .any(|byte| matches!(byte, b'\r' | b'\n' | 0))
+    {
+        return Err(ConfigError {
+            message: "ORION_JWT_ISSUER and ORION_JWT_AUDIENCE are invalid".to_owned(),
+        });
+    }
     let database_max_connections = match get("ORION_DB_MAX_CONNECTIONS") {
         Some(value) => {
             let max = value.parse::<u32>().map_err(|_| ConfigError {
@@ -236,6 +276,8 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         shutdown_timeout,
         lock_key,
         database_max_connections,
+        jwt_issuer,
+        jwt_audience,
     })
 }
 
@@ -243,6 +285,16 @@ pub fn load_config_with_secret_files(
     get: impl Fn(&str) -> Option<String>,
     read: impl Fn(&str) -> Option<String>,
 ) -> Result<ServerConfig, ConfigError> {
+    for name in ["ORION_JWT_ISSUER", "ORION_JWT_AUDIENCE"] {
+        if get(name).filter(|value| !value.is_empty()).is_none() {
+            return Err(ConfigError::missing(name));
+        }
+    }
+    if get("ORION_JWT_ISSUER").as_deref() == Some(orion_contracts::TEST_JWT_POLICY.iss) {
+        return Err(ConfigError {
+            message: "ORION_JWT_ISSUER must not use the test trust domain".to_owned(),
+        });
+    }
     const SECRETS: [(&str, &str); 4] = [
         ("ORION_DATABASE_URL", "ORION_DATABASE_URL_FILE"),
         ("ORION_JWT_HMAC_SECRET", "ORION_JWT_HMAC_SECRET_FILE"),
@@ -390,6 +442,14 @@ mod tests {
         ] {
             env.insert(name.to_owned(), path.to_owned());
         }
+        env.insert(
+            "ORION_JWT_ISSUER".to_owned(),
+            "https://orion.staging.test/issuer".to_owned(),
+        );
+        env.insert(
+            "ORION_JWT_AUDIENCE".to_owned(),
+            "orion.v1.staging.server".to_owned(),
+        );
         env
     }
 
@@ -412,6 +472,67 @@ mod tests {
                 .expect("secret file config");
         assert_eq!(config.database_max_connections(), 10);
         assert!(!format!("{config:?}").contains("secret-value"));
+    }
+
+    #[test]
+    fn prd19_secret_config_requires_explicit_non_test_trust() {
+        let mut env = secret_file_env();
+        let config =
+            super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+                .expect("staging trust");
+        let (http, runner) = config.jwt_policies();
+        assert_eq!(http.iss, "https://orion.staging.test/issuer");
+        assert_eq!(http.aud, "orion.v1.staging.server");
+        assert_eq!(runner.allowed_scopes, ["runner.connect"]);
+        env.remove("ORION_JWT_AUDIENCE");
+        super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+            .expect_err("missing audience");
+        env.insert(
+            "ORION_JWT_AUDIENCE".to_owned(),
+            "orion.v1.staging.server".to_owned(),
+        );
+        env.insert(
+            "ORION_JWT_ISSUER".to_owned(),
+            orion_contracts::TEST_JWT_POLICY.iss.to_owned(),
+        );
+        super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+            .expect_err("test issuer");
+    }
+
+    #[test]
+    fn prd19_staging_and_production_configuration_is_isolated() {
+        let staging = super::load_config(|key| legal_env().get(key).cloned()).expect("staging");
+        let mut env = legal_env();
+        for (name, value) in [
+            ("ORION_LISTEN", "127.0.0.1:10"),
+            (
+                "ORION_DATABASE_URL",
+                "postgres://production@127.0.0.1/orion2",
+            ),
+            (
+                "ORION_JWT_HMAC_SECRET",
+                "production-test-only-hmac-secret-32b",
+            ),
+            ("ORION_S3_BUCKET", "orion2-production"),
+            ("ORION_S3_ACCESS_KEY_ID", "production-access"),
+            ("ORION_S3_SECRET_ACCESS_KEY", "production-secret"),
+            ("ORION_JWT_ISSUER", "https://orion.production.test/issuer"),
+            ("ORION_JWT_AUDIENCE", "orion.v1.production.server"),
+        ] {
+            env.insert(name.to_owned(), value.to_owned());
+        }
+        let production = super::load_config(|key| env.get(key).cloned()).expect("production");
+        assert_ne!(staging.listen, production.listen);
+        assert_ne!(staging.database_url, production.database_url);
+        assert_ne!(staging.jwt_hmac_secret, production.jwt_hmac_secret);
+        assert_ne!(staging.s3_bucket, production.s3_bucket);
+        assert_ne!(staging.s3_access_key_id, production.s3_access_key_id);
+        assert_ne!(
+            staging.s3_secret_access_key,
+            production.s3_secret_access_key
+        );
+        assert_ne!(staging.jwt_issuer, production.jwt_issuer);
+        assert_ne!(staging.jwt_audience, production.jwt_audience);
     }
 
     #[test]
