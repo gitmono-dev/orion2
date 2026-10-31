@@ -867,7 +867,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 提供可配置生产 issuer/audience 与 HMAC signer，保持测试专用 policy 独立。
 
@@ -882,6 +882,7 @@
 | 标准库 signer 限制 scope 与 1–900 秒 TTL，只写 owner-only protected fd；真实 server 接受生产 token，并以 401 拒绝错误 HMAC、issuer、audience、scope 与过期 token | `scripts/deploy/issue-token.py`、`check-jwt.py`、`crates/orion-server/tests/production_bootstrap.rs` 的 `prd19_*` |
 | 配置单元测试 2/2、contracts owned policy 1/1、真实 server 场景 1/1 通过 | RUN_ID `prd-19-20261031t145001z` |
 | 全量配置、signer、fmt、Clippy、workspace 与整合证据通过；完整 `production_bootstrap` 27/27 通过 | RUN_ID `p19-int-20261031t145616z` |
+| 实现提交 `e23b27ef618bdcc5e6092888346f7830afa2e253` 的远端 orion2 CI 为 completed/success | [CI run 41212875125](https://github.com/gitmono-dev/orion2/actions/runs/41212875125) |
 
 **Acceptance criteria:**
 
