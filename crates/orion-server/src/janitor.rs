@@ -15,15 +15,35 @@ impl Drop for Janitor {
     }
 }
 
+impl Janitor {
+    pub(crate) async fn stop(mut self) {
+        if self.task.is_finished() {
+            return;
+        }
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+}
+
 pub(crate) fn spawn(state: AppState) -> Janitor {
     Janitor {
         task: tokio::spawn(async move {
+            let shutdown = state.shutdown().clone();
             let mut interval = tokio::time::interval(Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
-                interval.tick().await;
-                if tick(&state).await.is_err() {
-                    return;
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = interval.tick() => {
+                        tokio::select! {
+                            _ = shutdown.cancelled() => break,
+                            result = tick(&state) => {
+                                if result.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }),

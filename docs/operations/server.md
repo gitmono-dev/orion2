@@ -16,6 +16,15 @@ bounded override supports deterministic timeout tests; production uses the
 60-second default. The overall 90-second startup budget and startup signal
 handling are implemented separately.
 
+`ORION_SHUTDOWN_TIMEOUT_SECONDS` defaults to 30 and accepts 1–30 seconds. A
+shared `Shutdown` value is cloned into the service, janitor, and every WS/SSE
+session. Calling `cancel()` is idempotent: the listener stops accepting, live
+connections and background tasks end, and the DB pool closes within this
+bounded deadline. The same cancellation entrypoint is available to a later
+lock watchdog and OS signal handling; those integrations are not part of this
+stage. Existing `serve(listener, state)` and `AppState::connect` signatures are
+unchanged, and cancellation diagnostics never contain credentials or payloads.
+
 Required variables, without values or credentials in diagnostics:
 
 - `ORION_LISTEN` (loopback host and a non-zero port)

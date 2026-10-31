@@ -22,6 +22,26 @@ pub(crate) async fn logs(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Response, ApiError> {
+    let shutdown = state.shutdown().clone();
+    tokio::select! {
+        _ = shutdown.cancelled() => {
+            Err(error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorEnvelope::UNAVAILABLE,
+                "service is shutting down",
+                "",
+            ))
+        }
+        result = logs_inner(state, attempt_id, headers, query) => result,
+    }
+}
+
+async fn logs_inner(
+    state: AppState,
+    attempt_id: String,
+    headers: HeaderMap,
+    query: HashMap<String, String>,
+) -> Result<Response, ApiError> {
     let (claims, request_id) = authorize_with_policy(
         &state,
         &headers,
@@ -87,10 +107,22 @@ pub(crate) async fn logs(
         }
     }
     let history = stream::iter(frames.into_iter().map(Ok::<String, Infallible>));
+    let shutdown = state.shutdown().clone();
     let body = if end_after_history {
-        Body::from_stream(history)
+        Body::from_stream(history.take_until(async move { shutdown.cancelled().await }))
     } else {
-        Body::from_stream(history.chain(live_events(receiver, seen, after, pending_complete)))
+        let shutdown = state.shutdown().clone();
+        Body::from_stream(
+            history
+                .chain(live_events_with_shutdown(
+                    receiver,
+                    seen,
+                    after,
+                    pending_complete,
+                    Some(shutdown.clone()),
+                ))
+                .take_until(async move { shutdown.cancelled().await }),
+        )
     };
     Ok(Response::builder()
         .status(StatusCode::OK)
@@ -105,14 +137,26 @@ struct LiveEvents {
     seen: HashSet<(u8, u64)>,
     next_sequence: u64,
     complete: Option<SseEvent>,
+    shutdown: Option<crate::Shutdown>,
     finished: bool,
 }
 
+#[cfg(test)]
 fn live_events(
     receiver: tokio::sync::broadcast::Receiver<SseEvent>,
     seen: HashSet<(u8, u64)>,
     after_sequence: u64,
     complete: Option<SseEvent>,
+) -> impl futures_util::Stream<Item = Result<String, Infallible>> {
+    live_events_with_shutdown(receiver, seen, after_sequence, complete, None)
+}
+
+fn live_events_with_shutdown(
+    receiver: tokio::sync::broadcast::Receiver<SseEvent>,
+    seen: HashSet<(u8, u64)>,
+    after_sequence: u64,
+    complete: Option<SseEvent>,
+    shutdown: Option<crate::Shutdown>,
 ) -> impl futures_util::Stream<Item = Result<String, Infallible>> {
     let next_sequence = seen
         .iter()
@@ -128,6 +172,7 @@ fn live_events(
             seen,
             next_sequence,
             complete,
+            shutdown,
             finished: false,
         },
         |mut state| async move {
@@ -148,7 +193,16 @@ fn live_events(
                     state.finished = true;
                     return Some((Ok(encode_sse_event(&event)), state));
                 }
-                match state.events.next().await {
+                let next = match &state.shutdown {
+                    Some(shutdown) => {
+                        tokio::select! {
+                            _ = shutdown.cancelled() => return None,
+                            event = state.events.next() => event,
+                        }
+                    }
+                    None => state.events.next().await,
+                };
+                match next {
                     Some(Ok(event @ SseEvent::LogChunk { sequence, .. })) => {
                         if sequence >= state.next_sequence && state.seen.insert(event_key(&event)) {
                             state.buffered.insert(sequence, event);

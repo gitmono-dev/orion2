@@ -539,7 +539,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 先提供可被锁 watchdog 和后续 OS signal 共用的取消状态，有界关闭 listener、janitor、WS/SSE 与 DB 资源，不引入跨卡未交付能力。
 
@@ -549,22 +549,23 @@
 
 | 事实 | 证据 |
 |---|---|
-| 当前没有共享关闭信号，`serve` 只选择 axum/janitor 结束，WS 没有 shutdown path | `crates/orion-server/src/lib.rs:55`、`ws.rs:110` |
+| 共享 Shutdown 驱动 listener、janitor、WS 与 SSE，绝对取消期限约束服务与 DB 关闭 | `crates/orion-server/src/lib.rs`、`janitor.rs`、`ws.rs`、`sse.rs` |
+| 真实 WS 与受控 live/history、history-only SSE 均在暂停历史时取消并关闭；重复取消与 AppState 回归通过 | `crates/orion-server/tests/production_bootstrap.rs`、`tests/app_state.rs` |
 
 **Acceptance criteria:**
 
-- [ ] 取消状态触发后 listener 停止 accept。
-- [ ] 取消状态触发后 janitor 停止处理新到期 lease。
-- [ ] 取消状态触发后 WS 连接及其后台任务关闭。
-- [ ] 取消状态触发后 SSE 连接及其后台任务关闭。
-- [ ] DB pool 在配置的关闭 deadline 内关闭。
-- [ ] 重复取消保持幂等，不产生额外副作用。
-- [ ] `serve(listener, state)` 与 `AppState::connect` 的既有调用签名保持兼容。
+- [x] 取消状态触发后 listener 停止 accept。
+- [x] 取消状态触发后 janitor 停止处理新到期 lease。
+- [x] 取消状态触发后 WS 连接及其后台任务关闭。
+- [x] 取消状态触发后 SSE 连接及其后台任务关闭。
+- [x] DB pool 在配置的关闭 deadline 内关闭。
+- [x] 重复取消保持幂等，不产生额外副作用。
+- [x] `serve(listener, state)` 与 `AppState::connect` 的既有调用签名保持兼容。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-21-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd21_` 退出码 0 且 prd21_* passed >= 1。
-- [ ] `export RUN_ID="prd-21-app-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
+- [x] `export RUN_ID="prd-21-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd21_` 退出码 0 且 prd21_* passed >= 1。
+- [x] `export RUN_ID="prd-21-app-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
 
 **Full-suite trigger:** T-5：共享运行期取消与资源生命周期。
 
@@ -7374,6 +7375,7 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 06:24:46 UTC | PRD-02 | `with-run.sh cargo test ... production_bootstrap ... prd02_`；`with-run.sh cargo test -p orion-db --test forward_upgrade -- --ignored --test-threads=1`；fmt、clippy、workspace test/build | 4 个 prd02_* 通过；forward_upgrade 2 passed；全量退出码 0 | RUN_ID `prd-02-20261031t061913z`；失败与超时均不监听且保留业务行；Codex review `01a19097-758b-72a0-913b-d5b91aae07b2` PASS。Acceptance 为 remote-pending |
 | 2026-10-31 07:06:23 UTC | PRD-02 CI 并行 fixture 修复 | 远端 run `41176649555` 的 Integration profile 失败；默认并行 `production_bootstrap`；完整 integration、collect/check evidence；fmt、clippy、workspace test/build | 远端失败根因是并行 schema reset/migration 冲突；修复后 target 7 passed、0 failed，完整集成与全量均退出码 0 | 加入 `PROCESS_DB_LOCK`，不以单线程掩盖竞争；Codex 修复审查 PASS。本地 RUN_ID `prd-02-ci-fix-20261031t065733z`。等待新远端 CI，Acceptance 保持 remote-pending |
 | 2026-10-31 07:24:57 UTC | PRD-02 D 组 | https://github.com/gitmono-dev/orion2/actions/runs/41179339132 | completed/success，headSha `959299bb33d1341c0be2c2ee065b75afc82a32e6`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；修复提交 `959299bb33d1341c0be2c2ee065b75afc82a32e6` |
+| 2026-10-31 07:33:35 UTC | PRD-21 | `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd21_`；`with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1`；fmt、clippy、workspace test/build | prd21_* 2 passed、0 failed；app_state 2 passed；全量退出码 0 | RUN_ID `prd-21-20261031t072717z`；live/history 与 history-only SSE 均在暂停历史时取消；Codex review `01a190b0-1681-7733-9ae2-21132b2436ee` PASS。Acceptance 为 remote-pending |
 
 ## 完成判据
 

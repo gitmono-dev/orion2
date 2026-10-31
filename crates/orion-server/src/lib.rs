@@ -14,6 +14,73 @@ pub use config::{ConfigError, ServerConfig, boot_from_process_env, boot_with, lo
 pub use http::AppState;
 pub use janitor::tick as janitor_tick;
 
+#[derive(Clone)]
+pub struct Shutdown {
+    sender: tokio::sync::watch::Sender<bool>,
+    deadline: std::time::Duration,
+    cancelled_at: std::sync::Arc<std::sync::Mutex<Option<tokio::time::Instant>>>,
+}
+
+impl Shutdown {
+    pub fn new(deadline: std::time::Duration) -> Self {
+        let (sender, _) = tokio::sync::watch::channel(false);
+        Self {
+            sender,
+            deadline,
+            cancelled_at: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    pub fn cancel(&self) {
+        if !self.is_cancelled() {
+            let mut cancelled_at = self
+                .cancelled_at
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if cancelled_at.is_none() {
+                *cancelled_at = Some(tokio::time::Instant::now());
+            }
+            drop(cancelled_at);
+            self.sender.send_replace(true);
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        *self.sender.borrow()
+    }
+
+    pub fn deadline(&self) -> std::time::Duration {
+        self.deadline
+    }
+
+    pub fn remaining(&self) -> std::time::Duration {
+        let cancelled_at = self
+            .cancelled_at
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cancelled_at.map_or(self.deadline, |instant| {
+            self.deadline.saturating_sub(instant.elapsed())
+        })
+    }
+
+    pub async fn cancelled(&self) {
+        let mut receiver = self.sender.subscribe();
+        if *receiver.borrow_and_update() {
+            return;
+        }
+        while receiver.changed().await.is_ok() {
+            if *receiver.borrow_and_update() {
+                return;
+            }
+        }
+    }
+
+    pub async fn deadline_reached(&self) {
+        self.cancelled().await;
+        tokio::time::sleep(self.remaining()).await;
+    }
+}
+
 static ACTIVE_POOLS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<usize>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
 
@@ -52,18 +119,41 @@ pub fn router(state: AppState) -> axum::Router {
     )
 }
 
+async fn close_pool(state: &AppState, shutdown: &Shutdown) -> std::io::Result<()> {
+    tokio::time::timeout(shutdown.remaining(), state.db().pool().close())
+        .await
+        .map_err(|_| std::io::Error::other("database pool close timed out"))?;
+    Ok(())
+}
+
 pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::io::Result<()> {
     let _guard = acquire_app_state(&state)?;
-    state
-        .db()
-        .mark_connected_sessions_disconnected()
-        .await
-        .map_err(std::io::Error::other)?;
-    let mut janitor = janitor::spawn(state.clone());
+    let shutdown = state.shutdown().clone();
     tokio::select! {
-        result = std::future::IntoFuture::into_future(axum::serve(listener, router(state))) => result,
-        _ = &mut janitor.task => Err(std::io::Error::other("janitor stopped")),
+        result = state.db().mark_connected_sessions_disconnected() => {
+            result.map_err(std::io::Error::other)?;
+        }
+        _ = shutdown.cancelled() => {
+            return close_pool(&state, &shutdown).await;
+        }
     }
+    let mut janitor = janitor::spawn(state.clone());
+    let cancellation = shutdown.clone();
+    let result = tokio::select! {
+        result = axum::serve(listener, router(state.clone()))
+            .with_graceful_shutdown(async move { cancellation.cancelled().await }) => result,
+        _ = &mut janitor.task => {
+            if shutdown.is_cancelled() {
+                Ok(())
+            } else {
+                Err(std::io::Error::other("janitor stopped"))
+            }
+        },
+        _ = shutdown.deadline_reached() => Err(std::io::Error::other("graceful shutdown timed out")),
+    };
+    janitor.stop().await;
+    close_pool(&state, &shutdown).await?;
+    result
 }
 
 #[cfg(test)]

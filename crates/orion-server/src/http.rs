@@ -28,6 +28,7 @@ pub struct AppState {
     jwt_hmac_secret: Arc<str>,
     workers: crate::ws::WorkerRegistry,
     logs: Option<Arc<AppLogService>>,
+    shutdown: crate::Shutdown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,13 +48,24 @@ impl AppState {
             jwt_hmac_secret: Arc::from(jwt_hmac_secret.to_owned()),
             workers: crate::ws::WorkerRegistry::default(),
             logs: None,
+            shutdown: crate::Shutdown::new(crate::ServerConfig::SHUTDOWN_TIMEOUT_DEFAULT),
         })
     }
 
     pub async fn from_config(config: &crate::ServerConfig) -> Result<Self, ErrorEnvelope> {
-        Self::connect(config.database_url(), config.jwt_hmac_secret())
+        let mut state = Self::connect(config.database_url(), config.jwt_hmac_secret())
             .await?
-            .with_log_store(config.s3_config())
+            .with_log_store(config.s3_config())?;
+        state.shutdown = crate::Shutdown::new(config.shutdown_timeout());
+        Ok(state)
+    }
+
+    pub fn shutdown(&self) -> &crate::Shutdown {
+        &self.shutdown
+    }
+
+    pub fn database_is_closed(&self) -> bool {
+        self.db.pool().is_closed()
     }
 
     pub async fn migrate(&self, deadline: std::time::Duration) -> Result<(), ErrorEnvelope> {

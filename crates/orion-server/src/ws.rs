@@ -107,7 +107,15 @@ pub(crate) async fn workers(
     Ok(upgrade.on_upgrade(move |socket| run_session(state, claims, socket)))
 }
 
-async fn run_session(state: AppState, claims: JwtClaims, mut socket: WebSocket) {
+async fn run_session(state: AppState, claims: JwtClaims, socket: WebSocket) {
+    let shutdown = state.shutdown().clone();
+    tokio::select! {
+        _ = shutdown.cancelled() => {}
+        _ = run_session_inner(state, claims, socket) => {}
+    }
+}
+
+async fn run_session_inner(state: AppState, claims: JwtClaims, mut socket: WebSocket) {
     let first = tokio::time::timeout(Duration::from_secs(5), socket.next()).await;
     let Some(Ok(Message::Text(text))) = first.ok().flatten() else {
         return;
