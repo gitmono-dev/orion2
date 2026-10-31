@@ -302,7 +302,7 @@
 | PRD-21 | implementation | 共享运行期取消原语 | revert | yes | yes | 7/8 | 2/8 | 2/7 | M | PRD-02、DEP-02 | 序列化 | independent | PRD-05 | N/A |
 | PRD-03 | implementation | 跨进程单实例 | revert | yes | yes | 6/8 | 2/8 | 2/6 | M | PRD-02、PRD-21、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-04 | implementation | 私有存储 preflight | revert | yes | yes | 8/8 | 2/8 | 3/7 | M | PRD-03、DEP-02 | 序列化 | independent | N/A | N/A |
-| PRD-47 | implementation | preflight 对象 roundtrip 与清理 | revert | yes | yes | 8/8 | 2/8 | 3/3 | M | PRD-04、DEP-02 | 序列化 | independent | PRD-04 | N/A |
+| PRD-47 | implementation | preflight 对象 roundtrip 与清理 | revert | yes | yes | 8/8 | 2/8 | 3/4 | M | PRD-04、DEP-02 | 序列化 | independent | PRD-04 | N/A |
 | PRD-45 | implementation | 启动阶段信号取消 | revert | yes | yes | 7/8 | 1/8 | 2/4 | M | PRD-47、DEP-02 | 序列化 | independent | PRD-05 | N/A |
 | PRD-05 | implementation | 有界优雅停机 | revert | yes | yes | 8/8 | 2/8 | 2/8 | M | PRD-45、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-46 | implementation | 停止后的租约重放 | revert | yes | yes | 5/8 | 1/8 | 1/3 | M | PRD-05、DEP-02 | 序列化 | independent | PRD-05 | N/A |
@@ -3697,7 +3697,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 在获锁并完成 migration 后，以 `.preflight/<boot-id>` 小对象验证 signed roundtrip，成功与失败均尽力清理。
 
@@ -3707,23 +3707,25 @@
 
 | 事实 | 证据 |
 |---|---|
-| 私有 bucket 可访问不等于专用前缀能完整读写与清理 | PRD-04 的 preflight 边界 |
+| 通用 store 实现 signed PUT/GET 精确比对；成功、失败与启动取消均尽力清理，不覆盖或删除不同 boot 的既有对象 | `crates/orion-logs/src/s3.rs`、`crates/orion-server/src/http.rs` |
+| bootstrap 仅安装 `.preflight/` 的一天到期规则；正式进程在获锁与 migration 后 roundtrip，失败不监听并非零退出 | `scripts/deploy/bootstrap-storage.sh`、`crates/orion-server/src/main.rs`、`tests/production_bootstrap.rs` |
+| 真实 S3 的成功/损坏回读清理、其他 boot 保留及 lifecycle 回读均通过 | `crates/orion-logs/tests/rustfs.rs`、`crates/orion-server/tests/production_bootstrap.rs` |
 
 **Acceptance criteria:**
 
-- [ ] signed PUT 成功写入本次 boot 的小对象。
-- [ ] signed GET 读回相同内容。
-- [ ] 成功路径删除本次 boot 的临时对象。
-- [ ] 失败路径尽力清理本次 boot 的临时对象。
-- [ ] lifecycle expiry 只处理 `.preflight/` 的 per-boot 残留。
-- [ ] roundtrip 在获锁并完成 migration 后才执行。
-- [ ] roundtrip 失败时不 bind。
-- [ ] roundtrip 失败时非零退出。
+- [x] signed PUT 成功写入本次 boot 的小对象。
+- [x] signed GET 读回相同内容。
+- [x] 成功路径删除本次 boot 的临时对象。
+- [x] 失败路径尽力清理本次 boot 的临时对象。
+- [x] lifecycle expiry 只处理 `.preflight/` 的 per-boot 残留。
+- [x] roundtrip 在获锁并完成 migration 后才执行。
+- [x] roundtrip 失败时不 bind。
+- [x] roundtrip 失败时非零退出。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-47-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd47_` 退出码 0 且 prd47_* passed >= 1。
-- [ ] `export RUN_ID="prd-47-logs-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-logs --test rustfs -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
+- [x] `export RUN_ID="prd-47-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd47_` 退出码 0 且 prd47_* passed >= 1。
+- [x] `export RUN_ID="prd-47-logs-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-logs --test rustfs -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
 
 **Full-suite trigger:** T-1：preflight 对象生命周期。
 
@@ -3731,7 +3733,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-server/src/main.rs`、`crates/orion-logs/src/s3.rs`、`scripts/deploy/bootstrap-storage.sh`、`crates/orion-server/tests/production_bootstrap.rs`、`crates/orion-logs/tests/rustfs.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `crates/orion-server/src/http.rs`、`main.rs`、`crates/orion-logs/src/s3.rs`、`scripts/deploy/bootstrap-storage.sh`、`crates/orion-server/tests/production_bootstrap.rs`、`crates/orion-logs/tests/rustfs.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -3755,7 +3757,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=preflight 对象 roundtrip 与清理; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=3; prod-files=3; scope=M; deps=PRD-04,DEP-02; writeset=序列化于 PRD-04; release=independent; split-from=PRD-04; exception=N/A`
+**Granularity:** `type=implementation; axis=preflight 对象 roundtrip 与清理; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=3; prod-files=4; scope=M; deps=PRD-04,DEP-02; writeset=序列化于 PRD-04; release=independent; split-from=PRD-04; exception=N/A`
 
 ### Task PRD-45: 启动阶段信号取消
 
@@ -7391,6 +7393,9 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 10:22:26 UTC | PRD-03 证据提交 CI 诊断 | https://github.com/gitmono-dev/orion2/actions/runs/41191328671 | 证据提交 `052bb70f8b1208ef6ce3e3f8da988f1b8bfcf957` 的半开连接场景在 10 秒等待内未退出；该等待短于 5 秒 probe 加默认 30 秒关闭期 | 故障测试改用已支持的 1 秒关闭上限，不改生产默认值，保留 5 秒 probe、关闭 listener 与非零退出断言；由后续全量与远端 CI 验证 |
 | 2026-10-31 10:22:32 UTC | PRD-04 并行回归 | 默认并行 `production_bootstrap`，经 `with-run.sh` 独立 setup/teardown | 16 passed、0 failed；运行目录与 Compose 资源均清理 | RUN_ID `p04-parallel-20261031t102232z`；未用串行测试掩盖 fixture 竞争 |
 | 2026-10-31 10:38:11 UTC | PRD-04 全量验证 | `sh -n`；PRD-03 半开连接 focused；fmt、clippy、workspace test/build；完整 integration、collect/check evidence | 全部退出码 0；PRD-03 故障场景通过；默认并行 production_bootstrap 16 passed、0 failed；`evidence ok` | RUN_ID `p04-lock-20261031t102756z`、`p04-int-20261031t103317z`；所有测试资源均清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
+| 2026-10-31 10:42:33 UTC | PRD-47 lifecycle 验证 | 在隔离 RustFS 中连续两次执行 POSIX bootstrap；`rc --json bucket lifecycle rule export` | 两次 bootstrap 均成功；回读仅有 `orion2-preflight-expiry`，一天到期且 prefix 为 `.preflight/` | RUN_ID `p47-life-20261031t104233z`；没有业务日志 prefix 的 lifecycle 规则；测试 Compose 资源已清理 |
+| 2026-10-31 10:50:53 UTC | PRD-47 | `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd47_`；`with-run.sh cargo test -p orion-logs --test rustfs -- --ignored --test-threads=1` | prd47_* 1 passed、0 failed；RustFS 5 passed、0 failed | RUN_ID `prd-47-20261031t105021z`、`prd-47-logs-20261031t105053z`；成功/损坏回读均清理，其他 boot 不删除；正式进程 roundtrip 后无残留，拒绝写入时 migration 已完成、sentinel 可读但不监听且非零退出。Acceptance 为 remote-pending |
+| 2026-10-31 11:01:21 UTC | PRD-47 全量验证 | fmt、clippy、workspace test/build；完整 integration、collect/check evidence | 全部退出码 0；默认并行 production_bootstrap 17 passed、0 failed；`evidence ok` | RUN_ID `p47-int-20261031t105628z`；所有测试资源均清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
 
 ## 完成判据
 

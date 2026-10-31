@@ -36,23 +36,33 @@ are rejected. `ORION_STORAGE_BUCKET` and `ORION_STORAGE_POLICY_NAME` select the
 private bucket and policy; `ORION_STORAGE_ENDPOINT` defaults to
 `http://rustfs:9000`, and `ORION_STORAGE_RC` defaults to `/usr/bin/rc`.
 Management commands have a 30-second bound and use a temporary home and policy
-file, both removed on exit.
+and lifecycle files, all removed on exit.
 
 Bootstrap is idempotent. It creates the bucket if needed, sets anonymous access
 to private, creates the server identity and policy, and writes the sentinel.
-The server identity and secret must differ from the admin identity and secret;
-reusing them fails before any management call. The server can get, put, and
-delete only `environment/*`, `.preflight/*`, and the exact sentinel. ListBucket
-is restricted to those prefixes. It cannot create buckets, change IAM policy,
-perform admin operations, or write other prefixes. There is no fallback to the
-admin identity. Anonymous PUT, LIST, and GET are rejected.
+It also installs exactly one lifecycle rule, `orion2-preflight-expiry`, which
+expires objects after one day and matches only `.preflight/`; business log
+prefixes are not included. The server identity and secret must differ from the
+admin identity and secret; reusing them fails before any management call. The
+server can get, put, and delete only `environment/*`, `.preflight/*`, and the
+exact sentinel. ListBucket is restricted to those prefixes. It cannot create
+buckets, change IAM policy, perform admin operations, or write other prefixes.
+There is no fallback to the admin identity. Anonymous PUT, LIST, and GET are
+rejected.
 
 The server probes only the sentinel after migration and before listener bind.
 A missing sentinel returns `not_found` through the object-store API and prevents
 startup. Memory, S3, and retry adapters preserve `not_found` and `http 403`
 authorization semantics; HeadObject operations have a bounded timeout and do
-not retry deterministic authorization errors. Signed per-boot roundtrip and
-`.preflight/` lifecycle cleanup are implemented in a later rollout stage.
+not retry deterministic authorization errors.
+
+After the sentinel succeeds, startup writes one small `.preflight/<boot-id>`
+object with a unique ID for that process, reads it back, and compares the exact
+body. Success deletes the object. Readback mismatch and failed writes also make
+a bounded best-effort cleanup attempt limited to the expected preflight body;
+an existing different object is not overwritten or deleted. Roundtrip failure
+prevents listener bind and exits non-zero. The lifecycle rule is only a
+fallback for per-boot residue, not a substitute for this cleanup.
 
 `ORION_MIGRATION_TIMEOUT_SECONDS` defaults to 60 and accepts 1–60 seconds. The
 bounded override supports deterministic timeout tests; production uses the

@@ -1318,6 +1318,42 @@ fn storage_policy(session: &InfraSession) -> serde_json::Value {
     value["policy"]["policy"].clone()
 }
 
+fn storage_lifecycle(session: &InfraSession) -> serde_json::Value {
+    let output = storage_exec(
+        session,
+        &[],
+        r#"home=$(mktemp -d)
+trap 'rm -rf -- "${home}"' EXIT
+export HOME="${home}"
+/usr/bin/rc --quiet alias set inspect http://rustfs:9000 "${ORION_TEST_S3_ACCESS_KEY_ID}" "${ORION_TEST_S3_SECRET_ACCESS_KEY}"
+/usr/bin/rc --json bucket lifecycle rule export "inspect/${ORION_TEST_S3_BUCKET}""#,
+    );
+    assert!(output.status.success());
+    serde_json::from_slice(&output.stdout).expect("lifecycle JSON")
+}
+
+fn restrict_storage_to_sentinel(session: &InfraSession) {
+    let policy_name = format!("orion2-{}-server", session.run_id());
+    let output = storage_exec(
+        session,
+        &[("POLICY_NAME", &policy_name)],
+        r#"home=$(mktemp -d)
+trap 'rm -rf -- "${home}"' EXIT
+export HOME="${home}"
+/usr/bin/rc --quiet alias set admin http://rustfs:9000 "${ORION_TEST_S3_ACCESS_KEY_ID}" "${ORION_TEST_S3_SECRET_ACCESS_KEY}"
+jq -n --arg bucket "${ORION_TEST_S3_BUCKET}" '{
+  Version: "2012-10-17",
+  Statement: [{
+    Effect: "Allow",
+    Action: ["s3:GetObject"],
+    Resource: ("arn:aws:s3:::" + $bucket + "/.readiness/sentinel")
+  }]
+}' > /tmp/orion2-sentinel-policy.json
+/usr/bin/rc admin policy create admin "${POLICY_NAME}" /tmp/orion2-sentinel-policy.json"#,
+    );
+    assert!(output.status.success());
+}
+
 async fn anonymous_status(endpoint: &str, method: &str, target: &str) -> u16 {
     let host = endpoint
         .strip_prefix("http://")
@@ -1481,4 +1517,63 @@ async fn prd04_missing_readiness_sentinel_never_binds() {
     let output = wait_output(process);
     assert!(!output.status.success());
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd47_roundtrip_cleans_boot_and_fails_closed() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = lock_config(isolated_config(&session).await, &session, "roundtrip");
+    let server_id = format!("orion2-{}-server", session.run_id());
+    let server_secret = format!("server-secret-{}", session.run_id());
+    bootstrap_storage(&session, &server_id, &server_secret);
+    config.insert("ORION_S3_ACCESS_KEY_ID".to_owned(), server_id.clone());
+    config.insert(
+        "ORION_S3_SECRET_ACCESS_KEY".to_owned(),
+        server_secret.clone(),
+    );
+    assert_eq!(
+        storage_lifecycle(&session),
+        serde_json::json!({
+            "rules": [{
+                "id": "orion2-preflight-expiry",
+                "status": "Enabled",
+                "prefix": ".preflight/",
+                "expiration": {"days": 1}
+            }]
+        })
+    );
+
+    let (mut process, address) = spawn_at(&config).await;
+    wait_healthy(&mut process.0, address);
+    drop(process);
+    wait_lock_count(&config, 0).await;
+    let listing = storage_exec(
+        &session,
+        &[],
+        r#"home=$(mktemp -d)
+trap 'rm -rf -- "${home}"' EXIT
+export HOME="${home}"
+/usr/bin/rc --quiet alias set inspect http://rustfs:9000 "${ORION_TEST_S3_ACCESS_KEY_ID}" "${ORION_TEST_S3_SECRET_ACCESS_KEY}"
+/usr/bin/rc ls --recursive "inspect/${ORION_TEST_S3_BUCKET}/.preflight/""#,
+    );
+    assert!(listing.status.success());
+    assert!(String::from_utf8_lossy(&listing.stdout).trim().is_empty());
+
+    restrict_storage_to_sentinel(&session);
+    orion_logs::ObjectStore::head_object(
+        &config_store(&config),
+        orion_logs::READINESS_SENTINEL_KEY,
+    )
+    .await
+    .expect("sentinel remains readable");
+    let address = available_address();
+    config.insert("ORION_LISTEN".to_owned(), address.to_string());
+    let process = spawn_server(&config);
+    let output = wait_output(process);
+    assert!(!output.status.success());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    assert_eq!(schema_version(&config).await, 2);
+    bootstrap_storage(&session, &server_id, &server_secret);
 }

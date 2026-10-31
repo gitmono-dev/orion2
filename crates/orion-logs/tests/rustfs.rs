@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use async_trait::async_trait;
 use chrono::{TimeZone, Utc};
 use orion_contracts::error::ErrorEnvelope;
 use orion_contracts::sse::decode_sse_event;
@@ -10,7 +11,8 @@ use orion_db::{
     connect, migrate,
 };
 use orion_logs::{
-    AppendChunk, AwsS3Config, AwsS3Store, FinalizeLogs, LogService, ObjectStore, RetryingStore,
+    AppendChunk, AwsS3Config, AwsS3Store, FinalizeLogs, LogService, ObjectStore, PutOutcome,
+    RetryingStore,
 };
 use orion_test_support::{InfraSession, S3Connect};
 use sqlx::PgPool;
@@ -365,4 +367,82 @@ async fn rustfs_head_object_distinguishes_missing_and_authentication_errors() {
     let auth = invalid.head_object(&key).await.expect_err("invalid user");
     assert_eq!(auth.code(), ErrorEnvelope::INVALID_REQUEST);
     assert_eq!(auth.error.message, "http 403");
+}
+
+struct CorruptGet<S> {
+    inner: S,
+}
+
+#[async_trait]
+impl<S: ObjectStore> ObjectStore for CorruptGet<S> {
+    async fn put_if_absent(&self, key: &str, body: &[u8]) -> orion_contracts::Result<PutOutcome> {
+        self.inner.put_if_absent(key, body).await
+    }
+
+    async fn get(&self, key: &str) -> orion_contracts::Result<Vec<u8>> {
+        if key.starts_with(".preflight/") {
+            Ok(b"corrupted preflight body".to_vec())
+        } else {
+            self.inner.get(key).await
+        }
+    }
+
+    async fn head_object(&self, key: &str) -> orion_contracts::Result<()> {
+        self.inner.head_object(key).await
+    }
+
+    async fn delete(&self, key: &str) -> orion_contracts::Result<()> {
+        self.inner.delete(key).await
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn rustfs_preflight_roundtrip_cleans_success_and_failure() {
+    let fx = store().await;
+    let connect = fx.session.s3_connect().expect("s3 connect");
+    let store = aws_store(&connect);
+    let success = format!("boot-{}-success", fx.session.run_id());
+    orion_logs::s3::preflight_roundtrip(&store, &success)
+        .await
+        .expect("successful roundtrip");
+    let success_key = orion_logs::s3::preflight_object_key(&success).expect("key");
+    let cleaned = store
+        .head_object(&success_key)
+        .await
+        .expect_err("success cleanup");
+    assert_eq!(cleaned.code(), ErrorEnvelope::NOT_FOUND);
+
+    let corrupt = CorruptGet { inner: store };
+    let failed = format!("boot-{}-corrupt", fx.session.run_id());
+    let err = orion_logs::s3::preflight_roundtrip(&corrupt, &failed)
+        .await
+        .expect_err("corrupted readback");
+    assert_eq!(err.code(), ErrorEnvelope::UNAVAILABLE);
+    let failed_key = orion_logs::s3::preflight_object_key(&failed).expect("key");
+    let cleaned = corrupt
+        .inner
+        .head_object(&failed_key)
+        .await
+        .expect_err("failure cleanup");
+    assert_eq!(cleaned.code(), ErrorEnvelope::NOT_FOUND);
+
+    let store = aws_store(&connect);
+    let existing = format!("boot-{}-existing", fx.session.run_id());
+    let existing_key = orion_logs::s3::preflight_object_key(&existing).expect("key");
+    store
+        .put_if_absent(&existing_key, b"different boot")
+        .await
+        .expect("other boot object");
+    orion_logs::s3::preflight_roundtrip(&store, &existing)
+        .await
+        .expect_err("existing object conflict");
+    assert_eq!(
+        store
+            .get(&existing_key)
+            .await
+            .expect("other boot preserved"),
+        b"different boot"
+    );
+    store.delete(&existing_key).await.expect("fixture cleanup");
 }

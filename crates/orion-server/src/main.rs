@@ -18,6 +18,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let watchdog = orion_server::spawn_advisory_lock_watchdog(lock, state.shutdown().clone());
     state.migrate(config.migration_timeout()).await?;
     state.preflight_readiness().await?;
+    let boot_nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    state
+        .preflight_roundtrip(&format!("boot-{}-{boot_nanos}", std::process::id()))
+        .await?;
     if state.shutdown().is_cancelled() {
         return Err(std::io::Error::other("advisory lock lost").into());
     }

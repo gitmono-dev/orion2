@@ -115,6 +115,21 @@ impl AppState {
         }
     }
 
+    pub async fn preflight_roundtrip(&self, boot_id: &str) -> Result<(), ErrorEnvelope> {
+        let store = self.logs()?.store();
+        let key = orion_logs::s3::preflight_object_key(boot_id)?;
+        tokio::select! {
+            _ = self.shutdown().cancelled() => {
+                orion_logs::s3::cleanup_preflight_object(store, &key).await;
+                Err(ErrorEnvelope::new(
+                    ErrorEnvelope::UNAVAILABLE,
+                    "object store preflight cancelled",
+                ))
+            }
+            result = orion_logs::s3::preflight_roundtrip(store, boot_id) => result,
+        }
+    }
+
     pub fn production_snapshot(&self) -> ProductionStateSnapshot {
         ProductionStateSnapshot {
             database_max_connections: self.db.pool().options().get_max_connections(),

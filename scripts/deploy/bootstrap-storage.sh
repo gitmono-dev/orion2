@@ -108,6 +108,14 @@ jq -n --arg bucket "${BUCKET}" '{
   ]
 }' > "${POLICY_FILE}"
 printf 'orion2 readiness\n' > "${SENTINEL_FILE}"
+jq -n '{
+  Rules: [{
+    ID: "orion2-preflight-expiry",
+    Status: "Enabled",
+    Filter: {Prefix: ".preflight/"},
+    Expiration: {Days: 1}
+  }]
+}' > "${WORK_DIR}/lifecycle.json"
 
 rc_call() {
   timeout 30 "${RC}" --quiet "$@" >/dev/null
@@ -119,6 +127,7 @@ rc_call anonymous set private "orion2-bootstrap/${BUCKET}"
 rc_call admin policy create orion2-bootstrap "${POLICY_NAME}" "${POLICY_FILE}"
 rc_call admin user add orion2-bootstrap "${SERVER_ACCESS_KEY}" "${SERVER_SECRET_KEY}"
 rc_call admin policy attach orion2-bootstrap "${POLICY_NAME}" --user "${SERVER_ACCESS_KEY}"
+rc_call bucket lifecycle rule import "orion2-bootstrap/${BUCKET}" "${WORK_DIR}/lifecycle.json"
 rc_call object copy "${SENTINEL_FILE}" "orion2-bootstrap/${BUCKET}/.readiness/sentinel"
 
 printf 'storage bootstrap complete: bucket=%s policy=%s\n' "${BUCKET}" "${POLICY_NAME}"
