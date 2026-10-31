@@ -473,7 +473,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在任何 listener bind 前执行 orion2 自有 DB migration，覆盖空库、已有 schema、失败和启动 deadline。
 
@@ -7373,6 +7373,7 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 06:03:47 UTC | PRD-01 本地集成与 D 组 | `scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh`；https://github.com/gitmono-dev/orion2/actions/runs/41173755416 | 本地全部退出码 0；远端 completed/success，headSha `7098a835b755f8dac0d13458f293e60500b5e9ab`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；本地 RUN_ID `prd-01-integration-20261031t054810z` |
 | 2026-10-31 06:24:46 UTC | PRD-02 | `with-run.sh cargo test ... production_bootstrap ... prd02_`；`with-run.sh cargo test -p orion-db --test forward_upgrade -- --ignored --test-threads=1`；fmt、clippy、workspace test/build | 4 个 prd02_* 通过；forward_upgrade 2 passed；全量退出码 0 | RUN_ID `prd-02-20261031t061913z`；失败与超时均不监听且保留业务行；Codex review `01a19097-758b-72a0-913b-d5b91aae07b2` PASS。Acceptance 为 remote-pending |
 | 2026-10-31 07:06:23 UTC | PRD-02 CI 并行 fixture 修复 | 远端 run `41176649555` 的 Integration profile 失败；默认并行 `production_bootstrap`；完整 integration、collect/check evidence；fmt、clippy、workspace test/build | 远端失败根因是并行 schema reset/migration 冲突；修复后 target 7 passed、0 failed，完整集成与全量均退出码 0 | 加入 `PROCESS_DB_LOCK`，不以单线程掩盖竞争；Codex 修复审查 PASS。本地 RUN_ID `prd-02-ci-fix-20261031t065733z`。等待新远端 CI，Acceptance 保持 remote-pending |
+| 2026-10-31 07:24:57 UTC | PRD-02 D 组 | https://github.com/gitmono-dev/orion2/actions/runs/41179339132 | completed/success，headSha `959299bb33d1341c0be2c2ee065b75afc82a32e6`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；修复提交 `959299bb33d1341c0be2c2ee065b75afc82a32e6` |
 
 ## 完成判据
 
