@@ -4040,7 +4040,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 提供不依赖 curl/wget 的 `health-check` 子命令。
 
@@ -4054,6 +4054,7 @@
 | 正式二进位健康时退出 0 且无输出；停止后非零，诊断固定为 `health check failed`，不含地址或秘密；新 target 已接入 CI 与证据检查 | `crates/orion-server/tests/production_healthcheck.rs`、`scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh`、`validate-workflow.py` |
 | focused `prd44_*` 1/1 通过，workflow validator 通过 | RUN_ID `prd-44-20261031t153134z` |
 | 全量 fmt、Clippy、workspace、整合与新 target 证据通过；`production_bootstrap` 28/28、`production_healthcheck` 1/1 | RUN_ID `p44-int-20261031t153632z` |
+| 实现提交 `1329c8563d9f19dddc6581e081c41e2db2e162f4` 的远端 orion2 CI 为 completed/success | [CI run 41216099590](https://github.com/gitmono-dev/orion2/actions/runs/41216099590) |
 
 **Acceptance criteria:**
 
