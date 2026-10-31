@@ -950,6 +950,7 @@
 | allowlist 恰为 health、tasks、attempt logs/targets 与 workers WS；`/v1/ready` 和其他路径 404，访问日志关闭 | `deploy/nginx.conf`、`docs/api/orion-v1.md` |
 | `check-proxy.py topology` 通过 bridge、可变 digest、错误路由三个负例及实际 Compose 渲染；未拉取或启动镜像 | `scripts/deploy/check-proxy.py` |
 | 离线全量 fmt、Clippy、workspace、整合与证据检查通过；`production_bootstrap` 28/28、`production_healthcheck` 1/1 | RUN_ID `p07-int-20261031t155310z` |
+| 离线实现提交 `197c4fe531d9db3536d8e91497dd3b666ddc5bd0` 的远端 orion2 CI 为 completed/success；该结果不替代 DEP-PRD-01 | [CI run 41217402547](https://github.com/gitmono-dev/orion2/actions/runs/41217402547) |
 | 当前进程没有 DEP-PRD-01 所需的 host/listen/image、工具 root 或 expected SHA 输入，故只完成离线实现并保留 remote-pending，不宣称生产部署 | 当次环境变量存在性检查（只输出名称，不输出值） |
 
 **Acceptance criteria:**
