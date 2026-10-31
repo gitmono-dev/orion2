@@ -75,6 +75,7 @@ required_targets = [
     "targets",
     "janitor",
     "app_state",
+    "production_bootstrap",
 ]
 counts = {}
 counts_path = directory / "case_counts.json"

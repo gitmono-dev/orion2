@@ -38,6 +38,23 @@ impl ServerConfig {
             .unwrap_or("")
     }
 
+    pub(crate) fn database_url(&self) -> &str {
+        &self.database_url
+    }
+
+    pub(crate) fn jwt_hmac_secret(&self) -> &str {
+        &self.jwt_hmac_secret
+    }
+
+    pub(crate) fn s3_config(&self) -> orion_logs::AwsS3Config {
+        orion_logs::AwsS3Config {
+            endpoint: self.s3_endpoint.clone(),
+            bucket: self.s3_bucket.clone(),
+            access_key_id: self.s3_access_key_id.clone(),
+            secret: self.s3_secret_access_key.clone(),
+        }
+    }
+
     fn is_complete(&self) -> bool {
         !self.listen.is_empty()
             && !self.database_url.is_empty()

@@ -409,7 +409,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 用正式二进制构造 AppState、log store 和 HTTP/WS/SSE，不再停在 park；新增 `production_bootstrap` ignored target 并接入四份 CI 脚本。
 
@@ -419,22 +419,23 @@
 
 | 事实 | 证据 |
 |---|---|
-| main 只 bind 后 park；测试直接调用库内 serve | `crates/orion-server/src/main.rs:1-5`、`lib.rs` |
+| 正式二进制创建 AppState 与 AwsS3 后 serve；测试覆盖健康、缺配置拒绝、脱敏及两轮清理 | `crates/orion-server/src/main.rs`、`http.rs:33-69`、`tests/production_bootstrap.rs` |
+| 测试使用同包 Cargo binary；运行器清理目录，CI 验证两轮成功与失败清理 | `scripts/test-infra/with-run.sh`、`scripts/ci/run-integration.sh` |
 
 **Acceptance criteria:**
 
-- [ ] 合法配置下正式二进制的 `/v1/health` 返回 orion.v1 ok。
-- [ ] 正式入口的 AppState 工厂配置快照与 http.rs 共用同一 DB pool、HMAC 和 AwsS3 log store。
-- [ ] 缺任一必填配置时不 bind。
-- [ ] 配置错误不含 secret。
-- [ ] 测试 setup 与命令在独立子进程执行。
-- [ ] EXIT teardown 清理本次 RUN_ID。
-- [ ] 连续两次运行不残留前次 RUN_ID 资源。
+- [x] 合法配置下正式二进制的 `/v1/health` 返回 orion.v1 ok。
+- [x] 正式入口的 AppState 工厂配置快照与 http.rs 共用同一 DB pool、HMAC 和 AwsS3 log store。
+- [x] 缺任一必填配置时不 bind。
+- [x] 配置错误不含 secret。
+- [x] 测试 setup 与命令在独立子进程执行。
+- [x] EXIT teardown 清理本次 RUN_ID。
+- [x] 连续两次运行不残留前次 RUN_ID 资源。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-01-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd01_` 退出码 0 且 prd01_* passed >= 1，并验证连续两次运行均清理各自 RUN_ID。
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出码 0。
+- [x] `export RUN_ID="prd-01-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd01_` 退出码 0 且 prd01_* passed >= 1，并验证连续两次运行均清理各自 RUN_ID。
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出码 0。
 
 **Full-suite trigger:** T-4：新增 ignored target production_bootstrap 与测试执行器。
 
@@ -7366,6 +7367,7 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 
 | 时间 | 任务 | 命令或 CI | 结果 | 备注 |
 |---|---|---|---|---|
+| 2026-10-31 05:39:58 UTC | PRD-01 | 两轮 `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd01_`；`validate-workflow.py`；fmt、clippy、workspace test/build | 两轮各 3 passed、0 failed，成功与失败命令的 Compose/manifest 目录均清理；workflow ok；全量退出码 0 | RUN_ID 为 `prd-01-1-20261031t053429z`、`prd-01-2-20261031t053535z`；故意失败命令保留退出码 23；Codex review `01a19077-06d2-7e23-9251-819382833ca5` PASS。实现提交等待远端 CI，Acceptance 为 remote-pending |
 
 ## 完成判据
 

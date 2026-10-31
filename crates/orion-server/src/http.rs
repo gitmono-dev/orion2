@@ -30,6 +30,13 @@ pub struct AppState {
     logs: Option<Arc<AppLogService>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductionStateSnapshot {
+    pub database_max_connections: u32,
+    pub jwt_hmac_secret_bytes: usize,
+    pub object_store: &'static str,
+}
+
 impl AppState {
     pub async fn connect(database_url: &str, jwt_hmac_secret: &str) -> Result<Self, ErrorEnvelope> {
         let pool = orion_db::connect(database_url).await.map_err(|_| {
@@ -41,6 +48,24 @@ impl AppState {
             workers: crate::ws::WorkerRegistry::default(),
             logs: None,
         })
+    }
+
+    pub async fn from_config(config: &crate::ServerConfig) -> Result<Self, ErrorEnvelope> {
+        Self::connect(config.database_url(), config.jwt_hmac_secret())
+            .await?
+            .with_log_store(config.s3_config())
+    }
+
+    pub fn production_snapshot(&self) -> ProductionStateSnapshot {
+        ProductionStateSnapshot {
+            database_max_connections: self.db.pool().options().get_max_connections(),
+            jwt_hmac_secret_bytes: self.jwt_hmac_secret.len(),
+            object_store: if self.logs.is_some() {
+                "AwsS3"
+            } else {
+                "unavailable"
+            },
+        }
     }
 
     pub fn with_log_store(

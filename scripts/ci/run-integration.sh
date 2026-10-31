@@ -168,6 +168,7 @@ run_orion_server_test sse
 run_orion_server_test targets
 run_orion_server_test janitor
 run_orion_server_test app_state
+run_orion_server_test production_bootstrap
 
 trap - EXIT
 main_cleanup
@@ -175,6 +176,35 @@ main_cleanup
 if [[ -f "${INFRA_LOG}" ]]; then
   python3 "${ROOT}/scripts/ci/sanitize.py" --root "${ROOT}" "${INFRA_LOG}"
 fi
+
+WRAPPER_LOG="${ARTIFACT}/logs/with_run_lifecycle.log"
+if (( ORIG == 0 )); then
+  set +e
+  set -o pipefail
+  {
+    for ordinal in 1 2; do
+      RUN_ID="${RUN_ID}-success-${ordinal}" "${SCRIPTS}/with-run.sh" \
+        cargo test -p orion-server --test production_bootstrap -- \
+        --ignored --test-threads=1 prd01_ || exit
+    done
+    failure_run_id="${RUN_ID}-failure"
+    set +e
+    RUN_ID="${failure_run_id}" "${SCRIPTS}/with-run.sh" bash -c 'exit 23'
+    expected_rc=$?
+    set -e
+    if (( expected_rc != 23 )); then
+      echo "with-run.sh did not preserve the command failure" >&2
+      exit 1
+    fi
+    RUN_ID="${failure_run_id}" "${SCRIPTS}/assert-cleaned.sh"
+    test ! -e "${ROOT}/.tmp/test-infra/${failure_run_id}"
+    echo "with-run lifecycle passed: success=2 failure=1 cleanup=3"
+  } 2>&1 | tee "${WRAPPER_LOG}"
+  ORIG=${PIPESTATUS[0]}
+  set +o pipefail
+  set -e
+fi
+python3 "${ROOT}/scripts/ci/sanitize.py" --root "${ROOT}" "${WRAPPER_LOG}"
 
 set +e
 "${SCRIPTS}/isolation-test.sh"
