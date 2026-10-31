@@ -603,7 +603,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 用独立非池化 PostgreSQL session 持有 advisory lock，顺序为 lock → migration → bucket preflight → bind，并通过 PRD-21 的取消原语在失锁时关闭控制面。
 
@@ -7384,6 +7384,7 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 09:32:05 UTC | PRD-03 | `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd03_`；`with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` | prd03_* 5 passed、0 failed；app_state 2 passed、0 failed | RUN_ID `prd-03-20261031t093205z`、`prd-03-app-20261031t093246z`；锁冲突不 fence/不监听，断连与半开连接均非零退出，migration 中失锁不 bind，重启获锁后才 fence。各场景在锁内建立干净 schema；Codex review `01a190f8-71d9-7de0-9fc4-cfd1e2492754` PASS。Acceptance 为 remote-pending |
 | 2026-10-31 09:43:12 UTC | PRD-03 全量验证 | fmt、clippy、workspace test/build；`run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh` | 全量与完整证据链退出码 0；默认并行 production_bootstrap 14 passed、0 failed；`evidence ok` | RUN_ID `p03-int-20261031t093829z`；所有测试 Compose 资源均已清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
 | 2026-10-31 09:49:07 UTC | PRD-21 D 组 | https://github.com/gitmono-dev/orion2/actions/runs/41188862685 | completed/success，headSha `651bebdb9dc4f648639918ae8fd7c93575ea039b`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；修复提交 `651bebdb9dc4f648639918ae8fd7c93575ea039b` |
+| 2026-10-31 10:04:15 UTC | PRD-03 D 组 | https://github.com/gitmono-dev/orion2/actions/runs/41190141395 | completed/success，headSha `2674569cb128b8db6bd43d7a48091d0b0d7a58ba`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；实现提交 `2674569cb128b8db6bd43d7a48091d0b0d7a58ba` |
 
 ## 完成判据
 
