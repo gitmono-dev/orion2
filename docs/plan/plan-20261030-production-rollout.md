@@ -3767,7 +3767,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 以 90 秒总启动预算与 60 秒 migration 子预算编排启动取消，SIGTERM/SIGINT 在任一启动阶段均 fail-closed。
 
@@ -3780,6 +3780,7 @@
 | 90 秒总启动预算覆盖 lock、状态初始化、migration、preflight 与 bind；migration 子预算默认 60 秒，服务阶段不在该 timeout 内 | `crates/orion-server/src/config.rs`、`main.rs` |
 | 启动 signal 与共享取消桥接各启动阶段；取消不 bind、释放锁连接且诊断只含阶段名；roundtrip 取消清理也受 shutdown deadline 约束 | `crates/orion-server/src/main.rs`、`http.rs`、`crates/orion-server/tests/production_bootstrap.rs` |
 | 真实 SIGTERM/SIGINT 分别通过 migration、lock wait 与 preflight 故障注入场景 | `crates/orion-server/tests/production_bootstrap.rs` 的 `prd45_*` |
+| 修复提交 `7abf0364496a8130c1b390503f1e240b61db1ca8` 的远端 orion2 CI 为 completed/success；PRD-06 本地完整 `production_bootstrap` 25/25 通过 | [CI run 41202789381](https://github.com/gitmono-dev/orion2/actions/runs/41202789381)、RUN_ID `p06-int-20261031t134158z` |
 
 **Acceptance criteria:**
 
