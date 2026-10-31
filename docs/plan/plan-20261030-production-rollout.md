@@ -304,7 +304,7 @@
 | PRD-04 | implementation | 私有存储 preflight | revert | yes | yes | 8/8 | 2/8 | 3/7 | M | PRD-03、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-47 | implementation | preflight 对象 roundtrip 与清理 | revert | yes | yes | 8/8 | 2/8 | 3/4 | M | PRD-04、DEP-02 | 序列化 | independent | PRD-04 | N/A |
 | PRD-45 | implementation | 启动阶段信号取消 | revert | yes | yes | 7/8 | 1/8 | 2/4 | M | PRD-47、DEP-02 | 序列化 | independent | PRD-05 | N/A |
-| PRD-05 | implementation | 有界优雅停机 | revert | yes | yes | 8/8 | 2/8 | 2/8 | M | PRD-45、DEP-02 | 序列化 | independent | N/A | N/A |
+| PRD-05 | implementation | 有界优雅停机 | revert | yes | yes | 8/8 | 2/8 | 2/2 | M | PRD-45、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-46 | implementation | 停止后的租约重放 | revert | yes | yes | 5/8 | 1/8 | 1/3 | M | PRD-05、DEP-02 | 序列化 | independent | PRD-05 | N/A |
 | PRD-06 | implementation | 配置与 pool | revert | yes | yes | 8/8 | 2/8 | 4/5 | M | PRD-46、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-51 | implementation | secret file 重启轮换 | revert | yes | yes | 6/8 | 2/8 | 3/3 | M | PRD-06、DEP-02 | 序列化 | independent | PRD-06 | N/A |
@@ -733,7 +733,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 用 Tokio signal 支持编排服务阶段停止，关闭 accept、WS/SSE、watchdog、后台任务与 DB 资源，并明确超时退出。
 
@@ -743,23 +743,25 @@
 
 | 事实 | 证据 |
 |---|---|
-| Tokio 未启用 signal；janitor 只 abort，WS/SSE 无 shutdown path | `Cargo.toml`、`orion-server/Cargo.toml`、`lib.rs`、`janitor.rs`、`ws.rs`、`sse.rs` |
+| 启动完成后安装服务期 SIGTERM/SIGINT handler，复用共享 Shutdown 停止 accept、WS/SSE、janitor、watchdog 与 DB pool | `crates/orion-server/src/main.rs`、`lib.rs`、`janitor.rs`、`ws.rs`、`sse.rs` |
+| 真实服务连接的 SIGTERM/SIGINT、listener 关闭与锁归零均通过；停止在配置的短 deadline 内完成 | `crates/orion-server/tests/production_bootstrap.rs` 的 `prd05_*` |
+| 正式 `close_pool_with_deadline` 对 pending close future 返回 `database pool close timed out`；这是 deadline helper 的确定性验证，不冒充后端故障 | `crates/orion-server/src/lib.rs`、`crates/orion-server/tests/production_bootstrap.rs` |
 
 **Acceptance criteria:**
 
-- [ ] 服务阶段的 SIGTERM 触发有界取消。
-- [ ] 服务阶段的 SIGINT 触发有界取消。
-- [ ] 停止阶段关闭 WS。
-- [ ] 停止阶段关闭 SSE。
-- [ ] 停止阶段关闭锁 watchdog。
-- [ ] 停止阶段结束后台任务。
-- [ ] 退出前关闭 DB pool。
-- [ ] 超过关闭 deadline 时非零退出。
+- [x] 服务阶段的 SIGTERM 触发有界取消。
+- [x] 服务阶段的 SIGINT 触发有界取消。
+- [x] 停止阶段关闭 WS。
+- [x] 停止阶段关闭 SSE。
+- [x] 停止阶段关闭锁 watchdog。
+- [x] 停止阶段结束后台任务。
+- [x] 退出前关闭 DB pool。
+- [x] 超过关闭 deadline 时非零退出。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-05-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd05_` 退出码 0 且 prd05_* passed >= 1，逐一覆盖 SIGTERM、SIGINT 与各服务资源。
-- [ ] `export RUN_ID="prd-check-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
+- [x] `export RUN_ID="prd-05-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd05_` 退出码 0 且 prd05_* passed >= 1，逐一覆盖 SIGTERM、SIGINT 与各服务资源。
+- [x] `export RUN_ID="prd-check-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` 退出码 0 且 passed >= 1。
 
 **Full-suite trigger:** T-1：workspace Tokio signal feature 与进程取消路径。
 
@@ -767,9 +769,9 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `Cargo.toml`、`Cargo.lock`、`crates/orion-server/Cargo.toml`、`crates/orion-server/src/config.rs`、`main.rs`、`lib.rs`、`janitor.rs`、`ws.rs`、`sse.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`crates/orion-server/tests/app_state.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `crates/orion-server/src/main.rs`、`lib.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
-**Release write set:** `Cargo.lock`（Tokio signal feature 导致依赖变化时）
+**Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
@@ -791,7 +793,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=有界优雅停机; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=8; scope=M; deps=PRD-45,DEP-02; writeset=序列化于 PRD-45; release=independent; split-from=N/A; exception=N/A`
+**Granularity:** `type=implementation; axis=有界优雅停机; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-45,DEP-02; writeset=序列化于 PRD-45; release=independent; split-from=N/A; exception=N/A`
 
 ### Task PRD-06: 配置与 pool
 
@@ -7402,6 +7404,9 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 11:20:59 UTC | PRD-47 D 组 | https://github.com/gitmono-dev/orion2/actions/runs/41195168204 | completed/success，headSha `ee844fb0b9431dc616e94d7a93adc660d90abb7e`，Integration、Collect evidence、Check evidence、Upload sanitized evidence 全成功 | done/complete；实现提交 `ee844fb0b9431dc616e94d7a93adc660d90abb7e` |
 | 2026-10-31 11:24:20 UTC | PRD-45 | `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd45_` | 3 passed、0 failed；lock wait、migration、preflight 的 SIGTERM/SIGINT 均不监听且锁连接归零；migration 取消诊断不含秘密 | RUN_ID `prd-45-20261031t111954z`；启动总预算 90 秒、migration 子预算 60 秒；测试 Compose 资源均清理。Acceptance 为 remote-pending |
 | 2026-10-31 11:56:55 UTC | PRD-45 全量验证 | fmt、clippy、workspace test/build；完整 integration、collect/check evidence | 全部退出码 0；默认并行 production_bootstrap 20 passed、0 failed；`evidence ok` | RUN_ID `p45-int-20261031t115158z`；修复代理无订阅者时的初始 stall 设置，取消清理受 shutdown deadline 约束；临时诊断已移除，测试资源均清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
+| 2026-10-31 12:32:22 UTC | PRD-05 | `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd05_`；`with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` | prd05_* 3 passed、0 failed；app_state 2 passed、0 failed | RUN_ID `prd-05-20261031t123148z`、`prd-check-20261031t123222z`；SIGTERM/SIGINT、WS/SSE、锁释放与 DB 关闭通过；正式 deadline helper 对 pending close future 返回非零错误，未把后端正常关闭冒充超时。Acceptance 为 remote-pending |
+| 2026-10-31 12:37:55 UTC | PRD-45 migration 阶段同步 | 远端 run `41199003023` 的取消訊息未包含 migration/cancelled；检查 `_sqlx_migrations` 任一未授予锁后发送 SIGTERM | focused 1 passed、0 failed；确保信号确实在 migration 锁等待中到达，而不是仅在 state 初始化后到达 | RUN_ID `p45-stage-20261031t123755z`；远端失败保留历史事实，由后续全量及远端 CI 验证 |
+| 2026-10-31 12:48:22 UTC | PRD-05 全量验证 | fmt、clippy、workspace test/build；完整 integration、collect/check evidence | 全部退出码 0；默认并行 production_bootstrap 23 passed、0 failed；`evidence ok` | RUN_ID `p05-int-20261031t124313z`；PRD-45 migration 锁等待同步也通过，测试资源均清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
 
 ## 完成判据
 

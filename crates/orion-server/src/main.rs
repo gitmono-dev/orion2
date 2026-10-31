@@ -152,6 +152,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         startup_bridge,
     } = service;
     drop(startup_bridge);
-    orion_server::serve_with_advisory_lock(listener, state, watchdog).await?;
+    let service_signals = spawn_signal_handler(state.shutdown().clone())?;
+    let result = orion_server::serve_with_advisory_lock(listener, state, watchdog).await;
+    drop(service_signals);
+    result?;
     Ok(())
 }

@@ -119,11 +119,18 @@ pub fn router(state: AppState) -> axum::Router {
     )
 }
 
-async fn close_pool(state: &AppState, shutdown: &Shutdown) -> std::io::Result<()> {
-    tokio::time::timeout(shutdown.remaining(), state.db().pool().close())
+pub async fn close_pool_with_deadline<F>(shutdown: &Shutdown, close: F) -> std::io::Result<()>
+where
+    F: std::future::Future<Output = ()>,
+{
+    tokio::time::timeout(shutdown.remaining(), close)
         .await
         .map_err(|_| std::io::Error::other("database pool close timed out"))?;
     Ok(())
+}
+
+async fn close_pool(state: &AppState, shutdown: &Shutdown) -> std::io::Result<()> {
+    close_pool_with_deadline(shutdown, state.db().pool().close()).await
 }
 
 pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::io::Result<()> {

@@ -333,6 +333,28 @@ async fn wait_for_migration(config: &HashMap<String, String>) -> bool {
     false
 }
 
+async fn wait_for_migration_lock(config: &HashMap<String, String>) -> bool {
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("migration lock inspection pool");
+    for _ in 0..100 {
+        let waiting = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM pg_locks
+             WHERE relation = '_sqlx_migrations'::regclass AND NOT granted",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("migration lock waiters");
+        if waiting > 0 {
+            pool.close().await;
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    pool.close().await;
+    false
+}
+
 async fn environment_count(config: &HashMap<String, String>) -> i64 {
     let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
         .await
@@ -1680,6 +1702,10 @@ async fn prd45_sigterm_during_migration_cancels_without_binding_or_secrets() {
     config.insert("ORION_SHUTDOWN_TIMEOUT_SECONDS".to_owned(), "1".to_owned());
     let process = spawn_server_with_diagnostics(&config);
     let _pid = lock_pid(&config).await;
+    assert!(
+        wait_for_migration_lock(&config).await,
+        "child did not reach migration lock wait"
+    );
     send_signal(&process, "-TERM");
     let output = wait_output(process);
     assert!(!output.status.success());
@@ -1690,7 +1716,10 @@ async fn prd45_sigterm_during_migration_cancels_without_binding_or_secrets() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(diagnostics.contains("migration") && diagnostics.contains("cancelled"));
+    assert!(
+        diagnostics.contains("migration") && diagnostics.contains("cancelled"),
+        "{diagnostics}"
+    );
     let postgres_secret = session.postgres_password().expect("postgres secret");
     let s3_secret = session.s3_secret_access_key().expect("S3 secret");
     for secret in [session.jwt_hmac_secret(), &postgres_secret, &s3_secret] {
@@ -1764,4 +1793,146 @@ async fn prd45_sigterm_during_preflight_cancels_and_releases_lock() {
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
     wait_lock_count(&config, 0).await;
     proxy.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd05_sigterm_closes_ws_sse_watchdog_and_database() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_SHUTDOWN_TIMEOUT_SECONDS".to_owned(), "1".to_owned());
+    let (mut process, address) = spawn_at(&config).await;
+    wait_healthy(&mut process.0, address);
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("fixture pool");
+    let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
+    let environment_id = unique_id("env-prd05");
+    let task = db
+        .submit_task(SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: unique_id("idem-prd05"),
+            targets: vec!["//app:prd05".to_owned()],
+            request_id: unique_id("req-prd05-task"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("task");
+    sqlx::query(
+        "INSERT INTO build_log_cursors
+         (attempt_id, environment_id, status, updated_at)
+         VALUES ($1, $2, 'pending', now())",
+    )
+    .bind(&task.attempt_id)
+    .bind(&environment_id)
+    .execute(&pool)
+    .await
+    .expect("log cursor");
+    let (mut worker, task_id, attempt_id, lease_id) =
+        open_worker(&session, address, &environment_id).await;
+    assert_eq!(task_id, task.task_id);
+    assert_eq!(attempt_id, task.attempt_id);
+    let logs = orion_logs::LogService::new(
+        OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator),
+        orion_logs::RetryingStore::new(
+            orion_logs::AwsS3Store::new(orion_logs::AwsS3Config {
+                endpoint: session.rustfs_endpoint().expect("RustFS"),
+                bucket: session.s3_bucket().to_owned(),
+                access_key_id: session.s3_access_key_id().expect("S3 access key"),
+                secret: session.s3_secret_access_key().expect("S3 secret"),
+            })
+            .expect("S3 store"),
+        ),
+    );
+    for sequence in 1..=128 {
+        logs.append_chunk(orion_logs::AppendChunk {
+            environment_id: environment_id.clone(),
+            attempt_id: attempt_id.clone(),
+            worker_id: "worker01".to_owned(),
+            lease_id: lease_id.clone(),
+            sequence,
+            chunk: "x".repeat(16 * 1024),
+            now: SystemClock.now(),
+        })
+        .await
+        .expect("history chunk");
+    }
+    let (mut sse, _initial, sse_resume, sse_paused, sse_proxy) =
+        open_gated_sse(&session, address, &environment_id, &attempt_id).await;
+    logs.finalize_logs(orion_logs::FinalizeLogs {
+        environment_id: environment_id.clone(),
+        attempt_id: attempt_id.clone(),
+        worker_id: "worker01".to_owned(),
+        lease_id,
+        now: SystemClock.now(),
+    })
+    .await
+    .expect("finalized history");
+    let (mut history, _initial, history_resume, history_paused, history_proxy) =
+        open_gated_sse(&session, address, &environment_id, &attempt_id).await;
+    assert!(sse_paused.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(history_paused.load(std::sync::atomic::Ordering::SeqCst));
+
+    let started = tokio::time::Instant::now();
+    send_signal(&process, "-TERM");
+    let _ = sse_resume.send_replace(true);
+    let _ = history_resume.send_replace(true);
+    let output = wait_output_async(process).await;
+    assert!(output.status.success());
+    assert!(started.elapsed() <= Duration::from_secs(2));
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    let worker_end = tokio::time::timeout(Duration::from_secs(2), worker.next())
+        .await
+        .expect("worker close timeout");
+    assert!(matches!(
+        worker_end,
+        Some(Ok(Message::Close(_))) | Some(Err(_)) | None
+    ));
+    let mut sse_body = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), sse.read_to_end(&mut sse_body))
+        .await
+        .expect("SSE close timeout")
+        .expect("SSE close");
+    let mut history_body = Vec::new();
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        history.read_to_end(&mut history_body),
+    )
+    .await
+    .expect("history close timeout")
+    .expect("history close");
+    sse_proxy.abort();
+    let _ = sse_proxy.await;
+    history_proxy.abort();
+    let _ = history_proxy.await;
+    wait_lock_count(&config, 0).await;
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd05_sigint_stops_service_and_releases_lock() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_SHUTDOWN_TIMEOUT_SECONDS".to_owned(), "1".to_owned());
+    let (mut process, address) = spawn_at(&config).await;
+    wait_healthy(&mut process.0, address);
+    send_signal(&process, "-INT");
+    let output = wait_output_async(process).await;
+    assert!(output.status.success());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    wait_lock_count(&config, 0).await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd05_shutdown_deadline_exits_nonzero() {
+    let shutdown = orion_server::Shutdown::new(Duration::from_millis(10));
+    shutdown.cancel();
+    let err = orion_server::close_pool_with_deadline(&shutdown, std::future::pending::<()>())
+        .await
+        .expect_err("pending close must time out");
+    assert_eq!(err.to_string(), "database pool close timed out");
 }

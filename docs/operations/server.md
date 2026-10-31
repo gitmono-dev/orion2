@@ -73,17 +73,19 @@ wait, migration, or preflight step, exits non-zero without binding, and releases
 the advisory-lock connection. Roundtrip cancellation cleanup is also bounded by
 the configured shutdown deadline. Startup cancellation diagnostics contain only
 a stage name and never credentials. Startup handlers are removed once startup
-completes; graceful service-phase OS signal handling is a separate stage.
+completes and replaced by a service-phase SIGTERM/SIGINT handler. Service
+cancellation uses the same shared shutdown state as the lock watchdog.
 
 `ORION_SHUTDOWN_TIMEOUT_SECONDS` defaults to 30 and accepts 1–30 seconds. A
 shared `Shutdown` value is cloned into the service, janitor, and every WS/SSE
 session. Calling `cancel()` is idempotent: the listener stops accepting, live
-connections and background tasks end, and the DB pool closes within this
-bounded deadline. The same cancellation entrypoint is used by the advisory
-lock watchdog and startup signal handling; service-phase OS signals are a
-separate stage. Existing `serve(listener, state)` and `AppState::connect`
-signatures are unchanged, and cancellation diagnostics never contain
-credentials or payloads.
+connections and background tasks end, the advisory-lock connection is released,
+and the DB pool closes within this bounded deadline. A close future that does
+not finish by the deadline returns `database pool close timed out`, which the
+process propagates as a non-zero exit. Deployment stop grace must exceed this
+deadline. Existing `serve(listener, state)` and `AppState::connect` signatures
+are unchanged, and cancellation diagnostics never contain credentials or
+payloads.
 
 Required variables, without values or credentials in diagnostics:
 
