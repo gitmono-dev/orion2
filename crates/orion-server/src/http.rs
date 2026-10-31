@@ -40,9 +40,19 @@ pub struct ProductionStateSnapshot {
 
 impl AppState {
     pub async fn connect(database_url: &str, jwt_hmac_secret: &str) -> Result<Self, ErrorEnvelope> {
-        let pool = orion_db::connect(database_url).await.map_err(|_| {
-            ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "database connection failed")
-        })?;
+        Self::connect_with_max_connections(database_url, jwt_hmac_secret, 10).await
+    }
+
+    pub async fn connect_with_max_connections(
+        database_url: &str,
+        jwt_hmac_secret: &str,
+        max_connections: u32,
+    ) -> Result<Self, ErrorEnvelope> {
+        let pool = orion_db::connect_with_max_connections(database_url, max_connections)
+            .await
+            .map_err(|_| {
+                ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "database connection failed")
+            })?;
         Ok(Self {
             db: Arc::new(OrionDb::new(pool, SystemClock, RandomIdGenerator)),
             jwt_hmac_secret: Arc::from(jwt_hmac_secret.to_owned()),
@@ -53,9 +63,13 @@ impl AppState {
     }
 
     pub async fn from_config(config: &crate::ServerConfig) -> Result<Self, ErrorEnvelope> {
-        let mut state = Self::connect(config.database_url(), config.jwt_hmac_secret())
-            .await?
-            .with_log_store(config.s3_config())?;
+        let mut state = Self::connect_with_max_connections(
+            config.database_url(),
+            config.jwt_hmac_secret(),
+            config.database_max_connections(),
+        )
+        .await?
+        .with_log_store(config.s3_config())?;
         state.shutdown = crate::Shutdown::new(config.shutdown_timeout());
         Ok(state)
     }

@@ -5,7 +5,17 @@ use sqlx::{Connection, PgConnection, PgPool};
 ///
 /// This function does not read files and does not log the URL.
 pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
-    PgPoolOptions::new().connect(url).await
+    connect_with_max_connections(url, 10).await
+}
+
+pub async fn connect_with_max_connections(
+    url: &str,
+    max_connections: u32,
+) -> Result<PgPool, sqlx::Error> {
+    PgPoolOptions::new()
+        .max_connections(max_connections)
+        .connect(url)
+        .await
 }
 
 #[derive(Debug)]

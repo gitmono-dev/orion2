@@ -97,14 +97,33 @@ rows are created.
 Required variables, without values or credentials in diagnostics:
 
 - `ORION_LISTEN` (loopback host and a non-zero port)
-- `ORION_DATABASE_URL`
-- `ORION_JWT_HMAC_SECRET` (at least 32 bytes)
 - `ORION_S3_ENDPOINT`
 - `ORION_S3_BUCKET`
-- `ORION_S3_ACCESS_KEY_ID`
-- `ORION_S3_SECRET_ACCESS_KEY`
+- `ORION_DATABASE_URL_FILE`
+- `ORION_JWT_HMAC_SECRET_FILE` (the HMAC must contain at least 32 bytes)
+- `ORION_S3_ACCESS_KEY_ID_FILE`
+- `ORION_S3_SECRET_ACCESS_KEY_FILE`
 
-`ORION_TEST_JWT_HMAC_SECRET` belongs to the test infrastructure only.
+The four secret files each contain one value with an optional final newline.
+Missing, empty, unreadable, or internally multiline files are rejected. Direct
+`ORION_DATABASE_URL`, `ORION_JWT_HMAC_SECRET`, `ORION_S3_ACCESS_KEY_ID`, and
+`ORION_S3_SECRET_ACCESS_KEY` environment variables are rejected by the
+production entrypoint instead of being used as a fallback. Secret contents and
+file paths do not appear in error diagnostics. `load_config_with_secret_files`
+is the additive entrypoint used by `main` and `boot_from_process_env`.
+
+`ORION_DB_MAX_CONNECTIONS` defaults to 10 and accepts 2 through 50.
+`orion_db::connect` and `AppState::connect` preserve that default for existing
+callers. The additive `connect_with_max_connections` APIs and `from_config`
+apply the configured pool limit without consuming a connection from the
+independent advisory-lock session. No request path creates a new pool.
+
+`deploy/orion-server.env.example` contains only non-sensitive environment
+variables and secret file paths; it does not use shell eval. Validate it and
+the additive configuration tests with `python3 scripts/deploy/check-config.py`.
+The test runners delete their run-specific secret files on both successful and
+failed runs. `ORION_TEST_JWT_HMAC_SECRET` belongs to the test infrastructure
+only.
 
 ## Focused integration runner
 

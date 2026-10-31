@@ -33,33 +33,94 @@ fn server_binary() -> String {
         .unwrap_or_else(|_| env!("CARGO_BIN_EXE_orion-server").to_owned())
 }
 
+fn write_secret_file(path: &std::path::Path, value: &str) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .expect("secret file");
+    file.write_all(value.as_bytes()).expect("secret bytes");
+}
+
 fn process_config(session: &InfraSession) -> HashMap<String, String> {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp/test-infra")
+        .join(session.run_id())
+        .join("secrets");
+    std::fs::create_dir_all(&directory).expect("secret directory");
+    let database_url = session
+        .postgres_connect_url()
+        .expect("postgres URL")
+        .as_url();
+    let jwt_secret = session.jwt_hmac_secret().to_owned();
+    let access_key = session.s3_access_key_id().expect("S3 access key");
+    let secret_key = session.s3_secret_access_key().expect("S3 secret");
+    for (name, value) in [
+        ("database-url", &database_url),
+        ("jwt-hmac", &jwt_secret),
+        ("s3-access-key", &access_key),
+        ("s3-secret-key", &secret_key),
+    ] {
+        write_secret_file(&directory.join(name), value);
+    }
     HashMap::from([
+        ("ORION_DATABASE_URL".to_owned(), database_url.clone()),
         (
-            "ORION_DATABASE_URL".to_owned(),
-            session
-                .postgres_connect_url()
-                .expect("postgres URL")
-                .as_url(),
+            "ORION_DATABASE_URL_FILE".to_owned(),
+            directory
+                .join("database-url")
+                .to_string_lossy()
+                .into_owned(),
         ),
+        ("ORION_JWT_HMAC_SECRET".to_owned(), jwt_secret.clone()),
         (
-            "ORION_JWT_HMAC_SECRET".to_owned(),
-            session.jwt_hmac_secret().to_owned(),
+            "ORION_JWT_HMAC_SECRET_FILE".to_owned(),
+            directory.join("jwt-hmac").to_string_lossy().into_owned(),
         ),
         (
             "ORION_S3_ENDPOINT".to_owned(),
             session.rustfs_endpoint().expect("RustFS endpoint"),
         ),
         ("ORION_S3_BUCKET".to_owned(), session.s3_bucket().to_owned()),
+        ("ORION_S3_ACCESS_KEY_ID".to_owned(), access_key.clone()),
         (
-            "ORION_S3_ACCESS_KEY_ID".to_owned(),
-            session.s3_access_key_id().expect("S3 access key"),
+            "ORION_S3_ACCESS_KEY_ID_FILE".to_owned(),
+            directory
+                .join("s3-access-key")
+                .to_string_lossy()
+                .into_owned(),
         ),
+        ("ORION_S3_SECRET_ACCESS_KEY".to_owned(), secret_key.clone()),
         (
-            "ORION_S3_SECRET_ACCESS_KEY".to_owned(),
-            session.s3_secret_access_key().expect("S3 secret"),
+            "ORION_S3_SECRET_ACCESS_KEY_FILE".to_owned(),
+            directory
+                .join("s3-secret-key")
+                .to_string_lossy()
+                .into_owned(),
         ),
     ])
+}
+
+fn child_config(config: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut config = config.clone();
+    for (name, file) in [
+        ("ORION_DATABASE_URL", "ORION_DATABASE_URL_FILE"),
+        ("ORION_JWT_HMAC_SECRET", "ORION_JWT_HMAC_SECRET_FILE"),
+        ("ORION_S3_ACCESS_KEY_ID", "ORION_S3_ACCESS_KEY_ID_FILE"),
+        (
+            "ORION_S3_SECRET_ACCESS_KEY",
+            "ORION_S3_SECRET_ACCESS_KEY_FILE",
+        ),
+    ] {
+        if let (Some(secret), Some(path)) = (config.get(name), config.get(file)) {
+            write_secret_file(std::path::Path::new(path), secret);
+        }
+        config.remove(name);
+    }
+    config
 }
 
 fn available_address() -> SocketAddr {
@@ -71,7 +132,7 @@ fn spawn_server(config: &HashMap<String, String>) -> TestProcess {
     let mut command = Command::new(server_binary());
     command
         .env_clear()
-        .envs(config)
+        .envs(child_config(config))
         .stdout(Stdio::null())
         .stderr(Stdio::inherit());
     TestProcess(command.spawn().expect("spawn production server"))
@@ -81,7 +142,7 @@ fn spawn_server_with_diagnostics(config: &HashMap<String, String>) -> TestProces
     let mut command = Command::new(server_binary());
     command
         .env_clear()
-        .envs(config)
+        .envs(child_config(config))
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     TestProcess(command.spawn().expect("spawn production server"))
@@ -212,7 +273,7 @@ fn prd01_missing_required_configuration_does_not_bind() {
     let address = available_address();
     let mut config = process_config(&session);
     config.insert("ORION_LISTEN".to_owned(), address.to_string());
-    config.remove("ORION_JWT_HMAC_SECRET");
+    config.remove("ORION_JWT_HMAC_SECRET_FILE");
     let process = spawn_server(&config);
     let output = wait_output(process);
     assert!(!output.status.success());
@@ -240,7 +301,7 @@ fn prd01_configuration_errors_do_not_expose_secrets() {
     let mut command = Command::new(server_binary());
     let process = command
         .env_clear()
-        .envs(config)
+        .envs(child_config(&config))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -1299,12 +1360,21 @@ async fn prd03_stalled_lock_probe_times_out_and_exits_nonzero() {
         .expect("proxy database URL")
         .as_url(),
     );
-    let (mut process, address) = spawn_at(&config).await;
+    seed_readiness(&config).await;
+    let address = available_address();
+    config.insert("ORION_LISTEN".to_owned(), address.to_string());
+    let mut process = spawn_server_with_diagnostics(&config);
     wait_healthy_async(&mut process.0, address).await;
     let _ = proxy.stall.send_replace(true);
 
-    let output = wait_output(process);
+    let output = wait_output_async(process).await;
     assert!(!output.status.success());
+    let diagnostics = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(diagnostics.contains("advisory lock lost"), "{diagnostics}");
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
     proxy.stop().await;
 }
@@ -1679,6 +1749,29 @@ export HOME="${home}"
     assert!(String::from_utf8_lossy(&listing.stdout).trim().is_empty());
 
     restrict_storage_to_sentinel(&session);
+    let probe_key = ".preflight/policy-probe";
+    let mut denied = false;
+    for _ in 0..100 {
+        match orion_logs::ObjectStore::put_if_absent(&config_store(&config), probe_key, b"probe")
+            .await
+        {
+            Ok(_) => {
+                orion_logs::ObjectStore::delete(
+                    &config_store(&process_config(&session)),
+                    probe_key,
+                )
+                .await
+                .expect("remove early policy probe");
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            Err(err) if err.error.message == "http 403" => {
+                denied = true;
+                break;
+            }
+            Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
+        }
+    }
+    assert!(denied, "restricted policy did not take effect");
     orion_logs::ObjectStore::head_object(
         &config_store(&config),
         orion_logs::READINESS_SENTINEL_KEY,
@@ -1687,9 +1780,15 @@ export HOME="${home}"
     .expect("sentinel remains readable");
     let address = available_address();
     config.insert("ORION_LISTEN".to_owned(), address.to_string());
-    let process = spawn_server(&config);
-    let output = wait_output(process);
+    let process = spawn_server_with_diagnostics(&config);
+    let output = wait_output_async(process).await;
     assert!(!output.status.success());
+    let diagnostics = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(diagnostics.contains("http 403"), "{diagnostics}");
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
     assert_eq!(schema_version(&config).await, 2);
     bootstrap_storage(&session, &server_id, &server_secret);
@@ -2104,4 +2203,88 @@ async fn prd46_stop_releases_lock_and_replays_only_unexpired_leases() {
     assert_eq!(lease_count, 2);
     drop(second);
     pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd06_secret_files_pool_and_redaction() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_LISTEN".to_owned(), "127.0.0.1:9".to_owned());
+    let mut file_config = child_config(&config);
+    let loaded = orion_server::load_config_with_secret_files(
+        |name| file_config.get(name).cloned(),
+        |path| std::fs::read_to_string(path).ok(),
+    )
+    .expect("secret file config");
+    assert_eq!(loaded.database_max_connections(), 10);
+    file_config.insert("ORION_DB_MAX_CONNECTIONS".to_owned(), "2".to_owned());
+    config.insert("ORION_DB_MAX_CONNECTIONS".to_owned(), "2".to_owned());
+    let loaded = orion_server::load_config_with_secret_files(
+        |name| file_config.get(name).cloned(),
+        |path| std::fs::read_to_string(path).ok(),
+    )
+    .expect("pool override");
+    assert_eq!(loaded.database_max_connections(), 2);
+    let state = AppState::from_config(&loaded).await.expect("pool state");
+    assert_eq!(state.production_snapshot().database_max_connections, 2);
+    drop(state);
+    let compatible = AppState::connect(&config["ORION_DATABASE_URL"], session.jwt_hmac_secret())
+        .await
+        .expect("compatible AppState");
+    assert_eq!(
+        compatible.production_snapshot().database_max_connections,
+        10
+    );
+    drop(compatible);
+    let (mut process, address) = spawn_at(&config).await;
+    wait_healthy(&mut process.0, address);
+
+    for invalid in ["1", "51", "not-a-number"] {
+        file_config.insert("ORION_DB_MAX_CONNECTIONS".to_owned(), invalid.to_owned());
+        orion_server::load_config_with_secret_files(
+            |name| file_config.get(name).cloned(),
+            |path| std::fs::read_to_string(path).ok(),
+        )
+        .expect_err("invalid pool limit");
+    }
+    file_config.insert(
+        "ORION_JWT_HMAC_SECRET_FILE".to_owned(),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.tmp/test-infra")
+            .join(session.run_id())
+            .join("secrets/missing")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    let missing = orion_server::load_config_with_secret_files(
+        |name| file_config.get(name).cloned(),
+        |path| std::fs::read_to_string(path).ok(),
+    )
+    .expect_err("missing secret file");
+    let direct = orion_server::load_config_with_secret_files(
+        |name| config.get(name).cloned(),
+        |path| std::fs::read_to_string(path).ok(),
+    )
+    .expect_err("direct secret environment");
+    let secret = session.jwt_hmac_secret();
+    for diagnostics in [missing.to_string(), direct.to_string()] {
+        assert!(!diagnostics.contains(secret));
+    }
+    let invalid_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp/test-infra")
+        .join(session.run_id())
+        .join("secrets/invalid-newline");
+    write_secret_file(&invalid_path, "first\nsecond");
+    file_config.insert(
+        "ORION_JWT_HMAC_SECRET_FILE".to_owned(),
+        invalid_path.to_string_lossy().into_owned(),
+    );
+    let invalid = orion_server::load_config_with_secret_files(
+        |name| file_config.get(name).cloned(),
+        |path| std::fs::read_to_string(path).ok(),
+    )
+    .expect_err("multiline secret file");
+    assert!(!invalid.to_string().contains(secret));
 }

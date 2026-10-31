@@ -50,6 +50,9 @@ main_cleanup() {
   local tear=$?
   "${SCRIPTS}/assert-cleaned.sh"
   local cleaned=$?
+  if [[ -d "${ROOT}/.tmp/test-infra/${RUN_ID}/secrets" ]]; then
+    rm -rf -- "${ROOT}/.tmp/test-infra/${RUN_ID}/secrets" || CLEAN=1
+  fi
   set -e
   if (( tear != 0 || cleaned != 0 )); then
     CLEAN=1

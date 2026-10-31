@@ -20,6 +20,7 @@ pub mod tasks;
 pub use clock::{Clock, FrozenClock, SystemClock};
 pub use connect::{
     AdvisoryLock, AdvisoryLockError, acquire_advisory_lock, advisory_lock_key, connect,
+    connect_with_max_connections,
 };
 pub use constants::{
     EXPIRE_LEASES_LIMIT_DEFAULT, EXPIRE_LEASES_LIMIT_MAX, EXPIRE_LEASES_LIMIT_MIN, ID_PREFIXES,

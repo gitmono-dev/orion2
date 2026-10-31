@@ -27,6 +27,7 @@ pub struct ServerConfig {
     migration_timeout: std::time::Duration,
     shutdown_timeout: std::time::Duration,
     lock_key: String,
+    database_max_connections: u32,
 }
 
 impl ServerConfig {
@@ -44,6 +45,10 @@ impl ServerConfig {
 
     pub fn shutdown_timeout(&self) -> std::time::Duration {
         self.shutdown_timeout
+    }
+
+    pub fn database_max_connections(&self) -> u32 {
+        self.database_max_connections
     }
 
     pub fn advisory_lock_key(&self) -> i64 {
@@ -205,6 +210,20 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
                     .to_owned(),
         });
     }
+    let database_max_connections = match get("ORION_DB_MAX_CONNECTIONS") {
+        Some(value) => {
+            let max = value.parse::<u32>().map_err(|_| ConfigError {
+                message: "ORION_DB_MAX_CONNECTIONS must be 2..=50".to_owned(),
+            })?;
+            if !(2..=50).contains(&max) {
+                return Err(ConfigError {
+                    message: "ORION_DB_MAX_CONNECTIONS must be 2..=50".to_owned(),
+                });
+            }
+            max
+        }
+        None => 10,
+    };
     Ok(ServerConfig {
         listen: values[0].clone(),
         database_url: values[1].clone(),
@@ -216,7 +235,48 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         migration_timeout,
         shutdown_timeout,
         lock_key,
+        database_max_connections,
     })
+}
+
+pub fn load_config_with_secret_files(
+    get: impl Fn(&str) -> Option<String>,
+    read: impl Fn(&str) -> Option<String>,
+) -> Result<ServerConfig, ConfigError> {
+    const SECRETS: [(&str, &str); 4] = [
+        ("ORION_DATABASE_URL", "ORION_DATABASE_URL_FILE"),
+        ("ORION_JWT_HMAC_SECRET", "ORION_JWT_HMAC_SECRET_FILE"),
+        ("ORION_S3_ACCESS_KEY_ID", "ORION_S3_ACCESS_KEY_ID_FILE"),
+        (
+            "ORION_S3_SECRET_ACCESS_KEY",
+            "ORION_S3_SECRET_ACCESS_KEY_FILE",
+        ),
+    ];
+    let mut secrets = std::collections::HashMap::new();
+    for (name, file) in SECRETS {
+        if get(name).is_some() {
+            return Err(ConfigError {
+                message: format!("{name} is forbidden; use {file}"),
+            });
+        }
+        let Some(path) = get(file).filter(|value| !value.is_empty()) else {
+            return Err(ConfigError::missing(file));
+        };
+        let Some(secret) = read(&path).and_then(|mut value| {
+            while matches!(value.chars().last(), Some('\n' | '\r')) {
+                value.pop();
+            }
+            if value.is_empty() || value.contains('\r') || value.contains('\n') {
+                None
+            } else {
+                Some(value)
+            }
+        }) else {
+            return Err(ConfigError::missing(file));
+        };
+        secrets.insert(name, secret);
+    }
+    load_config(|name| secrets.get(name).cloned().or_else(|| get(name)))
 }
 
 /// Load configuration, then bind. The bind callback is not called on error.
@@ -236,7 +296,10 @@ pub fn boot_with(
 ///
 /// Returns before `TcpListener::bind` when configuration is rejected.
 pub fn boot_from_process_env() -> Result<std::net::TcpListener, ConfigError> {
-    let config = load_config(|name| std::env::var(name).ok())?;
+    let config = load_config_with_secret_files(
+        |name| std::env::var(name).ok(),
+        |path| std::fs::read_to_string(path).ok(),
+    )?;
     if !config.is_complete() {
         return Err(ConfigError::short_hmac());
     }
@@ -307,5 +370,79 @@ mod tests {
         assert!(!struct_body.contains(&needle));
         let debug = format!("{config:?}");
         assert!(!debug.contains(&needle));
+    }
+
+    fn secret_file_env() -> HashMap<String, String> {
+        let mut env = legal_env();
+        for name in [
+            "ORION_DATABASE_URL",
+            "ORION_JWT_HMAC_SECRET",
+            "ORION_S3_ACCESS_KEY_ID",
+            "ORION_S3_SECRET_ACCESS_KEY",
+        ] {
+            env.remove(name);
+        }
+        for (name, path) in [
+            ("ORION_DATABASE_URL_FILE", "/database"),
+            ("ORION_JWT_HMAC_SECRET_FILE", "/jwt"),
+            ("ORION_S3_ACCESS_KEY_ID_FILE", "/s3-id"),
+            ("ORION_S3_SECRET_ACCESS_KEY_FILE", "/s3-secret"),
+        ] {
+            env.insert(name.to_owned(), path.to_owned());
+        }
+        env
+    }
+
+    fn read_test_secret(path: &str) -> Option<String> {
+        let name = match path {
+            "/database" => "ORION_DATABASE_URL",
+            "/jwt" => "ORION_JWT_HMAC_SECRET",
+            "/s3-id" => "ORION_S3_ACCESS_KEY_ID",
+            "/s3-secret" => "ORION_S3_SECRET_ACCESS_KEY",
+            _ => return None,
+        };
+        legal_env().get(name).cloned()
+    }
+
+    #[test]
+    fn secret_files_are_additive_and_redacted() {
+        let env = secret_file_env();
+        let config =
+            super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+                .expect("secret file config");
+        assert_eq!(config.database_max_connections(), 10);
+        assert!(!format!("{config:?}").contains("secret-value"));
+    }
+
+    #[test]
+    fn direct_secret_environment_is_rejected() {
+        let mut env = secret_file_env();
+        env.insert(
+            "ORION_JWT_HMAC_SECRET".to_owned(),
+            "plaintext-must-not-be-used".to_owned(),
+        );
+        super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+            .expect_err("direct secret environment");
+    }
+
+    #[test]
+    fn pool_limits_are_enforced() {
+        for value in ["2", "50"] {
+            let mut env = secret_file_env();
+            env.insert("ORION_DB_MAX_CONNECTIONS".to_owned(), value.to_owned());
+            let config =
+                super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+                    .expect("valid pool limit");
+            assert_eq!(
+                config.database_max_connections(),
+                value.parse::<u32>().expect("limit")
+            );
+        }
+        for value in ["1", "51", "invalid"] {
+            let mut env = secret_file_env();
+            env.insert("ORION_DB_MAX_CONNECTIONS".to_owned(), value.to_owned());
+            super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+                .expect_err("invalid pool limit");
+        }
     }
 }

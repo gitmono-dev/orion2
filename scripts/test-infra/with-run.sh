@@ -32,6 +32,9 @@ cleanup() {
   local teardown_rc=$?
   local manifest_dir="${ROOT}/.tmp/test-infra/${RUN_ID}"
   local directory_rc=0
+  if [[ -d "${manifest_dir}/secrets" ]]; then
+    rm -rf -- "${manifest_dir}/secrets"
+  fi
   if [[ -d "${manifest_dir}" ]]; then
     rmdir -- "${manifest_dir}"
     directory_rc=$?

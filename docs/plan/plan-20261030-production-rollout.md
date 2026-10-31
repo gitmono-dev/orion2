@@ -306,7 +306,7 @@
 | PRD-45 | implementation | 启动阶段信号取消 | revert | yes | yes | 7/8 | 1/8 | 2/4 | M | PRD-47、DEP-02 | 序列化 | independent | PRD-05 | N/A |
 | PRD-05 | implementation | 有界优雅停机 | revert | yes | yes | 8/8 | 2/8 | 2/2 | M | PRD-45、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-46 | implementation | 停止后的租约重放 | revert | yes | yes | 5/8 | 1/8 | 1/0 | M | PRD-05、DEP-02 | 序列化 | independent | PRD-05 | N/A |
-| PRD-06 | implementation | 配置与 pool | revert | yes | yes | 8/8 | 2/8 | 4/5 | M | PRD-46、DEP-02 | 序列化 | independent | N/A | N/A |
+| PRD-06 | implementation | 配置与 pool | revert | yes | yes | 8/8 | 2/8 | 4/10 | M | PRD-46、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-51 | implementation | secret file 重启轮换 | revert | yes | yes | 6/8 | 2/8 | 3/3 | M | PRD-06、DEP-02 | 序列化 | independent | PRD-06 | N/A |
 | PRD-19 | implementation | 生产 JWT trust 与 signer | revert | yes | yes | 8/8 | 2/8 | 4/8 | M | PRD-51、DEP-02 | 序列化 | independent | PRD-06 | N/A |
 | PRD-52 | implementation | JWT key ring 重叠轮换 | revert | yes | yes | 6/8 | 2/8 | 3/4 | M | PRD-19、DEP-02 | 序列化 | independent | PRD-19 | N/A |
@@ -799,7 +799,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 提供结构化生产模板、secret file 和 DB pool 上限，明确配置重启轮换与兼容入口，不依赖明文 env_file。
 
@@ -809,23 +809,25 @@
 
 | 事实 | 证据 |
 |---|---|
-| 当前只有 env 配置和默认 pool；没有 secret file 或 pool 参数 | `config.rs`、`orion-db/src/connect.rs` |
+| 正式 main 与 `boot_from_process_env` 只接受四个 `*_FILE`；直接 secret env、缺失、空文件与内嵌换行均拒绝且诊断脱敏 | `crates/orion-server/src/main.rs`、`config.rs`、`crates/orion-server/tests/production_bootstrap.rs` |
+| pool 默认 10、合法 2–50；`orion_db::connect` 与 `AppState::connect` 保持默认兼容，新增 additive 配置与 pool API；锁仍用独立连接 | `crates/orion-db/src/connect.rs`、`lib.rs`、`crates/orion-server/src/http.rs` |
+| 非敏感模板无 shell eval、无 secret；test runner 在成功与失败路径均清理 secret 文件 | `deploy/orion-server.env.example`、`scripts/deploy/check-config.py`、`scripts/test-infra/with-run.sh`、`scripts/ci/run-integration.sh` |
 
 **Acceptance criteria:**
 
-- [ ] DB/HMAC/S3 secret 只从有效 `*_FILE` 读取。
-- [ ] 缺失或非法 secret file 被拒绝。
-- [ ] secret 不写入明文日志。
-- [ ] 非敏感配置使用结构化环境变量。
-- [ ] pool 配置快照为默认 10、合法范围 2 至 50。
-- [ ] advisory lock 不占普通 pool。
-- [ ] `orion_db::connect` 与 `AppState::connect` 保持兼容，新配置入口为 additive API。
-- [ ] 配置渲染不执行 shell eval。
+- [x] DB/HMAC/S3 secret 只从有效 `*_FILE` 读取。
+- [x] 缺失或非法 secret file 被拒绝。
+- [x] secret 不写入明文日志。
+- [x] 非敏感配置使用结构化环境变量。
+- [x] pool 配置快照为默认 10、合法范围 2 至 50。
+- [x] advisory lock 不占普通 pool。
+- [x] `orion_db::connect` 与 `AppState::connect` 保持兼容，新配置入口为 additive API。
+- [x] 配置渲染不执行 shell eval。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-config.py` 退出码 0 并覆盖 secret file、pool、兼容入口和脱敏。
-- [ ] `export RUN_ID="prd-06-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd06_` 退出码 0 且 prd06_* passed >= 1。
+- [x] `python3 scripts/deploy/check-config.py` 退出码 0 并覆盖 secret file、pool、兼容入口和脱敏。
+- [x] `export RUN_ID="prd-06-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd06_` 退出码 0 且 prd06_* passed >= 1。
 
 **Full-suite trigger:** T-1：orion-db 公开配置行为。
 
@@ -833,7 +835,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `deploy/orion-server.env.example`、`scripts/deploy/check-config.py`、`crates/orion-server/src/config.rs`、`http.rs`、`crates/orion-db/src/connect.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`.gitignore`、`.libraignore`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `deploy/orion-server.env.example`、`scripts/deploy/check-config.py`、`crates/orion-server/src/main.rs`、`lib.rs`、`config.rs`、`http.rs`、`crates/orion-db/src/connect.rs`、`lib.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`scripts/test-infra/with-run.sh`、`scripts/ci/run-integration.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -857,7 +859,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=配置与 pool; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=4; prod-files=5; scope=M; deps=PRD-46,DEP-02; writeset=序列化于 PRD-46; release=independent; split-from=N/A; exception=N/A`
+**Granularity:** `type=implementation; axis=配置与 pool; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=4; prod-files=10; scope=M; deps=PRD-46,DEP-02; writeset=序列化于 PRD-46; release=independent; split-from=N/A; exception=N/A`
 
 ### Task PRD-19: 生产 JWT trust 与 signer
 
@@ -7411,6 +7413,7 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 12:48:22 UTC | PRD-05 全量验证 | fmt、clippy、workspace test/build；完整 integration、collect/check evidence | 全部退出码 0；默认并行 production_bootstrap 23 passed、0 failed；`evidence ok` | RUN_ID `p05-int-20261031t124313z`；PRD-45 migration 锁等待同步也通过，测试资源均清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
 | 2026-10-31 12:54:26 UTC | PRD-46 | `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd46_` | 1 passed、0 failed；停止期间到期 lease 保持 claimed、锁归零，重启 fence 外部 session、仅重放未过期 lease，lease 行数保持 2 | RUN_ID `prd-46-20261031t125319z`；复用既有运行时路径，未新增生产分支；测试 Compose 资源均清理。Acceptance 为 remote-pending |
 | 2026-10-31 13:03:30 UTC | PRD-46 全量验证 | fmt、clippy、workspace test/build；完整 integration、collect/check evidence | 全部退出码 0；默认并行 production_bootstrap 24 passed、0 failed；`evidence ok` | RUN_ID `p46-int-20261031t125817z`；Phase 1 全部卡片本地验证完成，测试资源均清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
+| 2026-10-31 13:21:33 UTC | PRD-06 | `python3 scripts/deploy/check-config.py`；`with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd06_` | `config ok`；prd06_* 1 passed、0 failed | RUN_ID `prd-06-20261031t132014z`；正式进程仅以四个 secret 文件启动，pool 默认 10、合法 2–50，明文 env、缺失与多行文件均拒绝且诊断脱敏；`connect` 保持默认兼容，锁不占普通 pool，secret 文件清理完成。Acceptance 为 remote-pending |
 
 ## 完成判据
 
