@@ -43,6 +43,11 @@ Health is public. Every other operation declares a 401 response and requires
 `X-Request-Id`; create also requires `Idempotency-Key`. The logs success
 response is `text/event-stream`.
 
+The production proxy exposes only the paths above. `/v1/ready` and every other
+path return 404 without reaching the server. Database, bucket, and upstream
+listeners are not public proxy targets. The proxy listen address must be an
+approved private address; there is no public bridge-port mapping.
+
 `SERVER_HTTP_JWT_POLICY` and `SERVER_RUNNER_JWT_POLICY` use issuer
 `https://orion.test/issuer`, audience `orion.v1.server`, HS256, and a 900-second
 maximum TTL. HTTP scopes are `task.write`, `task.read`, and `log.read`; the

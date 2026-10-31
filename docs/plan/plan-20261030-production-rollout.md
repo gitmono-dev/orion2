@@ -936,7 +936,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 固定项目名 `orion2` 与 host-network 拓扑，upstream/DB/bucket 仅 loopback，proxy 仅监听批准私网，不使用公网 bridge。nginx 与其他第三方镜像固定完整 digest。allowlist 只含 health、tasks、attempt logs/targets 和 workers WS，不含 `/v1/ready`。
 
@@ -946,16 +946,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| server 与 S3 都限 loopback，普通 bridge 无法访问另一容器 | `config.rs:92-103`、`orion-logs/src/s3.rs:64-83` |
+| 五个服务均使用 host-network 且无 ports；DB、RustFS、server 仅 loopback，proxy 必须显式提供批准私网 listen；所有第三方镜像与 server image 都要求完整 digest | `deploy/compose.yaml`、`docs/operations/server.md` |
+| allowlist 恰为 health、tasks、attempt logs/targets 与 workers WS；`/v1/ready` 和其他路径 404，访问日志关闭 | `deploy/nginx.conf`、`docs/api/orion-v1.md` |
+| `check-proxy.py topology` 通过 bridge、可变 digest、错误路由三个负例及实际 Compose 渲染；未拉取或启动镜像 | `scripts/deploy/check-proxy.py` |
+| 离线全量 fmt、Clippy、workspace、整合与证据检查通过；`production_bootstrap` 28/28、`production_healthcheck` 1/1 | RUN_ID `p07-int-20261031t155310z` |
+| 当前进程没有 DEP-PRD-01 所需的 host/listen/image、工具 root 或 expected SHA 输入，故只完成离线实现并保留 remote-pending，不宣称生产部署 | 当次环境变量存在性检查（只输出名称，不输出值） |
 
 **Acceptance criteria:**
 
-- [ ] 部署拓扑的完整网络与不可变镜像快照等于 Description。
-- [ ] proxy 路由表与 Description 的 allowlist 完全相等。
+- [x] 部署拓扑的完整网络与不可变镜像快照等于 Description。
+- [x] proxy 路由表与 Description 的 allowlist 完全相等。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-proxy.py topology` 退出码 0 并验证网络、digest、allowlist 与非零反例。
+- [x] `python3 scripts/deploy/check-proxy.py topology` 退出码 0 并验证网络、digest、allowlist 与非零反例。
 
 **Full-suite trigger:** T-5：部署网络与公开入口行为。
 

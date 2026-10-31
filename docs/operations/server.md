@@ -24,6 +24,30 @@ five-second probe bound. Lock loss or probe failure triggers shared
 cancellation, closes the listener, and exits non-zero. After a restart, the
 process reacquires the lock before fencing old sessions.
 
+## Host-network deployment topology
+
+`deploy/compose.yaml` fixes the Compose project name to `orion2` and places the
+server, PostgreSQL, RustFS, storage initializer, and nginx proxy on host
+networking. No service publishes bridge ports. PostgreSQL, RustFS, and the
+server listen only on loopback; PostgreSQL explicitly sets
+`listen_addresses=127.0.0.1`. Third-party images are pinned by full digest and
+`ORION_SERVER_IMAGE` must also be an immutable digest. `ORION_PROXY_LISTEN` is
+required and must be the approved private listen address for the target host;
+there is no unapproved public default. Secret files are mounted read-only from
+`ORION_SECRET_DIR` and are never rendered by the validation script.
+
+The proxy allowlist contains only `/v1/health`, `/v1/tasks` and its task
+subpaths, attempt `logs` and `targets`, and the `/v1/workers` WebSocket.
+`/v1/ready` and every other path return 404 without proxying. Access logs are
+disabled so bearer credentials are not recorded. TLS, forwarding headers, and
+actual proxy/server/bucket reachability are separate rollout steps.
+
+Run `python3 scripts/deploy/check-proxy.py topology` to check the complete
+network and digest snapshot, exact route allowlist, negative fixtures, and
+`docker compose config` rendering. This check does not pull images, start the
+stack, or prove an approved host deployment; those require the authorized host
+and private-network inputs.
+
 ## Built-in health check
 
 `orion-server health-check` reads only the non-secret `ORION_LISTEN` value and
