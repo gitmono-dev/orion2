@@ -305,7 +305,7 @@
 | PRD-47 | implementation | preflight 对象 roundtrip 与清理 | revert | yes | yes | 8/8 | 2/8 | 3/4 | M | PRD-04、DEP-02 | 序列化 | independent | PRD-04 | N/A |
 | PRD-45 | implementation | 启动阶段信号取消 | revert | yes | yes | 7/8 | 1/8 | 2/4 | M | PRD-47、DEP-02 | 序列化 | independent | PRD-05 | N/A |
 | PRD-05 | implementation | 有界优雅停机 | revert | yes | yes | 8/8 | 2/8 | 2/2 | M | PRD-45、DEP-02 | 序列化 | independent | N/A | N/A |
-| PRD-46 | implementation | 停止后的租约重放 | revert | yes | yes | 5/8 | 1/8 | 1/3 | M | PRD-05、DEP-02 | 序列化 | independent | PRD-05 | N/A |
+| PRD-46 | implementation | 停止后的租约重放 | revert | yes | yes | 5/8 | 1/8 | 1/0 | M | PRD-05、DEP-02 | 序列化 | independent | PRD-05 | N/A |
 | PRD-06 | implementation | 配置与 pool | revert | yes | yes | 8/8 | 2/8 | 4/5 | M | PRD-46、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-51 | implementation | secret file 重启轮换 | revert | yes | yes | 6/8 | 2/8 | 3/3 | M | PRD-06、DEP-02 | 序列化 | independent | PRD-06 | N/A |
 | PRD-19 | implementation | 生产 JWT trust 与 signer | revert | yes | yes | 8/8 | 2/8 | 4/8 | M | PRD-51、DEP-02 | 序列化 | independent | PRD-06 | N/A |
@@ -3829,7 +3829,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / remote-pending
 
 **Description:** 在停止阶段冻结 janitor 的新到期处理，释放旧锁，并在重启获锁后重放未过期 lease。
 
@@ -3839,19 +3839,21 @@
 
 | 事实 | 证据 |
 |---|---|
-| 停止与重启可能遗留 janitor 写入或重复 lease | `crates/orion-server/src/janitor.rs` |
+| 停止的进程不处理停止期间到期的 lease，并释放 advisory lock | `crates/orion-server/src/lib.rs`、`janitor.rs`、`crates/orion-server/tests/production_bootstrap.rs` 的 `prd46_*` |
+| 重启获锁后 fence 外部 connected session，active lease 按原 ID 重放，过期 lease 变为 expired/failed 而不重放，lease 行数保持 2 | `crates/orion-server/src/ws.rs`、`lib.rs`、`crates/orion-server/tests/production_bootstrap.rs` 的 `prd46_*` |
+| 复用既有取消、锁与重放路径，无新增运行时分支 | `crates/orion-server/src/lib.rs`、`janitor.rs`、`ws.rs` |
 
 **Acceptance criteria:**
 
-- [ ] 停止阶段 janitor 不处理新的到期 lease。
-- [ ] 停止阶段释放 advisory lock。
-- [ ] 重启重新获锁后执行 session fence。
-- [ ] 重启只重放未过期 lease。
-- [ ] 重放不新增 lease 行。
+- [x] 停止阶段 janitor 不处理新的到期 lease。
+- [x] 停止阶段释放 advisory lock。
+- [x] 重启重新获锁后执行 session fence。
+- [x] 重启只重放未过期 lease。
+- [x] 重放不新增 lease 行。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-46-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd46_` 退出码 0 且 prd46_* passed >= 1。
+- [x] `export RUN_ID="prd-46-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd46_` 退出码 0 且 prd46_* passed >= 1。
 
 **Full-suite trigger:** T-1：停止与租约重放。
 
@@ -3859,7 +3861,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-server/src/lib.rs`、`janitor.rs`、`ws.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -3883,7 +3885,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=停止后的租约重放; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=1/8; landing=1; prod-files=3; scope=M; deps=PRD-05,DEP-02; writeset=序列化于 PRD-05; release=independent; split-from=PRD-05; exception=N/A`
+**Granularity:** `type=implementation; axis=停止后的租约重放; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=1/8; landing=1; prod-files=0; scope=M; deps=PRD-05,DEP-02; writeset=序列化于 PRD-05; release=independent; split-from=PRD-05; exception=N/A`
 
 ### Task PRD-51: secret file 重启轮换
 
@@ -7407,6 +7409,8 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 12:32:22 UTC | PRD-05 | `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd05_`；`with-run.sh cargo test -p orion-server --test app_state -- --ignored --test-threads=1` | prd05_* 3 passed、0 failed；app_state 2 passed、0 failed | RUN_ID `prd-05-20261031t123148z`、`prd-check-20261031t123222z`；SIGTERM/SIGINT、WS/SSE、锁释放与 DB 关闭通过；正式 deadline helper 对 pending close future 返回非零错误，未把后端正常关闭冒充超时。Acceptance 为 remote-pending |
 | 2026-10-31 12:37:55 UTC | PRD-45 migration 阶段同步 | 远端 run `41199003023` 的取消訊息未包含 migration/cancelled；检查 `_sqlx_migrations` 任一未授予锁后发送 SIGTERM | focused 1 passed、0 failed；确保信号确实在 migration 锁等待中到达，而不是仅在 state 初始化后到达 | RUN_ID `p45-stage-20261031t123755z`；远端失败保留历史事实，由后续全量及远端 CI 验证 |
 | 2026-10-31 12:48:22 UTC | PRD-05 全量验证 | fmt、clippy、workspace test/build；完整 integration、collect/check evidence | 全部退出码 0；默认并行 production_bootstrap 23 passed、0 failed；`evidence ok` | RUN_ID `p05-int-20261031t124313z`；PRD-45 migration 锁等待同步也通过，测试资源均清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
+| 2026-10-31 12:54:26 UTC | PRD-46 | `with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd46_` | 1 passed、0 failed；停止期间到期 lease 保持 claimed、锁归零，重启 fence 外部 session、仅重放未过期 lease，lease 行数保持 2 | RUN_ID `prd-46-20261031t125319z`；复用既有运行时路径，未新增生产分支；测试 Compose 资源均清理。Acceptance 为 remote-pending |
+| 2026-10-31 13:03:30 UTC | PRD-46 全量验证 | fmt、clippy、workspace test/build；完整 integration、collect/check evidence | 全部退出码 0；默认并行 production_bootstrap 24 passed、0 failed；`evidence ok` | RUN_ID `p46-int-20261031t125817z`；Phase 1 全部卡片本地验证完成，测试资源均清理。等待本卡提交及远端 CI，Acceptance 保持 remote-pending |
 
 ## 完成判据
 

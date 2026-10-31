@@ -87,6 +87,13 @@ deadline. Existing `serve(listener, state)` and `AppState::connect` signatures
 are unchanged, and cancellation diagnostics never contain credentials or
 payloads.
 
+During shutdown the janitor does not process newly expired leases and the
+advisory-lock connection is released. A lease whose deadline passes during the
+stop remains unprocessed. On restart the process reacquires the lock before
+fencing old sessions, then replays only unexpired leases with their original
+lease and attempt IDs. Expired leases are not replayed and no additional lease
+rows are created.
+
 Required variables, without values or credentials in diagnostics:
 
 - `ORION_LISTEN` (loopback host and a non-zero port)

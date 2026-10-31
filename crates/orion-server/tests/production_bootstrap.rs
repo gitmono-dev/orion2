@@ -558,21 +558,17 @@ fn claims(
     }
 }
 
-async fn open_worker(
+async fn connect_worker_with_id(
     session: &InfraSession,
     address: SocketAddr,
     environment_id: &str,
-) -> (
-    WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
-    String,
-    String,
-    String,
-) {
+    worker_id: &str,
+) -> WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
     let claims = claims(
         SERVER_RUNNER_JWT_POLICY.iss,
         SERVER_RUNNER_JWT_POLICY.aud,
         environment_id,
-        "worker01",
+        worker_id,
         "runner.connect",
     );
     let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("worker token");
@@ -593,7 +589,7 @@ async fn open_worker(
     let register = WsMessage::Register {
         namespace: "orion.v1".to_owned(),
         version: 1,
-        worker_id: "worker01".to_owned(),
+        worker_id: worker_id.to_owned(),
         hostname: "worker-host01".to_owned(),
         environment_id: environment_id.to_owned(),
     };
@@ -605,6 +601,21 @@ async fn open_worker(
         ))
         .await
         .expect("register worker");
+    socket
+}
+
+async fn open_worker_with_id(
+    session: &InfraSession,
+    address: SocketAddr,
+    environment_id: &str,
+    worker_id: &str,
+) -> (
+    WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    String,
+    String,
+    String,
+) {
+    let mut socket = connect_worker_with_id(session, address, environment_id, worker_id).await;
     let frame = tokio::time::timeout(Duration::from_secs(2), socket.next())
         .await
         .expect("dispatch timeout")
@@ -624,6 +635,19 @@ async fn open_worker(
         panic!("expected task message");
     };
     (socket, task_id, attempt_id, lease_id)
+}
+
+async fn open_worker(
+    session: &InfraSession,
+    address: SocketAddr,
+    environment_id: &str,
+) -> (
+    WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    String,
+    String,
+    String,
+) {
+    open_worker_with_id(session, address, environment_id, "worker01").await
 }
 
 async fn open_sse(
@@ -1935,4 +1959,149 @@ async fn prd05_shutdown_deadline_exits_nonzero() {
         .await
         .expect_err("pending close must time out");
     assert_eq!(err.to_string(), "database pool close timed out");
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd46_stop_releases_lock_and_replays_only_unexpired_leases() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_SHUTDOWN_TIMEOUT_SECONDS".to_owned(), "1".to_owned());
+    let (mut first, first_address) = spawn_at(&config).await;
+    wait_healthy(&mut first.0, first_address);
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("fixture pool");
+    let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
+    let environment_id = unique_id("env-prd46");
+    let first_task = db
+        .submit_task(SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: unique_id("idem-prd46-active"),
+            targets: vec!["//app:active".to_owned()],
+            request_id: unique_id("req-prd46-active"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("active task");
+    let second_task = db
+        .submit_task(SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: unique_id("idem-prd46-expired"),
+            targets: vec!["//app:expired".to_owned()],
+            request_id: unique_id("req-prd46-expired"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("expired task");
+    for attempt_id in [&first_task.attempt_id, &second_task.attempt_id] {
+        sqlx::query(
+            "INSERT INTO build_log_cursors
+             (attempt_id, environment_id, status, updated_at)
+             VALUES ($1, $2, 'pending', now())",
+        )
+        .bind(attempt_id)
+        .bind(&environment_id)
+        .execute(&pool)
+        .await
+        .expect("log cursor");
+    }
+    let (_active_socket, active_task_id, active_attempt_id, active_lease_id) =
+        open_worker_with_id(&session, first_address, &environment_id, "worker01").await;
+    assert_eq!(active_task_id, first_task.task_id);
+    assert_eq!(active_attempt_id, first_task.attempt_id);
+    let (_expired_socket, expired_task_id, expired_attempt_id, expired_lease_id) =
+        open_worker_with_id(&session, first_address, &environment_id, "worker02").await;
+    assert_eq!(expired_task_id, second_task.task_id);
+    assert_eq!(expired_attempt_id, second_task.attempt_id);
+    let external_session_id = db
+        .register_session(RegisterSession {
+            environment_id: environment_id.clone(),
+            worker_id: "worker03".to_owned(),
+            hostname: "worker-host03".to_owned(),
+            credential_id: unique_id("cred-prd46-external"),
+            request_id: unique_id("req-prd46-external"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("external connected session");
+    sqlx::query(
+        "UPDATE build_log_cursors
+         SET status = 'complete', latest_committed_sequence = 1, manifest_object_key = $3
+         WHERE environment_id = $1 AND attempt_id = $2",
+    )
+    .bind(&environment_id)
+    .bind(&expired_attempt_id)
+    .bind(format!(
+        "{environment_id}/{expired_attempt_id}/log/manifest.json"
+    ))
+    .execute(&pool)
+    .await
+    .expect("complete expired log");
+    sqlx::query(
+        "UPDATE dispatch_leases SET expires_at = now() + interval '500 milliseconds' WHERE lease_id = $1",
+    )
+    .bind(&expired_lease_id)
+    .execute(&pool)
+    .await
+    .expect("expire during stop");
+
+    send_signal(&first, "-TERM");
+    let output = wait_output_async(first).await;
+    assert!(output.status.success());
+    assert!(TcpStream::connect_timeout(&first_address, Duration::from_millis(100)).is_err());
+    wait_lock_count(&config, 0).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let stopped_status: String =
+        sqlx::query_scalar("SELECT status FROM dispatch_leases WHERE lease_id = $1")
+            .bind(&expired_lease_id)
+            .fetch_one(&pool)
+            .await
+            .expect("lease after stop");
+    assert_eq!(stopped_status, "claimed");
+    assert_eq!(
+        session_status(&config, &external_session_id).await,
+        "connected"
+    );
+
+    let (mut second, second_address) = spawn_at(&config).await;
+    wait_healthy(&mut second.0, second_address);
+    assert_eq!(
+        session_status(&config, &external_session_id).await,
+        "disconnected"
+    );
+    let (_replayed_socket, replayed_task_id, replayed_attempt_id, replayed_lease_id) =
+        open_worker_with_id(&session, second_address, &environment_id, "worker01").await;
+    assert_eq!(replayed_task_id, active_task_id);
+    assert_eq!(replayed_attempt_id, active_attempt_id);
+    assert_eq!(replayed_lease_id, active_lease_id);
+    let mut expired_worker =
+        connect_worker_with_id(&session, second_address, &environment_id, "worker02").await;
+    let unexpected = tokio::time::timeout(Duration::from_millis(250), expired_worker.next()).await;
+    assert!(
+        unexpected.is_err(),
+        "expired lease replayed: {unexpected:?}"
+    );
+    let (lease_status, attempt_status): (String, String) = sqlx::query_as(
+        "SELECT dispatch_leases.status, build_attempts.status
+         FROM dispatch_leases
+         JOIN build_attempts ON build_attempts.attempt_id = dispatch_leases.attempt_id
+         WHERE dispatch_leases.lease_id = $1",
+    )
+    .bind(&expired_lease_id)
+    .fetch_one(&pool)
+    .await
+    .expect("expired lease and attempt");
+    assert_eq!(lease_status, "expired");
+    assert_eq!(attempt_status, "failed");
+    let lease_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM dispatch_leases WHERE environment_id = $1")
+            .bind(&environment_id)
+            .fetch_one(&pool)
+            .await
+            .expect("lease count");
+    assert_eq!(lease_count, 2);
+    drop(second);
+    pool.close().await;
 }
