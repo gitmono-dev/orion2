@@ -260,8 +260,8 @@ start/die/restart events, shutdown deadlines, and readiness dependency changes
 are reduced to fixed service/status fields. Signals do not include container
 IDs, tokens, private addresses, payload, or signed URLs. The monitor writes at
 most 64 records atomically to `monitor-signals.jsonl` through
-`${ORION_OPS_ROOT}/current`; it never writes a `.prom` textfile. Safe textfile
-publication and scraping are separate responsibilities.
+`${ORION_OPS_ROOT}/current`; complete `.prom` snapshots are published separately
+and scraping is a separate responsibility.
 
 `monitor.sh check-listeners` runs `ss -H -ltnp` only for stack container PIDs
 and their descendants, and requires their listeners to be loopback. Other host
@@ -275,6 +275,13 @@ The signal directory is `root:65534/0750`; temporary and final files are
 access. `monitor-smoke.sh textfile` uses a root fixture runner to create the
 files, verifies owner and mode with `stat`, and then reads the final file as
 `65534:65534`.
+
+`monitor.sh publish` validates every signal record before publication. It writes
+`.orion-monitor.prom.tmp`, which is hidden and does not end in `.prom`, and
+removes it after success or failure. A valid snapshot is atomically renamed to
+`orion-monitor.prom`; invalid records never replace the previous complete file.
+`monitor-smoke.sh publish` exercises concurrent readers, rejected publication,
+unchanged content, ACLs, and temporary-file cleanup.
 
 ## Storage bootstrap and preflight
 

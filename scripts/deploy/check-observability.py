@@ -209,8 +209,9 @@ def check_signal_sources():
     ):
         if required not in monitor:
             raise SystemExit(f"monitor signal source is missing: {required}")
-    if ".prom" in monitor:
-        raise SystemExit("monitor must not publish a .prom textfile")
+    for incomplete in ('root / "monitor-signals.prom"', 'root / "monitor-signals.tmp.prom"'):
+        if incomplete in monitor:
+            raise SystemExit("monitor must not expose an incomplete .prom textfile")
     for forbidden in ("/opt/orion2", "/run/media/", "/home/"):
         if forbidden in monitor or forbidden in service:
             raise SystemExit("monitor paths must use only the approved current root")
@@ -237,9 +238,35 @@ def check_textfile_acl():
             raise SystemExit(f"textfile ACL verification is missing: {required}")
 
 
+def check_atomic_publish():
+    monitor = (ROOT / "scripts" / "deploy" / "monitor.sh").read_text(encoding="utf-8")
+    for required in (
+        'root / ".orion-monitor.prom.tmp"',
+        'root / "orion-monitor.prom"',
+        "unapproved field",
+        "orion_monitor_snapshot_valid 1",
+        "os.replace(temporary, final)",
+        "temporary.unlink(missing_ok=True)",
+        "finally:",
+        "publish_snapshot()",
+    ):
+        if required not in monitor:
+            raise SystemExit(f"atomic publish mechanism is missing: {required}")
+    smoke = (ROOT / "scripts" / "deploy" / "monitor-smoke.sh").read_text(encoding="utf-8")
+    for required in (
+        "threading.Thread",
+        "result.returncode != 0",
+        "hashlib.sha256",
+        "not temporary.exists()",
+        "--user 65534:65534",
+    ):
+        if required not in smoke:
+            raise SystemExit(f"atomic publish verification is missing: {required}")
+
+
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile"):
-        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile")
+    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile", "publish"):
+        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile|publish")
     if sys.argv[1] == "logs":
         check_compose_logging()
         check_rotation()
@@ -248,9 +275,12 @@ def main():
         check_compose_logging()
         check_signal_sources()
         print("observability signals ok")
-    else:
+    elif sys.argv[1] == "textfile":
         check_textfile_acl()
         print("observability textfile ok")
+    else:
+        check_atomic_publish()
+        print("observability publish ok")
 
 
 if __name__ == "__main__":
