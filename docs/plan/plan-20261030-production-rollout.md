@@ -1066,7 +1066,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只处理 SSE live 的有限乱序重排、keepalive、proxy 配置与有界内存，不重复历史回放卡。
 
@@ -1076,23 +1076,28 @@
 
 | 事实 | 证据 |
 |---|---|
-| live `buffered` 无上限，乱序可重排但缺口可无限等待，且无 keepalive | `crates/orion-server/src/sse.rs:102-178` |
+| live buffer 上限为 256，容量内按 sequence 重排，溢出以既有 unavailable 帧关闭；已知 gap 15 秒超时，普通 idle 不启动 deadline | `crates/orion-server/src/sse.rs`、`scripts/deploy/check-streaming.sh sse` |
+| client writer 使用上限 256 的 bounded channel，慢 client 施加 backpressure，断开与 shutdown 停止写入，内存不随缓冲无限增长 | `crates/orion-server/src/sse.rs` |
+| 每 5 秒发送 `: keepalive` 注释帧，不产生业务事件且 sequence/cursor 不变；真实公开 SSE endpoint 验证通过 | RUN_ID `prd-08-20261101t121758z`；`prd08_live_keepalive` |
+| SSE logs location 使用 `proxy_buffering off` 与 60 秒 read timeout，和 5 秒 keepalive 相容且不改变 allowlist | `deploy/nginx.conf` |
+| fmt、Clippy、workspace、black-box、整合与证据检查通过；`production_bootstrap` 30/30、`production_healthcheck` 1/1 | RUN_ID `p08-int-20261101t122312z` |
+| 实现提交 `3f65023cc176791dda6918e01d61b35b8fb3740a` 的远端 orion2 CI 为 completed/success | [CI run 41306741518](https://github.com/gitmono-dev/orion2/actions/runs/41306741518) |
 
 **Acceptance criteria:**
 
-- [ ] live `buffered` 上限为 `orion_logs::HUB_CAPACITY`（256）。
-- [ ] 连接写队列上限为 `orion_logs::HUB_CAPACITY`（256）。
-- [ ] 容量内的乱序事件可按 sequence 重排。
-- [ ] idle 的 `: keepalive` 注释帧不产生业务事件。
-- [ ] keepalive 不改变 sequence/cursor。
-- [ ] SSE proxy 禁用 buffering。
-- [ ] SSE proxy timeout 与 keepalive 相容。
-- [ ] 慢 client 的缓冲内存有界。
+- [x] live `buffered` 上限为 `orion_logs::HUB_CAPACITY`（256）。
+- [x] 连接写队列上限为 `orion_logs::HUB_CAPACITY`（256）。
+- [x] 容量内的乱序事件可按 sequence 重排。
+- [x] idle 的 `: keepalive` 注释帧不产生业务事件。
+- [x] keepalive 不改变 sequence/cursor。
+- [x] SSE proxy 禁用 buffering。
+- [x] SSE proxy timeout 与 keepalive 相容。
+- [x] 慢 client 的缓冲内存有界。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-08-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd08_` 退出码 0 且 prd08_* passed >= 1，覆盖乱序重排与容量。
-- [ ] `export RUN_ID="prd-08-stream-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh sse` 退出码 0，覆盖 keepalive、proxy 与有界缓冲。
+- [x] `export RUN_ID="prd-08-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd08_` 退出码 0 且 prd08_* passed >= 1，覆盖乱序重排与容量。
+- [x] `export RUN_ID="prd-08-stream-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh sse` 退出码 0，覆盖 keepalive、proxy 与有界缓冲。
 
 **Full-suite trigger:** T-5：SSE live 反压与 keepalive。
 
