@@ -1592,7 +1592,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只用 Prometheus 采集 probe 与 node-exporter，并限制监听和保留，不混入告警规则。
 
@@ -1602,22 +1602,25 @@
 
 | 事实 | 证据 |
 |---|---|
-| 监控默认端口与无界 retention 不能进入生产 | host-network 拓扑与 PRD-26/29 的信号 |
+| 固定 digest、兩個 scrape 目標、唯讀配置、`7d`/`1GiB` 與 loopback 快照通過；`promtool check config` 成功 | `deploy/compose.yaml`、`deploy/prometheus.yaml`、`check-observability.py stack` |
+| blackbox 與 node-exporter 均為 up，`probe_success` 與完整 textfile 指標可查；retention API 回讀 `1w`/`1GiB`，四個服務 listener 集合正確 | RUN_ID `prd-34-20261101t202949z` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack 與 logs 檢查通過；`production_bootstrap` 39/39、`production_healthcheck` 1/1 | RUN_ID `p34-int-20261101t203950z` |
+| 實作提交 `0a1168f3a34f18d4cbd4aad05613a37e4fdeca7e` 的遠端 orion2 CI 為 completed/success | [CI run 41348874727](https://github.com/gitmono-dev/orion2/actions/runs/41348874727) |
 
 **Acceptance criteria:**
 
-- [ ] Prometheus 固定 digest。
-- [ ] Prometheus 只监听 `127.0.0.1:9090`。
-- [ ] retention time 为 7 天。
-- [ ] retention size 最多 1GiB。
-- [ ] 实际 scrape blackbox。
-- [ ] 实际 scrape node-exporter。
-- [ ] `monitor-smoke.sh stack` 验证目标可用且 stack-PID 无其他非 loopback listener。
+- [x] Prometheus 固定 digest。
+- [x] Prometheus 只监听 `127.0.0.1:9090`。
+- [x] retention time 为 7 天。
+- [x] retention size 最多 1GiB。
+- [x] 实际 scrape blackbox。
+- [x] 实际 scrape node-exporter。
+- [x] `monitor-smoke.sh stack` 验证目标可用且 stack-PID 无其他非 loopback listener。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-observability.py stack` 退出码 0，校验 digest、retention 与监听地址。
-- [ ] `export RUN_ID="prd-34-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh stack` 退出码 0，验证两个 scrape 目标和监听范围。
+- [x] `python3 scripts/deploy/check-observability.py stack` 退出码 0，校验 digest、retention 与监听地址。
+- [x] `export RUN_ID="prd-34-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh stack` 退出码 0，验证两个 scrape 目标和监听范围。
 
 **Full-suite trigger:** T-5：Prometheus 采集与保留。
 
