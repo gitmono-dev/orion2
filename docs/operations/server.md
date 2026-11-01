@@ -235,7 +235,7 @@ authorization values, query strings, request or response bodies, connection
 strings, and dependency addresses are never logged.
 
 `deploy/compose.yaml` includes `deploy/logging.yaml` unconditionally. The
-merged configuration applies the Docker `local` driver to all seven services,
+merged configuration applies the Docker `local` driver to all eight services,
 with `max-size=20m` and `max-file=5`. These files use Docker's binary local-log
 format and compressed rotation; operators use `docker logs` rather than
 assuming plain-text JSON storage.
@@ -290,6 +290,16 @@ textfile collector. `${ORION_OPS_ROOT}/current` is mounted read-only at
 `/var/lib/orion2/monitor`; its only listener is `127.0.0.1:9100` on the host
 network. `monitor-smoke.sh node` checks the actual identity, mount, exported
 snapshot, collector set, and listener set for the container's PID tree.
+
+The `prometheus` service uses the pinned `prom/prometheus:v3.7.3` image at
+`sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038`.
+It listens only on `127.0.0.1:9090`, retains samples for seven days and at most
+1GiB, and stores its TSDB in the `prometheusdata` volume. Its read-only
+configuration scrapes the blackbox `/probe` endpoint for loopback readiness and
+the node-exporter textfile endpoint, with a five-second interval and
+three-second timeout. `monitor-smoke.sh stack` checks both targets and their
+metrics, queries the actual retention flags, and verifies each stack
+container's listener set.
 
 ## Storage bootstrap and preflight
 

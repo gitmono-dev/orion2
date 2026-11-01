@@ -9,8 +9,9 @@ import uuid
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = {"postgres", "rustfs", "storage-init", "server", "proxy", "blackbox", "node-exporter"}
+SERVICES = {"postgres", "rustfs", "storage-init", "server", "proxy", "blackbox", "node-exporter", "prometheus"}
 NODE_EXPORTER_IMAGE = "prom/node-exporter:v1.10.2@sha256:3ac34ce007accad95afed72149e0d2b927b7e42fd1c866149b945b84737c62c3"
+PROMETHEUS_IMAGE = "prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038"
 NGINX_IMAGE = "nginx:1.29.3-alpine@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14"
 
 
@@ -38,7 +39,7 @@ def check_compose_logging():
     document = yaml.safe_load(result.stdout)
     services = document.get("services", {})
     if set(services) != SERVICES:
-        raise SystemExit("logging configuration must cover exactly the seven stack services")
+        raise SystemExit("logging configuration must cover exactly the eight stack services")
     for name, service in services.items():
         logging = service.get("logging", {})
         if logging.get("driver") != "local":
@@ -298,9 +299,62 @@ def check_node_exporter():
     check_compose_logging()
 
 
+def check_stack():
+    compose = yaml.safe_load((ROOT / "deploy" / "compose.yaml").read_text(encoding="utf-8"))
+    prometheus = compose["services"]["prometheus"]
+    if prometheus.get("image") != PROMETHEUS_IMAGE:
+        raise SystemExit("Prometheus must use the pinned digest")
+    if prometheus.get("user") != "65534:65534" or prometheus.get("network_mode") != "host":
+        raise SystemExit("Prometheus must use the approved identity and host network")
+    if prometheus.get("command") != [
+        "--config.file=/etc/prometheus/prometheus.yml",
+        "--storage.tsdb.path=/prometheus",
+        "--storage.tsdb.retention.time=7d",
+        "--storage.tsdb.retention.size=1GiB",
+        "--web.listen-address=127.0.0.1:9090",
+    ]:
+        raise SystemExit("Prometheus retention and loopback configuration differs")
+    if prometheus.get("volumes") != [
+        "./prometheus.yaml:/etc/prometheus/prometheus.yml:ro",
+        "prometheusdata:/prometheus",
+    ]:
+        raise SystemExit("Prometheus mounts differ from the approved configuration and data volume")
+    config = yaml.safe_load((ROOT / "deploy" / "prometheus.yaml").read_text(encoding="utf-8"))
+    expected = {
+        "global": {"scrape_interval": "5s", "scrape_timeout": "3s"},
+        "scrape_configs": [
+            {
+                "job_name": "blackbox",
+                "metrics_path": "/probe",
+                "params": {
+                    "module": ["http_loopback_ready"],
+                    "target": ["http://127.0.0.1:8080/v1/ready"],
+                },
+                "static_configs": [{"targets": ["127.0.0.1:9115"]}],
+            },
+            {
+                "job_name": "node-exporter",
+                "static_configs": [{"targets": ["127.0.0.1:9100"]}],
+            },
+        ],
+    }
+    if config != expected:
+        raise SystemExit("Prometheus must scrape exactly the approved probe and textfile targets")
+    smoke = (ROOT / "scripts" / "deploy" / "monitor-smoke.sh").read_text(encoding="utf-8")
+    for required in (
+        "/api/v1/targets?state=active",
+        "/api/v1/status/flags",
+        "check_listener",
+        "monitor stack smoke ok",
+    ):
+        if required not in smoke:
+            raise SystemExit(f"Prometheus runtime verification is missing: {required}")
+    check_compose_logging()
+
+
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile", "publish", "node"):
-        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile|publish|node")
+    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile", "publish", "node", "stack"):
+        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile|publish|node|stack")
     if sys.argv[1] == "logs":
         check_compose_logging()
         check_rotation()
@@ -315,9 +369,12 @@ def main():
     elif sys.argv[1] == "publish":
         check_atomic_publish()
         print("observability publish ok")
-    else:
+    elif sys.argv[1] == "node":
         check_node_exporter()
         print("observability node ok")
+    else:
+        check_stack()
+        print("observability stack ok")
 
 
 if __name__ == "__main__":

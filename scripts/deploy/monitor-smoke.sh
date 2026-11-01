@@ -4,7 +4,7 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-[[ "${MODE}" == "signals" || "${MODE}" == "textfile" || "${MODE}" == "publish" || "${MODE}" == "node" ]] || { printf 'usage: monitor-smoke.sh signals|textfile|publish|node\n' >&2; exit 2; }
+[[ "${MODE}" == "signals" || "${MODE}" == "textfile" || "${MODE}" == "publish" || "${MODE}" == "node" || "${MODE}" == "stack" ]] || { printf 'usage: monitor-smoke.sh signals|textfile|publish|node|stack\n' >&2; exit 2; }
 [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]] || { printf 'RUN_ID is required and must be valid\n' >&2; exit 1; }
 source "${ROOT}/scripts/test-infra/common.sh"
 load_manifest
@@ -16,6 +16,8 @@ SERVER_IMAGE="orion2-monitor-${RUN_ID}"
 SERVER_STARTED=0
 BLACKBOX_STARTED=0
 NODE_STARTED=0
+PROMETHEUS_STARTED=0
+PROMETHEUS_VOLUME="orion2-prometheus-${RUN_ID}"
 MONITOR_PID=""
 OUTSIDE_PID=""
 
@@ -39,6 +41,12 @@ cleanup() {
   fi
   if (( NODE_STARTED == 1 )); then
     docker rm -f orion2-node-exporter-1 >/dev/null 2>&1
+  fi
+  if (( PROMETHEUS_STARTED == 1 )); then
+    docker rm -f orion2-prometheus-1 >/dev/null 2>&1
+  fi
+  if [[ "${MODE}" == "stack" ]]; then
+    docker volume rm "${PROMETHEUS_VOLUME}" >/dev/null 2>&1
   fi
   if [[ "${MODE}" != "signals" && -d "${WORK}/ops" ]]; then
     timeout 30 docker run --rm --user 0 \
@@ -437,6 +445,121 @@ timeout 30 docker run --detach --name orion2-blackbox-1 --network host \
   --config.file=/etc/blackbox.yml --web.listen-address=127.0.0.1:9115 >/dev/null
 BLACKBOX_STARTED=1
 wait_ready 1
+
+if [[ "${MODE}" == "stack" ]]; then
+  docker run --rm --user 0 \
+    --volume "${WORK}:${WORK}" \
+    --volume "${ROOT}/scripts/deploy/monitor.sh:/usr/local/bin/monitor.sh:ro" \
+    --env ORION_MONITOR_OPS_ENV="${WORK}/ops.env" \
+    --env ORION_MONITOR_FIXTURE="${WORK}/fixture.json" \
+    --entrypoint /bin/bash "${SERVER_IMAGE}" /usr/local/bin/monitor.sh signals
+  docker run --rm --user 0 \
+    --volume "${WORK}:${WORK}" \
+    --volume "${ROOT}/scripts/deploy/monitor.sh:/usr/local/bin/monitor.sh:ro" \
+    --env ORION_MONITOR_OPS_ENV="${WORK}/ops.env" \
+    --entrypoint /bin/bash "${SERVER_IMAGE}" /usr/local/bin/monitor.sh publish
+  chmod 0711 "${WORK}"
+  [[ -z "$(docker ps -aq --filter 'name=^/orion2-node-exporter-1$')" ]] || { printf 'node-exporter container name is already in use\n' >&2; exit 1; }
+  [[ -z "$(docker ps -aq --filter 'name=^/orion2-prometheus-1$')" ]] || { printf 'Prometheus container name is already in use\n' >&2; exit 1; }
+  timeout 30 docker run --detach --name orion2-node-exporter-1 --network host \
+    --user 65534:65534 \
+    --label "orion2.test.run_id=${RUN_ID}" --label "orion2.test.owner=pt01-03" \
+    --volume "${WORK}/ops/current:/var/lib/orion2/monitor:ro" \
+    prom/node-exporter:v1.10.2@sha256:3ac34ce007accad95afed72149e0d2b927b7e42fd1c866149b945b84737c62c3 \
+    --collector.disable-defaults --collector.textfile \
+    --collector.textfile.directory=/var/lib/orion2/monitor \
+    --web.listen-address=127.0.0.1:9100 >/dev/null
+  NODE_STARTED=1
+  timeout 30 docker run --detach --name orion2-prometheus-1 --network host \
+    --user 65534:65534 \
+    --label "orion2.test.run_id=${RUN_ID}" --label "orion2.test.owner=pt01-03" \
+    --volume "${ROOT}/deploy/prometheus.yaml:/etc/prometheus/prometheus.yml:ro" \
+    --volume "${PROMETHEUS_VOLUME}:/prometheus" \
+    prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038 \
+    --config.file=/etc/prometheus/prometheus.yml \
+    --storage.tsdb.path=/prometheus \
+    --storage.tsdb.retention.time=7d \
+    --storage.tsdb.retention.size=1GiB \
+    --web.listen-address=127.0.0.1:9090 >/dev/null
+  PROMETHEUS_STARTED=1
+  python3 - <<'PY'
+import json
+import time
+import urllib.parse
+import urllib.request
+
+
+def get(path, query=None):
+    url = f"http://127.0.0.1:9090{path}"
+    if query is not None:
+        url += "?" + urllib.parse.urlencode(query)
+    with urllib.request.urlopen(url, timeout=2) as response:
+        document = json.load(response)
+    assert document["status"] == "success"
+    return document["data"]
+
+
+for _ in range(60):
+    try:
+        targets = get("/api/v1/targets?state=active")["activeTargets"]
+        healthy = {target["labels"].get("job") for target in targets if target["health"] == "up"}
+        if healthy == {"blackbox", "node-exporter"}:
+            break
+    except (OSError, KeyError, AssertionError):
+        pass
+    time.sleep(1)
+else:
+    raise SystemExit("Prometheus targets did not become ready")
+assert len(targets) == 2
+blackbox = next(target for target in targets if target["labels"].get("job") == "blackbox")
+assert blackbox["scrapeUrl"].startswith("http://127.0.0.1:9115/probe?")
+for query in ("probe_success", "orion_monitor_snapshot_valid"):
+    result = get("/api/v1/query", {"query": query})["result"]
+    assert result and all(float(sample["value"][1]) == 1 for sample in result), (query, result)
+flags = get("/api/v1/status/flags")
+assert flags["storage.tsdb.retention.time"] in {"7d", "1w"}
+assert flags["storage.tsdb.retention.size"] == "1GiB"
+print("monitor stack targets ok")
+PY
+  check_listener() {
+    local container="$1" expected="$2"
+    docker run --rm -i --pid "container:${container}" \
+      --network "container:${container}" --user 0 --cap-add SYS_PTRACE \
+      --entrypoint python3 "${SERVER_IMAGE}" - "${expected}" <<'PY'
+import re
+import subprocess
+import sys
+
+allowed = {1}
+
+
+def descendants(pid):
+    result = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True, check=False, timeout=5)
+    for child in result.stdout.split():
+        number = int(child)
+        allowed.add(number)
+        descendants(number)
+
+
+for pid in list(allowed):
+    descendants(pid)
+listeners = set()
+result = subprocess.run(["ss", "-H", "-ltnp"], capture_output=True, text=True, check=True, timeout=5)
+for line in result.stdout.splitlines():
+    pids = {int(value) for value in re.findall(r"pid=(\d+)", line)}
+    if pids.intersection(allowed):
+        listeners.add(line.split()[3])
+assert listeners == {sys.argv[1]}, (listeners, allowed)
+print("monitor stack listener ok")
+PY
+  }
+  check_listener orion2-server-1 127.0.0.1:8080
+  check_listener orion2-blackbox-1 127.0.0.1:9115
+  check_listener orion2-node-exporter-1 127.0.0.1:9100
+  check_listener orion2-prometheus-1 127.0.0.1:9090
+  printf 'monitor stack smoke ok\n'
+  exit 0
+fi
 
 python3 -m http.server 0 --bind 192.168.1.30 >/dev/null 2>&1 &
 OUTSIDE_PID=$!

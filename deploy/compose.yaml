@@ -124,6 +124,26 @@ services:
         max-file: "5"
     restart: unless-stopped
 
+  prometheus:
+    image: prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038
+    network_mode: host
+    user: "65534:65534"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=1GiB
+      - --web.listen-address=127.0.0.1:9090
+    volumes:
+      - ./prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - prometheusdata:/prometheus
+    logging:
+      driver: local
+      options:
+        max-size: 20m
+        max-file: "5"
+    restart: unless-stopped
+
   proxy:
     image: nginx:1.29.3-alpine@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14
     network_mode: host
@@ -144,3 +164,4 @@ services:
 volumes:
   pgdata:
   rustfsdata:
+  prometheusdata:
