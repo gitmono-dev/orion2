@@ -216,41 +216,17 @@ def check_signal_sources():
             raise SystemExit("monitor paths must use only the approved current root")
 
 
-def check_textfile_acl():
-    monitor = (ROOT / "scripts" / "deploy" / "monitor.sh").read_text(encoding="utf-8")
-    for required in (
-        "os.chown(directory, 0, 65534)",
-        "os.chmod(directory, 0o750)",
-        "os.chmod(temporary, 0o640)",
-        "os.chown(temporary, 0, 65534)",
-    ):
-        if required not in monitor:
-            raise SystemExit(f"textfile ACL mechanism is missing: {required}")
-    smoke = (ROOT / "scripts" / "deploy" / "monitor-smoke.sh").read_text(encoding="utf-8")
-    for required in (
-        "metadata.st_uid == 0 and metadata.st_gid == 65534",
-        "stat.S_IMODE(metadata.st_mode) == 0o750",
-        "stat.S_IMODE(metadata.st_mode) == 0o640",
-        "--user 65534:65534",
-    ):
-        if required not in smoke:
-            raise SystemExit(f"textfile ACL verification is missing: {required}")
-
-
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile"):
-        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile")
+    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals"):
+        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals")
     if sys.argv[1] == "logs":
         check_compose_logging()
         check_rotation()
         print("observability logs ok")
-    elif sys.argv[1] == "signals":
+    else:
         check_compose_logging()
         check_signal_sources()
         print("observability signals ok")
-    else:
-        check_textfile_acl()
-        print("observability textfile ok")
 
 
 if __name__ == "__main__":

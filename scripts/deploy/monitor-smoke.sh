@@ -4,7 +4,7 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-[[ "${MODE}" == "signals" || "${MODE}" == "textfile" ]] || { printf 'usage: monitor-smoke.sh signals|textfile\n' >&2; exit 2; }
+[[ "${MODE}" == "signals" ]] || { printf 'usage: monitor-smoke.sh signals\n' >&2; exit 2; }
 [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]] || { printf 'RUN_ID is required and must be valid\n' >&2; exit 1; }
 source "${ROOT}/scripts/test-infra/common.sh"
 load_manifest
@@ -35,12 +35,6 @@ cleanup() {
   fi
   if (( BLACKBOX_STARTED == 1 )); then
     docker rm -f orion2-blackbox-1 >/dev/null 2>&1
-  fi
-  if [[ "${MODE}" == "textfile" && -d "${WORK}/ops" ]]; then
-    timeout 30 docker run --rm --user 0 \
-      --volume "${WORK}:${WORK}" \
-      --entrypoint /bin/bash "${SERVER_IMAGE}" \
-      -c 'rm -rf -- "$1"' _ "${WORK}/ops" >/dev/null 2>&1
   fi
   docker image rm "${SERVER_IMAGE}" >/dev/null 2>&1
   if [[ -n "${STORAGE_CONTAINER:-}" ]]; then
@@ -139,45 +133,12 @@ cargo build -p orion-server
 cp "${ROOT}/target/debug/orion-server" "${WORK}/orion-server"
 cat > "${WORK}/Dockerfile" <<'EOF'
 FROM debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 procps iproute2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY orion-server /usr/local/bin/orion-server
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/orion-server"]
 EOF
 timeout 180 docker build --quiet --tag "${SERVER_IMAGE}" "${WORK}" >/dev/null
-if [[ "${MODE}" == "textfile" ]]; then
-  docker run --rm --user 0 \
-    --volume "${WORK}:${WORK}" \
-    --volume "${ROOT}/scripts/deploy/monitor.sh:/usr/local/bin/monitor.sh:ro" \
-    --env ORION_MONITOR_OPS_ENV="${WORK}/ops.env" \
-    --env ORION_MONITOR_FIXTURE="${WORK}/fixture.json" \
-    --entrypoint /bin/bash "${SERVER_IMAGE}" /usr/local/bin/monitor.sh signals
-  chmod 0711 "${WORK}"
-  docker run --rm --user 0 \
-    --volume "${WORK}:${WORK}" \
-    --entrypoint python3 "${SERVER_IMAGE}" - "${WORK}" <<'PY'
-from pathlib import Path
-import stat
-import sys
-
-root = Path(sys.argv[1])
-for directory in (root / "ops", root / "ops/current"):
-    metadata = directory.stat()
-    assert metadata.st_uid == 0 and metadata.st_gid == 65534
-    assert stat.S_IMODE(metadata.st_mode) == 0o750
-state = root / "ops/current/monitor-signals.jsonl"
-metadata = state.stat()
-assert metadata.st_uid == 0 and metadata.st_gid == 65534
-assert stat.S_IMODE(metadata.st_mode) == 0o640
-assert not list(root.rglob("*.prom"))
-PY
-  docker run --rm --user 65534:65534 \
-    --volume "${WORK}:${WORK}:ro" \
-    --entrypoint /bin/cat "${SERVER_IMAGE}" \
-    "${WORK}/ops/current/monitor-signals.jsonl" >/dev/null
-  printf 'monitor textfile smoke ok\n'
-  exit 0
-fi
 chmod 0644 "${WORK}/secrets/database-url" "${WORK}/secrets/jwt-hmac"
 [[ -z "$(docker ps -aq --filter 'name=^/orion2-server-1$')" ]] || { printf 'server container name is already in use\n' >&2; exit 1; }
 [[ -z "$(docker ps -aq --filter 'name=^/orion2-blackbox-1$')" ]] || { printf 'blackbox container name is already in use\n' >&2; exit 1; }

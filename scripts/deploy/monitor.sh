@@ -22,10 +22,6 @@ import time
 
 root = Path(os.environ["ORION_MONITOR_ROOT"])
 root.mkdir(parents=True, exist_ok=True)
-if os.geteuid() == 0:
-    for directory in (root, root.parent):
-        os.chown(directory, 0, 65534)
-        os.chmod(directory, 0o750)
 fixture = Path(os.environ["ORION_MONITOR_FIXTURE"])
 if not fixture.is_file() or fixture.is_symlink():
     raise SystemExit("monitor fixture must be a regular non-symlink file")
@@ -60,9 +56,7 @@ temporary = root / "monitor-signals.tmp"
 with open(temporary, "w", encoding="utf-8") as output:
     for record in records:
         output.write(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")
-os.chmod(temporary, 0o640)
-if os.geteuid() == 0:
-    os.chown(temporary, 0, 65534)
+os.chmod(temporary, 0o600)
 os.replace(temporary, state)
 print(f"monitor signals ok: {len(records)}")
 PY
@@ -78,10 +72,6 @@ import time
 
 root = Path(os.environ["ORION_MONITOR_ROOT"])
 root.mkdir(parents=True, exist_ok=True)
-if os.geteuid() == 0:
-    for directory in (root, root.parent):
-        os.chown(directory, 0, 65534)
-        os.chmod(directory, 0o750)
 names = {
     "orion2-postgres-1": "postgres",
     "orion2-rustfs-1": "rustfs",
@@ -116,9 +106,7 @@ def write(event_type, service, status, dependency_kind=None):
     with open(temporary, "w", encoding="utf-8") as output:
         for item in records:
             output.write(json.dumps(item, sort_keys=True, separators=(",", ":")) + "\n")
-    os.chmod(temporary, 0o640)
-if os.geteuid() == 0:
-    os.chown(temporary, 0, 65534)
+    os.chmod(temporary, 0o600)
     os.replace(temporary, state)
 
 
