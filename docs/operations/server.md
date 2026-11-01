@@ -304,10 +304,13 @@ container's listener set.
 `deploy/alerts.yaml` defines database and object-store outage alerts, container
 startup failure, and restart exhaustion. The node-exporter scrape normalizes
 `dependency_kind=database` to `db` and `object_store` to `s3`, so those rules use
-stable `db` and `s3` labels. Every rule has a critical severity, a one-minute
+stable `db` and `s3` labels. `Orion Readiness Failure` uses a continuous
+one-minute `probe_success == 0` condition and recovers when the probe returns to
+one. `Orion Shutdown Deadline` uses the monitor's deadline signal and recovers
+after five quiet minutes. Every rule has a critical severity, a one-minute
 pending period, and an explicit recovery window. The file is mounted read-only
 at `/etc/prometheus/alerts.yaml`. `alert-smoke.sh definitions` validates the
-configuration and uses `promtool test rules` to evaluate all four alert cases.
+configuration and uses `promtool test rules` to evaluate all six alert cases.
 
 ## Storage bootstrap and preflight
 

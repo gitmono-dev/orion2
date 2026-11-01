@@ -35,3 +35,21 @@ groups:
         annotations:
           summary: A monitored container restarted at least three times in fifteen minutes.
           recovery: Resolves when the trailing fifteen-minute window contains fewer than three restarts.
+  - name: orion2-readiness-shutdown
+    rules:
+      - alert: Orion Readiness Failure
+        expr: probe_success == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Blackbox readiness has failed continuously for one minute.
+          recovery: Resolves when probe_success returns to one.
+      - alert: Orion Shutdown Deadline
+        expr: increase(orion_monitor_signals_total{type="shutdown_deadline",status="deadline"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: A monitored container exceeded its shutdown deadline.
+          recovery: Resolves after five minutes without a new shutdown-deadline signal.

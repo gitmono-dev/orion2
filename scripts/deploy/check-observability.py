@@ -374,13 +374,18 @@ def check_alert_definitions():
     document = yaml.safe_load((ROOT / "deploy" / "alerts.yaml").read_text(encoding="utf-8"))
     rules = [rule for group in document["groups"] for rule in group["rules"]]
     by_name = {rule["alert"]: rule for rule in rules}
-    if set(by_name) != {"Orion Database Outage", "Orion S3 Outage", "Orion Startup Failure", "Orion Restart Exhaustion"}:
-        raise SystemExit("dependency/startup alert set differs")
+    if set(by_name) != {
+        "Orion Database Outage", "Orion S3 Outage", "Orion Startup Failure",
+        "Orion Restart Exhaustion", "Orion Readiness Failure", "Orion Shutdown Deadline",
+    }:
+        raise SystemExit("alert definition set differs")
     expected = {
         "Orion Database Outage": 'increase(orion_monitor_signals_total{type="dependency",dependency_kind="db",status="unavailable"}[5m]) > 0',
         "Orion S3 Outage": 'increase(orion_monitor_signals_total{type="dependency",dependency_kind="s3",status="unavailable"}[5m]) > 0',
         "Orion Startup Failure": 'increase(orion_monitor_signals_total{type="container_exit",status="stopped"}[5m]) > 0',
         "Orion Restart Exhaustion": 'increase(orion_monitor_signals_total{type="container_restart"}[15m]) >= 3',
+        "Orion Readiness Failure": "probe_success == 0",
+        "Orion Shutdown Deadline": 'increase(orion_monitor_signals_total{type="shutdown_deadline",status="deadline"}[5m]) > 0',
     }
     for name, expression in expected.items():
         rule = by_name[name]
@@ -390,11 +395,11 @@ def check_alert_definitions():
             raise SystemExit(f"{name} has no approved severity")
         if not rule.get("annotations", {}).get("recovery", "").strip():
             raise SystemExit(f"{name} has no recovery condition")
-    for forbidden in ("probe_success", "shutdown_deadline"):
-        if forbidden in (ROOT / "deploy" / "alerts.yaml").read_text(encoding="utf-8"):
-            raise SystemExit("readiness/shutdown rules belong to a separate task")
     smoke = (ROOT / "scripts" / "deploy" / "alert-smoke.sh").read_text(encoding="utf-8")
-    for required in ("promtool", "test rules", "Orion Database Outage", "Orion Restart Exhaustion", "alert definitions smoke ok"):
+    for required in (
+        "promtool", "test rules", "Orion Database Outage", "Orion Restart Exhaustion",
+        "Orion Readiness Failure", "Orion Shutdown Deadline", "alert definitions smoke ok",
+    ):
         if required not in smoke:
             raise SystemExit(f"alert definition verification is missing: {required}")
     check_stack()

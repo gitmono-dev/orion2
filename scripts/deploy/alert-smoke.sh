@@ -20,29 +20,38 @@ import yaml
 root, work = map(Path, sys.argv[1:])
 document = yaml.safe_load((root / "deploy/alerts.yaml").read_text(encoding="utf-8"))
 rules = [rule for group in document["groups"] for rule in group["rules"]]
-expected = {"Orion Database Outage", "Orion S3 Outage", "Orion Startup Failure", "Orion Restart Exhaustion"}
-assert len(rules) == 4 and {rule["alert"] for rule in rules} == expected
+expected = {
+    "Orion Database Outage", "Orion S3 Outage", "Orion Startup Failure",
+    "Orion Restart Exhaustion", "Orion Readiness Failure", "Orion Shutdown Deadline",
+}
+assert len(rules) == 6 and {rule["alert"] for rule in rules} == expected
 by_name = {rule["alert"]: rule for rule in rules}
 cases = [
     ("Orion Database Outage", "dependency", "db", "unavailable", "0 1 1 1"),
     ("Orion S3 Outage", "dependency", "s3", "unavailable", "0 1 1 1"),
     ("Orion Startup Failure", "container_exit", "none", "stopped", "0 1 1 1"),
     ("Orion Restart Exhaustion", "container_restart", "none", "ok", "0 3 3 3"),
+    ("Orion Readiness Failure", "probe_success", "none", "0", "1 0 0 0"),
+    ("Orion Shutdown Deadline", "shutdown_deadline", "none", "deadline", "0 1 1 1"),
 ]
 series = []
 checks = []
 for name, event_type, kind, status, values in cases:
-    series.append({
-        "series": f'orion_monitor_signals_total{{type="{event_type}",service="server",status="{status}",dependency_kind="{kind}"}}',
-        "values": values,
-    })
-    labels = {
-        "dependency_kind": kind,
-        "service": "server",
-        "severity": "critical",
-        "status": status,
-        "type": event_type,
-    }
+    if event_type == "probe_success":
+        series.append({"series": "probe_success", "values": values})
+        labels = {"severity": "critical"}
+    else:
+        series.append({
+            "series": f'orion_monitor_signals_total{{type="{event_type}",service="server",status="{status}",dependency_kind="{kind}"}}',
+            "values": values,
+        })
+        labels = {
+            "dependency_kind": kind,
+            "service": "server",
+            "severity": "critical",
+            "status": status,
+            "type": event_type,
+        }
     checks.append({
         "eval_time": "2m",
         "alertname": name,
