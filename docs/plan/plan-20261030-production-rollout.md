@@ -1462,7 +1462,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只负责临时文件隐藏、完整性校验与原子 rename，不重复 ACL 验证。
 
@@ -1472,21 +1472,25 @@
 
 | 事实 | 证据 |
 |---|---|
-| 未完成文件若以 `.prom` 暴露会被 scrape 为有效指标 | PRD-33 的 ACL 与 node-exporter 身份 |
+| 隐藏暫存不以 `.prom` 結尾；有效快照以原子 rename 發布，失敗與成功均清理暫存 | `scripts/deploy/monitor.sh`、`check-observability.py publish` |
+| 五次發布與 100 次並發讀取未見半成品；含 `payload` 的資料非零拒絕且原檔 SHA-256 不變，65534 可讀 | RUN_ID `prd-42-20261101t181441z` |
+| signals 與 textfile 實機回歸通過，ACL 與既有監控語義保持 | RUN_ID `prd-42-signals-20261101t181511z`、`prd-42-textfile-20261101t182606z` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish 與 logs 檢查通過；`production_bootstrap` 39/39、`production_healthcheck` 1/1 | RUN_ID `p42-int-20261101t181622z` |
+| 實作提交 `7e2e412d2d24b6d36584eddc7af0466da47c88cd` 的遠端 orion2 CI 為 completed/success | [CI run 41336748085](https://github.com/gitmono-dev/orion2/actions/runs/41336748085) |
 
 **Acceptance criteria:**
 
-- [ ] 临时文件不以 `.prom` 结尾。
-- [ ] 部分写入的内容不会被 scrape 为有效指标。
-- [ ] 校验失败时不执行 rename。
-- [ ] 校验通过后以原子 rename 发布可读的 `.prom`。
-- [ ] 并发读者看不到半成品。
-- [ ] 失败或成功后的残留临时文件均被清理。
+- [x] 临时文件不以 `.prom` 结尾。
+- [x] 部分写入的内容不会被 scrape 为有效指标。
+- [x] 校验失败时不执行 rename。
+- [x] 校验通过后以原子 rename 发布可读的 `.prom`。
+- [x] 并发读者看不到半成品。
+- [x] 失败或成功后的残留临时文件均被清理。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-observability.py publish` 退出码 0，校验临时文件与原子发布协议。
-- [ ] `export RUN_ID="prd-42-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh publish` 退出码 0，验证部分隐藏、失败不发布、完成可读、并发读者无半成品和残留临时文件清理。
+- [x] `python3 scripts/deploy/check-observability.py publish` 退出码 0，校验临时文件与原子发布协议。
+- [x] `export RUN_ID="prd-42-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh publish` 退出码 0，验证部分隐藏、失败不发布、完成可读、并发读者无半成品和残留临时文件清理。
 
 **Full-suite trigger:** T-5：textfile 原子发布。
 
