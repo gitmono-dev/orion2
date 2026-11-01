@@ -1000,7 +1000,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只处理 SSE 历史的逐页懒加载、常数去重状态和 cursor 正确性，不混入 live 反压。
 
@@ -1010,21 +1010,25 @@
 
 | 事实 | 证据 |
 |---|---|
-| 当前先收集全历史 `frames` 并累计 `seen`，内存随历史增长 | `crates/orion-server/src/sse.rs:35-93` |
+| 历史每页最多 100 个事件，前一页耗尽后才读取下一页；不再有全历史 `frames` 或 `HashSet`，只保留 resume cursor、chunk 高水位与完成水位 | `crates/orion-server/src/sse.rs` |
+| 计数测试证明 100 次输出只读一次、200 次只读两次、205 次只读三次；resume 从 101 开始且不重复，live 在最终高水位接续 | `scripts/deploy/check-streaming.sh history` |
+| 真实 DB/RustFS 的 205 个事件及 `after=100` 均按原 sequence/cursor 输出并包含完成事件 | RUN_ID `prd-25-20261101t110743z`；`prd25_history_pages_and_resume` |
+| fmt、Clippy、workspace、black-box、整合与证据检查通过；`production_bootstrap` 29/29、`production_healthcheck` 1/1 | RUN_ID `p25-int-20261101t111427z` |
+| 实现提交 `a52306073b98799c7112a23306f84941ad3ee6e4` 的远端 orion2 CI 为 completed/success | [CI run 41301464308](https://github.com/gitmono-dev/orion2/actions/runs/41301464308) |
 
 **Acceptance criteria:**
 
-- [ ] 每次历史读取最多 100 个事件。
-- [ ] 每页输出后才开始读取下一页，不建立全历史 `frames`。
-- [ ] 去重状态只含 cursor、chunk 高水位和完成水位，不保留全历史 `seen`。
-- [ ] 多页历史的内存不随总页数增长。
-- [ ] 重放不改变既有 sequence/cursor，也不重复已确认事件。
-- [ ] `check-streaming.sh history` 有多页和 resume 非零场景，由 PRD-13 集中接入 CI。
+- [x] 每次历史读取最多 100 个事件。
+- [x] 每页输出后才开始读取下一页，不建立全历史 `frames`。
+- [x] 去重状态只含 cursor、chunk 高水位和完成水位，不保留全历史 `seen`。
+- [x] 多页历史的内存不随总页数增长。
+- [x] 重放不改变既有 sequence/cursor，也不重复已确认事件。
+- [x] `check-streaming.sh history` 有多页和 resume 非零场景，由 PRD-13 集中接入 CI。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-25-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd25_` 退出码 0 且 prd25_* passed >= 1。
-- [ ] `export RUN_ID="prd-25-history-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh history` 退出码 0，验证多页、常数状态与 resume。
+- [x] `export RUN_ID="prd-25-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd25_` 退出码 0 且 prd25_* passed >= 1。
+- [x] `export RUN_ID="prd-25-history-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh history` 退出码 0，验证多页、常数状态与 resume。
 
 **Full-suite trigger:** T-5：SSE 有界历史回放。
 
