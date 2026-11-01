@@ -1658,7 +1658,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只定义依赖与启动告警、严重度与恢复条件，不包含 readiness/停机规则或触发验收。
 
@@ -1668,21 +1668,25 @@
 
 | 事实 | 证据 |
 |---|---|
-| 没有依赖与启动告警规则或统一的严重度/恢复定义 | PRD-34 的实际监控信号 |
+| DB/S3 outage、啟動失敗與重啟耗盡四條規則均含 severity 與 recovery；scrape 將 database/object_store 正規化為 db/s3 | `deploy/alerts.yaml`、`deploy/prometheus.yaml`、`check-observability.py alerts` |
+| `promtool check config`、規則檢查與四個實際告警評估情境全部通過 | RUN_ID `prd-27-20261101t213544z` |
+| 既有 stack 掛載唯讀規則後，兩個目標、指標、retention 與 listener 回歸通過 | RUN_ID `prd-27-stack-20261101t213626z` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts 與 logs 檢查通過；`production_bootstrap` 39/39、`production_healthcheck` 1/1 | RUN_ID `p27-int-20261101t213733z` |
+| 實作提交 `3c014e42e7115f50d4ac7e27b2ca73a5c75dad0b` 的遠端 orion2 CI 為 completed/success | [CI run 41353833954](https://github.com/gitmono-dev/orion2/actions/runs/41353833954) |
 
 **Acceptance criteria:**
 
-- [ ] DB outage 规则由 dependency_kind=db 驱动。
-- [ ] S3 outage 规则由 dependency_kind=s3 驱动。
-- [ ] 启动失败/重启耗尽规则由容器状态驱动。
-- [ ] 每条规则都有明确严重度。
-- [ ] 每条规则都有明确恢复条件。
-- [ ] Compose 将本卡 `alerts.yaml` 以只读方式挂载到 Prometheus。
+- [x] DB outage 规则由 dependency_kind=db 驱动。
+- [x] S3 outage 规则由 dependency_kind=s3 驱动。
+- [x] 启动失败/重启耗尽规则由容器状态驱动。
+- [x] 每条规则都有明确严重度。
+- [x] 每条规则都有明确恢复条件。
+- [x] Compose 将本卡 `alerts.yaml` 以只读方式挂载到 Prometheus。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-observability.py alerts` 退出码 0，校验依赖/启动规则、严重度与恢复条件。
-- [ ] `export RUN_ID="prd-27-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh definitions` 退出码 0，验证规则定义非零覆盖。
+- [x] `python3 scripts/deploy/check-observability.py alerts` 退出码 0，校验依赖/启动规则、严重度与恢复条件。
+- [x] `export RUN_ID="prd-27-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh definitions` 退出码 0，验证规则定义非零覆盖。
 
 **Full-suite trigger:** T-5：依赖与启动告警定义。
 
