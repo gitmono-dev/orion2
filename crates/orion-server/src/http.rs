@@ -246,7 +246,40 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/attempts/{attempt_id}/logs", get(crate::sse::logs))
         .route("/v1/workers", get(crate::ws::workers))
         .layer(DefaultBodyLimit::max(65536))
+        .layer(axum::middleware::from_fn(log_request))
         .with_state(state)
+}
+
+async fn log_request(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let started = std::time::Instant::now();
+    let request_id = request
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| validate_id("request_id", value).is_ok())
+        .unwrap_or("unavailable")
+        .to_owned();
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|path| path.as_str().to_owned())
+        .unwrap_or_else(|| "unmatched".to_owned());
+    let dependency_kind = match route.as_str() {
+        "/v1/health" | "unmatched" => "none",
+        "/v1/ready" => "readiness",
+        "/v1/attempts/{attempt_id}/logs" => "object_store",
+        _ => "database",
+    };
+    let response = next.run(request).await;
+    let event = serde_json::json!({
+        "request_id": request_id,
+        "route": route,
+        "status": response.status().as_u16(),
+        "duration_ms": started.elapsed().as_millis(),
+        "dependency_kind": dependency_kind,
+    });
+    eprintln!("{event}");
+    response
 }
 
 pub(crate) struct ApiError(Box<Response>);

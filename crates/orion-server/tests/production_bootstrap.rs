@@ -1940,6 +1940,61 @@ async fn prd57_unrecoverable_pool_configuration_never_binds() {
 
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
+async fn prd10_structured_logs_are_bounded_and_redacted() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    let address = available_address();
+    config.insert("ORION_LISTEN".to_owned(), address.to_string());
+    seed_readiness(&config).await;
+    let mut process = spawn_server_with_diagnostics(&config);
+    wait_healthy(&mut process.0, address);
+    let mut stream = tokio::net::TcpStream::connect(address)
+        .await
+        .expect("log request connection");
+    stream
+        .write_all(
+            b"GET /v1/ready HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nx-request-id: req-prd10-log\r\nauthorization: Bearer prd10-authorization-canary\r\n\r\n",
+        )
+        .await
+        .expect("log request write");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .await
+        .expect("log request response");
+    assert!(response.starts_with("HTTP/1.1 200"));
+    send_signal(&process, "-TERM");
+    let output = wait_output_async(process).await;
+    assert!(output.status.success());
+    let logs = String::from_utf8(output.stderr).expect("structured logs UTF-8");
+    let mut matched = false;
+    for line in logs.lines() {
+        let event: serde_json::Value = serde_json::from_str(line).expect("structured JSON log");
+        if event["request_id"] == "req-prd10-log" {
+            assert_eq!(event["route"], "/v1/ready");
+            assert_eq!(event["status"], 200);
+            assert!(event["duration_ms"].as_u64().is_some());
+            assert_eq!(event["dependency_kind"], "readiness");
+            assert!(event.get("payload").is_none());
+            matched = true;
+        }
+    }
+    assert!(matched, "request log was not emitted");
+    for canary in [
+        "prd10-authorization-canary",
+        "192.168.1.30",
+        config["ORION_DATABASE_URL"].as_str(),
+        config["ORION_JWT_HMAC_SECRET"].as_str(),
+        config["ORION_S3_SECRET_ACCESS_KEY"].as_str(),
+        session.rustfs_endpoint().expect("RustFS endpoint").as_str(),
+    ] {
+        assert!(!logs.contains(canary), "log contains a forbidden value");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
 async fn prd21_cancel_before_waiter_is_not_lost() {
     let shutdown = orion_server::Shutdown::new(Duration::from_secs(1));
     shutdown.cancel();

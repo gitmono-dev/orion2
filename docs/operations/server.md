@@ -224,6 +224,30 @@ Invalid pool configuration still fails before listener binding. Loss of the
 dedicated lock connection closes the listener and exits non-zero within the
 existing bounded shutdown path.
 
+## Structured request logs and rotation
+
+Every HTTP request emits one JSON object with `request_id`, `route`, `status`,
+`duration_ms`, and `dependency_kind`. `route` is the Axum matched-path template,
+not a raw URL. `dependency_kind` is one of `none`, `readiness`, `object_store`,
+or `database`. A missing or invalid request ID becomes `unavailable`; valid
+request IDs retain the same bounded identifier used by the API. Headers,
+authorization values, query strings, request or response bodies, connection
+strings, and dependency addresses are never logged.
+
+`deploy/compose.yaml` includes `deploy/logging.yaml` unconditionally. The
+merged configuration applies the Docker `local` driver to all five services,
+with `max-size=20m` and `max-file=5`. These files use Docker's binary local-log
+format and compressed rotation; operators use `docker logs` rather than
+assuming plain-text JSON storage.
+
+`python3 scripts/deploy/check-observability.py logs` validates the merged
+configuration and writes a bounded structured sample through the real local
+driver. It verifies a current and compressed rotated file, size bounds, gzip
+integrity, a readable sample, and removal of older records. The Rust
+`prd10_structured_logs_are_bounded_and_redacted` test parses the actual server
+stderr JSON and checks that authorization, secrets, addresses, and payloads are
+absent.
+
 ## Storage bootstrap and preflight
 
 `scripts/deploy/bootstrap-storage.sh` runs with POSIX `/bin/sh`, `jq`, and
