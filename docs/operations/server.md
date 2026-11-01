@@ -156,6 +156,21 @@ lagged, immediate-disconnect, and slow-client cleanup. The
 new connection, and verifies that the next keepalive arrives normally without a
 business event or leaked task.
 
+## Worker backpressure and saturation
+
+Each worker WebSocket has an outbound channel capped at 256 task messages. The
+dispatcher reserves a slot before reading or claiming a lease. A full or closed
+channel is rejected immediately and signals the connection loop to disconnect,
+so saturation cannot claim another lease or grow a slow client's memory without
+limit. Task creation and the existing message and lease contracts are unchanged.
+
+`scripts/deploy/check-streaming.sh saturation` rejects unbounded channel
+primitives and runs the 256-message, repeated-overflow unit test. The
+`prd22_slow_client_disconnects_at_bounded_saturation` integration test pauses a
+real WebSocket after its handshake, fills the outbound queue, verifies bounded
+disconnection and that the unsent attempt stays pending, then releases the
+transport and observes closure.
+
 ## Built-in health check
 
 `orion-server health-check` reads only the non-secret `ORION_LISTEN` value and

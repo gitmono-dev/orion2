@@ -807,16 +807,18 @@ type GatedSse = (
     tokio::task::JoinHandle<()>,
 );
 
-async fn open_gated_sse(
-    session: &InfraSession,
-    upstream: SocketAddr,
-    environment_id: &str,
-    attempt_id: &str,
-) -> GatedSse {
+type GatedProxy = (
+    SocketAddr,
+    tokio::sync::watch::Sender<bool>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    tokio::task::JoinHandle<()>,
+);
+
+async fn start_gated_proxy(upstream: SocketAddr) -> GatedProxy {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
-        .expect("SSE proxy listener");
-    let proxy = listener.local_addr().expect("SSE proxy address");
+        .expect("stream proxy listener");
+    let proxy = listener.local_addr().expect("stream proxy address");
     let (resume, mut resume_rx) = tokio::sync::watch::channel(false);
     let paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let proxy_paused = paused.clone();
@@ -853,6 +855,16 @@ async fn open_gated_sse(
         let _ = tokio::io::copy(&mut upstream_read, &mut client_write).await;
         request.abort();
     });
+    (proxy, resume, paused, task)
+}
+
+async fn open_gated_sse(
+    session: &InfraSession,
+    upstream: SocketAddr,
+    environment_id: &str,
+    attempt_id: &str,
+) -> GatedSse {
+    let (proxy, resume, paused, task) = start_gated_proxy(upstream).await;
     let (stream, body) = open_sse(session, proxy, environment_id, attempt_id).await;
     (stream, body, resume, paused, task)
 }
@@ -1274,6 +1286,150 @@ async fn prd55_disconnect_recovery() {
     let recovered_text = String::from_utf8(recovered_body).expect("recovered SSE UTF-8");
     assert!(recovered_text.contains(": keepalive\n\n"));
     assert!(decoded_sse(recovered_text.as_bytes()).is_empty());
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("serve did not stop")
+        .expect("serve task")
+        .expect("serve result");
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd22_slow_client_disconnects_at_bounded_saturation() {
+    const OUTBOUND_BOUND: usize = 256;
+
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
+    let state = AppState::from_config(&loaded).await.expect("app state");
+    state
+        .migrate(Duration::from_secs(60))
+        .await
+        .expect("migrate");
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("fixture pool");
+    let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
+    let environment_id = unique_id("env-prd22");
+    let task = db
+        .submit_task(SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: unique_id("idem-prd22"),
+            targets: vec!["//app:prd22-active".to_owned()],
+            request_id: unique_id("req-prd22-active"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("active task");
+    db.submit_task(SubmitTask {
+        environment_id: environment_id.clone(),
+        idempotency_key: unique_id("idem-prd22"),
+        targets: vec!["//app:prd22-pending".to_owned()],
+        request_id: unique_id("req-prd22-pending"),
+        actor: "service01".to_owned(),
+    })
+    .await
+    .expect("pending task");
+    sqlx::query(
+        "INSERT INTO build_log_cursors
+         (attempt_id, environment_id, status, updated_at)
+         VALUES ($1, $2, 'pending', now())",
+    )
+    .bind(&task.attempt_id)
+    .bind(&environment_id)
+    .execute(&pool)
+    .await
+    .expect("log cursor");
+    let address = available_address();
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .expect("listener");
+    let shutdown = state.shutdown().clone();
+    let server = tokio::spawn(orion_server::serve(listener, state.clone()));
+    let (proxy, resume, paused, proxy_task) = start_gated_proxy(address).await;
+    let mut worker = connect_worker_with_id(&session, proxy, &environment_id, "worker01").await;
+    assert!(paused.load(std::sync::atomic::Ordering::SeqCst));
+    let mut registered = 0;
+    for _ in 0..50 {
+        registered = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM worker_sessions
+             WHERE environment_id = $1 AND worker_id = 'worker01' AND status = 'connected'",
+        )
+        .bind(&environment_id)
+        .fetch_one(&pool)
+        .await
+        .expect("registered session count");
+        if registered == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(registered, 1, "worker did not register");
+    let heartbeat = Message::Text(
+        serde_json::to_string(&WsMessage::Heartbeat {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: "worker01".to_owned(),
+        })
+        .expect("heartbeat JSON")
+        .into(),
+    );
+    for _ in 0..=OUTBOUND_BOUND {
+        worker
+            .send(heartbeat.clone())
+            .await
+            .expect("heartbeat write");
+    }
+    let mut connected: i64 = 1;
+    for _ in 0..50 {
+        connected = sqlx::query_scalar(
+            "SELECT count(*) FROM worker_sessions
+             WHERE environment_id = $1 AND worker_id = 'worker01' AND status = 'connected'",
+        )
+        .bind(&environment_id)
+        .fetch_one(&pool)
+        .await
+        .expect("connected session count");
+        if connected == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(connected, 0, "saturated worker was not disconnected");
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM build_attempts
+         WHERE environment_id = $1 AND status = 'pending'",
+    )
+    .bind(&environment_id)
+    .fetch_one(&pool)
+    .await
+    .expect("pending attempt count");
+    assert_eq!(pending, 1, "saturated dispatch claimed a lease");
+    let attempts: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM build_attempts WHERE environment_id = $1")
+            .bind(&environment_id)
+            .fetch_one(&pool)
+            .await
+            .expect("attempt count");
+    assert_eq!(attempts, 2);
+    let _ = resume.send_replace(true);
+    let closed = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(frame) = worker.next().await {
+            if matches!(frame, Ok(Message::Close(_)) | Err(_)) {
+                return true;
+            }
+        }
+        true
+    })
+    .await
+    .expect("worker close timeout");
+    assert!(closed);
+    proxy_task.abort();
+    let _ = proxy_task.await;
     shutdown.cancel();
     tokio::time::timeout(Duration::from_secs(5), server)
         .await

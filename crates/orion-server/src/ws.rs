@@ -13,20 +13,40 @@ use futures_util::{SinkExt, StreamExt};
 use orion_contracts::ids::validate_id;
 use orion_contracts::{ErrorEnvelope, JwtClaims, WsMessage, decode_ws_message};
 use orion_db::{ClaimResult, RegisterSession};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{Permit, Receiver, Sender};
 
 use crate::cursor::ensure_log_cursor;
 use crate::http::{ApiError, AppState, authorize_with_policy};
 
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
+const WORKER_OUTBOUND_CAPACITY: usize = 256;
+
 type DispatchLock = Arc<Mutex<()>>;
 
 #[derive(Clone)]
 struct WorkerConnection {
     session_id: String,
-    sender: UnboundedSender<WsMessage>,
+    sender: Sender<WsMessage>,
+    close: tokio::sync::watch::Sender<()>,
     dispatch: DispatchLock,
+}
+
+impl WorkerConnection {
+    fn try_reserve(&self) -> orion_contracts::Result<Permit<'_, WsMessage>> {
+        self.sender.try_reserve().map_err(|_| {
+            self.close.send_replace(());
+            ErrorEnvelope::new(
+                ErrorEnvelope::UNAVAILABLE,
+                "worker outbound channel is not available",
+            )
+        })
+    }
+}
+
+struct WorkerReceiver {
+    messages: Receiver<WsMessage>,
+    closed: tokio::sync::watch::Receiver<()>,
 }
 
 #[derive(Clone, Default)]
@@ -41,8 +61,9 @@ impl WorkerRegistry {
         environment_id: String,
         worker_id: String,
         session_id: String,
-    ) -> UnboundedReceiver<WsMessage> {
-        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    ) -> WorkerReceiver {
+        let (sender, messages) = tokio::sync::mpsc::channel(WORKER_OUTBOUND_CAPACITY);
+        let (close, closed) = tokio::sync::watch::channel(());
         let key = (environment_id, worker_id);
         let dispatch = self
             .dispatch_locks
@@ -54,10 +75,11 @@ impl WorkerRegistry {
         let connection = WorkerConnection {
             session_id,
             sender,
+            close,
             dispatch,
         };
         self.connections.lock().await.insert(key, connection);
-        receiver
+        WorkerReceiver { messages, closed }
     }
 
     async fn get(&self, environment_id: &str, worker_id: &str) -> Option<WorkerConnection> {
@@ -220,14 +242,18 @@ async fn run_connection(
     environment_id: &str,
     worker_id: &str,
     socket: WebSocket,
-    tasks: &mut UnboundedReceiver<WsMessage>,
+    tasks: &mut WorkerReceiver,
 ) {
     let Ok(mut current_claim) = try_dispatch(state, environment_id, worker_id).await else {
         return;
     };
     let (mut outgoing, mut incoming) = socket.split();
     loop {
-        match select(incoming.next(), Box::pin(tasks.recv())).await {
+        let event = tokio::select! {
+            _ = tasks.closed.changed() => break,
+            event = select(incoming.next(), Box::pin(tasks.messages.recv())) => event,
+        };
+        match event {
             Either::Left((frame, _)) => match frame {
                 Some(Ok(Message::Text(text))) => {
                     let Ok(value) = serde_json::from_str(&text) else {
@@ -615,6 +641,7 @@ pub(crate) async fn try_dispatch(
         return Ok(None);
     };
     let _dispatch = connection.dispatch.lock().await;
+    let permit = connection.try_reserve()?;
     let now = orion_db::Clock::now(&orion_db::SystemClock);
     let claim = match state
         .db()
@@ -663,12 +690,7 @@ pub(crate) async fn try_dispatch(
         lease_id: claim.lease_id.clone(),
         targets: task.request_targets,
     };
-    connection.sender.send(message).map_err(|_| {
-        ErrorEnvelope::new(
-            ErrorEnvelope::UNAVAILABLE,
-            "worker connection is not available",
-        )
-    })?;
+    permit.send(message);
     Ok(Some(claim))
 }
 
@@ -694,8 +716,48 @@ fn next_request_id() -> String {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
-    use super::{WorkerRegistry, disconnect_session};
+    use orion_contracts::{ErrorEnvelope, WsMessage};
+
+    use super::{WORKER_OUTBOUND_CAPACITY, WorkerRegistry, disconnect_session};
+
+    #[tokio::test]
+    async fn prd22_slow_client_saturation_is_bounded_and_closes() {
+        let registry = WorkerRegistry::default();
+        let mut receiver = registry
+            .connect(
+                "env01".to_owned(),
+                "worker01".to_owned(),
+                "sess01".to_owned(),
+            )
+            .await;
+        let connection = registry
+            .get("env01", "worker01")
+            .await
+            .expect("worker connection");
+        for _ in 0..WORKER_OUTBOUND_CAPACITY {
+            connection
+                .sender
+                .try_send(WsMessage::Heartbeat {
+                    namespace: "orion.v1".to_owned(),
+                    version: 1,
+                    worker_id: "worker01".to_owned(),
+                })
+                .expect("permit within outbound bound");
+        }
+        assert_eq!(receiver.messages.len(), WORKER_OUTBOUND_CAPACITY);
+        assert_eq!(connection.sender.max_capacity(), WORKER_OUTBOUND_CAPACITY);
+        for _ in 0..1000 {
+            let error = connection.try_reserve().expect_err("full outbound channel");
+            assert_eq!(error.code(), ErrorEnvelope::UNAVAILABLE);
+        }
+        tokio::time::timeout(Duration::from_secs(1), receiver.closed.changed())
+            .await
+            .expect("saturation did not close the worker")
+            .expect("worker close signal");
+        assert_eq!(receiver.messages.len(), WORKER_OUTBOUND_CAPACITY);
+    }
 
     #[tokio::test]
     async fn dispatch_lock_survives_session_replacement_and_removal() {
