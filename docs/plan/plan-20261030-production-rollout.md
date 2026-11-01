@@ -1199,7 +1199,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 区分 liveness/readiness，使用启动结果缓存与低成本 DB/bucket probe。ready DTO、contracts 导出、OpenAPI、snapshot 和 fixture 同卡更新，`health-check --ready` 使用内部 ready，默认仍检查 health。
 
@@ -1209,24 +1209,29 @@
 
 | 事实 | 证据 |
 |---|---|
-| `/v1/health` 只有静态 ok，janitor 遇 DB 错误会停止并可能使 serve 返回错误 | `crates/orion-server/src/http.rs`、`janitor.rs`、`lib.rs` |
+| `/v1/health` 只表示进程存活；`/v1/ready` 仅接受 loopback，非 loopback 为 404；启动成功后才标记 ready，DB `SELECT 1` 与 sentinel HeadObject 均有 2 秒上限且不写业务数据或对象 | `crates/orion-server/src/http.rs`、`main.rs`、`lib.rs` |
+| `ReadyResponse`、ready/unavailable fixtures、JSON schema、OpenAPI、inventory 与验证同步完成；schema_snapshot 7/7、wire_fixtures 4/4 | `crates/orion-contracts/src/http.rs`、`openapi.rs`、`snapshots/openapi-orion-v1.json` |
+| 启动缓存、sentinel 与 DB 故障都返回 503，health 保持 200；task 数与 sentinel 内容不变，CLI `--ready` 成功；focused 2/2 | RUN_ID `prd-09-20261101t151304z` |
+| host 内 ready 成功而 TLS proxy 对 `/v1/ready` 返回 404，既有 forwarding 保持通过 | RUN_ID `prd-09-proxy-20261101t151352z` |
+| fmt、Clippy、workspace、black-box、整合、隔离、证据、workflow 与 proxy 检查通过；`production_bootstrap` 35/35、`production_healthcheck` 1/1 | RUN_ID `p09-int-20261101t152628z` |
+| 实现提交 `99f295de5ae7bd2d5186d00adb981b548e514748` 的远端 orion2 CI 为 completed/success | [CI run 41321712741](https://github.com/gitmono-dev/orion2/actions/runs/41321712741) |
 
 **Acceptance criteria:**
 
-- [ ] `/v1/health` 仅表示进程存活。
-- [ ] `/v1/ready` 仅供 loopback 内部 probe。
-- [ ] proxy 对 `/v1/ready` 返回 404。
-- [ ] 启动结果缓存失败时 ready 返回 503。
-- [ ] 当前 DB `SELECT 1` 失败时 ready 返回 503。
-- [ ] readiness sentinel 的 HeadObject 失败时 ready 返回 503。
-- [ ] probe 不写对象。
-- [ ] probe 不修改业务数据。
+- [x] `/v1/health` 仅表示进程存活。
+- [x] `/v1/ready` 仅供 loopback 内部 probe。
+- [x] proxy 对 `/v1/ready` 返回 404。
+- [x] 启动结果缓存失败时 ready 返回 503。
+- [x] 当前 DB `SELECT 1` 失败时 ready 返回 503。
+- [x] readiness sentinel 的 HeadObject 失败时 ready 返回 503。
+- [x] probe 不写对象。
+- [x] probe 不修改业务数据。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-09-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd09_` 退出码 0 且 prd09_* passed >= 1，包含内部 ready、proxy 404 与 sentinel 失败。
-- [ ] `cargo test -p orion-contracts --test schema_snapshot --test wire_fixtures` 退出码 0 且两个 target 均非零通过，验证新 readiness snapshot/fixture 与 OpenAPI snapshot 一致。
-- [ ] `export RUN_ID="prd-09-proxy-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh` 退出码 0，在 ready 路由已存在后验证 host 内 ready 成功而 proxy 明确拒绝为 404。
+- [x] `export RUN_ID="prd-09-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd09_` 退出码 0 且 prd09_* passed >= 1，包含内部 ready、proxy 404 与 sentinel 失败。
+- [x] `cargo test -p orion-contracts --test schema_snapshot --test wire_fixtures` 退出码 0 且两个 target 均非零通过，验证新 readiness snapshot/fixture 与 OpenAPI snapshot 一致。
+- [x] `export RUN_ID="prd-09-proxy-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh` 退出码 0，在 ready 路由已存在后验证 host 内 ready 成功而 proxy 明确拒绝为 404。
 
 **Full-suite trigger:** T-1：公开 readiness 与错误契约。
 
