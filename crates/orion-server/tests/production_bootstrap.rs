@@ -1796,6 +1796,150 @@ async fn prd56_protocol_heartbeat_and_timeout() {
 
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
+async fn prd57_temporary_pool_and_s3_failures_recover() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    seed_readiness(&config).await;
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("fixture pool");
+    let direct_database_url = config["ORION_DATABASE_URL"].clone();
+
+    let database_proxy = start_fault_proxy(&session).await;
+    let database_url = direct_database_url.replacen(
+        &format!(":{}", session.postgres_port()),
+        &format!(":{}", database_proxy.address.port()),
+        1,
+    );
+    config.insert("ORION_DATABASE_URL".to_owned(), database_url);
+    let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
+    let state = AppState::from_config(&loaded).await.expect("app state");
+    state
+        .migrate(Duration::from_secs(60))
+        .await
+        .expect("migrate");
+    state.mark_startup_ready();
+    let address = available_address();
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .expect("listener");
+    let shutdown = state.shutdown().clone();
+    let server = tokio::spawn(orion_server::serve(listener, state));
+    assert_eq!(
+        readiness(address).await,
+        (200, orion_contracts::ReadyResponse::ready())
+    );
+    let _ = database_proxy.stall.send_replace(true);
+    assert_eq!(
+        readiness(address).await,
+        (503, orion_contracts::ReadyResponse::unavailable())
+    );
+    assert!(!server.is_finished());
+    assert!(
+        async_health(address)
+            .await
+            .expect("liveness during pool failure")
+            .starts_with("HTTP/1.1 200")
+    );
+    let _ = database_proxy.stall.send_replace(false);
+    assert_eq!(
+        readiness(address).await,
+        (200, orion_contracts::ReadyResponse::ready())
+    );
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("database recovery serve did not stop")
+        .expect("database recovery serve task")
+        .expect("database recovery serve result");
+    database_proxy.stop().await;
+
+    config.insert("ORION_DATABASE_URL".to_owned(), direct_database_url);
+    let storage_proxy = start_s3_fault_proxy(&session).await;
+    config.insert(
+        "ORION_S3_ENDPOINT".to_owned(),
+        format!("http://{}", storage_proxy.address),
+    );
+    let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
+    let state = AppState::from_config(&loaded).await.expect("app state");
+    state.mark_startup_ready();
+    let address = available_address();
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .expect("listener");
+    let shutdown = state.shutdown().clone();
+    let server = tokio::spawn(orion_server::serve(listener, state));
+    let _ = storage_proxy.stall.send_replace(true);
+    assert_eq!(
+        readiness(address).await,
+        (503, orion_contracts::ReadyResponse::unavailable())
+    );
+    assert!(!server.is_finished());
+    assert!(
+        async_health(address)
+            .await
+            .expect("liveness during S3 failure")
+            .starts_with("HTTP/1.1 200")
+    );
+    let _ = storage_proxy.stall.send_replace(false);
+    assert_eq!(
+        readiness(address).await,
+        (200, orion_contracts::ReadyResponse::ready())
+    );
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("storage recovery serve did not stop")
+        .expect("storage recovery serve task")
+        .expect("storage recovery serve result");
+    storage_proxy.stop().await;
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd57_lock_loss_closes_listener_and_exits_nonzero() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let config = lock_config(isolated_config(&session).await, &session, "runtime-loss");
+    let (mut process, address) = spawn_at(&config).await;
+    wait_healthy(&mut process.0, address);
+    let pid = lock_pid(&config).await;
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("termination pool");
+    let terminated = sqlx::query_scalar::<_, bool>("SELECT pg_terminate_backend($1)")
+        .bind(pid)
+        .fetch_one(&pool)
+        .await
+        .expect("terminate lock connection");
+    assert!(terminated);
+    let output = wait_output_async(process).await;
+    assert!(!output.status.success());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    wait_lock_count(&config, 0).await;
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd57_unrecoverable_pool_configuration_never_binds() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    let address = available_address();
+    config.insert("ORION_LISTEN".to_owned(), address.to_string());
+    config.insert("ORION_DB_MAX_CONNECTIONS".to_owned(), "0".to_owned());
+    let process = spawn_server(&config);
+    let output = wait_output(process);
+    assert!(!output.status.success());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
 async fn prd21_cancel_before_waiter_is_not_lost() {
     let shutdown = orion_server::Shutdown::new(Duration::from_secs(1));
     shutdown.cancel();
@@ -1815,6 +1959,21 @@ struct FaultProxy {
     task: tokio::task::JoinHandle<()>,
 }
 
+async fn wait_fault_release(
+    stall: &mut tokio::sync::watch::Receiver<bool>,
+    close: &mut tokio::sync::watch::Receiver<bool>,
+) -> bool {
+    loop {
+        if !*stall.borrow_and_update() {
+            return true;
+        }
+        tokio::select! {
+            _ = stall.changed() => {}
+            _ = close.changed() => return false,
+        }
+    }
+}
+
 async fn forward_with_fault_gate(
     client: tokio::net::TcpStream,
     upstream: tokio::net::TcpStream,
@@ -1824,17 +1983,11 @@ async fn forward_with_fault_gate(
     let (mut client_read, mut client_write) = client.into_split();
     let (mut upstream_read, mut upstream_write) = upstream.into_split();
     loop {
-        if *stall.borrow() {
-            let _ = close.changed().await;
+        if !wait_fault_release(&mut stall, &mut close).await {
             return;
         }
         tokio::select! {
-            _ = stall.changed() => {
-                if *stall.borrow() {
-                    let _ = close.changed().await;
-                    return;
-                }
-            }
+            _ = stall.changed() => {}
             _ = close.changed() => return,
             _ = tokio::io::copy(&mut client_read, &mut upstream_write) => return,
             _ = tokio::io::copy(&mut upstream_read, &mut client_write) => return,

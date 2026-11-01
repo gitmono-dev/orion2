@@ -210,6 +210,20 @@ The proxy does not forward `/v1/ready` and returns 404. The default
 `proxy-smoke.sh` run verifies the internal ready check and that proxy rejection
 before the existing forwarding checks.
 
+## Runtime dependency failure and janitor backoff
+
+A temporary database-pool or S3 failure makes `/v1/ready` return 503 while
+`/v1/health` remains 200. Once the dependency responds normally, readiness
+returns 200 without a process restart. These failures do not use the dedicated
+advisory-lock loss path.
+
+The janitor limits each tick to two seconds. A failed or timed-out tick backs
+off from 100ms exponentially up to five seconds; a successful tick resets the
+backoff. The existing task is retained rather than creating a task per failure.
+Invalid pool configuration still fails before listener binding. Loss of the
+dedicated lock connection closes the listener and exits non-zero within the
+existing bounded shutdown path.
+
 ## Storage bootstrap and preflight
 
 `scripts/deploy/bootstrap-storage.sh` runs with POSIX `/bin/sh`, `jq`, and
