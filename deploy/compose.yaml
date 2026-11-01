@@ -93,6 +93,19 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  blackbox:
+    image: prom/blackbox-exporter:v0.27.0@sha256:a50c4c0eda297baa1678cd4dc4712a67fdea713b832d43ce7fcc5f9bea05094d
+    network_mode: host
+    depends_on:
+      server:
+        condition: service_healthy
+    command:
+      - --config.file=/etc/blackbox.yml
+      - --web.listen-address=127.0.0.1:9115
+    volumes:
+      - ./blackbox.yaml:/etc/blackbox.yml:ro
+    restart: unless-stopped
+
   proxy:
     image: nginx:1.29.3-alpine@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14
     network_mode: host

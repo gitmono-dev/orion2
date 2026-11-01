@@ -15,3 +15,5 @@ services:
     logging: *default-logging
   proxy:
     logging: *default-logging
+  blackbox:
+    logging: *default-logging

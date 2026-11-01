@@ -235,7 +235,7 @@ authorization values, query strings, request or response bodies, connection
 strings, and dependency addresses are never logged.
 
 `deploy/compose.yaml` includes `deploy/logging.yaml` unconditionally. The
-merged configuration applies the Docker `local` driver to all five services,
+merged configuration applies the Docker `local` driver to all six services,
 with `max-size=20m` and `max-file=5`. These files use Docker's binary local-log
 format and compressed rotation; operators use `docker logs` rather than
 assuming plain-text JSON storage.
@@ -247,6 +247,28 @@ integrity, a readable sample, and removal of older records. The Rust
 `prd10_structured_logs_are_bounded_and_redacted` test parses the actual server
 stderr JSON and checks that authorization, secrets, addresses, and payloads are
 absent.
+
+## External signals and listener scope
+
+The `blackbox` service uses a pinned `prom/blackbox-exporter:v0.27.0` image and
+listens only on `127.0.0.1:9115`. Its `http_loopback_ready` module probes only
+`http://127.0.0.1:8080/v1/ready` with a two-second timeout and accepts only
+HTTP 200 without following redirects. It is not a public proxy endpoint.
+
+`orion-monitor.service` runs `monitor.sh run` with a 64MiB memory limit. Docker
+start/die/restart events, shutdown deadlines, and readiness dependency changes
+are reduced to fixed service/status fields. Signals do not include container
+IDs, tokens, private addresses, payload, or signed URLs. The monitor writes at
+most 64 records atomically to `monitor-signals.jsonl` through
+`${ORION_OPS_ROOT}/current`; it never writes a `.prom` textfile. Safe textfile
+publication and scraping are separate responsibilities.
+
+`monitor.sh check-listeners` runs `ss -H -ltnp` only for stack container PIDs
+and their descendants, and requires their listeners to be loopback. Other host
+processes are outside its inspection scope. `monitor-smoke.sh signals` verifies
+real blackbox success/failure, container exit/restart, a forced shutdown
+deadline, dependency changes, bounded intermediate files, and exclusion of an
+unrelated listener.
 
 ## Storage bootstrap and preflight
 

@@ -9,7 +9,7 @@ import uuid
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = {"postgres", "rustfs", "storage-init", "server", "proxy"}
+SERVICES = {"postgres", "rustfs", "storage-init", "server", "proxy", "blackbox"}
 NGINX_IMAGE = "nginx:1.29.3-alpine@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14"
 
 
@@ -159,12 +159,74 @@ def check_rotation():
         )
 
 
+def check_signal_sources():
+    compose = yaml.safe_load((ROOT / "deploy" / "compose.yaml").read_text(encoding="utf-8"))
+    blackbox = compose["services"]["blackbox"]
+    if blackbox.get("network_mode") != "host":
+        raise SystemExit("blackbox must use the isolated host-network stack")
+    command = blackbox.get("command", [])
+    if "--web.listen-address=127.0.0.1:9115" not in command:
+        raise SystemExit("blackbox must listen only on loopback 9115")
+    if "--config.file=/etc/blackbox.yml" not in command:
+        raise SystemExit("blackbox must load the pinned readiness module")
+    if "./blackbox.yaml:/etc/blackbox.yml:ro" not in blackbox.get("volumes", []):
+        raise SystemExit("blackbox configuration must be mounted read-only")
+    module = yaml.safe_load((ROOT / "deploy" / "blackbox.yaml").read_text(encoding="utf-8"))
+    ready = module["modules"]["http_loopback_ready"]
+    if ready.get("prober") != "http" or ready.get("timeout") != "2s":
+        raise SystemExit("readiness module must be a bounded HTTP probe")
+    http = ready.get("http", {})
+    if http.get("valid_status_codes") != [200] or http.get("method") != "GET":
+        raise SystemExit("readiness module must only accept HTTP 200")
+    if http.get("no_follow_redirects") is not True:
+        raise SystemExit("readiness module must not follow redirects")
+
+    service = (ROOT / "deploy" / "orion-monitor.service").read_text(encoding="utf-8")
+    for required in (
+        "EnvironmentFile=/etc/orion2/ops.env",
+        "ExecStart=${ORION_OPS_ROOT}/current/scripts/deploy/monitor.sh run",
+        "Restart=on-failure",
+        "MemoryMax=64MiB",
+        "ReadWritePaths=${ORION_OPS_ROOT}/current",
+    ):
+        if required not in service:
+            raise SystemExit(f"monitor service is missing: {required}")
+    monitor = (ROOT / "scripts" / "deploy" / "monitor.sh").read_text(encoding="utf-8")
+    for required in (
+        "monitor-signals.jsonl",
+        "monitor-signals.tmp",
+        "container_exit",
+        "container_restart",
+        "shutdown_deadline",
+        "dependency_kind",
+        "docker",
+        "events",
+        "health-check",
+        "--ready",
+        '"ss", "-H", "-ltnp"',
+        "descendants(pid)",
+        "os.replace",
+    ):
+        if required not in monitor:
+            raise SystemExit(f"monitor signal source is missing: {required}")
+    if ".prom" in monitor:
+        raise SystemExit("monitor must not publish a .prom textfile")
+    for forbidden in ("/opt/orion2", "/run/media/", "/home/"):
+        if forbidden in monitor or forbidden in service:
+            raise SystemExit("monitor paths must use only the approved current root")
+
+
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] != "logs":
-        raise SystemExit("usage: scripts/deploy/check-observability.py logs")
-    check_compose_logging()
-    check_rotation()
-    print("observability logs ok")
+    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals"):
+        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals")
+    if sys.argv[1] == "logs":
+        check_compose_logging()
+        check_rotation()
+        print("observability logs ok")
+    else:
+        check_compose_logging()
+        check_signal_sources()
+        print("observability signals ok")
 
 
 if __name__ == "__main__":

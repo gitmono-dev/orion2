@@ -1365,7 +1365,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `deploy/compose.yaml`、`deploy/blackbox.yaml`、`deploy/orion-monitor.service`、`scripts/deploy/monitor.sh`、`scripts/deploy/check-observability.py`、`scripts/deploy/monitor-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `deploy/compose.yaml`、`deploy/blackbox.yaml`、`deploy/logging.yaml`、`deploy/orion-monitor.service`、`scripts/deploy/monitor.sh`、`scripts/deploy/check-observability.py`、`scripts/deploy/monitor-smoke.sh`、`scripts/deploy/check-proxy.py`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
