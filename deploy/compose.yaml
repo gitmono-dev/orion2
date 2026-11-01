@@ -54,7 +54,7 @@ services:
       ORION_STORAGE_ENDPOINT: http://127.0.0.1:9000
     volumes:
       - ${ORION_SECRET_DIR:-/etc/orion2/secrets}:/run/secrets:ro
-      - ./bootstrap-storage.sh:/opt/orion2/bootstrap-storage.sh:ro
+      - ../scripts/deploy/bootstrap-storage.sh:/opt/orion2/bootstrap-storage.sh:ro
     entrypoint: ["/bin/sh", "/opt/orion2/bootstrap-storage.sh"]
 
   server:

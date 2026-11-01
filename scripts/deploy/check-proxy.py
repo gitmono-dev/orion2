@@ -38,6 +38,9 @@ def validate(compose_text, nginx_text):
             raise ValueError(f"{service} must use its pinned digest")
     if "ORION_SERVER_IMAGE" not in compose_text or "must be an immutable digest" not in compose_text:
         raise ValueError("server image must require an immutable digest")
+    bootstrap_mount = "../scripts/deploy/bootstrap-storage.sh:/opt/orion2/bootstrap-storage.sh:ro"
+    if compose_text.count(bootstrap_mount) != 1 or not (ROOT / "scripts" / "deploy" / "bootstrap-storage.sh").is_file():
+        raise ValueError("storage bootstrap mount must resolve to the tracked script")
     for setting in ("listen_addresses=127.0.0.1", "RUSTFS_ADDRESS: 127.0.0.1:9000", "ORION_LISTEN: 127.0.0.1:8080"):
         if setting not in compose_text:
             raise ValueError(f"missing loopback setting: {setting}")
@@ -66,6 +69,7 @@ def main():
     validate(compose_text, nginx_text)
     require_rejected(compose_text.replace("network_mode: host", "network_mode: bridge", 1), nginx_text)
     require_rejected(compose_text.replace("sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14", "latest"), nginx_text)
+    require_rejected(compose_text.replace("../scripts/deploy/bootstrap-storage.sh", "./missing-bootstrap.sh", 1), nginx_text)
     require_rejected(compose_text, nginx_text.replace("/v1/health", "/v1/ready", 1))
     environment = os.environ.copy()
     environment.update(
