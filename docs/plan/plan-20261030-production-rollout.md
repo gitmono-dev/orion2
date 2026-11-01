@@ -4251,7 +4251,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 对 SSE gap timeout、满载缺 next、lagged、慢 client 与断连执行有界失败和 upstream 清理。
 
@@ -4261,22 +4261,25 @@
 
 | 事实 | 证据 |
 |---|---|
-| 有界缓冲仍需证明每种缺口都关闭流并释放任务 | `crates/orion-server/src/sse.rs` |
+| 15 秒 gap timeout、256 满载缺 next 与 lagged 都输出既有 `unavailable` 帧后结束流；`sender.closed()` 会唤醒并释放 producer，慢 client 与立即断连均保持任务及内存有界 | `crates/orion-server/src/sse.rs`、`scripts/deploy/check-streaming.sh failure`，5/5 通过 |
+| 真实 SSE client 断连后重新连接收到 keepalive，没有业务事件，资源与测试基础设施完成清理 | RUN_ID `prd-55-20261101t131801z` |
+| fmt、Clippy、workspace、black-box、整合与证据检查通过；`production_bootstrap` 31/31、`production_healthcheck` 1/1 | RUN_ID `p55-int-20261101t132440z` |
+| 实现提交 `94451329c4756737f2c8ecf900eb2c24fb1eb84a` 的远端 orion2 CI 为 completed/success | [CI run 41311821505](https://github.com/gitmono-dev/orion2/actions/runs/41311821505) |
 
 **Acceptance criteria:**
 
-- [ ] 15 秒 gap timeout 输出 `unavailable`。
-- [ ] 满载缺 next 输出 `unavailable`。
-- [ ] lagged 输出 `unavailable`。
-- [ ] 缺口失败后关闭流。
-- [ ] 慢 client 释放 upstream 任务。
-- [ ] 客户端断连释放 upstream 任务。
-- [ ] 清理后的任务与内存保持有界。
+- [x] 15 秒 gap timeout 输出 `unavailable`。
+- [x] 满载缺 next 输出 `unavailable`。
+- [x] lagged 输出 `unavailable`。
+- [x] 缺口失败后关闭流。
+- [x] 慢 client 释放 upstream 任务。
+- [x] 客户端断连释放 upstream 任务。
+- [x] 清理后的任务与内存保持有界。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-55-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd55_` 退出码 0 且 prd55_* passed >= 1。
-- [ ] `export RUN_ID="prd-55-stream-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh failure` 退出码 0 并验证关闭与清理。
+- [x] `export RUN_ID="prd-55-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd55_` 退出码 0 且 prd55_* passed >= 1。
+- [x] `export RUN_ID="prd-55-stream-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh failure` 退出码 0 并验证关闭与清理。
 
 **Full-suite trigger:** T-5：SSE 缺口失败与清理。
 
