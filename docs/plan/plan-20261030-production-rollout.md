@@ -936,7 +936,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / remote-pending
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 固定项目名 `orion2` 与 host-network 拓扑，upstream/DB/bucket 仅 loopback，proxy 仅监听批准私网，不使用公网 bridge。nginx 与其他第三方镜像固定完整 digest。allowlist 只含 health、tasks、attempt logs/targets 和 workers WS，不含 `/v1/ready`。
 
@@ -953,7 +953,7 @@
 | 授权测试 host 以本地 immutable image 启动五个服务，storage-init 成功且 server healthy；私网 health 为 200、有效 POST tasks 无凭证为 401、ready/未知路径为 404，私网未暴露 5432/9000/8080；最终 nginx 渲染仅有批准 listen，容器、volume 与测试秘密均已清理 | RUN_ID `prd-07-20261101t064902z`；`ORION_PROXY_LISTEN=192.168.1.30:8081`；`ORION_SERVER_IMAGE=orion2/orion-server@sha256:b7586edffaffafe6e45d4e0e3dbf9e99260edddbf1a2da200d56e306671b7090` |
 | 离线实现提交 `197c4fe531d9db3536d8e91497dd3b666ddc5bd0` 的远端 orion2 CI 为 completed/success；该结果不替代 DEP-PRD-01 | [CI run 41217402547](https://github.com/gitmono-dev/orion2/actions/runs/41217402547) |
 | bootstrap 挂载修正提交 `01f4acefea554762c254c08f98e07dcff29001b8` 的远端 orion2 CI 为 completed/success | [CI run 41282996222](https://github.com/gitmono-dev/orion2/actions/runs/41282996222) |
-| 已获当前主机的测试授权及私网/image 输入，但 DEP-PRD-01 的 registry、secret manager、工具 root、expected SHA 与生产分权凭证仍未提供，故只完成测试 host 验收并保留 remote-pending，不宣称生产部署 | 用户测试授权、上述 RUN_ID 与当次环境变量存在性检查（只输出名称，不输出值） |
+| 本卡所需测试 host、批准私网与 server image 均已提供并通过上述实机验收；后续 release/staging/operator 工具 root 与 SHA 由各自任务卡处理，本卡不宣称生产部署 | 用户授权与 RUN_ID `prd-07-20261101t064902z` |
 
 **Acceptance criteria:**
 
