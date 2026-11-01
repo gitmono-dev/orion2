@@ -1269,7 +1269,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只提供结构化脱敏运行日志、request_id/dependency 关联和有界 rotation。
 
@@ -1279,18 +1279,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| 尚无结构化运行日志、dependency 关联和 rotation | 当前 server 与 `docs/operations/` |
+| 每个 HTTP 请求输出一个 JSON，含 request_id、模板 route、status、duration_ms 与固定 dependency_kind；不记录 header、query、payload、secret 或依赖地址 | `crates/orion-server/src/http.rs`、RUN_ID `prd-10-20261101t160748z` 的真实 stderr 验收 1/1 |
+| Compose 强制包含 `deploy/logging.yaml`，合并后全部服务使用 `local`、`max-size=20m`、`max-file=5` | `deploy/compose.yaml`、`deploy/logging.yaml` |
+| 真实 Docker local driver 产生当前与压缩轮替档，大小与 gzip integrity 合格，`docker logs` 样本可读且旧记录被移除 | `python3 scripts/deploy/check-observability.py logs` 退出码 0 |
+| fmt、Clippy、workspace、black-box、整合、隔离、证据、workflow、proxy 与日志检查通过；`production_bootstrap` 39/39、`production_healthcheck` 1/1 | RUN_ID `p10-int-20261101t160854z` |
+| 实现提交 `8d1e48024ce5b25fef72398634a955296be632da` 的远端 orion2 CI 为 completed/success | [CI run 41325753479](https://github.com/gitmono-dev/orion2/actions/runs/41325753479) |
 
 **Acceptance criteria:**
 
-- [ ] 结构化日志含 request_id、route、status、duration 与低基数 dependency_kind，不含 secret 或用户正文。
-- [ ] Compose 强制叠加 `deploy/logging.yaml`，使用 `local` driver、`max-size=20m`、`max-file=5`。
-- [ ] 实际日志样本证明脱敏和 rotation，校验由 PRD-13 集中接入 CI。
+- [x] 结构化日志含 request_id、route、status、duration 与低基数 dependency_kind，不含 secret 或用户正文。
+- [x] Compose 强制叠加 `deploy/logging.yaml`，使用 `local` driver、`max-size=20m`、`max-file=5`。
+- [x] 实际日志样本证明脱敏和 rotation，校验由 PRD-13 集中接入 CI。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-10-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd10_` 退出码 0 且 prd10_* passed >= 1。
-- [ ] `python3 scripts/deploy/check-observability.py logs` 退出码 0，验证字段、脱敏与 rotation。
+- [x] `export RUN_ID="prd-10-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd10_` 退出码 0 且 prd10_* passed >= 1。
+- [x] `python3 scripts/deploy/check-observability.py logs` 退出码 0，验证字段、脱敏与 rotation。
 
 **Full-suite trigger:** T-5：结构化日志与 rotation。
 
