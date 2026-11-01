@@ -100,11 +100,12 @@ def validate_forwarding_profile(nginx_text):
         "proxy_set_header Upgrade $http_upgrade;",
         "proxy_set_header Connection $connection_upgrade;",
         "proxy_buffering off;",
-        "proxy_read_timeout 60s;",
     )
     for directive in directives:
         if nginx_text.count(directive) != 1:
             raise ValueError(f"proxy forwarding directive is missing or duplicated: {directive}")
+    if nginx_text.count("proxy_read_timeout 60s;") != 2:
+        raise ValueError("SSE and worker locations must each have a 60-second read timeout")
     if "access_log on;" in nginx_text or "error_log stderr debug;" in nginx_text:
         raise ValueError("proxy forwarding must not log credentials or payloads")
 

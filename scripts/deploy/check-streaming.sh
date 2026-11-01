@@ -3,8 +3,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-if [[ "${MODE}" != "history" && "${MODE}" != "sse" && "${MODE}" != "failure" && "${MODE}" != "saturation" ]]; then
-  echo "usage: scripts/deploy/check-streaming.sh history|sse|failure|saturation" >&2
+if [[ "${MODE}" != "history" && "${MODE}" != "sse" && "${MODE}" != "failure" && "${MODE}" != "saturation" && "${MODE}" != "heartbeat" ]]; then
+  echo "usage: scripts/deploy/check-streaming.sh history|sse|failure|saturation|heartbeat" >&2
   exit 2
 fi
 
@@ -13,18 +13,28 @@ from pathlib import Path
 import sys
 
 root, mode = Path(sys.argv[1]), sys.argv[2]
-if mode == "saturation":
+if mode in ("saturation", "heartbeat"):
     source = (root / "crates/orion-server/src/ws.rs").read_text(encoding="utf-8")
     for forbidden in ("UnboundedSender", "UnboundedReceiver", "unbounded_channel"):
         if forbidden in source:
             raise SystemExit(f"unbounded worker channel remains: {forbidden}")
-    required = (
-        "const WORKER_OUTBOUND_CAPACITY: usize = 256;",
-        "tokio::sync::mpsc::channel(WORKER_OUTBOUND_CAPACITY)",
-        "connection.try_reserve()?",
-        "permit.send(message)",
-        "tasks.closed.changed()",
-    )
+    if mode == "saturation":
+        required = (
+            "const WORKER_OUTBOUND_CAPACITY: usize = 256;",
+            "tokio::sync::mpsc::channel(WORKER_OUTBOUND_CAPACITY)",
+            "connection.try_reserve()?",
+            "permit.send(message)",
+            "tasks.closed.changed()",
+        )
+    else:
+        required = (
+            "const WS_PROTOCOL_PING_INTERVAL: Duration = Duration::from_secs(5);",
+            "const WS_PROTOCOL_PONG_TIMEOUT: Duration = Duration::from_secs(10);",
+            "Message::Ping(Vec::new().into())",
+            "Some(Ok(Message::Pong(payload))) if payload.is_empty()",
+            "pong_timeout.as_mut().reset",
+            "awaiting_pong = false;",
+        )
 else:
     source = (root / "crates/orion-server/src/sse.rs").read_text(encoding="utf-8")
     for forbidden in ("let mut frames", "HashSet", "seen.insert"):
@@ -63,6 +73,10 @@ if mode == "sse":
     for required_item in ("proxy_buffering off;", "proxy_read_timeout 60s;"):
         if nginx.count(required_item) != 1:
             raise SystemExit(f"missing or duplicated SSE proxy directive: {required_item}")
+if mode == "heartbeat":
+    nginx = (root / "deploy" / "nginx.conf").read_text(encoding="utf-8")
+    if nginx.count("proxy_read_timeout 60s;") != 2:
+        raise SystemExit("SSE and worker proxy read timeouts must both be 60 seconds")
 print(f"streaming {mode} structure ok")
 PY
 
@@ -79,6 +93,9 @@ case "${MODE}" in
     ;;
   saturation)
     cargo test -p orion-server --lib prd22_
+    ;;
+  heartbeat)
+    cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd56_
     ;;
 esac
 printf 'streaming %s ok\n' "${MODE}"

@@ -171,6 +171,21 @@ real WebSocket after its handshake, fills the outbound queue, verifies bounded
 disconnection and that the unsent attempt stays pending, then releases the
 transport and observes closure.
 
+## Worker protocol heartbeat and timeout
+
+An idle worker connection sends an empty WebSocket protocol Ping every five
+seconds. A matching Pong clears the pending timeout; a missing Pong closes the
+connection after ten seconds. Protocol Ping/Pong does not call the business
+`WsMessage::Heartbeat` path and does not update the session heartbeat or lease.
+Client disconnect follows the same bounded upstream cleanup without renewing a
+lease. The worker proxy read timeout is 60 seconds, longer than the protocol
+heartbeat and timeout periods.
+
+`scripts/deploy/check-streaming.sh heartbeat` checks these mechanisms and runs
+`prd56_protocol_heartbeat_and_timeout` against real WebSocket clients. The test
+covers Pong keepalive without a business heartbeat, unchanged lease state and
+expiry across disconnect and Pong timeout, and bounded upstream cleanup.
+
 ## Built-in health check
 
 `orion-server health-check` reads only the non-secret `ORION_LISTEN` value and

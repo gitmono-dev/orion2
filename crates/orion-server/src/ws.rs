@@ -21,6 +21,8 @@ use crate::http::{ApiError, AppState, authorize_with_policy};
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
 const WORKER_OUTBOUND_CAPACITY: usize = 256;
+const WS_PROTOCOL_PING_INTERVAL: Duration = Duration::from_secs(5);
+const WS_PROTOCOL_PONG_TIMEOUT: Duration = Duration::from_secs(10);
 
 type DispatchLock = Arc<Mutex<()>>;
 
@@ -248,9 +250,26 @@ async fn run_connection(
         return;
     };
     let (mut outgoing, mut incoming) = socket.split();
+    let mut ping_interval = tokio::time::interval(WS_PROTOCOL_PING_INTERVAL);
+    ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ping_interval.tick().await;
+    let mut awaiting_pong = false;
+    let pong_timeout = tokio::time::sleep(WS_PROTOCOL_PONG_TIMEOUT);
+    tokio::pin!(pong_timeout);
     loop {
         let event = tokio::select! {
             _ = tasks.closed.changed() => break,
+            _ = ping_interval.tick(), if !awaiting_pong => {
+                if outgoing.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+                awaiting_pong = true;
+                pong_timeout.as_mut().reset(
+                    tokio::time::Instant::now() + WS_PROTOCOL_PONG_TIMEOUT,
+                );
+                continue;
+            }
+            _ = &mut pong_timeout, if awaiting_pong => break,
             event = select(incoming.next(), Box::pin(tasks.messages.recv())) => event,
         };
         match event {
@@ -576,6 +595,9 @@ async fn run_connection(
                     if outgoing.send(Message::Pong(payload)).await.is_err() {
                         break;
                     }
+                }
+                Some(Ok(Message::Pong(payload))) if payload.is_empty() => {
+                    awaiting_pong = false;
                 }
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 _ => {}

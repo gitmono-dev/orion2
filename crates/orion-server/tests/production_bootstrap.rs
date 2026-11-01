@@ -1439,6 +1439,197 @@ async fn prd22_slow_client_disconnects_at_bounded_saturation() {
     pool.close().await;
 }
 
+async fn wait_worker_connection(pool: &sqlx::PgPool, environment_id: &str, expected: i64) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let connected = sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM worker_sessions
+                 WHERE environment_id = $1 AND worker_id = 'worker01' AND status = 'connected'",
+            )
+            .bind(environment_id)
+            .fetch_one(pool)
+            .await
+            .expect("connected session count");
+            if connected == expected {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("worker connection state timeout");
+}
+
+async fn wait_lease(
+    pool: &sqlx::PgPool,
+    environment_id: &str,
+    attempt_id: &str,
+) -> (String, String) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let lease = sqlx::query_as::<_, (String, String)>(
+                "SELECT status, expires_at::text FROM dispatch_leases
+                 WHERE environment_id = $1 AND attempt_id = $2",
+            )
+            .bind(environment_id)
+            .bind(attempt_id)
+            .fetch_optional(pool)
+            .await
+            .expect("lease state");
+            if let Some(lease) = lease {
+                return lease;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("lease creation timeout")
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd56_protocol_heartbeat_and_timeout() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
+    let state = AppState::from_config(&loaded).await.expect("app state");
+    state
+        .migrate(Duration::from_secs(60))
+        .await
+        .expect("migrate");
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("fixture pool");
+    let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
+    let environment_id = unique_id("env-prd56");
+    let task = db
+        .submit_task(SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: unique_id("idem-prd56"),
+            targets: vec!["//app:prd56".to_owned()],
+            request_id: unique_id("req-prd56"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("task");
+    sqlx::query(
+        "INSERT INTO build_log_cursors
+         (attempt_id, environment_id, status, updated_at)
+         VALUES ($1, $2, 'pending', now())",
+    )
+    .bind(&task.attempt_id)
+    .bind(&environment_id)
+    .execute(&pool)
+    .await
+    .expect("log cursor");
+    let address = available_address();
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .expect("listener");
+    let shutdown = state.shutdown().clone();
+    let server = tokio::spawn(orion_server::serve(listener, state.clone()));
+    let (mut worker, task_id, _, _) = open_worker(&session, address, &environment_id).await;
+    assert_eq!(task_id, task.task_id);
+    let last_seen: String = sqlx::query_scalar(
+        "SELECT last_seen_at::text FROM worker_sessions
+         WHERE environment_id = $1 AND worker_id = 'worker01'",
+    )
+    .bind(&environment_id)
+    .fetch_one(&pool)
+    .await
+    .expect("initial session timestamp");
+    let lease: (String, String) = sqlx::query_as(
+        "SELECT status, expires_at::text FROM dispatch_leases
+         WHERE environment_id = $1 AND attempt_id = $2",
+    )
+    .bind(&environment_id)
+    .bind(&task.attempt_id)
+    .fetch_one(&pool)
+    .await
+    .expect("initial lease");
+    for _ in 0..2 {
+        let frame = tokio::time::timeout(Duration::from_secs(7), worker.next())
+            .await
+            .expect("protocol Ping timeout")
+            .expect("protocol Ping connection closed")
+            .expect("protocol Ping frame");
+        let Message::Ping(payload) = frame else {
+            panic!("expected protocol Ping");
+        };
+        assert!(payload.is_empty());
+        worker
+            .send(Message::Pong(payload))
+            .await
+            .expect("protocol Pong");
+    }
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    wait_worker_connection(&pool, &environment_id, 1).await;
+    let after_pong: String = sqlx::query_scalar(
+        "SELECT last_seen_at::text FROM worker_sessions
+         WHERE environment_id = $1 AND worker_id = 'worker01'",
+    )
+    .bind(&environment_id)
+    .fetch_one(&pool)
+    .await
+    .expect("session timestamp after Pong");
+    assert_eq!(after_pong, last_seen);
+    worker.close(None).await.expect("close worker");
+    wait_worker_connection(&pool, &environment_id, 0).await;
+    let after_close: (String, String) = sqlx::query_as(
+        "SELECT status, expires_at::text FROM dispatch_leases
+         WHERE environment_id = $1 AND attempt_id = $2",
+    )
+    .bind(&environment_id)
+    .bind(&task.attempt_id)
+    .fetch_one(&pool)
+    .await
+    .expect("lease after disconnect");
+    assert_eq!(after_close, lease);
+
+    let timeout_environment = unique_id("env-prd56-timeout");
+    let timeout_task = db
+        .submit_task(SubmitTask {
+            environment_id: timeout_environment.clone(),
+            idempotency_key: unique_id("idem-prd56"),
+            targets: vec!["//app:prd56-timeout".to_owned()],
+            request_id: unique_id("req-prd56"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("timeout task");
+    sqlx::query(
+        "INSERT INTO build_log_cursors
+         (attempt_id, environment_id, status, updated_at)
+         VALUES ($1, $2, 'pending', now())",
+    )
+    .bind(&timeout_task.attempt_id)
+    .bind(&timeout_environment)
+    .execute(&pool)
+    .await
+    .expect("timeout log cursor");
+    let (proxy, resume, paused, proxy_task) = start_gated_proxy(address).await;
+    let worker = connect_worker_with_id(&session, proxy, &timeout_environment, "worker01").await;
+    assert!(paused.load(std::sync::atomic::Ordering::SeqCst));
+    wait_worker_connection(&pool, &timeout_environment, 1).await;
+    let timeout_lease = wait_lease(&pool, &timeout_environment, &timeout_task.attempt_id).await;
+    wait_worker_connection(&pool, &timeout_environment, 0).await;
+    let after_timeout = wait_lease(&pool, &timeout_environment, &timeout_task.attempt_id).await;
+    assert_eq!(after_timeout, timeout_lease);
+    drop(worker);
+    let _ = resume.send_replace(true);
+    proxy_task.abort();
+    let _ = proxy_task.await;
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("serve did not stop")
+        .expect("serve task")
+        .expect("serve result");
+    pool.close().await;
+}
+
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
 async fn prd21_cancel_before_waiter_is_not_lost() {

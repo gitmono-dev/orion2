@@ -4353,7 +4353,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-server/src/ws.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`deploy/nginx.conf`、`scripts/deploy/check-streaming.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `crates/orion-server/src/ws.rs`、`crates/orion-server/tests/production_bootstrap.rs`、`deploy/nginx.conf`、`scripts/deploy/check-streaming.sh`、`scripts/deploy/check-proxy.py`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
