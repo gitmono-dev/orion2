@@ -1399,7 +1399,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只负责 textfile 目录/文件属主和 mode，保证 node-exporter 的实际身份可读取。
 
@@ -1409,18 +1409,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| 常见 `mktemp` 文件为 root:root/0600，node-exporter 无法读取 | PRD-26 的 textfile 发布需求 |
+| 目录与父目录均为 `root:65534/0750`，临时及最终文件为 `root:65534/0640`；只有 root 写入，65534 组只读 | `scripts/deploy/monitor.sh`、root fixture runner 的 stat 验收 |
+| 实际 `65534:65534` 能读取最终文件，root-owned 测试目录以限定 runner 清理 | RUN_ID `prd-33-20261101t172138z` |
+| signals 回归通过，既有 blackbox、事件与监听语义未变 | RUN_ID `prd-33-signals-20261101t172238z` |
+| fmt、Clippy、workspace、black-box、整合、隔离、证据、workflow、proxy、signals、textfile 与 logs 检查通过；`production_bootstrap` 39/39、`production_healthcheck` 1/1 | RUN_ID `p33-int-20261101t172238z` |
+| 实现提交 `f18e8e964c41706a3331f649cc28cdaea6e84cdc` 的远端 orion2 CI 为 completed/success | [CI run 41332655664](https://github.com/gitmono-dev/orion2/actions/runs/41332655664) |
 
 **Acceptance criteria:**
 
-- [ ] textfile 目录的完整 ACL 快照等于 `root:65534/0750`。
-- [ ] 临时文件与最终 `.prom` 的完整 ACL 快照等于 `root:65534/0640`。
-- [ ] 实际 65534:65534 身份能读取最终文件。
+- [x] textfile 目录的完整 ACL 快照等于 `root:65534/0750`。
+- [x] 临时文件与最终 `.prom` 的完整 ACL 快照等于 `root:65534/0640`。
+- [x] 实际 65534:65534 身份能读取最终文件。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-observability.py textfile` 退出码 0，校验目录/文件属主与 mode。
-- [ ] `export RUN_ID="prd-33-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh textfile` 退出码 0，验证实际身份读取和 stat。
+- [x] `python3 scripts/deploy/check-observability.py textfile` 退出码 0，校验目录/文件属主与 mode。
+- [x] `export RUN_ID="prd-33-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh textfile` 退出码 0，验证实际身份读取和 stat。
 
 **Full-suite trigger:** T-5：textfile ACL 与身份。
 
