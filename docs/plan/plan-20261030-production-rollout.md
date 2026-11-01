@@ -4175,7 +4175,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 验证 Authorization、X-Request-Id、Last-Event-ID、Upgrade/Connection 的正确转发及 proxy/server/bucket 三段可达。
 
@@ -4185,22 +4185,26 @@
 
 | 事实 | 证据 |
 |---|---|
-| 仅监听正确地址不能证明认证与流式请求能穿过 proxy | PRD-07 的 nginx 配置 |
+| HTTP/1.1 显式转发 Authorization、X-Request-Id、Last-Event-ID 与 Upgrade；Connection 按 WS upgrade map 处理，其他请求为 close；每个缺失指令与启用 access log 的负例均被拒绝 | `deploy/nginx.conf`、`python3 scripts/deploy/check-proxy.py forwarding` |
+| 真实 orion-server 使用专属测试 DB role 与 S3 身分完成 migration、sentinel 与 preflight roundtrip，证明 server 到 bucket 可达；经 TLS proxy 的授权 task 创建为 200，证明 proxy 到 server 及 Authorization/X-Request-Id 可达 | RUN_ID `prd-54-20261101t094747z` |
+| 非法 Last-Event-ID 经 proxy 返回 400，真实 WS handshake 返回 101；proxy/server 日志不含 token、password 或 secret canary，容器、测试身分与秘密均清理 | RUN_ID `prd-54-20261101t094747z` |
+| fmt、Clippy、workspace、black-box、整合与证据检查通过；`production_bootstrap` 28/28、`production_healthcheck` 1/1 | RUN_ID `p54-int-20261101t095252z` |
+| 实现提交 `e60dfa35cb5b84c5426482e0a9f5b38ad5d51f89` 的远端 orion2 CI 为 completed/success | [CI run 41295421709](https://github.com/gitmono-dev/orion2/actions/runs/41295421709) |
 
 **Acceptance criteria:**
 
-- [ ] Authorization 按契约转发。
-- [ ] X-Request-Id 按契约转发。
-- [ ] Last-Event-ID 按契约转发。
-- [ ] Upgrade/Connection 按 WS 契约转发。
-- [ ] proxy 到 server 的请求可达。
-- [ ] server 到 bucket 的请求可达。
-- [ ] 转发与访问日志不泄露 secret。
+- [x] Authorization 按契约转发。
+- [x] X-Request-Id 按契约转发。
+- [x] Last-Event-ID 按契约转发。
+- [x] Upgrade/Connection 按 WS 契约转发。
+- [x] proxy 到 server 的请求可达。
+- [x] server 到 bucket 的请求可达。
+- [x] 转发与访问日志不泄露 secret。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-proxy.py forwarding` 退出码 0 并覆盖四类 header 与脱敏。
-- [ ] `export RUN_ID="prd-54-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh forwarding` 退出码 0 并验证三段可达。
+- [x] `python3 scripts/deploy/check-proxy.py forwarding` 退出码 0 并覆盖四类 header 与脱敏。
+- [x] `export RUN_ID="prd-54-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh forwarding` 退出码 0 并验证三段可达。
 
 **Full-suite trigger:** T-5：proxy 转发与网络可达。
 
