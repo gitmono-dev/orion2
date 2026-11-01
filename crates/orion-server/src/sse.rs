@@ -124,24 +124,32 @@ async fn logs_inner(
         )
     })
     .flatten();
-    let body = event_writer(history.chain(live), writer_shutdown);
-    Ok(Response::builder()
+    let EventWriter { body, task } = event_writer(history.chain(live), writer_shutdown);
+    let mut response = Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/event-stream")
         .body(body)
-        .expect("valid SSE response"))
+        .expect("valid SSE response");
+    response.extensions_mut().insert(std::sync::Arc::new(task));
+    Ok(response)
 }
 
-fn event_writer<S>(events: S, shutdown: crate::Shutdown) -> Body
+struct EventWriter {
+    body: Body,
+    task: tokio::task::JoinHandle<()>,
+}
+
+fn event_writer<S>(events: S, shutdown: crate::Shutdown) -> EventWriter
 where
     S: futures_util::Stream<Item = Result<String, Infallible>> + Send + 'static,
 {
     let (sender, receiver) = tokio::sync::mpsc::channel(orion_logs::HUB_CAPACITY);
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         let mut events = Box::pin(events);
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => break,
+                _ = sender.closed() => break,
                 event = events.next() => {
                     match event {
                         Some(event) => {
@@ -160,7 +168,10 @@ where
             }
         }
     });
-    Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(receiver))
+    EventWriter {
+        body: Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(receiver)),
+        task,
+    }
 }
 
 struct History<F> {
@@ -793,5 +804,83 @@ mod tests {
             orion_contracts::encode_sse_event(&complete(1))
         );
         assert_ended(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn prd55_gap_timeout_stops_after_unavailable() {
+        let (sender, receiver) = tokio::sync::broadcast::channel(1);
+        sender.send(chunk(2)).expect("publish gapped chunk");
+        let mut events = super::live_events_with_timing(
+            receiver,
+            0,
+            0,
+            None,
+            Duration::from_secs(3600),
+            Duration::from_millis(20),
+        );
+        assert_eq!(
+            next_frame(&mut events).await,
+            "data: {\"code\":\"unavailable\"}\n\n"
+        );
+        assert_ended(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn prd55_full_buffer_stops_after_unavailable() {
+        let (sender, receiver) = tokio::sync::broadcast::channel(512);
+        sender.send(chunk(257)).expect("publish out-of-order chunk");
+        for sequence in 2..=258 {
+            sender
+                .send(chunk(sequence))
+                .expect("publish buffered chunk");
+        }
+        let mut events = live_events(receiver, 0, 0, None);
+        assert_eq!(
+            next_frame(&mut events).await,
+            "data: {\"code\":\"unavailable\"}\n\n"
+        );
+        assert_ended(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn prd55_lagged_stops_after_unavailable() {
+        let (sender, receiver) = tokio::sync::broadcast::channel(1);
+        for sequence in 1..=2 {
+            sender.send(chunk(sequence)).expect("publish");
+        }
+        let mut events = live_events(receiver, 0, 0, None);
+        assert_eq!(
+            next_frame(&mut events).await,
+            "data: {\"code\":\"unavailable\"}\n\n"
+        );
+        assert_ended(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn prd55_disconnect_releases_writer() {
+        let shutdown = crate::Shutdown::new(Duration::from_secs(10));
+        let super::EventWriter { body, task } = super::event_writer(
+            futures_util::stream::pending::<Result<String, Infallible>>(),
+            shutdown,
+        );
+        drop(body);
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("writer did not stop after client disconnect")
+            .expect("writer task");
+    }
+
+    #[tokio::test]
+    async fn prd55_slow_client_releases_writer_and_stays_bounded() {
+        let shutdown = crate::Shutdown::new(Duration::from_secs(10));
+        let events = futures_util::stream::iter(
+            (1..=1000).map(|sequence| Ok::<String, Infallible>(sequence.to_string())),
+        );
+        let super::EventWriter { body, task } = super::event_writer(events, shutdown);
+        drop(body);
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("writer did not stop after slow client disconnect")
+            .expect("writer task");
     }
 }

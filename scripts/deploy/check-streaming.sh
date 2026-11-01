@@ -3,8 +3,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-if [[ "${MODE}" != "history" && "${MODE}" != "sse" ]]; then
-  echo "usage: scripts/deploy/check-streaming.sh history|sse" >&2
+if [[ "${MODE}" != "history" && "${MODE}" != "sse" && "${MODE}" != "failure" ]]; then
+  echo "usage: scripts/deploy/check-streaming.sh history|sse|failure" >&2
   exit 2
 fi
 
@@ -25,7 +25,7 @@ if mode == "history":
         "page.pop_front()",
         "(state.read_page)(cursor).await",
     )
-else:
+elif mode == "sse":
     required = (
         "orion_logs::HUB_CAPACITY",
         "tokio::sync::mpsc::channel(orion_logs::HUB_CAPACITY)",
@@ -34,6 +34,13 @@ else:
         "SSE_KEEPALIVE_INTERVAL",
         "gap_expired",
         ": keepalive\\n\\n",
+    )
+else:
+    required = (
+        "sender.closed()",
+        "gap_expired",
+        "state.buffered.len() >= orion_logs::HUB_CAPACITY",
+        "data: {\\\"code\\\":\\\"unavailable\\\"}\\n\\n",
     )
 for required_item in required:
     if required_item not in source:
@@ -47,9 +54,15 @@ print(f"streaming {mode} structure ok")
 PY
 
 cd "${ROOT}"
-if [[ "${MODE}" == "history" ]]; then
-  cargo test -p orion-server --lib prd25_
-else
-  cargo test -p orion-server --lib prd08_
-fi
+case "${MODE}" in
+  history)
+    cargo test -p orion-server --lib prd25_
+    ;;
+  sse)
+    cargo test -p orion-server --lib prd08_
+    ;;
+  failure)
+    cargo test -p orion-server --lib prd55_
+    ;;
+esac
 printf 'streaming %s ok\n' "${MODE}"

@@ -140,6 +140,22 @@ overflow, gap-timeout, and keepalive tests. The `prd08_live_keepalive`
 integration test verifies the real five-second comment frame through the public
 SSE endpoint without producing a business event or changing sequence/cursor.
 
+## Gap failure and disconnect cleanup
+
+A known sequence gap times out after 15 seconds, a full 256-event reorder
+buffer fails closed, and broadcast lag emits the same unavailable frame. Each
+failure ends the stream without adding a second error schema or any secret or
+payload. The writer also watches `sender.closed()`, so a dropped client wakes
+and stops the producer even while it is waiting for the next event. Slow-client
+and immediate-disconnect paths therefore release the upstream task and keep the
+remaining memory bounded.
+
+`scripts/deploy/check-streaming.sh failure` covers gap timeout, full-buffer,
+lagged, immediate-disconnect, and slow-client cleanup. The
+`prd55_disconnect_recovery` integration test closes a real SSE client, opens a
+new connection, and verifies that the next keepalive arrives normally without a
+business event or leaked task.
+
 ## Built-in health check
 
 `orion-server health-check` reads only the non-secret `ORION_LISTEN` value and

@@ -1217,6 +1217,74 @@ async fn prd08_live_keepalive() {
 
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
+async fn prd55_disconnect_recovery() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
+    let state = AppState::from_config(&loaded).await.expect("app state");
+    state
+        .migrate(Duration::from_secs(60))
+        .await
+        .expect("migrate");
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("fixture pool");
+    let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
+    let environment_id = unique_id("env-prd55");
+    let task = db
+        .submit_task(SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: unique_id("idem-prd55"),
+            targets: vec!["//app:prd55".to_owned()],
+            request_id: unique_id("req-prd55-task"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("task");
+    sqlx::query(
+        "INSERT INTO build_log_cursors
+         (attempt_id, environment_id, status, updated_at)
+         VALUES ($1, $2, 'pending', now())",
+    )
+    .bind(&task.attempt_id)
+    .bind(&environment_id)
+    .execute(&pool)
+    .await
+    .expect("log cursor");
+    let address = available_address();
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .expect("listener");
+    let shutdown = state.shutdown().clone();
+    let server = tokio::spawn(orion_server::serve(listener, state.clone()));
+    let (disconnected, _) =
+        open_sse_after(&session, address, &environment_id, &task.attempt_id, None).await;
+    drop(disconnected);
+    let (mut recovered_stream, mut recovered_body) =
+        open_sse_after(&session, address, &environment_id, &task.attempt_id, None).await;
+    let mut frame = [0_u8; 1024];
+    let read = tokio::time::timeout(Duration::from_secs(7), recovered_stream.read(&mut frame))
+        .await
+        .expect("recovered SSE timeout")
+        .expect("recovered SSE read");
+    assert!(read > 0, "recovered stream closed");
+    recovered_body.extend_from_slice(&frame[..read]);
+    let recovered_text = String::from_utf8(recovered_body).expect("recovered SSE UTF-8");
+    assert!(recovered_text.contains(": keepalive\n\n"));
+    assert!(decoded_sse(recovered_text.as_bytes()).is_empty());
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("serve did not stop")
+        .expect("serve task")
+        .expect("serve result");
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
 async fn prd21_cancel_before_waiter_is_not_lost() {
     let shutdown = orion_server::Shutdown::new(Duration::from_secs(1));
     shutdown.cancel();
