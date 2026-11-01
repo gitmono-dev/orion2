@@ -81,6 +81,28 @@ rotation, then removes the container, upstream, CA, certificates, and keys.
 The fixture upstream is not production-caller or production-deployment
 evidence.
 
+## Forwarding and reachability
+
+The proxy uses HTTP/1.1 and explicitly forwards `Authorization`, `X-Request-Id`,
+`Last-Event-ID`, and `Upgrade`. A single map turns `Connection` into `upgrade`
+only for a WebSocket upgrade request and uses `close` otherwise. No forwarding
+headers, DTOs, or payload schemas are changed. Access logging remains disabled,
+and debug logging is not used for bearer credentials or payloads.
+
+`python3 scripts/deploy/check-proxy.py forwarding` validates the complete header
+snapshot and rejects each missing forwarding directive or enabled access log.
+`export RUN_ID="prd-54-$(date -u +%Y%m%dt%H%M%Sz)" &&
+scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh forwarding` builds
+and starts the real `orion-server` with a dedicated test DB role and S3 identity.
+Successful migration, sentinel, and preflight roundtrip prove server-to-bucket
+reachability. An authorized task creation through the TLS proxy proves
+proxy-to-server reachability and forwards `Authorization` and `X-Request-Id`.
+An invalid SSE cursor returns 400, proving `Last-Event-ID` reaches the server,
+and a real WebSocket handshake returns 101. The test also scans proxy and server
+logs for token, password, and secret canaries. The container, server process,
+test identities, tokens, certificates, and other RUN_ID resources are removed
+on exit.
+
 ## Built-in health check
 
 `orion-server health-check` reads only the non-secret `ORION_LISTEN` value and

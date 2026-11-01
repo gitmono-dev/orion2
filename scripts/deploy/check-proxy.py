@@ -53,6 +53,7 @@ def validate(compose_text, nginx_text):
     if "access_log off;" not in nginx_text:
         raise ValueError("proxy access logging must be disabled")
     validate_tls_profile(compose_text, nginx_text)
+    validate_forwarding_profile(nginx_text)
 
 
 def validate_tls_profile(compose_text, nginx_text):
@@ -84,6 +85,25 @@ def validate_tls_profile(compose_text, nginx_text):
             raise ValueError(f"proxy TLS directive is missing or duplicated: {directive}")
     if "server_name _;" in nginx_text or "allow all;" in nginx_text:
         raise ValueError("proxy must not allow an arbitrary Host or source")
+
+
+def validate_forwarding_profile(nginx_text):
+    directives = (
+        "map $http_upgrade $connection_upgrade {",
+        "default upgrade;",
+        "'' close;",
+        "proxy_http_version 1.1;",
+        "proxy_set_header Authorization $http_authorization;",
+        "proxy_set_header X-Request-Id $http_x_request_id;",
+        "proxy_set_header Last-Event-ID $http_last_event_id;",
+        "proxy_set_header Upgrade $http_upgrade;",
+        "proxy_set_header Connection $connection_upgrade;",
+    )
+    for directive in directives:
+        if nginx_text.count(directive) != 1:
+            raise ValueError(f"proxy forwarding directive is missing or duplicated: {directive}")
+    if "access_log on;" in nginx_text or "error_log stderr debug;" in nginx_text:
+        raise ValueError("proxy forwarding must not log credentials or payloads")
 
 
 def require_rejected(compose_text, nginx_text):
@@ -197,13 +217,32 @@ def tls():
     print("proxy tls ok")
 
 
+def forwarding():
+    nginx_text = NGINX.read_text(encoding="utf-8")
+    compose_text = COMPOSE.read_text(encoding="utf-8")
+    validate(compose_text, nginx_text)
+    for directive in (
+        "proxy_set_header Authorization $http_authorization;",
+        "proxy_set_header X-Request-Id $http_x_request_id;",
+        "proxy_set_header Last-Event-ID $http_last_event_id;",
+        "proxy_set_header Upgrade $http_upgrade;",
+        "proxy_set_header Connection $connection_upgrade;",
+    ):
+        require_rejected(compose_text, nginx_text.replace(directive, ""))
+    require_rejected(compose_text, nginx_text.replace("access_log off;", "access_log on;"))
+    subprocess.run(["bash", "-n", str(ROOT / "scripts" / "deploy" / "proxy-smoke.sh")], cwd=ROOT, check=True)
+    print("proxy forwarding ok")
+
+
 def main():
     if sys.argv[1:] == ["topology"]:
         topology()
     elif sys.argv[1:] == ["tls"]:
         tls()
+    elif sys.argv[1:] == ["forwarding"]:
+        forwarding()
     else:
-        raise SystemExit("usage: scripts/deploy/check-proxy.py topology|tls")
+        raise SystemExit("usage: scripts/deploy/check-proxy.py topology|tls|forwarding")
 
 
 if __name__ == "__main__":

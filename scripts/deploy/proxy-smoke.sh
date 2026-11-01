@@ -235,7 +235,251 @@ PY
     [[ "${rotated}" == "1" ]] || fail "proxy did not present the rotated certificate"
     printf 'proxy tls ok\n'
     ;;
+  forwarding)
+    [[ "$#" -eq 0 ]] || fail "usage: proxy-smoke.sh forwarding"
+    [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]] || fail "RUN_ID is required and must be valid"
+    source "${ROOT}/scripts/test-infra/common.sh"
+    load_manifest
+    MANIFEST_DIR="${ROOT}/.tmp/test-infra/${RUN_ID}"
+    WORK="${MANIFEST_DIR}/forwarding"
+    [[ ! -e "${WORK}" ]] || fail "forwarding work directory already exists"
+    mkdir -p "${WORK}/secrets" "${WORK}/ca"
+    CONTAINER="orion2-forwarding-${RUN_ID}"
+    UPSTREAM_PID=""
+    trap cleanup EXIT
+    [[ -z "$(docker ps -aq --filter "name=^/${CONTAINER}$")" ]] || fail "proxy container already exists"
+    python3 - "${WORK}" "${POSTGRES_PORT}" "${ORION_TEST_PG_DB}" <<'PY'
+import os
+from pathlib import Path
+import secrets
+import sys
+
+work = Path(sys.argv[1])
+pg_port, database = sys.argv[2:]
+password = secrets.token_hex(24)
+values = {
+    "database-url": f"postgresql://orion2_forwarding:{password}@127.0.0.1:{pg_port}/{database}",
+    "jwt-hmac": secrets.token_hex(48),
+    "s3-access": f"orion2-forwarding-{os.environ['RUN_ID']}",
+    "s3-secret": secrets.token_hex(32),
+}
+for name, value in values.items():
+    path = work / "secrets" / name
+    with open(path, "w", encoding="utf-8") as output:
+        output.write(value)
+    path.chmod(0o600)
+sql = (
+    f"CREATE ROLE orion2_forwarding LOGIN PASSWORD '{password}';\n"
+    f'GRANT CONNECT ON DATABASE "{database}" TO orion2_forwarding;\n'
+    "GRANT USAGE, CREATE ON SCHEMA public TO orion2_forwarding;\n"
+)
+path = work / "create-role.sql"
+path.write_text(sql, encoding="utf-8")
+path.chmod(0o600)
+PY
+    timeout 30 docker exec -i "orion2-${RUN_ID}-postgres-1" \
+      psql -U orion2 -d "${ORION_TEST_PG_DB}" -v ON_ERROR_STOP=1 \
+      < "${WORK}/create-role.sql" >/dev/null
+    STORAGE_CONTAINER="orion2-${RUN_ID}-rustfs-init-1"
+    timeout 30 docker exec "${STORAGE_CONTAINER}" /bin/sh -c \
+      'umask 077; printf "%s" "${ORION_TEST_S3_ACCESS_KEY_ID}" > /tmp/prd54-admin-id; printf "%s" "${ORION_TEST_S3_SECRET_ACCESS_KEY}" > /tmp/prd54-admin-secret'
+    chmod 0644 "${WORK}/secrets/s3-access" "${WORK}/secrets/s3-secret"
+    timeout 30 docker cp "${WORK}/secrets/s3-access" "${STORAGE_CONTAINER}:/tmp/prd54-server-id" >/dev/null
+    timeout 30 docker cp "${WORK}/secrets/s3-secret" "${STORAGE_CONTAINER}:/tmp/prd54-server-secret" >/dev/null
+    timeout 30 docker cp "${ROOT}/scripts/deploy/bootstrap-storage.sh" "${STORAGE_CONTAINER}:/tmp/prd54-bootstrap.sh" >/dev/null
+    timeout 180 docker exec \
+      -e ORION_STORAGE_ADMIN_ACCESS_KEY_FILE=/tmp/prd54-admin-id \
+      -e ORION_STORAGE_ADMIN_SECRET_KEY_FILE=/tmp/prd54-admin-secret \
+      -e ORION_STORAGE_SERVER_ACCESS_KEY_FILE=/tmp/prd54-server-id \
+      -e ORION_STORAGE_SERVER_SECRET_KEY_FILE=/tmp/prd54-server-secret \
+      -e ORION_STORAGE_BUCKET="${ORION_TEST_S3_BUCKET}" \
+      -e ORION_STORAGE_POLICY_NAME="orion2-${RUN_ID}-server" \
+      -e ORION_STORAGE_ENDPOINT=http://rustfs:9000 \
+      "${STORAGE_CONTAINER}" /bin/sh /tmp/prd54-bootstrap.sh
+    timeout 30 docker exec --user 0 "${STORAGE_CONTAINER}" /bin/sh -c \
+      'rm -f /tmp/prd54-admin-id /tmp/prd54-admin-secret /tmp/prd54-server-id /tmp/prd54-server-secret /tmp/prd54-bootstrap.sh'
+    cargo build -p orion-server
+    env \
+      ORION_LISTEN=127.0.0.1:8080 \
+      ORION_DATABASE_URL_FILE="${WORK}/secrets/database-url" \
+      ORION_JWT_HMAC_SECRET_FILE="${WORK}/secrets/jwt-hmac" \
+      ORION_JWT_ISSUER=https://orion2.internal/issuer \
+      ORION_JWT_AUDIENCE=orion.v1.server \
+      ORION_JWT_CURRENT_KEY_ID=orion2-current \
+      ORION_S3_ENDPOINT="${RUSTFS_ENDPOINT}" \
+      ORION_S3_BUCKET="${ORION_TEST_S3_BUCKET}" \
+      ORION_S3_ACCESS_KEY_ID_FILE="${WORK}/secrets/s3-access" \
+      ORION_S3_SECRET_ACCESS_KEY_FILE="${WORK}/secrets/s3-secret" \
+      ORION_DB_MAX_CONNECTIONS=2 \
+      ORION_MIGRATION_TIMEOUT_SECONDS=60 \
+      ORION_SHUTDOWN_TIMEOUT_SECONDS=10 \
+      ORION_LOCK_KEY="prd54-${RUN_ID}" \
+      "${ROOT}/target/debug/orion-server" > "${WORK}/server.log" 2>&1 &
+    UPSTREAM_PID=$!
+    healthy=""
+    for _ in $(seq 1 60); do
+      if ORION_LISTEN=127.0.0.1:8080 "${ROOT}/target/debug/orion-server" health-check >/dev/null 2>&1; then
+        healthy=1
+        break
+      fi
+      if ! kill -0 "${UPSTREAM_PID}" >/dev/null 2>&1; then
+        break
+      fi
+      sleep 1
+    done
+    if [[ "${healthy}" != "1" ]]; then
+      tail -40 "${WORK}/server.log" >&2 || true
+      fail "orion-server did not become healthy"
+    fi
+    RUN_ID="${RUN_ID}" "${ROOT}/scripts/deploy/gen-test-ca.sh" \
+      --output "${WORK}/cert" --ca-dir "${WORK}/ca" --days 1 \
+      --name orion2.internal --ip 192.168.1.30 >/dev/null
+    install -m 0644 "${WORK}/cert/server.crt" "${WORK}/secrets/orion_proxy_tls.crt"
+    install -m 0600 "${WORK}/cert/server.key" "${WORK}/secrets/orion_proxy_tls.key"
+    preflight --cert "${WORK}/secrets/orion_proxy_tls.crt" \
+      --key "${WORK}/secrets/orion_proxy_tls.key" --ca "${WORK}/ca/ca.crt"
+    start_proxy "192.168.1.0/24"
+    wait_for_status 200
+    exec 3> "${WORK}/task-write.token"
+    "${ROOT}/scripts/deploy/issue-token.py" \
+      --secret-file "${WORK}/secrets/jwt-hmac" \
+      --issuer https://orion2.internal/issuer --audience orion.v1.server \
+      --subject service01 --environment-id env01 --scope task.write \
+      --ttl-seconds 900 --key-id orion2-current --output-fd 3
+    exec 3>&-
+    exec 4> "${WORK}/log-read.token"
+    "${ROOT}/scripts/deploy/issue-token.py" \
+      --secret-file "${WORK}/secrets/jwt-hmac" \
+      --issuer https://orion2.internal/issuer --audience orion.v1.server \
+      --subject service01 --environment-id env01 --scope log.read \
+      --ttl-seconds 900 --key-id orion2-current --output-fd 4
+    exec 4>&-
+    exec 5> "${WORK}/runner-connect.token"
+    "${ROOT}/scripts/deploy/issue-token.py" \
+      --secret-file "${WORK}/secrets/jwt-hmac" \
+      --issuer https://orion2.internal/issuer --audience orion.v1.server \
+      --subject worker01 --environment-id env01 --scope runner.connect \
+      --ttl-seconds 900 --key-id orion2-current --output-fd 5
+    exec 5>&-
+    python3 - "${WORK}" <<'PY'
+import base64
+import json
+import os
+from pathlib import Path
+import socket
+import ssl
+import sys
+
+work = Path(sys.argv[1])
+context = ssl.create_default_context(cafile=work / "ca" / "ca.crt")
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def token(name):
+    return (work / name).read_text(encoding="utf-8").strip()
+
+
+def request(method, path, headers, body=b""):
+    with socket.create_connection(("192.168.1.30", 8081), timeout=5) as connection:
+        with context.wrap_socket(connection, server_hostname="orion2.internal") as client:
+            client.settimeout(5)
+            request_headers = {"Host": "orion2.internal", "Connection": "close", **headers}
+            if body and "Content-Length" not in request_headers:
+                request_headers["Content-Length"] = str(len(body))
+            lines = [f"{method} {path} HTTP/1.1"]
+            lines.extend(f"{name}: {value}" for name, value in request_headers.items())
+            client.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("ascii") + body)
+            response = b""
+            while b"\r\n\r\n" not in response:
+                chunk = client.recv(4096)
+                if not chunk:
+                    break
+                response += chunk
+                if len(response) > 1048576:
+                    raise SystemExit("proxy response headers exceeded the test bound")
+            head, _, response_body = response.partition(b"\r\n\r\n")
+            require(head, "proxy returned no response")
+            status = int(head.split(b"\r\n", 1)[0].split(b" ", 2)[1])
+            response_headers = {}
+            for line in head.split(b"\r\n")[1:]:
+                name, _, value = line.partition(b":")
+                response_headers[name.strip().lower().decode("ascii")] = value.strip().decode("ascii")
+            if status == 101 or path.endswith("/logs"):
+                return status, response_headers, response_body
+            length = int(response_headers.get("content-length", "0"))
+            while len(response_body) < length:
+                chunk = client.recv(4096)
+                if not chunk:
+                    break
+                response_body += chunk
+            require(len(response_body) == length, "proxy response body was truncated")
+            return status, response_headers, response_body
+
+
+body = json.dumps({
+    "namespace": "orion.v1",
+    "version": 1,
+    "environment_id": "env01",
+    "targets": ["//app:server"],
+}, separators=(",", ":")).encode()
+status, _, response_body = request("POST", "/v1/tasks", {
+    "Authorization": f"Bearer {token('task-write.token')}",
+    "X-Request-Id": "req54a",
+    "Idempotency-Key": "idem54a",
+    "Content-Type": "application/json",
+}, body)
+require(status == 200, f"authorized task creation returned HTTP {status}")
+attempt = json.loads(response_body)["attempt_id"]
+status, _, _ = request("GET", f"/v1/attempts/{attempt}/logs", {
+    "Authorization": f"Bearer {token('log-read.token')}",
+    "X-Request-Id": "req54b",
+    "Last-Event-ID": "not-a-cursor",
+})
+require(status == 400, f"Last-Event-ID was not forwarded: HTTP {status}")
+key = base64.b64encode(os.urandom(16)).decode("ascii")
+status, headers, _ = request("GET", "/v1/workers", {
+    "Authorization": f"Bearer {token('runner-connect.token')}",
+    "X-Request-Id": "req54c",
+    "Upgrade": "websocket",
+    "Connection": "Upgrade",
+    "Sec-WebSocket-Key": key,
+    "Sec-WebSocket-Version": "13",
+})
+require(status == 101, f"WebSocket upgrade returned HTTP {status}")
+require(headers.get("upgrade", "").lower() == "websocket", "WebSocket Upgrade response is invalid")
+PY
+    python3 - "${WORK}" "${CONTAINER}" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+work, container = Path(sys.argv[1]), sys.argv[2]
+logs = (work / "server.log").read_bytes()
+result = subprocess.run(["docker", "logs", container], capture_output=True, check=True)
+logs += result.stdout + result.stderr
+secrets = [
+    (work / "task-write.token").read_bytes().strip(),
+    (work / "log-read.token").read_bytes().strip(),
+    (work / "runner-connect.token").read_bytes().strip(),
+    (work / "secrets" / "jwt-hmac").read_bytes().strip(),
+    (work / "secrets" / "s3-secret").read_bytes().strip(),
+]
+database_url = (work / "secrets" / "database-url").read_text(encoding="utf-8")
+password = urlsplit(database_url).password
+if password:
+    secrets.append(password.encode())
+for value in secrets:
+    if value and value in logs:
+        raise SystemExit("secret value was found in proxy or server logs")
+PY
+    printf 'proxy forwarding ok\n'
+    ;;
   *)
-    fail "usage: proxy-smoke.sh preflight --cert FILE --key FILE [--ca FILE] [--fixture-ntp yes|no] | tls"
+    fail "usage: proxy-smoke.sh preflight --cert FILE --key FILE [--ca FILE] [--fixture-ntp yes|no] | tls | forwarding"
     ;;
 esac
