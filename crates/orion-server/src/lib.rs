@@ -150,7 +150,10 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
     let mut janitor = janitor::spawn(state.clone());
     let cancellation = shutdown.clone();
     let result = tokio::select! {
-        result = axum::serve(listener, router(state.clone()))
+        result = axum::serve(
+            listener,
+            router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
             .with_graceful_shutdown(async move { cancellation.cancelled().await }) => result,
         _ = &mut janitor.task => {
             if shutdown.is_cancelled() {

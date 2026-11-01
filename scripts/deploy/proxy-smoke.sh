@@ -4,7 +4,7 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NGINX_IMAGE="nginx:1.29.3-alpine@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14"
-MODE="${1:-}"
+MODE="${1:-forwarding}"
 if [[ "$#" -gt 0 ]]; then
   shift
 fi
@@ -331,6 +331,8 @@ PY
       tail -40 "${WORK}/server.log" >&2 || true
       fail "orion-server did not become healthy"
     fi
+    ORION_LISTEN=127.0.0.1:8080 "${ROOT}/target/debug/orion-server" \
+      health-check --ready >/dev/null 2>&1 || fail "orion-server did not become ready"
     RUN_ID="${RUN_ID}" "${ROOT}/scripts/deploy/gen-test-ca.sh" \
       --output "${WORK}/cert" --ca-dir "${WORK}/ca" --days 1 \
       --name orion2.internal --ip 192.168.1.30 >/dev/null
@@ -420,6 +422,9 @@ def request(method, path, headers, body=b""):
             return status, response_headers, response_body
 
 
+status, _, _ = request("GET", "/v1/ready", {})
+require(status == 404, f"proxy exposed internal readiness: HTTP {status}")
+
 body = json.dumps({
     "namespace": "orion.v1",
     "version": 1,
@@ -480,6 +485,6 @@ PY
     printf 'proxy forwarding ok\n'
     ;;
   *)
-    fail "usage: proxy-smoke.sh preflight --cert FILE --key FILE [--ca FILE] [--fixture-ntp yes|no] | tls | forwarding"
+    fail "usage: proxy-smoke.sh [forwarding] | tls | preflight --cert FILE --key FILE [--ca FILE] [--fixture-ntp yes|no]"
     ;;
 esac

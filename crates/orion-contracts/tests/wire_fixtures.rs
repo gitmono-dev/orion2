@@ -3,7 +3,7 @@ mod support;
 
 use orion_contracts::{
     ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogManifest, LogManifestObjectKey,
-    LogObjectKey, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, TEST_JWT_POLICY,
+    LogObjectKey, ReadyResponse, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, TEST_JWT_POLICY,
     TaskCreateRequest, TaskCreateResponse, decode_sse_event, decode_ws_message, encode_sse_event,
     parse_resume_cursor,
 };
@@ -26,6 +26,20 @@ fn inventory_success_fixtures_roundtrip() {
                 let decoded: TaskCreateRequest =
                     serde_json::from_value(encoded).expect("roundtrip");
                 decoded.validate().expect("roundtrip validate");
+            }
+            "http.get.v1.ready" => {
+                for (fixture, status) in [
+                    (item.success_fixture, "ready"),
+                    (item.rejection_fixture, "unavailable"),
+                ] {
+                    let response: ReadyResponse = fixture_value(fixture);
+                    response.validate().expect("readiness response");
+                    assert_eq!(response.status, status);
+                    let encoded = serde_json::to_value(&response).expect("encode");
+                    let decoded: ReadyResponse =
+                        serde_json::from_value(encoded).expect("roundtrip");
+                    decoded.validate().expect("roundtrip validate");
+                }
             }
             "error.envelope" => {
                 let envelope: ErrorEnvelope = fixture_value(item.success_fixture);

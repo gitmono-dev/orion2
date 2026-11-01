@@ -24,6 +24,15 @@ pub const INVENTORY: &[InventoryItem] = &[
         test_target: "wire_fixtures",
     },
     InventoryItem {
+        id: "http.get.v1.ready",
+        owner: "orion-contracts",
+        version: 1,
+        success_fixture: "http/ready.success.json",
+        rejection_fixture: "http/ready.unavailable.json",
+        snapshot: "schema.http.ready-response.json",
+        test_target: "wire_fixtures",
+    },
+    InventoryItem {
         id: "error.envelope",
         owner: "orion-contracts",
         version: 1,

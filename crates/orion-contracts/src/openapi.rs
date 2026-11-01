@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 
 use crate::error::ErrorEnvelope;
 use crate::http::{
-    HealthResponse, RetryRequest, RetryResponse, TargetStatusItem, TargetStatusListResponse,
-    TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
+    HealthResponse, ReadyResponse, RetryRequest, RetryResponse, TargetStatusItem,
+    TargetStatusListResponse, TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
 };
 use crate::jwt::JwtClaims;
 use crate::object_key::{ImageObjectKey, LogManifest, LogManifestObjectKey, LogObjectKey};
@@ -90,6 +90,30 @@ pub fn openapi_v1() -> Value {
                             "content": {
                                 "application/json": {
                                     "schema": { "$ref": "#/components/schemas/HealthResponse" }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "/v1/ready": {
+                "get": {
+                    "operationId": "getReady",
+                    "description": "Loopback-only startup and dependency readiness probe",
+                    "responses": {
+                        "200": {
+                            "description": "Server ready",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/ReadyResponse" }
+                                }
+                            }
+                        },
+                        "503": {
+                            "description": "Startup, database, or object store unavailable",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/ReadyResponse" }
                                 }
                             }
                         }
@@ -236,6 +260,7 @@ pub fn openapi_v1() -> Value {
                 "TaskCreateRequest": schema_for::<TaskCreateRequest>(),
                 "TaskCreateResponse": schema_for::<TaskCreateResponse>(),
                 "HealthResponse": schema_for::<HealthResponse>(),
+                "ReadyResponse": schema_for::<ReadyResponse>(),
                 "TaskGetResponse": schema_for::<TaskGetResponse>(),
                 "RetryRequest": schema_for::<RetryRequest>(),
                 "RetryResponse": schema_for::<RetryResponse>(),

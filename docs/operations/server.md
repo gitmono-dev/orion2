@@ -189,13 +189,26 @@ expiry across disconnect and Pong timeout, and bounded upstream cleanup.
 ## Built-in health check
 
 `orion-server health-check` reads only the non-secret `ORION_LISTEN` value and
-makes one direct request to loopback `/v1/health`; it does not load database,
-S3, or JWT secrets and does not invoke curl, wget, or another helper process.
-Connect, write, and read operations each have a two-second timeout. An HTTP 200
-response exits zero without output. Invalid addresses, connection failures,
-timeouts, and non-200 responses exit non-zero with only `health check failed`,
-without credentials, connection strings, or private addresses. All other
-subcommands or extra arguments are rejected with a fixed usage message.
+makes one direct request to loopback `/v1/health`; `health-check --ready` uses
+`/v1/ready` instead. Neither form loads database, S3, or JWT secrets or invokes
+curl, wget, or another helper process. Connect, write, and read operations each
+have a two-second timeout. An HTTP 200 response exits zero without output.
+Invalid addresses, connection failures, timeouts, and non-200 responses exit
+non-zero with only `health check failed`, without credentials, connection
+strings, or private addresses. All other subcommands or extra arguments are
+rejected with a fixed usage message.
+
+`/v1/health` is only process liveness. `/v1/ready` is accepted only from a
+loopback peer and returns the `ReadyResponse` DTO: 200 with `ready`, or 503
+with `unavailable`. Startup is marked ready only after migration, object-store
+preflight, and listener binding succeed. Each request then runs a two-second
+bounded `SELECT 1` and sentinel HeadObject probe. A failed startup cache,
+database, or sentinel fails closed without exposing dependency details. These
+probes do not rerun migration, write business data, or write objects.
+
+The proxy does not forward `/v1/ready` and returns 404. The default
+`proxy-smoke.sh` run verifies the internal ready check and that proxy rejection
+before the existing forwarding checks.
 
 ## Storage bootstrap and preflight
 

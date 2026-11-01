@@ -5,14 +5,14 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, State, rejection::JsonRejection},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, State, rejection::JsonRejection},
     routing::{get, post},
 };
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use orion_contracts::ids::validate_id;
 use orion_contracts::{
-    ErrorEnvelope, HealthResponse, JwtClaims, RetryRequest, RetryResponse, SERVER_HTTP_JWT_POLICY,
-    TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
+    ErrorEnvelope, HealthResponse, JwtClaims, ReadyResponse, RetryRequest, RetryResponse,
+    SERVER_HTTP_JWT_POLICY, TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
 };
 use orion_db::{OrionDb, RandomIdGenerator, RetryTask, SubmitTask, SystemClock};
 
@@ -21,6 +21,10 @@ type AppLogService = orion_logs::LogService<
     RandomIdGenerator,
     orion_logs::RetryingStore<orion_logs::AwsS3Store>,
 >;
+
+const STARTUP_READY: u8 = 1;
+const STARTUP_FAILED: u8 = 2;
+const READINESS_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Clone)]
 pub struct AppState {
@@ -32,6 +36,7 @@ pub struct AppState {
     workers: crate::ws::WorkerRegistry,
     logs: Option<Arc<AppLogService>>,
     shutdown: crate::Shutdown,
+    startup_readiness: Arc<std::sync::atomic::AtomicU8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +74,7 @@ impl AppState {
             workers: crate::ws::WorkerRegistry::default(),
             logs: None,
             shutdown: crate::Shutdown::new(crate::ServerConfig::SHUTDOWN_TIMEOUT_DEFAULT),
+            startup_readiness: Arc::new(std::sync::atomic::AtomicU8::new(0)),
         })
     }
 
@@ -168,6 +174,22 @@ impl AppState {
         }
     }
 
+    pub fn mark_startup_ready(&self) {
+        self.startup_readiness
+            .store(STARTUP_READY, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn mark_startup_failed(&self) {
+        self.startup_readiness
+            .store(STARTUP_FAILED, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn startup_is_ready(&self) -> bool {
+        self.startup_readiness
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == STARTUP_READY
+    }
+
     pub fn production_snapshot(&self) -> ProductionStateSnapshot {
         ProductionStateSnapshot {
             database_max_connections: self.db.pool().options().get_max_connections(),
@@ -217,6 +239,7 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/v1/health", get(health))
+        .route("/v1/ready", get(ready))
         .route("/v1/tasks", post(create_task))
         .route("/v1/tasks/{task_id}", get(get_task))
         .route("/v1/tasks/{task_id}/retry", post(retry_task))
@@ -232,6 +255,39 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         *self.0
     }
+}
+
+async fn ready(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+) -> Response {
+    if !peer.ip().is_loopback() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if !state.startup_is_ready() {
+        return ready_unavailable();
+    }
+    let database = tokio::time::timeout(
+        READINESS_PROBE_TIMEOUT,
+        sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(state.db().pool()),
+    )
+    .await;
+    if !matches!(database, Ok(Ok(1))) {
+        return ready_unavailable();
+    }
+    let object = tokio::time::timeout(READINESS_PROBE_TIMEOUT, state.preflight_readiness()).await;
+    if !matches!(object, Ok(Ok(()))) {
+        return ready_unavailable();
+    }
+    (StatusCode::OK, Json(ReadyResponse::ready())).into_response()
+}
+
+fn ready_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(ReadyResponse::unavailable()),
+    )
+        .into_response()
 }
 
 async fn health() -> Json<HealthResponse> {

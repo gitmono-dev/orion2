@@ -11,6 +11,7 @@ Servers and MegaUI consume these types; they must not fork wire JSON.
 | ID | Surface | Success fixture | Rejection fixture | Snapshot | Test target |
 |---|---|---|---|---|---|
 | http.post.v1.tasks | `POST /v1/tasks` | `fixtures/http/task.create.success.json` | `fixtures/http/task.create.rejection.empty-targets.json` | `snapshots/schema.http.task-create-request.json` | `wire_fixtures` |
+| http.get.v1.ready | `GET /v1/ready` (loopback only) | `fixtures/http/ready.success.json` | `fixtures/http/ready.unavailable.json` | `snapshots/schema.http.ready-response.json` | `wire_fixtures` |
 | error.envelope | error envelope | `fixtures/error/envelope.success.json` | `fixtures/error/envelope.rejection.missing-code.json` | `snapshots/schema.error-envelope.json` | `schema_snapshot` |
 | error.conflict | persistence conflict | `fixtures/error/conflict.success.json` | `fixtures/error/envelope.rejection.missing-code.json` | `snapshots/schema.error-envelope.json` | `rejection_cases` |
 | error.not_found | persistence not found | `fixtures/error/not_found.success.json` | `fixtures/error/envelope.rejection.missing-code.json` | `snapshots/schema.error-envelope.json` | `rejection_cases` |
@@ -36,17 +37,23 @@ Servers and MegaUI consume these types; they must not fork wire JSON.
 
 ## HTTP contract
 
-Paths are `GET /v1/health`, `POST /v1/tasks`, `GET /v1/tasks/{task_id}`,
-`POST /v1/tasks/{task_id}/retry`, `GET /v1/attempts/{attempt_id}/logs`,
-`GET /v1/attempts/{attempt_id}/targets`, and `GET /v1/workers` (WebSocket).
-Health is public. Every other operation declares a 401 response and requires
-`X-Request-Id`; create also requires `Idempotency-Key`. The logs success
-response is `text/event-stream`.
+Business paths are `GET /v1/health`, `POST /v1/tasks`,
+`GET /v1/tasks/{task_id}`, `POST /v1/tasks/{task_id}/retry`,
+`GET /v1/attempts/{attempt_id}/logs`, `GET /v1/attempts/{attempt_id}/targets`,
+and `GET /v1/workers` (WebSocket). Health is public. The other business
+operations declare a 401 response and require `X-Request-Id`; create also
+requires `Idempotency-Key`. The logs success response is `text/event-stream`.
 
-The production proxy exposes only the paths above. `/v1/ready` and every other
-path return 404 without reaching the server. Database, bucket, and upstream
-listeners are not public proxy targets. The proxy listen address must be an
-approved private address; there is no public bridge-port mapping.
+The server also provides `GET /v1/ready` only to loopback clients. It uses the
+cached startup result, `SELECT 1`, and the readiness sentinel HeadObject probe.
+It returns 200 with `status=ready`, or 503 with `status=unavailable`, without
+dependency addresses, credentials, payloads, or log bodies. These probes do not
+rerun migration or write business data or objects.
+
+The production proxy exposes only the business paths above. `/v1/ready` and
+every other path return 404 without reaching the server. Database, bucket, and
+upstream listeners are not public proxy targets. The proxy listen address must
+be an approved private address; there is no public bridge-port mapping.
 
 `SERVER_HTTP_JWT_POLICY` and `SERVER_RUNNER_JWT_POLICY` use issuer
 `https://orion.test/issuer`, audience `orion.v1.server`, HS256, and a 900-second
@@ -57,6 +64,9 @@ runner scope is `runner.connect`. `TEST_JWT_POLICY` remains audience
 ## HTTP DTOs
 
 `HealthResponse` fields: `namespace`, `version`, `status`.
+
+`ReadyResponse` fields: `namespace`, `version`, `status`; `status` is `ready`
+or `unavailable` and is used for the loopback 200 and 503 responses.
 
 `TaskGetResponse` fields: `namespace`, `version`, `task_id`, `attempt_id`, `status`, `targets`, `created_at`, `updated_at`.
 

@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 
 use orion_contracts::{
     ErrorEnvelope, HealthResponse, INVENTORY, ImageObjectKey, JwtClaims, LogManifest,
-    LogManifestObjectKey, LogObjectKey, RetryRequest, RetryResponse, SseEvent, TargetStatusItem,
-    TargetStatusListResponse, TaskCreateRequest, TaskCreateResponse, TaskGetResponse, WsMessage,
-    openapi_v1, snapshot_path,
+    LogManifestObjectKey, LogObjectKey, ReadyResponse, RetryRequest, RetryResponse, SseEvent,
+    TargetStatusItem, TargetStatusListResponse, TaskCreateRequest, TaskCreateResponse,
+    TaskGetResponse, WsMessage, openapi_v1, snapshot_path,
 };
 use serde_json::Value;
 
@@ -51,6 +51,10 @@ fn json_schema_snapshots_match_generated_types() {
         schema_for::<HealthResponse>(),
     );
     assert_snapshot(
+        "schema.http.ready-response.json",
+        schema_for::<ReadyResponse>(),
+    );
+    assert_snapshot(
         "schema.http.task-get-response.json",
         schema_for::<TaskGetResponse>(),
     );
@@ -91,6 +95,10 @@ fn json_schema_snapshots_match_generated_types() {
 fn http_dto_schema_field_sets_match_adr() {
     assert_fields(
         "schema.http.health-response.json",
+        &["namespace", "status", "version"],
+    );
+    assert_fields(
+        "schema.http.ready-response.json",
         &["namespace", "status", "version"],
     );
     assert_fields(
@@ -159,6 +167,7 @@ fn openapi_http_contract_matches_adr() {
     let actual: BTreeSet<&str> = paths.keys().map(String::as_str).collect();
     let expected: BTreeSet<&str> = [
         "/v1/health",
+        "/v1/ready",
         "/v1/tasks",
         "/v1/tasks/{task_id}",
         "/v1/tasks/{task_id}/retry",
@@ -217,6 +226,10 @@ fn openapi_success_dto_references_match_adr() {
         (
             &document["paths"]["/v1/health"]["get"]["responses"]["200"],
             "HealthResponse",
+        ),
+        (
+            &document["paths"]["/v1/ready"]["get"]["responses"]["200"],
+            "ReadyResponse",
         ),
         (
             &document["paths"]["/v1/tasks"]["post"]["requestBody"],
@@ -293,12 +306,19 @@ fn openapi_security_matches_adr() {
             .get("security")
             .is_none()
     );
+    assert!(
+        document["paths"]["/v1/ready"]["get"]
+            .get("security")
+            .is_none()
+    );
 }
 
 #[test]
 fn openapi_error_status_sets_match_adr() {
     let document = openapi_v1();
-    let cases: [(&str, &str, &[&str]); 5] = [
+    let cases: [(&str, &str, &[&str]); 7] = [
+        ("/v1/health", "get", &[]),
+        ("/v1/ready", "get", &["503"]),
         ("/v1/tasks", "post", &["400", "401", "404", "409", "503"]),
         ("/v1/tasks/{task_id}", "get", &["400", "401", "404"]),
         (

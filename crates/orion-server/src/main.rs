@@ -4,17 +4,28 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 async fn main() {
     let mut arguments = std::env::args();
     let _program = arguments.next();
-    match (arguments.next().as_deref(), arguments.next()) {
-        (Some("health-check"), None) => {
-            if let Err(_error) = health_check().await {
+    match (
+        arguments.next().as_deref(),
+        arguments.next().as_deref(),
+        arguments.next(),
+    ) {
+        (Some("health-check"), None, None) => {
+            if let Err(_error) = health_check(false).await {
                 eprintln!("health check failed");
                 std::process::exit(1);
             }
             return;
         }
-        (None, None) => {}
+        (Some("health-check"), Some("--ready"), None) => {
+            if let Err(_error) = health_check(true).await {
+                eprintln!("health check failed");
+                std::process::exit(1);
+            }
+            return;
+        }
+        (None, None, None) => {}
         _ => {
-            eprintln!("usage: orion-server [health-check]");
+            eprintln!("usage: orion-server [health-check [--ready]]");
             std::process::exit(2);
         }
     }
@@ -136,6 +147,7 @@ async fn start(
         "startup cancelled while binding listener",
     )
     .await?;
+    state.mark_startup_ready();
     Ok(RunningService {
         listener,
         state,
@@ -144,13 +156,15 @@ async fn start(
     })
 }
 
-async fn health_check() -> std::io::Result<()> {
+async fn health_check(ready: bool) -> std::io::Result<()> {
     let failure = || std::io::Error::other("health check failed");
     let address = std::env::var("ORION_LISTEN")
         .ok()
         .and_then(|value| value.parse::<std::net::SocketAddr>().ok())
         .filter(|address| address.ip().is_loopback() && address.port() != 0)
         .ok_or_else(failure)?;
+    let path = if ready { "/v1/ready" } else { "/v1/health" };
+    let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
     let mut stream = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         tokio::net::TcpStream::connect(address),
@@ -160,8 +174,7 @@ async fn health_check() -> std::io::Result<()> {
     .map_err(|_| failure())?;
     tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        stream
-            .write_all(b"GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"),
+        stream.write_all(request.as_bytes()),
     )
     .await
     .map_err(|_| failure())?

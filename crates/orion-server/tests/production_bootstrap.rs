@@ -177,14 +177,21 @@ fn health(address: SocketAddr) -> std::io::Result<String> {
     Ok(response)
 }
 
-async fn async_health(address: SocketAddr) -> std::io::Result<String> {
+async fn async_get(address: SocketAddr, path: &str) -> std::io::Result<String> {
     let mut stream = tokio::net::TcpStream::connect(address).await?;
     stream
-        .write_all(b"GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
         .await?;
     let mut response = String::new();
     stream.read_to_string(&mut response).await?;
     Ok(response)
+}
+
+async fn async_health(address: SocketAddr) -> std::io::Result<String> {
+    async_get(address, "/v1/health").await
 }
 
 fn wait_healthy(child: &mut Child, address: SocketAddr) -> String {
@@ -1437,6 +1444,163 @@ async fn prd22_slow_client_disconnects_at_bounded_saturation() {
         .expect("serve task")
         .expect("serve result");
     pool.close().await;
+}
+
+async fn spawn_readiness_router(
+    state: AppState,
+) -> (SocketAddr, tokio::task::JoinHandle<std::io::Result<()>>) {
+    let address = available_address();
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .expect("readiness listener");
+    let shutdown = state.shutdown().clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            orion_server::router(state).into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move { shutdown.cancelled().await })
+        .await
+    });
+    (address, server)
+}
+
+async fn readiness(address: SocketAddr) -> (u16, orion_contracts::ReadyResponse) {
+    let response = async_get(address, "/v1/ready")
+        .await
+        .expect("readiness response");
+    let status = response
+        .split_whitespace()
+        .nth(1)
+        .expect("readiness status")
+        .parse()
+        .expect("numeric readiness status");
+    let body = serde_json::from_str(response.split_once("\r\n\r\n").expect("readiness body").1)
+        .expect("readiness JSON");
+    (status, body)
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd09_readiness_probes_fail_closed() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    seed_readiness(&config).await;
+    let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
+    let state = AppState::from_config(&loaded).await.expect("app state");
+    state
+        .migrate(Duration::from_secs(60))
+        .await
+        .expect("migrate");
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("fixture pool");
+    let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
+    db.submit_task(SubmitTask {
+        environment_id: unique_id("env-prd09"),
+        idempotency_key: unique_id("idem-prd09"),
+        targets: vec!["//app:prd09".to_owned()],
+        request_id: unique_id("req-prd09"),
+        actor: "service01".to_owned(),
+    })
+    .await
+    .expect("business fixture");
+    state.mark_startup_ready();
+    let (address, server) = spawn_readiness_router(state.clone()).await;
+    assert_eq!(
+        readiness(address).await,
+        (200, orion_contracts::ReadyResponse::ready())
+    );
+    state.mark_startup_failed();
+    assert_eq!(
+        readiness(address).await,
+        (503, orion_contracts::ReadyResponse::unavailable())
+    );
+    assert!(
+        async_health(address)
+            .await
+            .expect("liveness after startup failure")
+            .starts_with("HTTP/1.1 200")
+    );
+    state.mark_startup_ready();
+    orion_logs::ObjectStore::delete(&config_store(&config), orion_logs::READINESS_SENTINEL_KEY)
+        .await
+        .expect("remove sentinel fixture");
+    assert_eq!(
+        readiness(address).await,
+        (503, orion_contracts::ReadyResponse::unavailable())
+    );
+    assert!(
+        async_health(address)
+            .await
+            .expect("liveness after sentinel failure")
+            .starts_with("HTTP/1.1 200")
+    );
+    seed_readiness(&config).await;
+    assert_eq!(
+        readiness(address).await,
+        (200, orion_contracts::ReadyResponse::ready())
+    );
+    let tasks: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks")
+        .fetch_one(&pool)
+        .await
+        .expect("business task count");
+    assert_eq!(tasks, 1);
+    let sentinel =
+        orion_logs::ObjectStore::get(&config_store(&config), orion_logs::READINESS_SENTINEL_KEY)
+            .await
+            .expect("sentinel content");
+    assert_eq!(sentinel, b"orion2 readiness\n");
+    server.abort();
+    let _ = server.await;
+
+    let proxy = start_fault_proxy(&session).await;
+    let database_url = config["ORION_DATABASE_URL"].replacen(
+        &format!(":{}", session.postgres_port()),
+        &format!(":{}", proxy.address.port()),
+        1,
+    );
+    config.insert("ORION_DATABASE_URL".to_owned(), database_url);
+    let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
+    let state = AppState::from_config(&loaded).await.expect("app state");
+    state.mark_startup_ready();
+    let (address, server) = spawn_readiness_router(state).await;
+    let _ = proxy.stall.send_replace(true);
+    assert_eq!(
+        readiness(address).await,
+        (503, orion_contracts::ReadyResponse::unavailable())
+    );
+    assert!(
+        async_health(address)
+            .await
+            .expect("liveness after database failure")
+            .starts_with("HTTP/1.1 200")
+    );
+    server.abort();
+    let _ = server.await;
+    proxy.stop().await;
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd09_health_check_ready_uses_internal_readiness() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let config = lock_config(isolated_config(&session).await, &session, "readiness");
+    let (mut process, address) = spawn_at(&config).await;
+    wait_healthy(&mut process.0, address);
+    let output = Command::new(server_binary())
+        .args(["health-check", "--ready"])
+        .env_clear()
+        .env("ORION_LISTEN", address.to_string())
+        .output()
+        .expect("run readiness health check");
+    assert!(output.status.success());
+    drop(process);
+    wait_lock_count(&config, 0).await;
 }
 
 async fn wait_worker_connection(pool: &sqlx::PgPool, environment_id: &str, expected: i64) {

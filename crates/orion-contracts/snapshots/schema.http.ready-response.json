@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "`GET /v1/ready` response body.",
+  "properties": {
+    "namespace": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    },
+    "version": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "namespace",
+    "status",
+    "version"
+  ],
+  "title": "ReadyResponse",
+  "type": "object"
+}
