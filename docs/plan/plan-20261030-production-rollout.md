@@ -1332,7 +1332,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只产生 probe、容器退出/重启、停机和依赖信号，不负责 textfile 的安全发布。
 
@@ -1342,22 +1342,26 @@
 
 | 事实 | 证据 |
 |---|---|
-| server 无指标端点，启动失败和停机超时需要外部信号 | `crates/orion-server/src/http.rs:78-87` |
+| 固定 digest 的 blackbox-exporter 只听 `127.0.0.1:9115`，`http_loopback_ready` 对内部 `/v1/ready` 实际返回成功与失败 | `deploy/blackbox.yaml`、RUN_ID `prd-26-20261101t165717z` |
+| `orion-monitor.service` 的 run 模式产生 container_exit/restart、shutdown_deadline 与 dependency readiness；只保留固定字段，原子写入最多 64 笔非 `.prom` 中间文件，路径只经 `${ORION_OPS_ROOT}/current` | `deploy/orion-monitor.service`、`scripts/deploy/monitor.sh` |
+| `ss -H -ltnp` 只检查 stack PID/子进程，外部 listener 被排除；停止后无 monitor/Docker events 晚写或孤儿任务 | RUN_ID `prd-26-20261101t165717z`、`prd-26-20261101t165854z` |
+| fmt、Clippy、workspace、black-box、整合、隔离、证据、workflow、proxy、signals 与 logs 检查通过；`production_bootstrap` 39/39、`production_healthcheck` 1/1 | RUN_ID `p26-int-20261101t170001z` |
+| 实现提交 `38c12de8d3f74f4d0ff9970320015c8686476c2b` 的远端 orion2 CI 为 completed/success | [CI run 41330075674](https://github.com/gitmono-dev/orion2/actions/runs/41330075674) |
 
 **Acceptance criteria:**
 
-- [ ] blackbox exporter 只监听 `127.0.0.1:9115`。
-- [ ] blackbox 实际探测内部 `/v1/ready`。
-- [ ] `orion-monitor.service` 产生容器退出/重启事件。
-- [ ] monitor 产生 shutdown deadline 事件。
-- [ ] monitor 产生脱敏 dependency_kind 事件。
-- [ ] 四类信号先由 `monitor.sh` 写入非 `.prom` 中间文件，路径只经 `/etc/orion2/ops.env` 的 `${ORION_OPS_ROOT}/current`，不引用字面安装根或开发者 checkout。
-- [ ] `ss -H -ltnp` 只检查本栈容器 PID 与子进程。
+- [x] blackbox exporter 只监听 `127.0.0.1:9115`。
+- [x] blackbox 实际探测内部 `/v1/ready`。
+- [x] `orion-monitor.service` 产生容器退出/重启事件。
+- [x] monitor 产生 shutdown deadline 事件。
+- [x] monitor 产生脱敏 dependency_kind 事件。
+- [x] 四类信号先由 `monitor.sh` 写入非 `.prom` 中间文件，路径只经 `/etc/orion2/ops.env` 的 `${ORION_OPS_ROOT}/current`，不引用字面安装根或开发者 checkout。
+- [x] `ss -H -ltnp` 只检查本栈容器 PID 与子进程。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-observability.py signals` 退出码 0，校验四类信号来源。
-- [ ] `export RUN_ID="prd-26-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh signals` 退出码 0，验证四类信号和 stack-PID 监听范围。
+- [x] `python3 scripts/deploy/check-observability.py signals` 退出码 0，校验四类信号来源。
+- [x] `export RUN_ID="prd-26-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh signals` 退出码 0，验证四类信号和 stack-PID 监听范围。
 
 **Full-suite trigger:** T-5：外部信号生成。
 

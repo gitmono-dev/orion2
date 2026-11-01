@@ -270,6 +270,12 @@ real blackbox success/failure, container exit/restart, a forced shutdown
 deadline, dependency changes, bounded intermediate files, and exclusion of an
 unrelated listener.
 
+The signal directory is `root:65534/0750`; temporary and final files are
+`root:65534/0640`. Only root can write, while the 65534 group has read-only
+access. `monitor-smoke.sh textfile` uses a root fixture runner to create the
+files, verifies owner and mode with `stat`, and then reads the final file as
+`65534:65534`.
+
 ## Storage bootstrap and preflight
 
 `scripts/deploy/bootstrap-storage.sh` runs with POSIX `/bin/sh`, `jq`, and
