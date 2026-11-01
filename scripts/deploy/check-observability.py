@@ -9,7 +9,8 @@ import uuid
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = {"postgres", "rustfs", "storage-init", "server", "proxy", "blackbox"}
+SERVICES = {"postgres", "rustfs", "storage-init", "server", "proxy", "blackbox", "node-exporter"}
+NODE_EXPORTER_IMAGE = "prom/node-exporter:v1.10.2@sha256:3ac34ce007accad95afed72149e0d2b927b7e42fd1c866149b945b84737c62c3"
 NGINX_IMAGE = "nginx:1.29.3-alpine@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14"
 
 
@@ -37,7 +38,7 @@ def check_compose_logging():
     document = yaml.safe_load(result.stdout)
     services = document.get("services", {})
     if set(services) != SERVICES:
-        raise SystemExit("logging overlay must cover exactly the five stack services")
+        raise SystemExit("logging configuration must cover exactly the seven stack services")
     for name, service in services.items():
         logging = service.get("logging", {})
         if logging.get("driver") != "local":
@@ -264,9 +265,42 @@ def check_atomic_publish():
             raise SystemExit(f"atomic publish verification is missing: {required}")
 
 
+def check_node_exporter():
+    compose = yaml.safe_load((ROOT / "deploy" / "compose.yaml").read_text(encoding="utf-8"))
+    node = compose["services"]["node-exporter"]
+    if node.get("image") != NODE_EXPORTER_IMAGE:
+        raise SystemExit("node-exporter must use the pinned digest")
+    if node.get("user") != "65534:65534":
+        raise SystemExit("node-exporter must run as 65534:65534")
+    if node.get("network_mode") != "host":
+        raise SystemExit("node-exporter must use the isolated host-network stack")
+    if node.get("command") != [
+        "--collector.disable-defaults",
+        "--collector.textfile",
+        "--collector.textfile.directory=/var/lib/orion2/monitor",
+        "--web.listen-address=127.0.0.1:9100",
+    ]:
+        raise SystemExit("node-exporter must enable only textfile on loopback 9100")
+    if node.get("volumes") != ["${ORION_OPS_ROOT:-/opt/orion2}/current:/var/lib/orion2/monitor:ro"]:
+        raise SystemExit("node-exporter must mount only the textfile directory read-only")
+    smoke = (ROOT / "scripts" / "deploy" / "monitor-smoke.sh").read_text(encoding="utf-8")
+    for required in (
+        "--user 65534:65534",
+        "orion2-node-exporter-1",
+        'collectors == {"textfile"}',
+        'listeners == {"127.0.0.1:9100"}',
+        'mount["RW"] is False',
+        "--pid container:orion2-node-exporter-1",
+        "--cap-add SYS_PTRACE",
+    ):
+        if required not in smoke:
+            raise SystemExit(f"node-exporter runtime verification is missing: {required}")
+    check_compose_logging()
+
+
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile", "publish"):
-        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile|publish")
+    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile", "publish", "node"):
+        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile|publish|node")
     if sys.argv[1] == "logs":
         check_compose_logging()
         check_rotation()
@@ -278,9 +312,12 @@ def main():
     elif sys.argv[1] == "textfile":
         check_textfile_acl()
         print("observability textfile ok")
-    else:
+    elif sys.argv[1] == "publish":
         check_atomic_publish()
         print("observability publish ok")
+    else:
+        check_node_exporter()
+        print("observability node ok")
 
 
 if __name__ == "__main__":

@@ -106,6 +106,24 @@ services:
       - ./blackbox.yaml:/etc/blackbox.yml:ro
     restart: unless-stopped
 
+  node-exporter:
+    image: prom/node-exporter:v1.10.2@sha256:3ac34ce007accad95afed72149e0d2b927b7e42fd1c866149b945b84737c62c3
+    network_mode: host
+    user: "65534:65534"
+    command:
+      - --collector.disable-defaults
+      - --collector.textfile
+      - --collector.textfile.directory=/var/lib/orion2/monitor
+      - --web.listen-address=127.0.0.1:9100
+    volumes:
+      - ${ORION_OPS_ROOT:-/opt/orion2}/current:/var/lib/orion2/monitor:ro
+    logging:
+      driver: local
+      options:
+        max-size: 20m
+        max-file: "5"
+    restart: unless-stopped
+
   proxy:
     image: nginx:1.29.3-alpine@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14
     network_mode: host

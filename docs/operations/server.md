@@ -235,7 +235,7 @@ authorization values, query strings, request or response bodies, connection
 strings, and dependency addresses are never logged.
 
 `deploy/compose.yaml` includes `deploy/logging.yaml` unconditionally. The
-merged configuration applies the Docker `local` driver to all six services,
+merged configuration applies the Docker `local` driver to all seven services,
 with `max-size=20m` and `max-file=5`. These files use Docker's binary local-log
 format and compressed rotation; operators use `docker logs` rather than
 assuming plain-text JSON storage.
@@ -282,6 +282,14 @@ removes it after success or failure. A valid snapshot is atomically renamed to
 `orion-monitor.prom`; invalid records never replace the previous complete file.
 `monitor-smoke.sh publish` exercises concurrent readers, rejected publication,
 unchanged content, ACLs, and temporary-file cleanup.
+
+The `node-exporter` service uses the pinned `prom/node-exporter:v1.10.2` image
+at `sha256:3ac34ce007accad95afed72149e0d2b927b7e42fd1c866149b945b84737c62c3`.
+It runs as `65534:65534`, disables default collectors, and enables only the
+textfile collector. `${ORION_OPS_ROOT}/current` is mounted read-only at
+`/var/lib/orion2/monitor`; its only listener is `127.0.0.1:9100` on the host
+network. `monitor-smoke.sh node` checks the actual identity, mount, exported
+snapshot, collector set, and listener set for the container's PID tree.
 
 ## Storage bootstrap and preflight
 

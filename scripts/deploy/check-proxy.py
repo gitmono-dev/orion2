@@ -16,6 +16,7 @@ EXPECTED_IMAGES = {
     "storage-init": "rustfs/rc:v0.1.36@sha256:ab024bfebee49a750ce886b4c70963ccd9ddaa03f491704a90710641d7a26699",
     "proxy": "nginx:1.29.3-alpine@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14",
     "blackbox": "prom/blackbox-exporter:v0.27.0@sha256:a50c4c0eda297baa1678cd4dc4712a67fdea713b832d43ce7fcc5f9bea05094d",
+    "node-exporter": "prom/node-exporter:v1.10.2@sha256:3ac34ce007accad95afed72149e0d2b927b7e42fd1c866149b945b84737c62c3",
 }
 EXPECTED_LOCATIONS = {
     "location = /v1/health {",
@@ -32,8 +33,8 @@ EXPECTED_LOCATIONS = {
 def validate(compose_text, nginx_text):
     if "name: orion2" not in compose_text:
         raise ValueError("project name must be orion2")
-    if compose_text.count("network_mode: host") != 6 or "network_mode: bridge" in compose_text:
-        raise ValueError("all six services must use host networking")
+    if compose_text.count("network_mode: host") != 7 or "network_mode: bridge" in compose_text:
+        raise ValueError("all seven services must use host networking")
     if re.search(r"^\s+ports:", compose_text, re.MULTILINE):
         raise ValueError("bridge port publishing is forbidden")
     for service, image in EXPECTED_IMAGES.items():

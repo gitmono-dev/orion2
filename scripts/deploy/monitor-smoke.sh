@@ -4,7 +4,7 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-[[ "${MODE}" == "signals" || "${MODE}" == "textfile" || "${MODE}" == "publish" ]] || { printf 'usage: monitor-smoke.sh signals|textfile|publish\n' >&2; exit 2; }
+[[ "${MODE}" == "signals" || "${MODE}" == "textfile" || "${MODE}" == "publish" || "${MODE}" == "node" ]] || { printf 'usage: monitor-smoke.sh signals|textfile|publish|node\n' >&2; exit 2; }
 [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]] || { printf 'RUN_ID is required and must be valid\n' >&2; exit 1; }
 source "${ROOT}/scripts/test-infra/common.sh"
 load_manifest
@@ -15,6 +15,7 @@ mkdir -p "${WORK}/secrets" "${WORK}/ops/current"
 SERVER_IMAGE="orion2-monitor-${RUN_ID}"
 SERVER_STARTED=0
 BLACKBOX_STARTED=0
+NODE_STARTED=0
 MONITOR_PID=""
 OUTSIDE_PID=""
 
@@ -35,6 +36,9 @@ cleanup() {
   fi
   if (( BLACKBOX_STARTED == 1 )); then
     docker rm -f orion2-blackbox-1 >/dev/null 2>&1
+  fi
+  if (( NODE_STARTED == 1 )); then
+    docker rm -f orion2-node-exporter-1 >/dev/null 2>&1
   fi
   if [[ "${MODE}" != "signals" && -d "${WORK}/ops" ]]; then
     timeout 30 docker run --rm --user 0 \
@@ -153,7 +157,7 @@ if [[ "${MODE}" == "textfile" ]]; then
     --env ORION_MONITOR_FIXTURE="${WORK}/fixture.json" \
     --entrypoint /bin/bash "${SERVER_IMAGE}" /usr/local/bin/monitor.sh signals
   chmod 0711 "${WORK}"
-  docker run --rm --user 0 \
+  docker run --rm -i --user 0 \
     --volume "${WORK}:${WORK}" \
     --entrypoint python3 "${SERVER_IMAGE}" - "${WORK}" <<'PY'
 from pathlib import Path
@@ -191,7 +195,7 @@ if [[ "${MODE}" == "publish" ]]; then
     --env ORION_MONITOR_OPS_ENV="${WORK}/ops.env" \
     --entrypoint /bin/bash "${SERVER_IMAGE}" /usr/local/bin/monitor.sh publish
   chmod 0711 "${WORK}"
-  docker run --rm --user 0 \
+  docker run --rm -i --user 0 \
     --volume "${WORK}:${WORK}" \
     --volume "${ROOT}/scripts/deploy/monitor.sh:/usr/local/bin/monitor.sh:ro" \
     --env ORION_MONITOR_OPS_ENV="${WORK}/ops.env" \
@@ -256,6 +260,105 @@ PY
     --volume "${WORK}:${WORK}:ro" \
     --entrypoint /bin/cat "${SERVER_IMAGE}" \
     "${WORK}/ops/current/orion-monitor.prom" >/dev/null
+  exit 0
+fi
+if [[ "${MODE}" == "node" ]]; then
+  docker run --rm --user 0 \
+    --volume "${WORK}:${WORK}" \
+    --volume "${ROOT}/scripts/deploy/monitor.sh:/usr/local/bin/monitor.sh:ro" \
+    --env ORION_MONITOR_OPS_ENV="${WORK}/ops.env" \
+    --env ORION_MONITOR_FIXTURE="${WORK}/fixture.json" \
+    --entrypoint /bin/bash "${SERVER_IMAGE}" /usr/local/bin/monitor.sh signals
+  docker run --rm --user 0 \
+    --volume "${WORK}:${WORK}" \
+    --volume "${ROOT}/scripts/deploy/monitor.sh:/usr/local/bin/monitor.sh:ro" \
+    --env ORION_MONITOR_OPS_ENV="${WORK}/ops.env" \
+    --entrypoint /bin/bash "${SERVER_IMAGE}" /usr/local/bin/monitor.sh publish
+  chmod 0711 "${WORK}"
+  [[ -z "$(docker ps -aq --filter 'name=^/orion2-node-exporter-1$')" ]] || { printf 'node-exporter container name is already in use\n' >&2; exit 1; }
+  timeout 30 docker run --detach --name orion2-node-exporter-1 --network host \
+    --user 65534:65534 \
+    --label "orion2.test.run_id=${RUN_ID}" --label "orion2.test.owner=pt01-03" \
+    --volume "${WORK}/ops/current:/var/lib/orion2/monitor:ro" \
+    prom/node-exporter:v1.10.2@sha256:3ac34ce007accad95afed72149e0d2b927b7e42fd1c866149b945b84737c62c3 \
+    --collector.disable-defaults --collector.textfile \
+    --collector.textfile.directory=/var/lib/orion2/monitor \
+    --web.listen-address=127.0.0.1:9100 >/dev/null
+  NODE_STARTED=1
+  docker run --rm --user 65534:65534 \
+    --volume "${WORK}:${WORK}:ro" \
+    --entrypoint /bin/cat "${SERVER_IMAGE}" \
+    "${WORK}/ops/current/orion-monitor.prom" >/dev/null
+  docker run --rm -i --pid container:orion2-node-exporter-1 \
+    --network container:orion2-node-exporter-1 --user 0 --cap-add SYS_PTRACE \
+    --entrypoint python3 "${SERVER_IMAGE}" - <<'PY'
+import re
+import subprocess
+
+allowed = {1}
+
+
+def descendants(pid):
+    result = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True, check=False, timeout=5)
+    for child in result.stdout.split():
+        number = int(child)
+        allowed.add(number)
+        descendants(number)
+
+
+for pid in list(allowed):
+    descendants(pid)
+listeners = set()
+result = subprocess.run(["ss", "-H", "-ltnp"], capture_output=True, text=True, check=True, timeout=5)
+for line in result.stdout.splitlines():
+    pids = {int(value) for value in re.findall(r"pid=(\d+)", line)}
+    if pids.intersection(allowed):
+        listeners.add(line.split()[3])
+assert listeners == {"127.0.0.1:9100"}, (listeners, allowed, result.stdout)
+print("monitor node listeners ok")
+PY
+  python3 - "${WORK}" <<'PY'
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+source = Path(sys.argv[1]) / "ops/current"
+container = json.loads(subprocess.run(
+    ["docker", "inspect", "orion2-node-exporter-1"],
+    capture_output=True, text=True, check=True, timeout=5,
+).stdout)[0]
+assert container["Config"]["User"] == "65534:65534"
+assert container["Config"]["Cmd"] == [
+    "--collector.disable-defaults",
+    "--collector.textfile",
+    "--collector.textfile.directory=/var/lib/orion2/monitor",
+    "--web.listen-address=127.0.0.1:9100",
+]
+mounts = [mount for mount in container["Mounts"] if mount["Destination"] == "/var/lib/orion2/monitor"]
+assert len(mounts) == 1
+mount = mounts[0]
+assert mount["Source"] == str(source)
+assert mount["RW"] is False
+for _ in range(30):
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:9100/metrics", timeout=1) as response:
+            body = response.read().decode("utf-8")
+        if "orion_monitor_snapshot_valid 1\n" in body:
+            break
+    except OSError:
+        pass
+    time.sleep(1)
+else:
+    raise SystemExit("node-exporter did not publish the complete snapshot")
+collectors = set(re.findall(r'^node_scrape_collector_duration_seconds\{collector="([^"]+)"\}', body, re.MULTILINE))
+assert collectors == {"textfile"}
+assert "orion_monitor_signals_total{" in body
+print("monitor node smoke ok")
+PY
   exit 0
 fi
 chmod 0644 "${WORK}/secrets/database-url" "${WORK}/secrets/jwt-hmac"
