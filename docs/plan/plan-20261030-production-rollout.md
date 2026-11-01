@@ -1528,7 +1528,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只用固定 digest 的 node-exporter 以 `user: "65534:65534"` 和只读挂载读取 PRD-33 的 textfile，不包含 Prometheus 配置。
 
@@ -1538,19 +1538,23 @@
 
 | 事实 | 证据 |
 |---|---|
-| node-exporter 默认用户与默认 collectors 会扩大数据面，textfile 必须可读且仅 loopback | PRD-33 的文件权限与 host-network 拓扑 |
+| 固定 digest、`65534:65534`、textfile-only 與 loopback 配置快照通過，七個服務的 logging 與 host-network 守門同步 | `deploy/compose.yaml`、`check-observability.py node`、`check-proxy.py forwarding` |
+| 實際容器僅輸出 textfile collector，65534 可讀完整 `.prom`；目標 PID 的 listener 集合僅 `127.0.0.1:9100` | RUN_ID `prd-29-node-20261101t192703z` |
+| Docker heredoc 補上 `-i`，rootless listener 使用限定容器命名空間的審核；publish 與 textfile 實機回歸均實際執行並通過 | RUN_ID `prd-29-publish-20261101t192746z`、`prd-29-textfile-20261101t192815z` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node 與 logs 檢查通過；`production_bootstrap` 39/39、`production_healthcheck` 1/1 | RUN_ID `p29-int-20261101t192930z` |
+| 實作提交 `47f0655a8eadda842e69680976239b6db7db79ee` 的遠端 orion2 CI 為 completed/success | [CI run 41342866390](https://github.com/gitmono-dev/orion2/actions/runs/41342866390) |
 
 **Acceptance criteria:**
 
-- [ ] node-exporter 的不可变身份与挂载配置快照等于 Description 的固定 digest、65534:65534 和只读要求。
-- [ ] collector 集合只含 textfile。
-- [ ] 实际 65534:65534 身份可读取发布后的 `.prom`。
-- [ ] stack-PID 的监听集合只含 `127.0.0.1:9100`。
+- [x] node-exporter 的不可变身份与挂载配置快照等于 Description 的固定 digest、65534:65534 和只读要求。
+- [x] collector 集合只含 textfile。
+- [x] 实际 65534:65534 身份可读取发布后的 `.prom`。
+- [x] stack-PID 的监听集合只含 `127.0.0.1:9100`。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-observability.py node` 退出码 0，校验 digest、UID/GID、collector、挂载与监听地址。
-- [ ] `export RUN_ID="prd-29-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh node` 退出码 0，验证实际身份读取与 stack-PID 监听范围。
+- [x] `python3 scripts/deploy/check-observability.py node` 退出码 0，校验 digest、UID/GID、collector、挂载与监听地址。
+- [x] `export RUN_ID="prd-29-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/monitor-smoke.sh node` 退出码 0，验证实际身份读取与 stack-PID 监听范围。
 
 **Full-suite trigger:** T-5：node-exporter 采集。
 
