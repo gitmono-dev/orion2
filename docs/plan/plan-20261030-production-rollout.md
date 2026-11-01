@@ -1724,7 +1724,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只定义 readiness 与停机告警、严重度与恢复条件，不包含依赖/启动规则或触发验收。
 
@@ -1734,19 +1734,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| readiness/停机告警需要独立定义严重度和恢复条件 | PRD-27 的依赖/启动规则 |
+| readiness 以連續一分鐘 `probe_success == 0` 觸發並於成功探測恢復；shutdown deadline 以監控訊號觸發並於五分鐘靜默後恢復，均含 severity/recovery | `deploy/alerts.yaml`、`check-observability.py alerts` |
+| 六個規則的 `promtool test rules` 全部通過，包含 readiness 與 shutdown 新情境 | RUN_ID `prd-43-20261101t223324z` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts 與 logs 檢查通過；`production_bootstrap` 39/39、`production_healthcheck` 1/1 | RUN_ID `p43-int-20261101t224246z` |
+| 實作提交 `d46e66b062b6b3bc59e63b0da2293cfd9edb611b` 的遠端 orion2 CI 為 completed/success | [CI run 41359336209](https://github.com/gitmono-dev/orion2/actions/runs/41359336209) |
 
 **Acceptance criteria:**
 
-- [ ] 连续 readiness 失败规则由 blackbox probe 驱动。
-- [ ] shutdown timeout 规则由 monitor deadline 状态驱动。
-- [ ] 每条规则都有明确严重度。
-- [ ] 每条规则都有明确恢复条件。
+- [x] 连续 readiness 失败规则由 blackbox probe 驱动。
+- [x] shutdown timeout 规则由 monitor deadline 状态驱动。
+- [x] 每条规则都有明确严重度。
+- [x] 每条规则都有明确恢复条件。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-observability.py alerts` 退出码 0，校验 readiness/停机规则、严重度与恢复条件。
-- [ ] `export RUN_ID="prd-43-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh definitions` 退出码 0，验证规则定义非零覆盖。
+- [x] `python3 scripts/deploy/check-observability.py alerts` 退出码 0，校验 readiness/停机规则、严重度与恢复条件。
+- [x] `export RUN_ID="prd-43-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh definitions` 退出码 0，验证规则定义非零覆盖。
 
 **Full-suite trigger:** T-5：readiness 与停机告警定义。
 
