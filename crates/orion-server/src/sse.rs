@@ -113,7 +113,7 @@ async fn logs_inner(
         None
     };
     let shutdown = state.shutdown().clone();
-    let take_shutdown = shutdown.clone();
+    let writer_shutdown = shutdown.clone();
     let live = stream::once(async move {
         live_events_with_shutdown(
             receiver,
@@ -124,16 +124,43 @@ async fn logs_inner(
         )
     })
     .flatten();
-    let body = Body::from_stream(
-        history
-            .chain(live)
-            .take_until(async move { take_shutdown.cancelled().await }),
-    );
+    let body = event_writer(history.chain(live), writer_shutdown);
     Ok(Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/event-stream")
         .body(body)
         .expect("valid SSE response"))
+}
+
+fn event_writer<S>(events: S, shutdown: crate::Shutdown) -> Body
+where
+    S: futures_util::Stream<Item = Result<String, Infallible>> + Send + 'static,
+{
+    let (sender, receiver) = tokio::sync::mpsc::channel(orion_logs::HUB_CAPACITY);
+    tokio::spawn(async move {
+        let mut events = Box::pin(events);
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                event = events.next() => {
+                    match event {
+                        Some(event) => {
+                            tokio::select! {
+                                _ = shutdown.cancelled() => break,
+                                result = sender.send(event) => {
+                                    if result.is_err() {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+    });
+    Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(receiver))
 }
 
 struct History<F> {
@@ -213,11 +240,17 @@ where
     )
 }
 
+const SSE_KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+const SSE_GAP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 struct LiveEvents {
     events: BroadcastStream<SseEvent>,
     buffered: BTreeMap<u64, SseEvent>,
     chunk_high_watermark: u64,
     complete_watermark: Option<SseEvent>,
+    gap_deadline: Option<tokio::time::Instant>,
+    gap_timeout: std::time::Duration,
+    keepalive: tokio::time::Interval,
     shutdown: Option<crate::Shutdown>,
     finished: bool,
 }
@@ -238,6 +271,26 @@ fn live_events(
     )
 }
 
+#[cfg(test)]
+fn live_events_with_timing(
+    receiver: tokio::sync::broadcast::Receiver<SseEvent>,
+    after_sequence: u64,
+    chunk_high_watermark: u64,
+    complete: Option<SseEvent>,
+    keepalive_interval: std::time::Duration,
+    gap_timeout: std::time::Duration,
+) -> impl futures_util::Stream<Item = Result<String, Infallible>> {
+    live_events_with_shutdown_and_timing(
+        receiver,
+        after_sequence,
+        chunk_high_watermark,
+        complete,
+        None,
+        keepalive_interval,
+        gap_timeout,
+    )
+}
+
 fn live_events_with_shutdown(
     receiver: tokio::sync::broadcast::Receiver<SseEvent>,
     after_sequence: u64,
@@ -245,12 +298,37 @@ fn live_events_with_shutdown(
     complete: Option<SseEvent>,
     shutdown: Option<crate::Shutdown>,
 ) -> impl futures_util::Stream<Item = Result<String, Infallible>> {
+    live_events_with_shutdown_and_timing(
+        receiver,
+        after_sequence,
+        chunk_high_watermark,
+        complete,
+        shutdown,
+        SSE_KEEPALIVE_INTERVAL,
+        SSE_GAP_TIMEOUT,
+    )
+}
+
+fn live_events_with_shutdown_and_timing(
+    receiver: tokio::sync::broadcast::Receiver<SseEvent>,
+    after_sequence: u64,
+    chunk_high_watermark: u64,
+    complete: Option<SseEvent>,
+    shutdown: Option<crate::Shutdown>,
+    keepalive_interval: std::time::Duration,
+    gap_timeout: std::time::Duration,
+) -> impl futures_util::Stream<Item = Result<String, Infallible>> {
+    let mut keepalive = tokio::time::interval(keepalive_interval);
+    keepalive.reset();
     Box::pin(stream::unfold(
         LiveEvents {
             events: BroadcastStream::new(receiver),
             buffered: BTreeMap::new(),
             chunk_high_watermark: chunk_high_watermark.max(after_sequence),
             complete_watermark: complete,
+            gap_deadline: None,
+            gap_timeout,
+            keepalive,
             shutdown,
             finished: false,
         },
@@ -260,6 +338,21 @@ fn live_events_with_shutdown(
             }
             loop {
                 let next_sequence = state.chunk_high_watermark.saturating_add(1);
+                let has_gap = state
+                    .buffered
+                    .keys()
+                    .any(|sequence| *sequence > next_sequence)
+                    || state
+                        .complete_watermark
+                        .as_ref()
+                        .is_some_and(|event| event_sequence(event) >= next_sequence);
+                match (has_gap, state.gap_deadline) {
+                    (true, None) => {
+                        state.gap_deadline = Some(tokio::time::Instant::now() + state.gap_timeout);
+                    }
+                    (false, _) => state.gap_deadline = None,
+                    _ => {}
+                }
                 if let Some(event) = state.buffered.remove(&next_sequence) {
                     state.chunk_high_watermark = next_sequence;
                     return Some((Ok(encode_sse_event(&event)), state));
@@ -273,18 +366,51 @@ fn live_events_with_shutdown(
                     state.finished = true;
                     return Some((Ok(encode_sse_event(&event)), state));
                 }
-                let next = match &state.shutdown {
+                let gap_deadline = state.gap_deadline;
+                let shutdown = state.shutdown.clone();
+                let next = match shutdown {
                     Some(shutdown) => {
                         tokio::select! {
                             _ = shutdown.cancelled() => return None,
+                            _ = state.keepalive.tick() => {
+                                return Some((Ok(": keepalive\n\n".to_owned()), state));
+                            }
+                            _ = gap_expired(gap_deadline) => {
+                                state.finished = true;
+                                return Some((
+                                    Ok("data: {\"code\":\"unavailable\"}\n\n".to_owned()),
+                                    state,
+                                ));
+                            }
                             event = state.events.next() => event,
                         }
                     }
-                    None => state.events.next().await,
+                    None => {
+                        tokio::select! {
+                            _ = state.keepalive.tick() => {
+                                return Some((Ok(": keepalive\n\n".to_owned()), state));
+                            }
+                            _ = gap_expired(gap_deadline) => {
+                                state.finished = true;
+                                return Some((
+                                    Ok("data: {\"code\":\"unavailable\"}\n\n".to_owned()),
+                                    state,
+                                ));
+                            }
+                            event = state.events.next() => event,
+                        }
+                    }
                 };
                 match next {
                     Some(Ok(event @ SseEvent::LogChunk { sequence, .. })) => {
                         if sequence >= next_sequence && !state.buffered.contains_key(&sequence) {
+                            if state.buffered.len() >= orion_logs::HUB_CAPACITY {
+                                state.finished = true;
+                                return Some((
+                                    Ok("data: {\"code\":\"unavailable\"}\n\n".to_owned()),
+                                    state,
+                                ));
+                            }
                             state.buffered.insert(sequence, event);
                         }
                     }
@@ -311,6 +437,13 @@ fn live_events_with_shutdown(
             }
         },
     ))
+}
+
+async fn gap_expired(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
 }
 
 fn resume_after(
@@ -582,5 +715,83 @@ mod tests {
         assert_eq!(calls.lock().expect("page call log").as_slice(), &[100, 200]);
         assert_ended(&mut events).await;
         assert_eq!(watermark.load(std::sync::atomic::Ordering::Relaxed), 205);
+    }
+
+    #[tokio::test]
+    async fn prd08_live_reorders_within_capacity() {
+        let (sender, receiver) = tokio::sync::broadcast::channel(4);
+        sender.send(complete(3)).expect("publish complete");
+        sender.send(chunk(3)).expect("publish third chunk");
+        sender.send(chunk(1)).expect("publish first chunk");
+        sender.send(chunk(2)).expect("publish second chunk");
+        let mut events = live_events(receiver, 0, 0, None);
+        for expected in [chunk(1), chunk(2), chunk(3), complete(3)] {
+            assert_eq!(
+                next_frame(&mut events).await,
+                orion_contracts::encode_sse_event(&expected)
+            );
+        }
+        assert_ended(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn prd08_live_buffer_is_capped() {
+        let (sender, receiver) = tokio::sync::broadcast::channel(512);
+        sender.send(chunk(257)).expect("publish out-of-order chunk");
+        for sequence in 2..=258 {
+            sender
+                .send(chunk(sequence))
+                .expect("publish buffered chunk");
+        }
+        let mut events = live_events(receiver, 0, 0, None);
+        assert_eq!(
+            next_frame(&mut events).await,
+            "data: {\"code\":\"unavailable\"}\n\n"
+        );
+        assert_ended(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn prd08_gap_timeout_closes_stream() {
+        let (sender, receiver) = tokio::sync::broadcast::channel(1);
+        sender.send(chunk(2)).expect("publish gapped chunk");
+        let mut events = super::live_events_with_timing(
+            receiver,
+            0,
+            0,
+            None,
+            Duration::from_secs(3600),
+            Duration::from_millis(20),
+        );
+        assert_eq!(
+            next_frame(&mut events).await,
+            "data: {\"code\":\"unavailable\"}\n\n"
+        );
+        assert_ended(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn prd08_keepalive_does_not_change_cursor() {
+        let (sender, receiver) = tokio::sync::broadcast::channel(2);
+        let mut events = super::live_events_with_timing(
+            receiver,
+            0,
+            0,
+            None,
+            Duration::from_millis(20),
+            Duration::from_secs(3600),
+        );
+        assert_eq!(next_frame(&mut events).await, ": keepalive\n\n");
+        sender.send(chunk(1)).expect("publish after keepalive");
+        assert_eq!(
+            next_frame(&mut events).await,
+            orion_contracts::encode_sse_event(&chunk(1))
+        );
+        sender.send(complete(1)).expect("publish complete");
+        assert_eq!(
+            next_frame(&mut events).await,
+            orion_contracts::encode_sse_event(&complete(1))
+        );
+        assert_ended(&mut events).await;
     }
 }

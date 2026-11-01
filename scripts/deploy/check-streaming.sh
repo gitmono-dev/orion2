@@ -2,31 +2,54 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-if [[ "$#" -ne 1 || "$1" != "history" ]]; then
-  echo "usage: scripts/deploy/check-streaming.sh history" >&2
+MODE="${1:-}"
+if [[ "${MODE}" != "history" && "${MODE}" != "sse" ]]; then
+  echo "usage: scripts/deploy/check-streaming.sh history|sse" >&2
   exit 2
 fi
 
-python3 - "${ROOT}" <<'PY'
+python3 - "${ROOT}" "${MODE}" <<'PY'
 from pathlib import Path
 import sys
 
-source = (Path(sys.argv[1]) / "crates/orion-server/src/sse.rs").read_text(encoding="utf-8")
+root, mode = Path(sys.argv[1]), sys.argv[2]
+source = (root / "crates/orion-server/src/sse.rs").read_text(encoding="utf-8")
 for forbidden in ("let mut frames", "HashSet", "seen.insert"):
     if forbidden in source:
         raise SystemExit(f"unbounded history state remains: {forbidden}")
-for required in (
-    "LOG_READ_LIMIT_MAX",
-    "chunk_high_watermark",
-    "complete_watermark",
-    "page.pop_front()",
-    "(state.read_page)(cursor).await",
-):
-    if required not in source:
-        raise SystemExit(f"missing bounded history mechanism: {required}")
-print("streaming history structure ok")
+if mode == "history":
+    required = (
+        "LOG_READ_LIMIT_MAX",
+        "chunk_high_watermark",
+        "complete_watermark",
+        "page.pop_front()",
+        "(state.read_page)(cursor).await",
+    )
+else:
+    required = (
+        "orion_logs::HUB_CAPACITY",
+        "tokio::sync::mpsc::channel(orion_logs::HUB_CAPACITY)",
+        "state.buffered.len() >= orion_logs::HUB_CAPACITY",
+        "SSE_GAP_TIMEOUT",
+        "SSE_KEEPALIVE_INTERVAL",
+        "gap_expired",
+        ": keepalive\\n\\n",
+    )
+for required_item in required:
+    if required_item not in source:
+        raise SystemExit(f"missing bounded streaming mechanism: {required_item}")
+if mode == "sse":
+    nginx = (root / "deploy" / "nginx.conf").read_text(encoding="utf-8")
+    for required_item in ("proxy_buffering off;", "proxy_read_timeout 60s;"):
+        if nginx.count(required_item) != 1:
+            raise SystemExit(f"missing or duplicated SSE proxy directive: {required_item}")
+print(f"streaming {mode} structure ok")
 PY
 
 cd "${ROOT}"
-cargo test -p orion-server --lib prd25_
-printf 'streaming history ok\n'
+if [[ "${MODE}" == "history" ]]; then
+  cargo test -p orion-server --lib prd25_
+else
+  cargo test -p orion-server --lib prd08_
+fi
+printf 'streaming %s ok\n' "${MODE}"

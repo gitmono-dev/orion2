@@ -111,7 +111,7 @@ has been drained. There is no all-history `frames` vector or `seen` set. Replay
 keeps only the resume cursor, a contiguous chunk high-water mark, and the
 completion watermark. Live streaming is constructed after history drains and
 uses the final high-water mark, preserving sequence and cursor values without
-replaying acknowledged events. Live backpressure and keepalive are unchanged.
+replaying acknowledged events.
 
 `scripts/deploy/check-streaming.sh history` checks the bounded structure and
 runs page-counting tests: 100 outputs require one read, 200 require two, and 205
@@ -119,6 +119,26 @@ require three. A resume case starts at event 101 without duplicates. The
 `prd25_history_pages_and_resume` integration test replays 205 real DB/RustFS
 events and verifies both the full stream and `after=100`, including the final
 completion event.
+
+## Live backpressure and keepalive
+
+Out-of-order live events are reordered by sequence and held in a buffer capped
+at `orion_logs::HUB_CAPACITY` (256). Overflow closes the stream with the
+existing unavailable frame. A known sequence gap has a 15-second deadline;
+normal idle time does not start that deadline. `: keepalive` comment frames are
+sent every five seconds during idle periods and contain no business event,
+sequence, cursor, credential, or payload.
+
+The connection writer uses a bounded channel of 256 frames. A slow client
+applies backpressure instead of growing memory without limit. Dropping the
+client closes the writer; shutdown also stops it. The SSE logs proxy location
+uses `proxy_buffering off` and a 60-second read timeout, which is compatible
+with the five-second keepalive and does not change the logs/targets allowlist.
+
+`scripts/deploy/check-streaming.sh sse` checks these bounds and runs reorder,
+overflow, gap-timeout, and keepalive tests. The `prd08_live_keepalive`
+integration test verifies the real five-second comment frame through the public
+SSE endpoint without producing a business event or changing sequence/cursor.
 
 ## Built-in health check
 
