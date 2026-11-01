@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
 
 use axum::body::Body;
@@ -46,40 +46,53 @@ async fn logs_inner(
         authorize_with_policy(&state, &headers, "log.read", state.http_jwt_policy())?;
     validate_id("attempt_id", &attempt_id).map_err(|err| request_error(err, &request_id))?;
     let after = resume_after(&headers, &query, &request_id)?;
-    let logs = state.logs().map_err(|err| submit_error(err, &request_id))?;
-    let receiver = logs.hub().subscribe(&claims.environment_id, &attempt_id);
-    let mut frames = Vec::new();
-    let mut seen = HashSet::new();
-    let mut cursor = after;
-    loop {
-        let page = logs
-            .read_logs(
-                &claims.environment_id,
+    let receiver = state
+        .logs()
+        .map_err(|err| submit_error(err, &request_id))?
+        .hub()
+        .subscribe(&claims.environment_id, &attempt_id);
+    let history_state = state.clone();
+    let environment_id = claims.environment_id.clone();
+    let history_attempt_id = attempt_id.clone();
+    let read_page = move |cursor| {
+        let state = history_state.clone();
+        let environment_id = environment_id.clone();
+        let attempt_id = history_attempt_id.clone();
+        async move {
+            let logs = state.logs()?;
+            logs.read_logs(
+                &environment_id,
                 &attempt_id,
                 LogReadQuery {
                     after_sequence: cursor,
-                    limit: orion_logs::LOG_READ_LIMIT_DEFAULT,
+                    limit: orion_logs::LOG_READ_LIMIT_MAX,
                 },
             )
             .await
-            .map_err(|err| submit_error(err, &request_id))?;
-        for event in page.events {
-            cursor = event_sequence(&event);
-            seen.insert(event_key(&event));
-            frames.push(encode_sse_event(&event));
         }
-        if page.next_cursor.is_none() {
-            break;
-        }
-    }
+    };
+    let first_page = read_page(after)
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+    let next_cursor = first_page
+        .next_cursor
+        .as_deref()
+        .map(parse_resume_cursor)
+        .transpose()
+        .map_err(|err| request_error(err, &request_id))?;
+    let chunk_high_watermark = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(after));
+    let history = history_events(
+        read_page,
+        first_page.events,
+        next_cursor,
+        chunk_high_watermark.clone(),
+    );
     let current = state
         .db()
         .get_log_cursor(&claims.environment_id, &attempt_id)
         .await
         .map_err(|err| submit_error(err, &request_id))?;
-    let mut end_after_history = false;
-    let mut pending_complete = None;
-    if current.status == "complete" {
+    let pending_complete = if current.status == "complete" {
         let sequence = u64::try_from(current.latest_committed_sequence).map_err(|_| {
             error_response(
                 StatusCode::BAD_REQUEST,
@@ -88,38 +101,34 @@ async fn logs_inner(
                 &request_id,
             )
         })?;
-        let complete = SseEvent::LogComplete {
+        Some(SseEvent::LogComplete {
             namespace: "orion.v1".to_owned(),
             version: 1,
             environment_id: claims.environment_id.clone(),
             attempt_id: attempt_id.clone(),
             sequence,
             cursor: sequence.to_string(),
-        };
-        if seen.insert(event_key(&complete)) {
-            pending_complete = Some(complete);
-        } else {
-            end_after_history = true;
-        }
-    }
-    let history = stream::iter(frames.into_iter().map(Ok::<String, Infallible>));
-    let shutdown = state.shutdown().clone();
-    let body = if end_after_history {
-        Body::from_stream(history.take_until(async move { shutdown.cancelled().await }))
+        })
     } else {
-        let shutdown = state.shutdown().clone();
-        Body::from_stream(
-            history
-                .chain(live_events_with_shutdown(
-                    receiver,
-                    seen,
-                    after,
-                    pending_complete,
-                    Some(shutdown.clone()),
-                ))
-                .take_until(async move { shutdown.cancelled().await }),
-        )
+        None
     };
+    let shutdown = state.shutdown().clone();
+    let take_shutdown = shutdown.clone();
+    let live = stream::once(async move {
+        live_events_with_shutdown(
+            receiver,
+            after,
+            chunk_high_watermark.load(std::sync::atomic::Ordering::Relaxed),
+            pending_complete,
+            Some(shutdown.clone()),
+        )
+    })
+    .flatten();
+    let body = Body::from_stream(
+        history
+            .chain(live)
+            .take_until(async move { take_shutdown.cancelled().await }),
+    );
     Ok(Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/event-stream")
@@ -127,12 +136,88 @@ async fn logs_inner(
         .expect("valid SSE response"))
 }
 
+struct History<F> {
+    read_page: F,
+    page: std::collections::VecDeque<SseEvent>,
+    next_cursor: Option<u64>,
+    chunk_high_watermark: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    finished: bool,
+}
+
+fn history_events<F, Fut>(
+    read_page: F,
+    events: Vec<SseEvent>,
+    next_cursor: Option<u64>,
+    chunk_high_watermark: std::sync::Arc<std::sync::atomic::AtomicU64>,
+) -> impl futures_util::Stream<Item = Result<String, Infallible>>
+where
+    F: FnMut(u64) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<orion_logs::LogPage, orion_contracts::ErrorEnvelope>>
+        + Send
+        + 'static,
+{
+    stream::unfold(
+        History {
+            read_page,
+            page: events.into(),
+            next_cursor,
+            chunk_high_watermark,
+            finished: false,
+        },
+        |mut state| async move {
+            if state.finished {
+                return None;
+            }
+            loop {
+                if let Some(event) = state.page.pop_front() {
+                    state
+                        .chunk_high_watermark
+                        .store(event_sequence(&event), std::sync::atomic::Ordering::Relaxed);
+                    return Some((Ok(encode_sse_event(&event)), state));
+                }
+                let cursor = state.next_cursor?;
+                match (state.read_page)(cursor).await {
+                    Ok(page) => {
+                        let next_cursor = page
+                            .next_cursor
+                            .as_deref()
+                            .map(parse_resume_cursor)
+                            .transpose();
+                        let Ok(next_cursor) = next_cursor else {
+                            state.finished = true;
+                            return Some((
+                                Ok("data: {\"code\":\"unavailable\"}\n\n".to_owned()),
+                                state,
+                            ));
+                        };
+                        state.next_cursor = next_cursor;
+                        if page.events.is_empty() && next_cursor.is_some() {
+                            state.finished = true;
+                            return Some((
+                                Ok("data: {\"code\":\"unavailable\"}\n\n".to_owned()),
+                                state,
+                            ));
+                        }
+                        state.page = page.events.into();
+                    }
+                    Err(_) => {
+                        state.finished = true;
+                        return Some((
+                            Ok("data: {\"code\":\"unavailable\"}\n\n".to_owned()),
+                            state,
+                        ));
+                    }
+                }
+            }
+        },
+    )
+}
+
 struct LiveEvents {
     events: BroadcastStream<SseEvent>,
     buffered: BTreeMap<u64, SseEvent>,
-    seen: HashSet<(u8, u64)>,
-    next_sequence: u64,
-    complete: Option<SseEvent>,
+    chunk_high_watermark: u64,
+    complete_watermark: Option<SseEvent>,
     shutdown: Option<crate::Shutdown>,
     finished: bool,
 }
@@ -140,34 +225,32 @@ struct LiveEvents {
 #[cfg(test)]
 fn live_events(
     receiver: tokio::sync::broadcast::Receiver<SseEvent>,
-    seen: HashSet<(u8, u64)>,
     after_sequence: u64,
+    chunk_high_watermark: u64,
     complete: Option<SseEvent>,
 ) -> impl futures_util::Stream<Item = Result<String, Infallible>> {
-    live_events_with_shutdown(receiver, seen, after_sequence, complete, None)
+    live_events_with_shutdown(
+        receiver,
+        after_sequence,
+        chunk_high_watermark,
+        complete,
+        None,
+    )
 }
 
 fn live_events_with_shutdown(
     receiver: tokio::sync::broadcast::Receiver<SseEvent>,
-    seen: HashSet<(u8, u64)>,
     after_sequence: u64,
+    chunk_high_watermark: u64,
     complete: Option<SseEvent>,
     shutdown: Option<crate::Shutdown>,
 ) -> impl futures_util::Stream<Item = Result<String, Infallible>> {
-    let next_sequence = seen
-        .iter()
-        .filter_map(|(kind, sequence)| (*kind == 0).then_some(*sequence))
-        .max()
-        .unwrap_or(after_sequence)
-        .max(after_sequence)
-        .saturating_add(1);
     Box::pin(stream::unfold(
         LiveEvents {
             events: BroadcastStream::new(receiver),
             buffered: BTreeMap::new(),
-            seen,
-            next_sequence,
-            complete,
+            chunk_high_watermark: chunk_high_watermark.max(after_sequence),
+            complete_watermark: complete,
             shutdown,
             finished: false,
         },
@@ -176,16 +259,17 @@ fn live_events_with_shutdown(
                 return None;
             }
             loop {
-                if let Some(event) = state.buffered.remove(&state.next_sequence) {
-                    state.next_sequence = state.next_sequence.saturating_add(1);
+                let next_sequence = state.chunk_high_watermark.saturating_add(1);
+                if let Some(event) = state.buffered.remove(&next_sequence) {
+                    state.chunk_high_watermark = next_sequence;
                     return Some((Ok(encode_sse_event(&event)), state));
                 }
                 if state
-                    .complete
+                    .complete_watermark
                     .as_ref()
-                    .is_some_and(|event| event_sequence(event) < state.next_sequence)
+                    .is_some_and(|event| event_sequence(event) < next_sequence)
                 {
-                    let event = state.complete.take().expect("pending complete");
+                    let event = state.complete_watermark.take().expect("pending complete");
                     state.finished = true;
                     return Some((Ok(encode_sse_event(&event)), state));
                 }
@@ -200,17 +284,19 @@ fn live_events_with_shutdown(
                 };
                 match next {
                     Some(Ok(event @ SseEvent::LogChunk { sequence, .. })) => {
-                        if sequence >= state.next_sequence && state.seen.insert(event_key(&event)) {
+                        if sequence >= next_sequence && !state.buffered.contains_key(&sequence) {
                             state.buffered.insert(sequence, event);
                         }
                     }
                     Some(Ok(event @ SseEvent::LogComplete { .. })) => {
-                        if event_sequence(&event) < state.next_sequence {
+                        if event_sequence(&event) < next_sequence {
                             state.finished = true;
                             return Some((Ok(encode_sse_event(&event)), state));
                         }
-                        if state.seen.insert(event_key(&event)) {
-                            state.complete = Some(event);
+                        if state.complete_watermark.as_ref().map(event_sequence)
+                            != Some(event_sequence(&event))
+                        {
+                            state.complete_watermark = Some(event);
                         }
                     }
                     Some(Err(_)) => {
@@ -260,13 +346,6 @@ fn resume_after(
         .map(|value| value.unwrap_or(0))
 }
 
-fn event_key(event: &SseEvent) -> (u8, u64) {
-    match event {
-        SseEvent::LogChunk { sequence, .. } => (0, *sequence),
-        SseEvent::LogComplete { sequence, .. } => (1, *sequence),
-    }
-}
-
 fn event_sequence(event: &SseEvent) -> u64 {
     match event {
         SseEvent::LogChunk { sequence, .. } | SseEvent::LogComplete { sequence, .. } => *sequence,
@@ -275,7 +354,6 @@ fn event_sequence(event: &SseEvent) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
     use std::convert::Infallible;
     use std::time::Duration;
 
@@ -334,7 +412,7 @@ mod tests {
         for sequence in 1..=2 {
             sender.send(chunk(sequence)).expect("publish");
         }
-        let mut events = live_events(receiver, HashSet::new(), 0, None);
+        let mut events = live_events(receiver, 0, 0, None);
         assert_eq!(
             next_frame(&mut events).await,
             "data: {\"code\":\"unavailable\"}\n\n"
@@ -347,7 +425,7 @@ mod tests {
         let (sender, receiver) = tokio::sync::broadcast::channel(2);
         sender.send(chunk(1)).expect("publish");
         sender.send(complete(1)).expect("publish");
-        let mut events = live_events(receiver, HashSet::new(), 0, None);
+        let mut events = live_events(receiver, 0, 0, None);
         for expected in [chunk(1), complete(1)] {
             assert_eq!(
                 next_frame(&mut events).await,
@@ -363,7 +441,7 @@ mod tests {
         sender.send(complete(2)).expect("publish complete");
         sender.send(chunk(2)).expect("publish second chunk");
         sender.send(chunk(1)).expect("publish first chunk");
-        let mut events = live_events(receiver, HashSet::new(), 0, None);
+        let mut events = live_events(receiver, 0, 0, None);
         for expected in [chunk(1), chunk(2), complete(2)] {
             assert_eq!(
                 next_frame(&mut events).await,
@@ -377,7 +455,7 @@ mod tests {
     async fn finalized_complete_waits_for_queued_chunk() {
         let (sender, receiver) = tokio::sync::broadcast::channel(2);
         sender.send(chunk(2)).expect("publish queued chunk");
-        let mut events = live_events(receiver, HashSet::from([(0, 1)]), 0, Some(complete(2)));
+        let mut events = live_events(receiver, 0, 1, Some(complete(2)));
         for expected in [chunk(2), complete(2)] {
             assert_eq!(
                 next_frame(&mut events).await,
@@ -390,7 +468,7 @@ mod tests {
     #[tokio::test]
     async fn finalized_resume_without_chunks_emits_complete_and_ends() {
         let (_sender, receiver) = tokio::sync::broadcast::channel(1);
-        let mut events = live_events(receiver, HashSet::new(), 52, Some(complete(52)));
+        let mut events = live_events(receiver, 52, 52, Some(complete(52)));
         assert_eq!(
             next_frame(&mut events).await,
             orion_contracts::encode_sse_event(&complete(52))
@@ -405,8 +483,7 @@ mod tests {
         let history = futures_util::stream::iter(vec![Ok::<_, Infallible>(
             orion_contracts::encode_sse_event(&chunk(1)),
         )]);
-        let mut events =
-            Box::pin(history.chain(live_events(receiver, HashSet::from([(0, 1)]), 0, None)));
+        let mut events = Box::pin(history.chain(live_events(receiver, 0, 1, None)));
         for expected in [chunk(1), complete(1)] {
             assert_eq!(
                 next_frame(&mut events).await,
@@ -414,5 +491,96 @@ mod tests {
             );
         }
         assert_ended(&mut events).await;
+    }
+
+    fn prd25_reader(
+        calls: std::sync::Arc<std::sync::Mutex<Vec<u64>>>,
+    ) -> impl FnMut(u64) -> std::future::Ready<Result<orion_logs::LogPage, orion_contracts::ErrorEnvelope>>
+    {
+        move |cursor| {
+            calls.lock().expect("page call log").push(cursor);
+            let end = (cursor + 100).min(205);
+            let events = (cursor + 1..=end).map(chunk).collect();
+            std::future::ready(Ok(orion_logs::LogPage {
+                events,
+                next_cursor: (end < 205).then_some(end.to_string()),
+                committed: 205,
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn prd25_history_pages_are_lazy_and_bounded() {
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut reader = prd25_reader(calls.clone());
+        let first = reader(0).await.expect("first page");
+        let next_cursor = first
+            .next_cursor
+            .as_deref()
+            .map(orion_contracts::sse::parse_resume_cursor)
+            .transpose()
+            .expect("first cursor");
+        let watermark = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut events = Box::pin(super::history_events(
+            reader,
+            first.events,
+            next_cursor,
+            watermark.clone(),
+        ));
+        for expected in 1..=100 {
+            assert_eq!(
+                next_frame(&mut events).await,
+                orion_contracts::encode_sse_event(&chunk(expected))
+            );
+        }
+        assert_eq!(calls.lock().expect("page call log").as_slice(), &[0]);
+        for expected in 101..=200 {
+            assert_eq!(
+                next_frame(&mut events).await,
+                orion_contracts::encode_sse_event(&chunk(expected))
+            );
+        }
+        assert_eq!(calls.lock().expect("page call log").as_slice(), &[0, 100]);
+        for expected in 201..=205 {
+            assert_eq!(
+                next_frame(&mut events).await,
+                orion_contracts::encode_sse_event(&chunk(expected))
+            );
+        }
+        assert_eq!(
+            calls.lock().expect("page call log").as_slice(),
+            &[0, 100, 200]
+        );
+        assert_ended(&mut events).await;
+        assert_eq!(watermark.load(std::sync::atomic::Ordering::Relaxed), 205);
+    }
+
+    #[tokio::test]
+    async fn prd25_history_resume_preserves_sequence_and_cursor() {
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut reader = prd25_reader(calls.clone());
+        let first = reader(100).await.expect("resume page");
+        let next_cursor = first
+            .next_cursor
+            .as_deref()
+            .map(orion_contracts::sse::parse_resume_cursor)
+            .transpose()
+            .expect("resume cursor");
+        let watermark = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(100));
+        let mut events = Box::pin(super::history_events(
+            reader,
+            first.events,
+            next_cursor,
+            watermark.clone(),
+        ));
+        for expected in 101..=205 {
+            assert_eq!(
+                next_frame(&mut events).await,
+                orion_contracts::encode_sse_event(&chunk(expected))
+            );
+        }
+        assert_eq!(calls.lock().expect("page call log").as_slice(), &[100, 200]);
+        assert_ended(&mut events).await;
+        assert_eq!(watermark.load(std::sync::atomic::Ordering::Relaxed), 205);
     }
 }

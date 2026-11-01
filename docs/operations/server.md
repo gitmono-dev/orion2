@@ -103,6 +103,23 @@ logs for token, password, and secret canaries. The container, server process,
 test identities, tokens, certificates, and other RUN_ID resources are removed
 on exit.
 
+## Bounded SSE history
+
+History replay reads at most 100 events per page. The first page is validated
+before the response starts; each later page is read only after the previous page
+has been drained. There is no all-history `frames` vector or `seen` set. Replay
+keeps only the resume cursor, a contiguous chunk high-water mark, and the
+completion watermark. Live streaming is constructed after history drains and
+uses the final high-water mark, preserving sequence and cursor values without
+replaying acknowledged events. Live backpressure and keepalive are unchanged.
+
+`scripts/deploy/check-streaming.sh history` checks the bounded structure and
+runs page-counting tests: 100 outputs require one read, 200 require two, and 205
+require three. A resume case starts at event 101 without duplicates. The
+`prd25_history_pages_and_resume` integration test replays 205 real DB/RustFS
+events and verifies both the full stream and `after=100`, including the final
+completion event.
+
 ## Built-in health check
 
 `orion-server health-check` reads only the non-secret `ORION_LISTEN` value and

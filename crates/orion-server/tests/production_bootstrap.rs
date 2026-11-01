@@ -727,6 +727,16 @@ async fn open_sse(
     environment_id: &str,
     attempt_id: &str,
 ) -> (tokio::net::TcpStream, Vec<u8>) {
+    open_sse_after(session, address, environment_id, attempt_id, None).await
+}
+
+async fn open_sse_after(
+    session: &InfraSession,
+    address: SocketAddr,
+    environment_id: &str,
+    attempt_id: &str,
+    after: Option<u64>,
+) -> (tokio::net::TcpStream, Vec<u8>) {
     let claims = claims(
         "https://orion.staging.test/issuer",
         "orion.v1.staging.server",
@@ -738,8 +748,11 @@ async fn open_sse(
     let mut stream = tokio::net::TcpStream::connect(address)
         .await
         .expect("SSE connection");
+    let path = after
+        .map(|value| format!("?after={value}"))
+        .unwrap_or_default();
     let request = format!(
-        "GET /v1/attempts/{attempt_id}/logs HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nX-Request-Id: {}\r\n\r\n",
+        "GET /v1/attempts/{attempt_id}/logs{path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nX-Request-Id: {}\r\n\r\n",
         unique_id("req-prd21-sse")
     );
     stream
@@ -768,6 +781,22 @@ async fn open_sse(
         + 4;
     let body = response.split_off(body_start);
     (stream, body)
+}
+
+fn decoded_sse(body: &[u8]) -> Vec<orion_contracts::SseEvent> {
+    std::str::from_utf8(body)
+        .expect("SSE UTF-8")
+        .split("\n\n")
+        .filter(|frame| frame.contains("event: "))
+        .map(|frame| {
+            let data = frame
+                .lines()
+                .find_map(|line| line.strip_prefix("data: "))
+                .expect("SSE data");
+            let value = serde_json::from_str(data).expect("SSE JSON");
+            orion_contracts::decode_sse_event(&value).expect("valid SSE event")
+        })
+        .collect()
 }
 
 type GatedSse = (
@@ -991,6 +1020,133 @@ async fn prd21_shared_cancellation_closes_all_runtime_resources() {
             .await
             .expect("lease remains unprocessed");
     assert_eq!(status, "claimed");
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd25_history_pages_and_resume() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
+    let state = AppState::from_config(&loaded).await.expect("app state");
+    state
+        .migrate(Duration::from_secs(60))
+        .await
+        .expect("migrate");
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("fixture pool");
+    let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
+    let environment_id = unique_id("env-prd25");
+    let task = db
+        .submit_task(SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: unique_id("idem-prd25"),
+            targets: vec!["//app:prd25".to_owned()],
+            request_id: unique_id("req-prd25-task"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("task");
+    sqlx::query(
+        "INSERT INTO build_log_cursors
+         (attempt_id, environment_id, status, updated_at)
+         VALUES ($1, $2, 'pending', now())",
+    )
+    .bind(&task.attempt_id)
+    .bind(&environment_id)
+    .execute(&pool)
+    .await
+    .expect("log cursor");
+    let address = available_address();
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .expect("listener");
+    let shutdown = state.shutdown().clone();
+    let server = tokio::spawn(orion_server::serve(listener, state.clone()));
+    let (_worker, task_id, attempt_id, lease_id) =
+        open_worker(&session, address, &environment_id).await;
+    assert_eq!(task_id, task.task_id);
+    assert_eq!(attempt_id, task.attempt_id);
+    let logs = orion_logs::LogService::new(
+        OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator),
+        orion_logs::RetryingStore::new(
+            orion_logs::AwsS3Store::new(orion_logs::AwsS3Config {
+                endpoint: session.rustfs_endpoint().expect("RustFS"),
+                bucket: session.s3_bucket().to_owned(),
+                access_key_id: session.s3_access_key_id().expect("S3 access key"),
+                secret: session.s3_secret_access_key().expect("S3 secret"),
+            })
+            .expect("S3 store"),
+        ),
+    );
+    for sequence in 1..=205 {
+        logs.append_chunk(orion_logs::AppendChunk {
+            environment_id: environment_id.clone(),
+            attempt_id: attempt_id.clone(),
+            worker_id: "worker01".to_owned(),
+            lease_id: lease_id.clone(),
+            sequence,
+            chunk: "x".repeat(16),
+            now: SystemClock.now(),
+        })
+        .await
+        .expect("history chunk");
+    }
+    logs.finalize_logs(orion_logs::FinalizeLogs {
+        environment_id: environment_id.clone(),
+        attempt_id: attempt_id.clone(),
+        worker_id: "worker01".to_owned(),
+        lease_id: lease_id.clone(),
+        now: SystemClock.now(),
+    })
+    .await
+    .expect("finalized history");
+    for (after, first_sequence) in [(None, 1), (Some(100), 101)] {
+        let (mut stream, mut body) =
+            open_sse_after(&session, address, &environment_id, &attempt_id, after).await;
+        let mut remaining = Vec::new();
+        let result =
+            tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut remaining)).await;
+        body.extend_from_slice(&remaining);
+        if result.is_err() {
+            let events = decoded_sse(&body);
+            let current = db
+                .get_log_cursor(&environment_id, &attempt_id)
+                .await
+                .expect("current cursor");
+            panic!(
+                "SSE did not end: after={after:?}, events={}, last={:?}, status={}, committed={}",
+                events.len(),
+                events.last(),
+                current.status,
+                current.latest_committed_sequence
+            );
+        }
+        let events = decoded_sse(&body);
+        let sequences: Vec<u64> = events
+            .iter()
+            .filter_map(|event| match event {
+                orion_contracts::SseEvent::LogChunk { sequence, .. } => Some(*sequence),
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<u64> = (first_sequence..=205).collect();
+        assert_eq!(sequences, expected);
+        assert!(matches!(
+            events.last(),
+            Some(orion_contracts::SseEvent::LogComplete { sequence: 205, .. })
+        ));
+    }
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("serve did not stop")
+        .expect("serve task")
+        .expect("serve result");
     pool.close().await;
 }
 
