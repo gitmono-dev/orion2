@@ -311,6 +311,10 @@ after five quiet minutes. Every rule has a critical severity, a one-minute
 pending period, and an explicit recovery window. The file is mounted read-only
 at `/etc/prometheus/alerts.yaml`. `alert-smoke.sh definitions` validates the
 configuration and uses `promtool test rules` to evaluate all six alert cases.
+`alert-smoke.sh trigger` independently evaluates the database, object-store,
+startup/restart, readiness, and shutdown scenarios. Each scenario must produce
+the expected firing alerts and prints its own success result; skipped scenarios
+do not count, and no recovery or notification assertion is included.
 
 ## Storage bootstrap and preflight
 
