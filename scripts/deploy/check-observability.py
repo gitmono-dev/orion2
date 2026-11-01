@@ -237,36 +237,9 @@ def check_textfile_acl():
             raise SystemExit(f"textfile ACL verification is missing: {required}")
 
 
-def check_atomic_publish():
-    monitor = (ROOT / "scripts" / "deploy" / "monitor.sh").read_text(encoding="utf-8")
-    for required in (
-        'root / ".orion-monitor.prom.tmp"',
-        'root / "orion-monitor.prom"',
-        "unapproved field",
-        "orion_monitor_snapshot_valid 1",
-        "os.replace(temporary, final)",
-        "temporary.unlink()",
-        "finally:",
-    ):
-        if required not in monitor:
-            raise SystemExit(f"atomic publish mechanism is missing: {required}")
-    if 'root / ".orion-monitor.prom.tmp"' not in monitor:
-        raise SystemExit("temporary publish file must be hidden and must not end in .prom")
-    smoke = (ROOT / "scripts" / "deploy" / "monitor-smoke.sh").read_text(encoding="utf-8")
-    for required in (
-        "threading.Thread",
-        "result.returncode != 0",
-        "hashlib.sha256",
-        "not temporary.exists()",
-        "--user 65534:65534",
-    ):
-        if required not in smoke:
-            raise SystemExit(f"atomic publish verification is missing: {required}")
-
-
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile", "publish"):
-        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile|publish")
+    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile"):
+        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile")
     if sys.argv[1] == "logs":
         check_compose_logging()
         check_rotation()
@@ -275,12 +248,9 @@ def main():
         check_compose_logging()
         check_signal_sources()
         print("observability signals ok")
-    elif sys.argv[1] == "textfile":
+    else:
         check_textfile_acl()
         print("observability textfile ok")
-    else:
-        check_atomic_publish()
-        print("observability publish ok")
 
 
 if __name__ == "__main__":

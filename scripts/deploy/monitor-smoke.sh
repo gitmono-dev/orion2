@@ -4,7 +4,7 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-[[ "${MODE}" == "signals" || "${MODE}" == "textfile" || "${MODE}" == "publish" ]] || { printf 'usage: monitor-smoke.sh signals|textfile|publish\n' >&2; exit 2; }
+[[ "${MODE}" == "signals" || "${MODE}" == "textfile" ]] || { printf 'usage: monitor-smoke.sh signals|textfile\n' >&2; exit 2; }
 [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]] || { printf 'RUN_ID is required and must be valid\n' >&2; exit 1; }
 source "${ROOT}/scripts/test-infra/common.sh"
 load_manifest
@@ -36,7 +36,7 @@ cleanup() {
   if (( BLACKBOX_STARTED == 1 )); then
     docker rm -f orion2-blackbox-1 >/dev/null 2>&1
   fi
-  if [[ "${MODE}" != "signals" && -d "${WORK}/ops" ]]; then
+  if [[ "${MODE}" == "textfile" && -d "${WORK}/ops" ]]; then
     timeout 30 docker run --rm --user 0 \
       --volume "${WORK}:${WORK}" \
       --entrypoint /bin/bash "${SERVER_IMAGE}" \
@@ -176,87 +176,6 @@ PY
     --entrypoint /bin/cat "${SERVER_IMAGE}" \
     "${WORK}/ops/current/monitor-signals.jsonl" >/dev/null
   printf 'monitor textfile smoke ok\n'
-  exit 0
-fi
-if [[ "${MODE}" == "publish" ]]; then
-  docker run --rm --user 0 \
-    --volume "${WORK}:${WORK}" \
-    --volume "${ROOT}/scripts/deploy/monitor.sh:/usr/local/bin/monitor.sh:ro" \
-    --env ORION_MONITOR_OPS_ENV="${WORK}/ops.env" \
-    --env ORION_MONITOR_FIXTURE="${WORK}/fixture.json" \
-    --entrypoint /bin/bash "${SERVER_IMAGE}" /usr/local/bin/monitor.sh signals
-  docker run --rm --user 0 \
-    --volume "${WORK}:${WORK}" \
-    --volume "${ROOT}/scripts/deploy/monitor.sh:/usr/local/bin/monitor.sh:ro" \
-    --env ORION_MONITOR_OPS_ENV="${WORK}/ops.env" \
-    --entrypoint /bin/bash "${SERVER_IMAGE}" /usr/local/bin/monitor.sh publish
-  chmod 0711 "${WORK}"
-  docker run --rm --user 0 \
-    --volume "${WORK}:${WORK}" \
-    --volume "${ROOT}/scripts/deploy/monitor.sh:/usr/local/bin/monitor.sh:ro" \
-    --env ORION_MONITOR_OPS_ENV="${WORK}/ops.env" \
-    --entrypoint python3 "${SERVER_IMAGE}" - "${WORK}" <<'PY'
-import hashlib
-import json
-import os
-from pathlib import Path
-import stat
-import subprocess
-import sys
-import threading
-import time
-
-root = Path(sys.argv[1])
-final = root / "ops/current/orion-monitor.prom"
-temporary = root / "ops/current/.orion-monitor.prom.tmp"
-metadata = final.stat()
-assert metadata.st_uid == 0 and metadata.st_gid == 65534
-assert stat.S_IMODE(metadata.st_mode) == 0o640
-assert final.read_text(encoding="utf-8").endswith("orion_monitor_snapshot_valid 1\n")
-assert not temporary.exists()
-errors = []
-
-
-def read_snapshot():
-    for _ in range(100):
-        try:
-            content = final.read_text(encoding="utf-8")
-            if not content.endswith("orion_monitor_snapshot_valid 1\n"):
-                errors.append("partial snapshot")
-        except Exception as error:
-            errors.append(type(error).__name__)
-        time.sleep(0.001)
-
-
-reader = threading.Thread(target=read_snapshot)
-reader.start()
-for _ in range(5):
-    subprocess.run(["/bin/bash", "/usr/local/bin/monitor.sh", "publish"], check=True)
-reader.join()
-assert not errors, errors
-expected = hashlib.sha256(final.read_bytes()).hexdigest()
-(root / "ops/current/monitor-signals.jsonl").write_text(
-    json.dumps({
-        "type": "dependency",
-        "service": "server",
-        "status": "available",
-        "dependency_kind": "readiness",
-        "recorded_at": 1,
-        "payload": "forbidden",
-    }) + "\n",
-    encoding="utf-8",
-)
-result = subprocess.run(["/bin/bash", "/usr/local/bin/monitor.sh", "publish"], check=False)
-assert result.returncode != 0
-assert hashlib.sha256(final.read_bytes()).hexdigest() == expected
-assert not temporary.exists()
-assert not (root / "ops/current/monitor-signals.tmp").exists()
-print("monitor publish smoke ok")
-PY
-  docker run --rm --user 65534:65534 \
-    --volume "${WORK}:${WORK}:ro" \
-    --entrypoint /bin/cat "${SERVER_IMAGE}" \
-    "${WORK}/ops/current/orion-monitor.prom" >/dev/null
   exit 0
 fi
 chmod 0644 "${WORK}/secrets/database-url" "${WORK}/secrets/jwt-hmac"

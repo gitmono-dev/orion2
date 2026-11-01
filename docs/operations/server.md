@@ -276,14 +276,6 @@ access. `monitor-smoke.sh textfile` uses a root fixture runner to create the
 files, verifies owner and mode with `stat`, and then reads the final file as
 `65534:65534`.
 
-`monitor.sh publish` validates every record before rendering a bounded Prometheus
-snapshot. The temporary file is hidden as `.orion-monitor.prom.tmp`, never ends
-in `.prom`, and is removed on both success and failure. A valid snapshot is
-published with atomic `os.replace` to `orion-monitor.prom`; invalid data does
-not replace the previous complete file. `monitor-smoke.sh publish` checks
-concurrent readers, failed publication, final file ACL, and temporary-file
-cleanup.
-
 ## Storage bootstrap and preflight
 
 `scripts/deploy/bootstrap-storage.sh` runs with POSIX `/bin/sh`, `jq`, and

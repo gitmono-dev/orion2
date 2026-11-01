@@ -67,65 +67,6 @@ os.replace(temporary, state)
 print(f"monitor signals ok: {len(records)}")
 PY
     ;;
-  publish)
-    python3 - <<'PY'
-import json
-import os
-from pathlib import Path
-
-root = Path(os.environ["ORION_MONITOR_ROOT"])
-root.mkdir(parents=True, exist_ok=True)
-if os.geteuid() == 0:
-    for directory in (root, root.parent):
-        os.chown(directory, 0, 65534)
-        os.chmod(directory, 0o750)
-records = []
-for line in (root / "monitor-signals.jsonl").read_text(encoding="utf-8").splitlines():
-    record = json.loads(line)
-    if set(record) - {"type", "service", "status", "recorded_at", "dependency_kind"}:
-        raise SystemExit("monitor record contains an unapproved field")
-    if record.get("type") not in {"probe", "container_exit", "container_restart", "shutdown_deadline", "dependency"}:
-        raise SystemExit("monitor record type is not approved")
-    if record.get("service") not in {"postgres", "rustfs", "storage-init", "server", "proxy", "blackbox"}:
-        raise SystemExit("monitor record service is not approved")
-    if record.get("status") not in {"ok", "stopped", "degraded", "deadline", "available", "unavailable"}:
-        raise SystemExit("monitor record status is not approved")
-    if type(record.get("recorded_at")) is not int or record["recorded_at"] <= 0:
-        raise SystemExit("monitor record timestamp is invalid")
-    kind = record.get("dependency_kind", "none")
-    if kind not in {"readiness", "database", "object_store", "none"}:
-        raise SystemExit("monitor dependency kind is not approved")
-    record["dependency_kind"] = kind
-    records.append(record)
-counts = {}
-for record in records[-64:]:
-    key = (record["type"], record["service"], record["dependency_kind"])
-    counts[key] = counts.get(key, 0) + 1
-lines = [
-    "# HELP orion_monitor_signals_total Bounded monitor signal count",
-    "# TYPE orion_monitor_signals_total counter",
-]
-for (event_type, service, kind), count in sorted(counts.items()):
-    lines.append(
-        f'orion_monitor_signals_total{{type="{event_type}",service="{service}",dependency_kind="{kind}"}} {count}'
-    )
-lines.append("orion_monitor_snapshot_valid 1")
-content = "\n".join(lines) + "\n"
-temporary = root / ".orion-monitor.prom.tmp"
-final = root / "orion-monitor.prom"
-try:
-    with open(temporary, "w", encoding="utf-8") as output:
-        output.write(content)
-    os.chmod(temporary, 0o640)
-    if os.geteuid() == 0:
-        os.chown(temporary, 0, 65534)
-    os.replace(temporary, final)
-finally:
-    if temporary.exists():
-        temporary.unlink()
-print("monitor publish ok")
-PY
-    ;;
   run)
     exec python3 -u - <<'PY'
 import json
@@ -179,48 +120,6 @@ def write(event_type, service, status, dependency_kind=None):
 if os.geteuid() == 0:
     os.chown(temporary, 0, 65534)
     os.replace(temporary, state)
-    publish_snapshot()
-
-
-def publish_snapshot():
-    counts = {}
-    for record in records[-64:]:
-        if set(record) - {"type", "service", "status", "recorded_at", "dependency_kind"}:
-            raise ValueError("unapproved monitor record field")
-        if record["type"] not in {"probe", "container_exit", "container_restart", "shutdown_deadline", "dependency"}:
-            raise ValueError("unapproved monitor record type")
-        if record["service"] not in container_names:
-            raise ValueError("unapproved monitor service")
-        if record["status"] not in {"ok", "stopped", "degraded", "deadline", "available", "unavailable"}:
-            raise ValueError("unapproved monitor status")
-        if type(record["recorded_at"]) is not int or record["recorded_at"] <= 0:
-            raise ValueError("invalid monitor timestamp")
-        kind = record.get("dependency_kind", "none")
-        if kind not in {"readiness", "database", "object_store", "none"}:
-            raise ValueError("unapproved dependency kind")
-        key = (record["type"], record["service"], kind)
-        counts[key] = counts.get(key, 0) + 1
-    lines = [
-        "# HELP orion_monitor_signals_total Bounded monitor signal count",
-        "# TYPE orion_monitor_signals_total counter",
-    ]
-    for (event_type, service, kind), count in sorted(counts.items()):
-        lines.append(
-            f'orion_monitor_signals_total{{type="{event_type}",service="{service}",dependency_kind="{kind}"}} {count}'
-        )
-    lines.append("orion_monitor_snapshot_valid 1")
-    temporary = root / ".orion-monitor.prom.tmp"
-    final = root / "orion-monitor.prom"
-    try:
-        with open(temporary, "w", encoding="utf-8") as output:
-            output.write("\n".join(lines) + "\n")
-        os.chmod(temporary, 0o640)
-        if os.geteuid() == 0:
-            os.chown(temporary, 0, 65534)
-        os.replace(temporary, final)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
 
 
 def running(service):
