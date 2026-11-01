@@ -301,6 +301,14 @@ three-second timeout. `monitor-smoke.sh stack` checks both targets and their
 metrics, queries the actual retention flags, and verifies each stack
 container's listener set.
 
+`deploy/alerts.yaml` defines database and object-store outage alerts, container
+startup failure, and restart exhaustion. The node-exporter scrape normalizes
+`dependency_kind=database` to `db` and `object_store` to `s3`, so those rules use
+stable `db` and `s3` labels. Every rule has a critical severity, a one-minute
+pending period, and an explicit recovery window. The file is mounted read-only
+at `/etc/prometheus/alerts.yaml`. `alert-smoke.sh definitions` validates the
+configuration and uses `promtool test rules` to evaluate all four alert cases.
+
 ## Storage bootstrap and preflight
 
 `scripts/deploy/bootstrap-storage.sh` runs with POSIX `/bin/sh`, `jq`, and

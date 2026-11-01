@@ -474,6 +474,7 @@ if [[ "${MODE}" == "stack" ]]; then
     --user 65534:65534 \
     --label "orion2.test.run_id=${RUN_ID}" --label "orion2.test.owner=pt01-03" \
     --volume "${ROOT}/deploy/prometheus.yaml:/etc/prometheus/prometheus.yml:ro" \
+    --volume "${ROOT}/deploy/alerts.yaml:/etc/prometheus/alerts.yaml:ro" \
     --volume "${PROMETHEUS_VOLUME}:/prometheus" \
     prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038 \
     --config.file=/etc/prometheus/prometheus.yml \

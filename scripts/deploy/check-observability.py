@@ -316,12 +316,14 @@ def check_stack():
         raise SystemExit("Prometheus retention and loopback configuration differs")
     if prometheus.get("volumes") != [
         "./prometheus.yaml:/etc/prometheus/prometheus.yml:ro",
+        "./alerts.yaml:/etc/prometheus/alerts.yaml:ro",
         "prometheusdata:/prometheus",
     ]:
         raise SystemExit("Prometheus mounts differ from the approved configuration and data volume")
     config = yaml.safe_load((ROOT / "deploy" / "prometheus.yaml").read_text(encoding="utf-8"))
     expected = {
         "global": {"scrape_interval": "5s", "scrape_timeout": "3s"},
+        "rule_files": ["/etc/prometheus/alerts.yaml"],
         "scrape_configs": [
             {
                 "job_name": "blackbox",
@@ -334,6 +336,22 @@ def check_stack():
             },
             {
                 "job_name": "node-exporter",
+                "metric_relabel_configs": [
+                    {
+                        "source_labels": ["dependency_kind"],
+                        "regex": "database",
+                        "target_label": "dependency_kind",
+                        "replacement": "db",
+                        "action": "replace",
+                    },
+                    {
+                        "source_labels": ["dependency_kind"],
+                        "regex": "object_store",
+                        "target_label": "dependency_kind",
+                        "replacement": "s3",
+                        "action": "replace",
+                    },
+                ],
                 "static_configs": [{"targets": ["127.0.0.1:9100"]}],
             },
         ],
@@ -352,9 +370,39 @@ def check_stack():
     check_compose_logging()
 
 
+def check_alert_definitions():
+    document = yaml.safe_load((ROOT / "deploy" / "alerts.yaml").read_text(encoding="utf-8"))
+    rules = [rule for group in document["groups"] for rule in group["rules"]]
+    by_name = {rule["alert"]: rule for rule in rules}
+    if set(by_name) != {"Orion Database Outage", "Orion S3 Outage", "Orion Startup Failure", "Orion Restart Exhaustion"}:
+        raise SystemExit("dependency/startup alert set differs")
+    expected = {
+        "Orion Database Outage": 'increase(orion_monitor_signals_total{type="dependency",dependency_kind="db",status="unavailable"}[5m]) > 0',
+        "Orion S3 Outage": 'increase(orion_monitor_signals_total{type="dependency",dependency_kind="s3",status="unavailable"}[5m]) > 0',
+        "Orion Startup Failure": 'increase(orion_monitor_signals_total{type="container_exit",status="stopped"}[5m]) > 0',
+        "Orion Restart Exhaustion": 'increase(orion_monitor_signals_total{type="container_restart"}[15m]) >= 3',
+    }
+    for name, expression in expected.items():
+        rule = by_name[name]
+        if rule.get("expr") != expression or not rule.get("for"):
+            raise SystemExit(f"{name} expression or pending period differs")
+        if rule.get("labels", {}).get("severity") not in {"critical", "warning"}:
+            raise SystemExit(f"{name} has no approved severity")
+        if not rule.get("annotations", {}).get("recovery", "").strip():
+            raise SystemExit(f"{name} has no recovery condition")
+    for forbidden in ("probe_success", "shutdown_deadline"):
+        if forbidden in (ROOT / "deploy" / "alerts.yaml").read_text(encoding="utf-8"):
+            raise SystemExit("readiness/shutdown rules belong to a separate task")
+    smoke = (ROOT / "scripts" / "deploy" / "alert-smoke.sh").read_text(encoding="utf-8")
+    for required in ("promtool", "test rules", "Orion Database Outage", "Orion Restart Exhaustion", "alert definitions smoke ok"):
+        if required not in smoke:
+            raise SystemExit(f"alert definition verification is missing: {required}")
+    check_stack()
+
+
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile", "publish", "node", "stack"):
-        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile|publish|node|stack")
+    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile", "publish", "node", "stack", "alerts"):
+        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile|publish|node|stack|alerts")
     if sys.argv[1] == "logs":
         check_compose_logging()
         check_rotation()
@@ -372,9 +420,12 @@ def main():
     elif sys.argv[1] == "node":
         check_node_exporter()
         print("observability node ok")
-    else:
+    elif sys.argv[1] == "stack":
         check_stack()
         print("observability stack ok")
+    else:
+        check_alert_definitions()
+        print("observability alerts ok")
 
 
 if __name__ == "__main__":
