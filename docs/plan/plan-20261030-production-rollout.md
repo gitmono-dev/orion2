@@ -4392,7 +4392,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 区分普通 pool/S3 临时故障与锁连接失效，分别执行 readiness 503、恢复、fail-closed 退出和 janitor 有界退避。
 
@@ -4402,22 +4402,26 @@
 
 | 事实 | 证据 |
 |---|---|
-| 临时依赖错误不应与锁失效共用退出策略 | `crates/orion-server/src/janitor.rs`、`lib.rs` |
+| janitor 单次 tick 最多 2 秒，失败按 100ms 指数退避至最多 5 秒，成功重置；不创建额外任务，不再因一般依赖错误退出 | `crates/orion-server/src/janitor.rs`、退避单元测试 1/1 |
+| 真实 pool/S3 故障使 ready 为 503、health 保持 200，恢复后自动 ready 且 server 不退出 | RUN_ID `prd-57-20261101t153830z`，focused 3/3 |
+| 锁连接失效关闭 listener 并有界非零退出；无效 pool 配置在 bind 前拒绝；内部 ready 与 proxy 404 通过 | RUN_ID `prd-57-20261101t153830z`、`prd-57-proxy-20261101t153846z` |
+| fmt、Clippy、workspace、black-box、整合、隔离、证据、workflow 与 proxy 检查通过；`production_bootstrap` 38/38、`production_healthcheck` 1/1 | RUN_ID `p57-int-20261101t153949z` |
+| 实现提交 `0f6b8a7f59e083d32ff9ff329b8c87999e094a9e` 的远端 orion2 CI 为 completed/success | [CI run 41323229666](https://github.com/gitmono-dev/orion2/actions/runs/41323229666) |
 
 **Acceptance criteria:**
 
-- [ ] 普通 pool 临时故障使 ready 返回 503。
-- [ ] S3 临时故障使 ready 返回 503。
-- [ ] 普通依赖恢复后自动 ready。
-- [ ] 锁连接失效关闭 listener。
-- [ ] 锁连接失效后有界非零退出。
-- [ ] janitor 对临时故障有界退避。
-- [ ] 不可恢复配置错误 fail-closed。
+- [x] 普通 pool 临时故障使 ready 返回 503。
+- [x] S3 临时故障使 ready 返回 503。
+- [x] 普通依赖恢复后自动 ready。
+- [x] 锁连接失效关闭 listener。
+- [x] 锁连接失效后有界非零退出。
+- [x] janitor 对临时故障有界退避。
+- [x] 不可恢复配置错误 fail-closed。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-57-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd57_` 退出码 0 且 prd57_* passed >= 1。
-- [ ] `export RUN_ID="prd-57-proxy-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh` 退出码 0 并验证内部 ready 与 proxy 404。
+- [x] `export RUN_ID="prd-57-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd57_` 退出码 0 且 prd57_* passed >= 1。
+- [x] `export RUN_ID="prd-57-proxy-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh` 退出码 0 并验证内部 ready 与 proxy 404。
 
 **Full-suite trigger:** T-1：运行期依赖故障语义。
 
