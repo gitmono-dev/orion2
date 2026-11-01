@@ -4321,7 +4321,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 用 WS 协议 Ping/Pong 维护空闲连接，在 Pong 超时与断连时关闭 upstream，不借协议心跳续租。
 
@@ -4331,21 +4331,25 @@
 
 | 事实 | 证据 |
 |---|---|
-| 协议心跳与业务租约是两条独立路径 | `crates/orion-server/src/ws.rs` |
+| idle 每 5 秒发送空 payload 协议 Ping，匹配的空 Pong 清除等待；未回 Pong 10 秒后关闭 upstream；不调用业务 heartbeat，proxy 为 60 秒 | `crates/orion-server/src/ws.rs`、`deploy/nginx.conf`、`scripts/deploy/check-streaming.sh heartbeat` |
+| 真实 WS 两轮 Ping/Pong 并跨过一个原 Pong deadline 后仍连接，协议帧不更新 session heartbeat；disconnect 与 Pong timeout 前后 lease status/expires_at 不变 | RUN_ID `prd-56-20261101t143513z` |
+| heartbeat 结构检查与真实 WS 验收 1/1 通过，测试资源完成清理 | RUN_ID `prd-56-stream-20261101t143805z` |
+| fmt、Clippy、workspace、black-box、整合、隔离、证据、workflow 与 proxy 检查通过；`production_bootstrap` 33/33、`production_healthcheck` 1/1 | RUN_ID `p56-int-20261101t144104z` |
+| 实现提交 `c996c7cc06e644ac164f0e8ae44f2ea0904da834` 的远端 orion2 CI 为 completed/success | [CI run 41318271426](https://github.com/gitmono-dev/orion2/actions/runs/41318271426) |
 
 **Acceptance criteria:**
 
-- [ ] idle 时发送协议 Ping。
-- [ ] 客户端 Pong 维持协议连接。
-- [ ] 协议 Ping/Pong 不写业务 `WsMessage::Heartbeat`。
-- [ ] Pong 超时关闭 upstream 任务。
-- [ ] 客户端断连不更新 lease。
-- [ ] proxy 超时与协议心跳周期相容。
+- [x] idle 时发送协议 Ping。
+- [x] 客户端 Pong 维持协议连接。
+- [x] 协议 Ping/Pong 不写业务 `WsMessage::Heartbeat`。
+- [x] Pong 超时关闭 upstream 任务。
+- [x] 客户端断连不更新 lease。
+- [x] proxy 超时与协议心跳周期相容。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-56-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd56_` 退出码 0 且 prd56_* passed >= 1。
-- [ ] `export RUN_ID="prd-56-stream-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh heartbeat` 退出码 0 并验证超时与断连。
+- [x] `export RUN_ID="prd-56-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd56_` 退出码 0 且 prd56_* passed >= 1。
+- [x] `export RUN_ID="prd-56-stream-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh heartbeat` 退出码 0 并验证超时与断连。
 
 **Full-suite trigger:** T-5：WS 协议心跳与超时。
 
