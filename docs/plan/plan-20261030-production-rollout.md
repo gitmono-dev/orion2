@@ -1135,7 +1135,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只处理 worker WS 的有界 outbound channel 与饱和失败，与 SSE 和协议心跳分离验收。
 
@@ -1145,19 +1145,23 @@
 
 | 事实 | 证据 |
 |---|---|
-| worker channel 无界，没有协议心跳与慢客户端关闭路径 | `crates/orion-server/src/ws.rs` |
+| 每 worker outbound channel 固定为 256；dispatch 在读取或建立 lease 前先取得 permit，满载或关闭时有界拒绝并通知连接断开；满载后 1000 次尝试仍不增加队列 | `crates/orion-server/src/ws.rs`、`scripts/deploy/check-streaming.sh saturation`，1/1 通过 |
+| 真实 WS 在 handshake 后暂停传输，饱和后 session 有界断连，未派送 attempt 保持 pending；测试资源已清理 | RUN_ID `prd-22-20261101t140538z` |
+| saturation 结构与单元验收通过，隔离基础设施完成清理 | RUN_ID `prd-22-stream-20261101t140701z` |
+| fmt、Clippy、workspace、black-box、整合、隔离与证据检查通过；`production_bootstrap` 32/32、`production_healthcheck` 1/1 | RUN_ID `p22-int-20261101t141815z` |
+| 实现提交 `aa6edda8f0b4ce819cfb258a2c41b50920b9c220` 的远端 orion2 CI 为 completed/success | [CI run 41315941493](https://github.com/gitmono-dev/orion2/actions/runs/41315941493) |
 
 **Acceptance criteria:**
 
-- [ ] 每个 worker 的 outbound channel 上限为 256。
-- [ ] channel 饱和时有界拒绝。
-- [ ] channel 饱和时可断连而不允许 OOM。
-- [ ] 慢 client 的内存有界。
+- [x] 每个 worker 的 outbound channel 上限为 256。
+- [x] channel 饱和时有界拒绝。
+- [x] channel 饱和时可断连而不允许 OOM。
+- [x] 慢 client 的内存有界。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-22-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd22_` 退出码 0 且 prd22_* passed >= 1。
-- [ ] `export RUN_ID="prd-22-stream-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh saturation` 退出码 0，覆盖饱和与有界内存。
+- [x] `export RUN_ID="prd-22-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd22_` 退出码 0 且 prd22_* passed >= 1。
+- [x] `export RUN_ID="prd-22-stream-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/check-streaming.sh saturation` 退出码 0，覆盖饱和与有界内存。
 
 **Full-suite trigger:** T-5：WS 反压与饱和。
 
