@@ -4106,7 +4106,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 使用批准 profile 的 TLS 证书与 NTP 保护私网 proxy，校验权限、到期、轮换和来源拒绝。
 
@@ -4116,23 +4116,28 @@
 
 | 事实 | 证据 |
 |---|---|
-| host-network 下证书错误或来源过宽会直接暴露控制面 | PRD-07 的 proxy 边界 |
+| proxy 仅使用批准 server name、单一私网 CIDR 与 TLS 1.2/1.3；其他来源为 403，无效 Host 关闭连接，证书经只读 secret mount 提供且不新增 listener | `deploy/nginx.conf`、`deploy/compose.yaml` |
+| 正常证书与 NTP 同步通过预检；过期证书、group-readable private key 与 NTP 未同步均非零拒绝；错误 TLS、来源、Host 与 listen 配置负例均被拒绝 | `python3 scripts/deploy/check-proxy.py tls`、`scripts/deploy/proxy-smoke.sh` |
+| 真实 pinned nginx 验证非许可 CIDR 为 403、私网 HTTPS health 为 200、无效 Host 被拒绝；restart 后呈现新证书 fingerprint，最终容器、upstream、CA、证书与 key 均清理 | RUN_ID `prd-53-20261101t083800z` |
+| fmt、Clippy、workspace、black-box、整合与证据检查通过；`production_bootstrap` 28/28、`production_healthcheck` 1/1 | RUN_ID `p53-int-20261101t084414z` |
+| smoke 使用 loopback fixture upstream，不冒充生产 caller 或生产部署证据 | `docs/operations/server.md` |
+| 实现提交 `55c46551e98b17052465b769626dc17ec06b25e2` 的远端 orion2 CI 为 completed/success | [CI run 41290542527](https://github.com/gitmono-dev/orion2/actions/runs/41290542527) |
 
 **Acceptance criteria:**
 
-- [ ] 权限不合规的证书被拒绝。
-- [ ] 过期证书被拒绝。
-- [ ] 轮换后 proxy 使用新证书。
-- [ ] NTP 未同步时启动检查失败。
-- [ ] 非私网来源被拒绝。
-- [ ] 无效 Host 被拒绝。
-- [ ] 私网 client 经 TLS proxy 获得 health 成功响应。
-- [ ] 测试结束清理本次 RUN_ID CA/证书。
+- [x] 权限不合规的证书被拒绝。
+- [x] 过期证书被拒绝。
+- [x] 轮换后 proxy 使用新证书。
+- [x] NTP 未同步时启动检查失败。
+- [x] 非私网来源被拒绝。
+- [x] 无效 Host 被拒绝。
+- [x] 私网 client 经 TLS proxy 获得 health 成功响应。
+- [x] 测试结束清理本次 RUN_ID CA/证书。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-proxy.py tls` 退出码 0 并覆盖证书、NTP 与来源拒绝。
-- [ ] `export RUN_ID="prd-53-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh tls` 退出码 0 并验证 health 与清理。
+- [x] `python3 scripts/deploy/check-proxy.py tls` 退出码 0 并覆盖证书、NTP 与来源拒绝。
+- [x] `export RUN_ID="prd-53-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh tls` 退出码 0 并验证 health 与清理。
 
 **Full-suite trigger:** T-5：私网 TLS 与来源控制。
 
