@@ -312,7 +312,7 @@
 | PRD-52 | implementation | JWT key ring 重叠轮换 | revert | yes | yes | 6/8 | 2/8 | 3/8 | M | PRD-19、DEP-02 | 序列化 | independent | PRD-19 | N/A |
 | PRD-44 | implementation | 内建 health-check | revert | yes | yes | 3/8 | 2/8 | 2/4 | M | PRD-52、DEP-02 | 序列化 | independent | PRD-01 | N/A |
 | PRD-07 | implementation | host 私网与反代 | revert | yes | yes | 2/8 | 1/8 | 2/3 | M | PRD-44、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
-| PRD-53 | implementation | 私网 TLS 与来源拒绝 | revert | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-07、DEP-PRD-01 | 序列化 | independent | PRD-07 | N/A |
+| PRD-53 | implementation | 私网 TLS 与来源拒绝 | revert | yes | yes | 8/8 | 2/8 | 2/5 | M | PRD-07、DEP-PRD-01 | 序列化 | independent | PRD-07 | N/A |
 | PRD-54 | implementation | proxy 转发与三段可达 | revert | yes | yes | 7/8 | 2/8 | 2/3 | M | PRD-53、DEP-PRD-01 | 序列化 | independent | PRD-07 | N/A |
 | PRD-25 | implementation | SSE 有界历史回放 | revert | yes | yes | 6/8 | 2/8 | 2/2 | M | PRD-54、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-08 | N/A |
 | PRD-08 | implementation | SSE live 反压与 keepalive | revert | yes | yes | 8/8 | 2/8 | 3/3 | M | PRD-25、DEP-02、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
@@ -4140,7 +4140,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `deploy/nginx.conf`、`scripts/deploy/gen-test-ca.sh`、`scripts/deploy/check-proxy.py`、`scripts/deploy/proxy-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `deploy/compose.yaml`、`deploy/nginx.conf`、`scripts/deploy/gen-test-ca.sh`、`scripts/deploy/check-proxy.py`、`scripts/deploy/proxy-smoke.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -4164,7 +4164,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=私网 TLS 与来源拒绝; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-07,DEP-PRD-01; writeset=序列化于 PRD-07; release=independent; split-from=PRD-07; exception=N/A`
+**Granularity:** `type=implementation; axis=私网 TLS 与来源拒绝; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=5; scope=M; deps=PRD-07,DEP-PRD-01; writeset=序列化于 PRD-07; release=independent; split-from=PRD-07; exception=N/A`
 
 ### Task PRD-54: proxy 转发与三段可达
 

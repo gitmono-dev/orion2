@@ -98,7 +98,12 @@ services:
         condition: service_healthy
     environment:
       ORION_PROXY_LISTEN: ${ORION_PROXY_LISTEN:?approved private listen required}
+      ORION_PROXY_SERVER_NAME: ${ORION_PROXY_SERVER_NAME:?approved TLS server name required}
+      ORION_PROXY_SOURCE_CIDR: ${ORION_PROXY_SOURCE_CIDR:?approved private source CIDR required}
+      ORION_PROXY_TLS_CERT_FILE: /run/secrets/orion_proxy_tls.crt
+      ORION_PROXY_TLS_KEY_FILE: /run/secrets/orion_proxy_tls.key
     volumes:
+      - ${ORION_SECRET_DIR:-/etc/orion2/secrets}:/run/secrets:ro
       - ./nginx.conf:/etc/nginx/templates/default.conf.template:ro
     restart: unless-stopped
 

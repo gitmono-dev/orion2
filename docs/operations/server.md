@@ -39,14 +39,47 @@ there is no unapproved public default. Secret files are mounted read-only from
 The proxy allowlist contains only `/v1/health`, `/v1/tasks` and its task
 subpaths, attempt `logs` and `targets`, and the `/v1/workers` WebSocket.
 `/v1/ready` and every other path return 404 without proxying. Access logs are
-disabled so bearer credentials are not recorded. TLS, forwarding headers, and
-actual proxy/server/bucket reachability are separate rollout steps.
+disabled so bearer credentials are not recorded. Forwarding headers and actual
+proxy/server/bucket reachability are separate rollout steps.
 
 Run `python3 scripts/deploy/check-proxy.py topology` to check the complete
-network and digest snapshot, exact route allowlist, negative fixtures, and
-`docker compose config` rendering. This check does not pull images, start the
-stack, or prove an approved host deployment; those require the authorized host
-and private-network inputs.
+network, digest, TLS and route snapshots, negative fixtures, and `docker compose
+config` rendering. This check does not pull images, start the stack, or prove
+an approved host deployment; those require the authorized host and
+private-network inputs.
+
+## Private TLS proxy
+
+`ORION_PROXY_SERVER_NAME` and `ORION_PROXY_SOURCE_CIDR` are required. The proxy
+accepts exactly one approved private source CIDR and returns 403 to other
+sources. A Host other than the approved server name is rejected by closing the
+connection. TLS 1.2 and 1.3 are enabled without a session cache; no additional
+listener is opened. Compose fixes the container certificate paths to
+`/run/secrets/orion_proxy_tls.crt` and `/run/secrets/orion_proxy_tls.key` and
+mounts `ORION_SECRET_DIR` read-only.
+
+Before proxy startup or rotation, run `proxy-smoke.sh preflight` with `--cert`,
+`--key`, and optionally `--ca`. It requires regular non-symlink files owned by
+root or the invoking user, approved certificate permissions, a 0400 or 0600
+private key, an unexpired certificate, a matching key pair, and a valid chain
+when a CA is supplied. `timedatectl show --property=NTPSynchronized --value`
+must return `yes`; an unsynchronized host fails before a container starts.
+Certificate, key, NTP, and network diagnostics never print private keys or
+bearer tokens.
+
+Rotation replaces the certificate and key, reruns the preflight, and restarts
+the proxy. It does not claim hot reload. A client must verify the new leaf
+fingerprint and receive a successful HTTPS health response.
+
+`python3 scripts/deploy/check-proxy.py tls` exercises valid, expired,
+over-permissive, and unsynchronized fixtures without starting a stack.
+`export RUN_ID="prd-53-$(date -u +%Y%m%dt%H%M%Sz)" &&
+scripts/test-infra/with-run.sh scripts/deploy/proxy-smoke.sh tls` starts the
+pinned nginx container and a loopback fixture upstream. It verifies source
+rejection, invalid Host rejection, private HTTPS health, and certificate
+rotation, then removes the container, upstream, CA, certificates, and keys.
+The fixture upstream is not production-caller or production-deployment
+evidence.
 
 ## Built-in health check
 

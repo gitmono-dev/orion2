@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "deploy" / "compose.yaml"
@@ -49,8 +50,40 @@ def validate(compose_text, nginx_text):
         raise ValueError("proxy allowlist differs from the approved routes")
     if nginx_text.count("proxy_pass http://127.0.0.1:8080;") != 5:
         raise ValueError("only five allowlist blocks may proxy")
-    if "access_log off;" not in nginx_text or "listen ${ORION_PROXY_LISTEN};" not in nginx_text:
-        raise ValueError("proxy logging or approved listen configuration is invalid")
+    if "access_log off;" not in nginx_text:
+        raise ValueError("proxy access logging must be disabled")
+    validate_tls_profile(compose_text, nginx_text)
+
+
+def validate_tls_profile(compose_text, nginx_text):
+    compose_settings = (
+        "ORION_PROXY_SERVER_NAME: ${ORION_PROXY_SERVER_NAME:?approved TLS server name required}",
+        "ORION_PROXY_SOURCE_CIDR: ${ORION_PROXY_SOURCE_CIDR:?approved private source CIDR required}",
+        "ORION_PROXY_TLS_CERT_FILE: /run/secrets/orion_proxy_tls.crt",
+        "ORION_PROXY_TLS_KEY_FILE: /run/secrets/orion_proxy_tls.key",
+    )
+    for setting in compose_settings:
+        if setting not in compose_text:
+            raise ValueError(f"missing proxy TLS setting: {setting}")
+    secret_mount = "${ORION_SECRET_DIR:-/etc/orion2/secrets}:/run/secrets:ro"
+    if compose_text.count(secret_mount) != 4:
+        raise ValueError("all secret consumers including proxy must mount the secret directory read-only")
+    directives = (
+        "listen ${ORION_PROXY_LISTEN} ssl;",
+        "server_name ${ORION_PROXY_SERVER_NAME};",
+        "ssl_certificate ${ORION_PROXY_TLS_CERT_FILE};",
+        "ssl_certificate_key ${ORION_PROXY_TLS_KEY_FILE};",
+        "ssl_protocols TLSv1.2 TLSv1.3;",
+        "ssl_session_cache off;",
+        "allow ${ORION_PROXY_SOURCE_CIDR};",
+        "deny all;",
+        'if ($host != "${ORION_PROXY_SERVER_NAME}") { return 444; }',
+    )
+    for directive in directives:
+        if nginx_text.count(directive) != 1:
+            raise ValueError(f"proxy TLS directive is missing or duplicated: {directive}")
+    if "server_name _;" in nginx_text or "allow all;" in nginx_text:
+        raise ValueError("proxy must not allow an arbitrary Host or source")
 
 
 def require_rejected(compose_text, nginx_text):
@@ -61,9 +94,7 @@ def require_rejected(compose_text, nginx_text):
     raise SystemExit("invalid topology fixture was accepted")
 
 
-def main():
-    if sys.argv[1:] != ["topology"]:
-        raise SystemExit("usage: scripts/deploy/check-proxy.py topology")
+def topology():
     compose_text = COMPOSE.read_text(encoding="utf-8")
     nginx_text = NGINX.read_text(encoding="utf-8")
     validate(compose_text, nginx_text)
@@ -75,6 +106,8 @@ def main():
     environment.update(
         {
             "ORION_PROXY_LISTEN": "127.0.0.1:8081",
+            "ORION_PROXY_SERVER_NAME": "orion2.internal",
+            "ORION_PROXY_SOURCE_CIDR": "192.168.1.0/24",
             "ORION_SERVER_IMAGE": "example.invalid/orion2@sha256:" + "0" * 64,
             "ORION_STORAGE_ADMIN_ACCESS_KEY": "offline-fixture-not-a-secret",
             "ORION_STORAGE_ADMIN_SECRET_KEY": "offline-fixture-not-a-secret",
@@ -93,7 +126,84 @@ def main():
         raise SystemExit("rendered project or immutable server image differs")
     if any(service.get("network_mode") != "host" for service in config["services"].values()):
         raise SystemExit("rendered service does not use host networking")
+    proxy = config["services"]["proxy"]
+    if proxy["environment"].get("ORION_PROXY_SOURCE_CIDR") != "192.168.1.0/24":
+        raise SystemExit("rendered proxy source CIDR differs")
     print("proxy topology ok")
+
+
+def tls():
+    compose_text = COMPOSE.read_text(encoding="utf-8")
+    nginx_text = NGINX.read_text(encoding="utf-8")
+    validate(compose_text, nginx_text)
+    require_rejected(compose_text, nginx_text.replace("ssl_protocols TLSv1.2 TLSv1.3;", "ssl_protocols TLSv1;"))
+    require_rejected(compose_text, nginx_text.replace("allow ${ORION_PROXY_SOURCE_CIDR};", "allow all;"))
+    require_rejected(compose_text, nginx_text.replace('if ($host != "${ORION_PROXY_SERVER_NAME}") { return 444; }', ""))
+    require_rejected(compose_text, nginx_text.replace("listen ${ORION_PROXY_LISTEN} ssl;", "listen ${ORION_PROXY_LISTEN};"))
+    subprocess.run(
+        ["bash", "-n", str(ROOT / "scripts" / "deploy" / "gen-test-ca.sh"), str(ROOT / "scripts" / "deploy" / "proxy-smoke.sh")],
+        cwd=ROOT,
+        check=True,
+    )
+    run_id = f"check-prd53-{os.getpid()}"
+    environment = os.environ.copy()
+    with tempfile.TemporaryDirectory(prefix=f"{run_id}-", dir=ROOT / "target" / "tmp") as temporary:
+        work = Path(temporary)
+        environment["RUN_ID"] = work.name
+
+        def generate(name, days=1):
+            output = work / name
+            result = subprocess.run(
+                [
+                    str(ROOT / "scripts" / "deploy" / "gen-test-ca.sh"),
+                    "--output", str(output), "--ca-dir", str(work / "ca"),
+                    "--days", str(days), "--name", "orion2.internal", "--ip", "192.168.1.30",
+                ],
+                cwd=ROOT,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if result.returncode != 0:
+                raise SystemExit(f"test certificate generation failed: {result.stderr}")
+            return output
+
+        def preflight(directory, ntp):
+            return subprocess.run(
+                [
+                    str(ROOT / "scripts" / "deploy" / "proxy-smoke.sh"), "preflight",
+                    "--cert", str(directory / "server.crt"), "--key", str(directory / "server.key"),
+                    "--ca", str(work / "ca" / "ca.crt"), "--fixture-ntp", ntp,
+                ],
+                cwd=ROOT,
+                env=environment,
+                capture_output=True,
+                check=False,
+            )
+
+        valid = generate("valid")
+        if preflight(valid, "yes").returncode != 0:
+            raise SystemExit("valid certificate or synchronized NTP was rejected")
+        expired = generate("expired", days=0)
+        if preflight(expired, "yes").returncode == 0:
+            raise SystemExit("expired certificate was accepted")
+        bad_permissions = generate("bad-permissions")
+        (bad_permissions / "server.key").chmod(0o644)
+        if preflight(bad_permissions, "yes").returncode == 0:
+            raise SystemExit("group-readable private key was accepted")
+        if preflight(valid, "no").returncode == 0:
+            raise SystemExit("unsynchronized NTP was accepted")
+    print("proxy tls ok")
+
+
+def main():
+    if sys.argv[1:] == ["topology"]:
+        topology()
+    elif sys.argv[1:] == ["tls"]:
+        tls()
+    else:
+        raise SystemExit("usage: scripts/deploy/check-proxy.py topology|tls")
 
 
 if __name__ == "__main__":
