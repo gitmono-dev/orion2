@@ -1835,11 +1835,17 @@ dependencies = [
 name = "orion-test-support"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "jsonwebtoken",
  "orion-contracts",
+ "rustls 0.23.44",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
+ "tokio-rustls 0.26.5",
+ "tokio-tungstenite",
  "tungstenite 0.26.2",
 ]
 
@@ -2179,6 +2185,7 @@ checksum = "6725596c3f2c3a0aef021139e145d4eafe314a6623e4680ca83852b2c67ab2ba"
 dependencies = [
  "aws-lc-rs",
  "once_cell",
+ "ring",
  "rustls-pki-types",
  "rustls-webpki 0.103.15",
  "subtle",
@@ -2947,7 +2954,11 @@ checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
 dependencies = [
  "futures-util",
  "log",
+ "rustls 0.23.44",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "tokio",
+ "tokio-rustls 0.26.5",
  "tungstenite 0.29.0",
 ]
 
@@ -3060,6 +3071,8 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.9.5",
+ "rustls 0.23.44",
+ "rustls-pki-types",
  "sha1 0.10.7",
  "thiserror",
 ]

@@ -1,0 +1,73 @@
+# Staging worker smoke
+
+`staging-worker` is a bounded test client for the existing `orion.v1` protocol.
+It is not a production runner, does not execute Buck2, and does not belong in the
+production image. Its implementation uses only existing contract DTOs and
+`CARGO_PKG_VERSION`; it does not duplicate the server lease or session state
+machines.
+
+## Trust and credentials
+
+The client uses the lockfile-pinned Tokio, tokio-tungstenite, rustls and
+tokio-rustls stack. Both HTTP health and WebSocket registration require TLS.
+The endpoint URIs must use `https` and `wss`, the DNS name must match the
+certificate, and the root store contains exactly the single CA generated for the
+current `RUN_ID`. There is no insecure certificate verifier or native-root
+fallback for these connections.
+
+The short-lived runner JWT is read only from `ORION_STAGING_JWT_FD`, which must
+be an inherited descriptor numbered 3 or above for an owner-only regular file.
+The client does not accept a token through an environment value or command-line
+argument. It checks a public HTTP health endpoint, then uses the JWT for the
+`runner.connect` WebSocket handshake and the existing `WsMessage::Register` DTO.
+Timeouts, HTTP response size, JWT size and CA size are bounded. Output does not
+contain tokens, authorization headers, private endpoints, payloads or signing
+URLs.
+
+The smoke creates a dedicated run-scoped database and bucket, owned by separate
+least-privilege credentials, plus a separate JWT HMAC secret. It never resets or
+borrows the schema migration ownership of the primary test database. It checks
+successful registration and disconnection in PostgreSQL, then proves rejection
+of an unrelated CA, wrong scope, expired token, wrong trust domain, unprotected
+token descriptor and invalid descriptor. A timeout is not accepted as a
+successful rejection.
+
+## Running
+
+Build the server explicitly and run either focused check under an isolated test
+RUN_ID:
+
+```bash
+export RUN_ID="prd-20-$(date -u +%Y%m%dt%H%M%Sz)"
+cargo build -p orion-server --bin orion-server
+export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
+scripts/test-infra/with-run.sh cargo test -p orion-test-support \
+  --test staging_worker -- --ignored --test-threads=1 prd20_
+```
+
+```bash
+export RUN_ID="prd-20-worker-$(date -u +%Y%m%dt%H%M%Sz)"
+cargo build -p orion-server --bin orion-server
+export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
+scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh secure
+```
+
+The integration test supplies its own binary through
+`CARGO_BIN_EXE_staging-worker`; the server always comes from the explicit
+`ORION_SERVER_BIN`. The smoke does not use another crate's `CARGO_BIN_EXE_*` or
+a caller-selected server fallback. When run directly it builds only the missing
+`staging-worker` binary.
+
+For reproducible CI, the smoke uses a loopback TLS listener and a run-scoped CA;
+this is test topology, not production evidence. An approved private test entry
+can instead be supplied with `ORION_TEST_STAGING_LISTEN` and a matching
+`ORION_TEST_STAGING_SOURCE_CIDR`. The entry must be a unicast private IPv4
+address, its certificate must contain that address and `orion2.internal`, and
+the source CIDR must be approved separately. The smoke never adds a host address,
+disables TLS verification, or changes firewall configuration.
+
+All containers, the server child process, certificates, tokens and temporary
+files are removed on success or failure. The surrounding `with-run.sh` removes
+the run-scoped database and bucket. Protocol completion, business renewal and
+reconnection are separate later task cards; this secure client smoke does not
+claim those behaviors.

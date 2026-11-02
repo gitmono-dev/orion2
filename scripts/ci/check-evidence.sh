@@ -77,6 +77,7 @@ required_targets = [
     "app_state",
     "production_bootstrap",
     "production_healthcheck",
+    "staging_worker",
 ]
 counts = {}
 counts_path = directory / "case_counts.json"
