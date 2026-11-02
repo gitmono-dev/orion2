@@ -2310,7 +2310,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 对已选择的 CI run 重新核对身份字段与完成状态，只有精确提交的 main push CI 为 completed/success 才允许发布；`ORION_CI_GREEN_SHA` 由 PRD-83 登记并用独立 pin checker 验证。
 
@@ -2320,23 +2320,26 @@
 
 | 事实 | 证据 |
 |---|---|
-| 唯一 run 仍可能 queued、失败或属于错误提交 | PRD-71 的 run 选择契约 |
+| 8 個 verdict fixtures 全數通過，僅 `completed/success` 成功；queued、in_progress、completed/failure、completed/cancelled 及 SHA/main/push 錯配均非零拒絕 | `scripts/deploy/check-ci-green.sh --self-test verdict` |
+| 完整 `--self-test` 同時執行 16 個 selection 與 8 個 verdict fixtures，24 個場景無遺漏；實際命令只查詢一次，對唯一 run 的同一 object 重驗身份與完成狀態，僅綠燈回傳 run ID | `scripts/deploy/check-ci-green.sh --self-test`、`docs/operations/release.md` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts、notify 與 logs 檢查通過；`production_bootstrap` 40/40、`production_healthcheck` 1/1、`staging_worker` 3/3 | RUN_ID `p78-int-20261102t154810z` |
+| 實作提交 `1d2d91e68c9e88213d8bd90c683a6d1290b1a0af` 的遠端 orion2 CI 為 completed/success | [CI run 41477206971](https://github.com/gitmono-dev/orion2/actions/runs/41477206971) |
 
 **Acceptance criteria:**
 
-- [ ] `completed/success` 返回成功。
-- [ ] queued 非零退出。
-- [ ] in_progress 非零退出。
-- [ ] `completed/failure` 非零退出。
-- [ ] `completed/cancelled` 非零退出。
-- [ ] 响应 head SHA 与请求不一致时非零退出。
-- [ ] 响应分支不是 main 时非零退出。
-- [ ] 响应事件不是 push 时非零退出。
+- [x] `completed/success` 返回成功。
+- [x] queued 非零退出。
+- [x] in_progress 非零退出。
+- [x] `completed/failure` 非零退出。
+- [x] `completed/cancelled` 非零退出。
+- [x] 响应 head SHA 与请求不一致时非零退出。
+- [x] 响应分支不是 main 时非零退出。
+- [x] 响应事件不是 push 时非零退出。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-ci-green.sh --self-test verdict` 退出码 0，覆盖成功、四种非成功状态及 SHA/分支/事件错配。
-- [ ] `scripts/deploy/check-ci-green.sh --self-test` 退出码 0，同时运行 selection 与 verdict，断言没有 fixture 被跳过。
+- [x] `scripts/deploy/check-ci-green.sh --self-test verdict` 退出码 0，覆盖成功、四种非成功状态及 SHA/分支/事件错配。
+- [x] `scripts/deploy/check-ci-green.sh --self-test` 退出码 0，同时运行 selection 与 verdict，断言没有 fixture 被跳过。
 
 **Full-suite trigger:** T-2：CI 成功判定。
 
