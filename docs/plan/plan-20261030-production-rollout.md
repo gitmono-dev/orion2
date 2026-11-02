@@ -4566,7 +4566,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 让长任务每 20 秒以业务 `WsMessage::Heartbeat` 续租，并在有界重连后恢复，不把协议 Ping/Pong 当续租。
 
@@ -4576,20 +4576,23 @@
 
 | 事实 | 证据 |
 |---|---|
-| 业务租约需要在长任务与重连下单独验证 | PRD-58 的真实 WS 客户端 |
+| 45 秒長任務在前 12 秒證明 Ping/Pong 不改變 lease，20 秒業務 heartbeat 延長 lease，受控 proxy 重啟後以同一 task/attempt/lease 恢復並完成，沒有重複 lease 行 | RUN_ID `prd-48-20261102t070012z`、`prd-48-worker-20261102t065847z` |
+| 重連上限為 5 次、100ms 間隔、每次 10 秒有界等待；WS buffer 有界，相同 active task 的冪等重送不會產生額外租約或錯誤，三模式測試 3/3 通過 | RUN_ID `prd-48-modes-20261102t070140z` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts、notify 與 logs 檢查通過；`production_bootstrap` 39/39、`production_healthcheck` 1/1、`staging_worker` 3/3 | RUN_ID `p48-int-20261102t070321z` |
+| 實作提交 `a687fd6affd4efe8cdb588fe2645dc640fa28bcb` 的遠端 orion2 CI 為 completed/success | [CI run 41405038194](https://github.com/gitmono-dev/orion2/actions/runs/41405038194) |
 
 **Acceptance criteria:**
 
-- [ ] 长任务每 20 秒发送业务 heartbeat 续租。
-- [ ] 协议 Ping/Pong 不延长业务 lease。
-- [ ] WS 重连在配置上限内完成。
-- [ ] 重连后的续租不产生重复 lease 行。
-- [ ] 重连后的 WS 队列保持有界。
+- [x] 长任务每 20 秒发送业务 heartbeat 续租。
+- [x] 协议 Ping/Pong 不延长业务 lease。
+- [x] WS 重连在配置上限内完成。
+- [x] 重连后的续租不产生重复 lease 行。
+- [x] 重连后的 WS 队列保持有界。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-48-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh cargo test -p orion-test-support --test staging_worker -- --ignored --test-threads=1 prd48_` 退出码 0 且 prd48_* passed >= 1。
-- [ ] `export RUN_ID="prd-48-worker-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh reconnect` 退出码 0 并验证续租与重连。
+- [x] `export RUN_ID="prd-48-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh cargo test -p orion-test-support --test staging_worker -- --ignored --test-threads=1 prd48_` 退出码 0 且 prd48_* passed >= 1。
+- [x] `export RUN_ID="prd-48-worker-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh reconnect` 退出码 0 并验证续租与重连。
 
 **Full-suite trigger:** T-5：staging 业务续租与重连。
 
