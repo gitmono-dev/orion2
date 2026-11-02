@@ -5943,7 +5943,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 将不合规凭证来源的拒绝独立成卡，确保每类来源在任何 token/gh 读取前 fail-closed。
 
@@ -5953,20 +5953,23 @@
 
 | 事实 | 证据 |
 |---|---|
-| pipe、symlink、目录或 ambient token 不能提供可重读的密封角色边界 | PRD-70/84 的凭证契约 |
+| 10 個來源拒絕 fixtures 全數通過，unsealed=2、pipe=1、symlink=1、directory=1、ambient=5；各類計數非零，均在 pread 或 gh 前拒絕，stdout、stderr 與證據無 token canary，未讀取真實環境憑證 | `scripts/deploy/check-release-identity.sh --source-rejection-fixtures` |
+| symlink 以 `O_PATH|O_NOFOLLOW` 建立真實 symlink descriptor；文件明確要求 caller 以 `O_NOFOLLOW` 開啟憑證，wrapper 驗證最終 descriptor，不虛構已開啟路徑的遍歷歷史；64 個 ACL、31 個憑證與 7 個連續 fixtures 無回歸 | `scripts/deploy/gh-as.sh`、`docs/operations/release.md` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts、notify 與 logs 檢查通過；`production_bootstrap` 40/40、`production_healthcheck` 1/1、`staging_worker` 3/3 | RUN_ID `p87-int-20261102t131436z` |
+| 實作提交 `5a884dd34166422f5db7ed4cf9a4f2b47a95394d` 的遠端 orion2 CI 為 completed/success | [CI run 41453144156](https://github.com/gitmono-dev/orion2/actions/runs/41453144156) |
 
 **Acceptance criteria:**
 
-- [ ] owner/mode 不合规的 unsealed regular file 在 token/gh 读取前拒绝。
-- [ ] pipe 在 token/gh 读取前拒绝。
-- [ ] symlink 在 token/gh 读取前拒绝。
-- [ ] directory 在 token/gh 读取前拒绝。
-- [ ] ambient token、继承的 gh 认证或 host config 凭证在 token/gh 读取前拒绝，不作 fallback。
+- [x] owner/mode 不合规的 unsealed regular file 在 token/gh 读取前拒绝。
+- [x] pipe 在 token/gh 读取前拒绝。
+- [x] symlink 在 token/gh 读取前拒绝。
+- [x] directory 在 token/gh 读取前拒绝。
+- [x] ambient token、继承的 gh 认证或 host config 凭证在 token/gh 读取前拒绝，不作 fallback。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-identity.sh --source-rejection-fixtures` 退出码 0，五类负例各有非零计数，canary 证明没有 token 读取或 gh 调用，且不读取真实环境凭证。
-- [ ] `bash -n scripts/deploy/gh-as.sh scripts/deploy/check-release-identity.sh` 通过，并重跑 `--acl-fixtures`、`--credential-fixtures` 确认既有角色边界不回归。
+- [x] `scripts/deploy/check-release-identity.sh --source-rejection-fixtures` 退出码 0，五类负例各有非零计数，canary 证明没有 token 读取或 gh 调用，且不读取真实环境凭证。
+- [x] `bash -n scripts/deploy/gh-as.sh scripts/deploy/check-release-identity.sh` 通过，并重跑 `--acl-fixtures`、`--credential-fixtures` 确认既有角色边界不回归。
 
 **Full-suite trigger:** T-2：凭证来源拒绝。
 
