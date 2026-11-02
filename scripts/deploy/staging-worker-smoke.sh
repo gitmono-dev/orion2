@@ -4,7 +4,7 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-[[ "${MODE}" == "secure" || "${MODE}" == "protocol" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol\n' >&2; exit 2; }
+[[ "${MODE}" == "secure" || "${MODE}" == "protocol" || "${MODE}" == "reconnect" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol|reconnect\n' >&2; exit 2; }
 [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]] || { printf 'RUN_ID is required and must be valid\n' >&2; exit 1; }
 source "${ROOT}/scripts/test-infra/common.sh"
 load_manifest
@@ -13,11 +13,16 @@ WORK="${MANIFEST_DIR}/staging-worker-${MODE}"
 mkdir -p "${WORK}/secrets" "${WORK}/ca"
 CONTAINER="orion2-staging-proxy-${RUN_ID}"
 UPSTREAM_PID=""
+CLIENT_PID=""
 cleanup() {
   local result=$?
   trap - EXIT
   set +e
   docker rm -f "${CONTAINER}" >/dev/null 2>&1
+  if [[ -n "${CLIENT_PID}" ]]; then
+    kill "${CLIENT_PID}" >/dev/null 2>&1
+    wait "${CLIENT_PID}" >/dev/null 2>&1
+  fi
   if [[ -n "${UPSTREAM_PID}" ]]; then
     kill "${UPSTREAM_PID}" >/dev/null 2>&1
     wait "${UPSTREAM_PID}" >/dev/null 2>&1
@@ -292,7 +297,7 @@ expect_reject() {
   printf 'staging worker rejected: %s\n' "${label}"
 }
 
-if [[ "${MODE}" == "protocol" ]]; then
+create_task() {
   python3 - "${WORK}" "${LISTEN_IP}" "${LISTEN_PORT}" "${RUN_ID}" <<'PY'
 import json
 from pathlib import Path
@@ -344,6 +349,10 @@ for field in ("task_id", "attempt_id"):
         raise SystemExit("protocol response ID is invalid")
     (work / field.replace("_", "-")).write_text(value, encoding="utf-8")
 PY
+}
+
+if [[ "${MODE}" == "protocol" ]]; then
+  create_task
   run_client "${WORK}/secrets/valid.token" "${WORK}/ca/ca.crt" "${WORK}/protocol.log" 3 protocol
   [[ "${CLIENT_RC}" == "0" ]] || fail "staging protocol client failed"
   python3 - "${WORK}/protocol.log" <<'PY'
@@ -368,6 +377,88 @@ PY
   check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
   printf 'staging worker protocol verified\n'
   printf 'staging worker protocol smoke ok\n'
+  exit 0
+fi
+
+if [[ "${MODE}" == "reconnect" ]]; then
+  create_task
+  ATTEMPT_ID="$(cat "${WORK}/attempt-id")"
+  export ORION_STAGING_RECONNECT_MAX=5 ORION_STAGING_RECONNECT_DELAY_MS=100
+  ORION_STAGING_CA_FILE="${WORK}/ca/ca.crt" ORION_STAGING_JWT_FD=3 \
+    timeout 120 "${WORKER_BIN}" reconnect 3<"${WORK}/secrets/valid.token" \
+    >"${WORK}/reconnect.log" 2>&1 &
+  CLIENT_PID=$!
+  running=""
+  for _ in $(seq 1 80); do
+    status="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+      psql -U orion2 -d "${STAGING_DB}" -tAc \
+      "SELECT status FROM build_attempts WHERE attempt_id = '${ATTEMPT_ID}'")"
+    if [[ "${status}" == "running" ]]; then
+      running=1
+      break
+    fi
+    if ! kill -0 "${CLIENT_PID}" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.25
+  done
+  [[ "${running}" == "1" ]] || fail "staging long task did not reach acknowledged running state"
+  INITIAL_EXPIRY="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+    psql -U orion2 -d "${STAGING_DB}" -tAc \
+    "SELECT expires_at FROM dispatch_leases WHERE attempt_id = '${ATTEMPT_ID}'")"
+  LEASE_ID="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+    psql -U orion2 -d "${STAGING_DB}" -tAc \
+    "SELECT lease_id FROM dispatch_leases WHERE attempt_id = '${ATTEMPT_ID}'")"
+  [[ -n "${INITIAL_EXPIRY}" && -n "${LEASE_ID}" ]] || fail "initial lease was not recorded"
+
+  sleep 12
+  PING_EXPIRY="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+    psql -U orion2 -d "${STAGING_DB}" -tAc \
+    "SELECT expires_at FROM dispatch_leases WHERE attempt_id = '${ATTEMPT_ID}'")"
+  [[ "${PING_EXPIRY}" == "${INITIAL_EXPIRY}" ]] || fail "protocol Ping/Pong extended the business lease"
+  printf 'staging worker heartbeat ping=unchanged\n'
+
+  sleep 10
+  EXTENDED="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+    psql -U orion2 -d "${STAGING_DB}" -tAc \
+    "SELECT expires_at > '${INITIAL_EXPIRY}'::timestamptz FROM dispatch_leases WHERE attempt_id = '${ATTEMPT_ID}'")"
+  [[ "${EXTENDED}" == "t" ]] || fail "business heartbeat did not extend the lease"
+  printf 'staging worker heartbeat renewal=extended\n'
+
+  sleep 3
+  timeout 30 docker restart "${CONTAINER}" >/dev/null
+  set +e
+  wait "${CLIENT_PID}"
+  CLIENT_RC=$?
+  set -e
+  CLIENT_PID=""
+  check_log "${WORK}/secrets/valid.token" "${WORK}/reconnect.log"
+  if [[ "${CLIENT_RC}" != "0" ]]; then
+    tail -40 "${WORK}/reconnect.log" >&2 || true
+    fail "staging worker did not reconnect and complete within the configured limit"
+  fi
+  LEASE_COUNT="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+    psql -U orion2 -d "${STAGING_DB}" -tAc \
+    "SELECT count(*) FROM dispatch_leases WHERE attempt_id = '${ATTEMPT_ID}' AND lease_id = '${LEASE_ID}'")"
+  SESSION_COUNT="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+    psql -U orion2 -d "${STAGING_DB}" -tAc \
+    "SELECT count(*) FROM worker_sessions WHERE environment_id = 'env01' AND worker_id = '${WORKER_ID}'")"
+  [[ "${LEASE_COUNT}" == "1" && "${SESSION_COUNT}" -gt 1 ]] || fail "reconnect duplicated the lease or did not create a replacement session"
+  verified=""
+  for _ in $(seq 1 60); do
+    state="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+      psql -U orion2 -d "${STAGING_DB}" -tAc \
+      "SELECT (SELECT status FROM build_attempts WHERE attempt_id = '${ATTEMPT_ID}') || '|' || (SELECT status FROM target_statuses WHERE attempt_id = '${ATTEMPT_ID}' AND target_path = '//app:server') || '|' || (SELECT latest_committed_sequence FROM build_log_cursors WHERE attempt_id = '${ATTEMPT_ID}') || '|' || (SELECT status FROM build_log_cursors WHERE attempt_id = '${ATTEMPT_ID}')")"
+    if [[ "${state}" == "succeeded|success|1|complete" ]]; then
+      verified=1
+      break
+    fi
+    sleep 0.25
+  done
+  [[ "${verified}" == "1" ]] || fail "reconnected task did not complete with one lease and bounded output"
+  check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
+  printf 'staging worker reconnect lease=unique\n'
+  printf 'staging worker reconnect smoke ok\n'
   exit 0
 fi
 

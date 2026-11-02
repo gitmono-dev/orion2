@@ -38,6 +38,8 @@ struct Config {
     hostname: String,
     environment_id: String,
     request_id: String,
+    reconnect_max: u32,
+    reconnect_delay: Duration,
 }
 
 fn fail(message: &'static str) -> io::Error {
@@ -93,6 +95,20 @@ impl Config {
         let request_id = required("ORION_STAGING_REQUEST_ID")?;
         orion_contracts::ids::validate_id("request_id", &request_id)
             .map_err(|_| fail("staging request ID is invalid"))?;
+        let reconnect_max = std::env::var("ORION_STAGING_RECONNECT_MAX")
+            .unwrap_or_else(|_| "5".to_owned())
+            .parse::<u32>()
+            .map_err(|_| fail("staging reconnect limit is invalid"))?;
+        if !(1..=5).contains(&reconnect_max) {
+            return Err(fail("staging reconnect limit must be 1..5"));
+        }
+        let reconnect_delay_ms = std::env::var("ORION_STAGING_RECONNECT_DELAY_MS")
+            .unwrap_or_else(|_| "100".to_owned())
+            .parse::<u64>()
+            .map_err(|_| fail("staging reconnect delay is invalid"))?;
+        if !(10..=1000).contains(&reconnect_delay_ms) {
+            return Err(fail("staging reconnect delay must be 10..1000ms"));
+        }
         Ok(Self {
             connect_addr,
             server_name,
@@ -104,6 +120,8 @@ impl Config {
             hostname: required("ORION_STAGING_HOSTNAME")?,
             environment_id: required("ORION_STAGING_ENVIRONMENT_ID")?,
             request_id,
+            reconnect_max,
+            reconnect_delay: Duration::from_millis(reconnect_delay_ms),
         })
     }
 }
@@ -321,6 +339,31 @@ async fn websocket_register(
     close_ws(&mut socket).await
 }
 
+fn decode_task(config: &Config, text: &str) -> io::Result<(String, String, String, String)> {
+    let value = serde_json::from_str(text).map_err(|_| fail("staging task frame is not JSON"))?;
+    let message = decode_ws_message(&value).map_err(|_| fail("staging task frame is invalid"))?;
+    let WsMessage::Task {
+        worker_id,
+        environment_id,
+        task_id,
+        attempt_id,
+        lease_id,
+        targets,
+        ..
+    } = message
+    else {
+        return Err(fail("staging expected a task message"));
+    };
+    if worker_id != config.worker_id
+        || environment_id != config.environment_id
+        || targets.len() != 1
+    {
+        return Err(fail("staging task assignment is invalid"));
+    }
+    let target = targets.into_iter().next().expect("one target");
+    Ok((task_id, attempt_id, lease_id, target))
+}
+
 async fn next_task(
     config: &Config,
     socket: &mut ClientSocket,
@@ -332,32 +375,7 @@ async fn next_task(
             .ok_or_else(|| fail("staging WS closed before task"))?
             .map_err(|_| fail("staging WS receive failed"))?;
         match frame {
-            Message::Text(text) => {
-                let value = serde_json::from_str(&text)
-                    .map_err(|_| fail("staging task frame is not JSON"))?;
-                let message =
-                    decode_ws_message(&value).map_err(|_| fail("staging task frame is invalid"))?;
-                let WsMessage::Task {
-                    worker_id,
-                    environment_id,
-                    task_id,
-                    attempt_id,
-                    lease_id,
-                    targets,
-                    ..
-                } = message
-                else {
-                    return Err(fail("staging expected a task message"));
-                };
-                if worker_id != config.worker_id
-                    || environment_id != config.environment_id
-                    || targets.len() != 1
-                {
-                    return Err(fail("staging task assignment is invalid"));
-                }
-                let target = targets.into_iter().next().expect("one target");
-                return Ok((task_id, attempt_id, lease_id, target));
-            }
+            Message::Text(text) => return decode_task(config, &text),
             Message::Ping(_) | Message::Pong(_) => continue,
             Message::Close(_) => return Err(fail("staging WS closed before task")),
             _ => return Err(fail("staging WS frame is unsupported")),
@@ -442,13 +460,174 @@ async fn websocket_protocol(
     close_ws(&mut socket).await
 }
 
+async fn heartbeat(config: &Config, socket: &mut ClientSocket) -> io::Result<()> {
+    send_ws(
+        socket,
+        WsMessage::Heartbeat {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: config.worker_id.clone(),
+        },
+    )
+    .await
+}
+
+async fn reconnect_once(
+    config: &Config,
+    tls: Arc<ClientConfig>,
+    token: &str,
+    expected: &(String, String, String, String),
+) -> io::Result<ClientSocket> {
+    let mut socket = websocket_connect(config, tls, token).await?;
+    register(config, &mut socket).await?;
+    let assignment = next_task(config, &mut socket).await?;
+    if &assignment != expected {
+        return Err(fail("staging reconnect changed the task or lease"));
+    }
+    Ok(socket)
+}
+
+async fn reconnect_with_limit(
+    config: &Config,
+    tls: Arc<ClientConfig>,
+    token: &str,
+    expected: &(String, String, String, String),
+) -> io::Result<ClientSocket> {
+    for attempt in 0..config.reconnect_max {
+        tokio::time::sleep(config.reconnect_delay).await;
+        match tokio::time::timeout(
+            TIMEOUT,
+            reconnect_once(config, tls.clone(), token, expected),
+        )
+        .await
+        {
+            Ok(Ok(socket)) => return Ok(socket),
+            Ok(Err(_)) | Err(_) if attempt + 1 < config.reconnect_max => continue,
+            Ok(Err(_)) | Err(_) => break,
+        }
+    }
+    Err(fail("staging reconnect limit exceeded"))
+}
+
+async fn websocket_reconnect(
+    config: &Config,
+    tls: Arc<ClientConfig>,
+    token: &str,
+) -> io::Result<()> {
+    let mut socket = websocket_connect(config, tls.clone(), token).await?;
+    register(config, &mut socket).await?;
+    let assignment = next_task(config, &mut socket).await?;
+    let (task_id, attempt_id, lease_id, target_path) = assignment.clone();
+    send_ws(
+        &mut socket,
+        WsMessage::Ack {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: config.worker_id.clone(),
+            task_id: task_id.clone(),
+            attempt_id: attempt_id.clone(),
+            lease_id: lease_id.clone(),
+            accepted: true,
+        },
+    )
+    .await?;
+    let started = tokio::time::Instant::now();
+    let deadline = started + Duration::from_secs(45);
+    let mut next_heartbeat = started + Duration::from_secs(20);
+    while tokio::time::Instant::now() < deadline {
+        let wake = std::cmp::min(next_heartbeat, deadline);
+        let event = {
+            let sleep = tokio::time::sleep_until(wake);
+            tokio::pin!(sleep);
+            tokio::select! {
+                _ = &mut sleep => None,
+                frame = socket.next() => Some(frame),
+            }
+        };
+        match event {
+            None => {
+                if heartbeat(config, &mut socket).await.is_err() {
+                    socket = reconnect_with_limit(config, tls.clone(), token, &assignment).await?;
+                    heartbeat(config, &mut socket).await?;
+                }
+                next_heartbeat += Duration::from_secs(20);
+            }
+            Some(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {}
+            Some(Some(Ok(Message::Close(_)))) | Some(None) | Some(Some(Err(_))) => {
+                socket = reconnect_with_limit(config, tls.clone(), token, &assignment).await?;
+                heartbeat(config, &mut socket).await?;
+            }
+            Some(Some(Ok(Message::Text(text)))) => {
+                if decode_task(config, &text)? != assignment {
+                    return Err(fail("staging task changed during the lease"));
+                }
+            }
+            Some(Some(Ok(_))) => return Err(fail("staging unexpected WS frame during lease")),
+        }
+    }
+    send_ws(
+        &mut socket,
+        WsMessage::Output {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: config.worker_id.clone(),
+            task_id: task_id.clone(),
+            attempt_id: attempt_id.clone(),
+            lease_id: lease_id.clone(),
+            sequence: 1,
+            chunk: "orion2 staging protocol output\n".to_owned(),
+        },
+    )
+    .await?;
+    let (target_package, target_name) = target_path
+        .rsplit_once(':')
+        .ok_or_else(|| fail("staging target path is invalid"))?;
+    let target_package = target_package.trim_start_matches("//").to_owned();
+    let target_name = target_name.to_owned();
+    send_ws(
+        &mut socket,
+        WsMessage::TargetStatus {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: config.worker_id.clone(),
+            task_id: task_id.clone(),
+            attempt_id: attempt_id.clone(),
+            lease_id: lease_id.clone(),
+            target_path,
+            target_package,
+            target_name,
+            target_configuration: "linux-x86_64".to_owned(),
+            category: "build".to_owned(),
+            identifier: "default".to_owned(),
+            action: "run".to_owned(),
+            status: "success".to_owned(),
+        },
+    )
+    .await?;
+    send_ws(
+        &mut socket,
+        WsMessage::Complete {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: config.worker_id.clone(),
+            task_id,
+            attempt_id,
+            lease_id,
+            success: true,
+            exit_code: Some(0),
+        },
+    )
+    .await?;
+    close_ws(&mut socket).await
+}
+
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let mut arguments = std::env::args();
     arguments.next();
     let mode = arguments.next().unwrap_or_default();
-    if arguments.next().is_some() || !matches!(mode.as_str(), "secure" | "protocol") {
-        return Err(fail("usage: staging-worker secure|protocol"));
+    if arguments.next().is_some() || !matches!(mode.as_str(), "secure" | "protocol" | "reconnect") {
+        return Err(fail("usage: staging-worker secure|protocol|reconnect"));
     }
     let config = Config::from_env()?;
     let tls = tls_config(&config.ca_file)?;
@@ -475,6 +654,18 @@ async fn main() -> io::Result<()> {
             .map_err(|_| fail("staging WS protocol timed out"))??;
             println!(
                 "staging-worker protocol ok version={}",
+                env!("CARGO_PKG_VERSION")
+            );
+        }
+        "reconnect" => {
+            tokio::time::timeout(
+                Duration::from_secs(120),
+                websocket_reconnect(&config, tls, &token),
+            )
+            .await
+            .map_err(|_| fail("staging reconnect protocol timed out"))??;
+            println!(
+                "staging-worker reconnect ok version={}",
                 env!("CARGO_PKG_VERSION")
             );
         }

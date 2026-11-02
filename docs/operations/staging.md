@@ -101,5 +101,35 @@ export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
 scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh protocol
 ```
 
-Business renewal and reconnection remain separate later task cards; protocol
-completion does not claim those behaviors.
+## Business heartbeat and reconnect
+
+The `reconnect` mode acknowledges one task and keeps it open for 45 seconds. It
+sends a business `WsMessage::Heartbeat` every 20 seconds and after reconnecting;
+protocol Ping/Pong frames do not trigger that business message. The smoke reads
+the lease before the first business heartbeat to prove Ping/Pong leaves its
+expiry unchanged, then verifies the 20-second heartbeat extends it.
+
+After the first renewal, the smoke restarts the TLS proxy. The worker makes at
+most five reconnect attempts with a 100 ms delay and a 10-second bound per
+attempt. A replacement connection must register and receive the same task,
+attempt and lease identifiers; a different assignment is rejected. The worker
+resumes with a business heartbeat and finishes with one output, target success
+and complete. The smoke checks a replacement session, exactly one lease row and
+the same bounded buffers used by the protocol mode.
+
+```bash
+export RUN_ID="prd-48-$(date -u +%Y%m%dt%H%M%Sz)"
+cargo build -p orion-server --bin orion-server
+export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
+scripts/test-infra/with-run.sh cargo test -p orion-test-support \
+  --test staging_worker -- --ignored --test-threads=1 prd48_
+```
+
+```bash
+export RUN_ID="prd-48-worker-$(date -u +%Y%m%dt%H%M%Sz)"
+cargo build -p orion-server --bin orion-server
+export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
+scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh reconnect
+```
+
+This is test-client recovery, not a production runner or a server TTL change.
