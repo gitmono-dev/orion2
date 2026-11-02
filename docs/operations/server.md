@@ -315,6 +315,10 @@ configuration and uses `promtool test rules` to evaluate all six alert cases.
 startup/restart, readiness, and shutdown scenarios. Each scenario must produce
 the expected firing alerts and prints its own success result; skipped scenarios
 do not count, and no recovery or notification assertion is included.
+`alert-smoke.sh recover` evaluates finite failure timelines followed by healthy
+or quiet windows for the same five scenarios. It requires the corresponding
+alerts to be absent after each recovery window and prints one success result per
+scenario, without notification assertions or a permanent-failure fixture.
 
 ## Storage bootstrap and preflight
 
