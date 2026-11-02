@@ -2046,7 +2046,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在首次发布前交付 `gh-as.sh` 的静态角色与命令 allow-list，所有未知或不匹配的调用都在读取凭证前失败。
 
@@ -2056,23 +2056,26 @@
 
 | 事实 | 证据 |
 |---|---|
-| 现有 CI 没有发布角色命令边界 | `.github/workflows/ci.yml`、`scripts/ci/validate-workflow.py` |
+| 64 個離線 ACL fixtures 全部通過，涵蓋八類角色與命令邊界、九個變數名稱、GET-only API、workflow/input/branch/SHA/environment/flags 負例；非法調用不到達 gh 且不輸出 token canary | `scripts/deploy/check-release-identity.sh --acl-fixtures` |
+| 靜態快照只允許 release/operations dispatch、指定 read/variable 命令與 GET endpoint，repo/host 固定，Environment 審批不可繞過；未連接 GitHub 或發布 artifact | `scripts/deploy/gh-as.sh`、`docs/operations/release.md` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts、notify 與 logs 檢查通過；`production_bootstrap` 40/40、`production_healthcheck` 1/1、`staging_worker` 3/3 | RUN_ID `p69-int-20261102t094956z` |
+| 實作提交 `7c9e19d0977b151b38583ce4a38e3d1f8d6ae79d` 的遠端 orion2 CI 為 completed/success | [CI run 41425522983](https://github.com/gitmono-dev/orion2/actions/runs/41425522983) |
 
 **Acceptance criteria:**
 
-- [ ] 缺失角色在读取受保护凭证 fd 前非零退出。
-- [ ] 未知角色在读取受保护凭证 fd 前非零退出。
-- [ ] `dispatch` 仅允许 `release.yml --ref main` 且唯一 input 为 `candidate_sha`，或 `operations-release.yml --ref main` 且 inputs 仅为 `mode`、`deployment_source_sha`；mode 仅 core/monitoring/control/backup/final，其他 workflow/ID/input/value 拒绝。
-- [ ] `variable set` 仅允许 `ORION_CANDIDATE_SHA`、`OPERATIONS_SOURCE_SHA`、`OPERATIONS_RELEASE_HEAD_SHA`、`ORION_IMAGE_RESOLVER_TOOL_SHA`、`ORION_OPERATIONS_RESOLVER_TOOL_SHA`、`ORION_INSTALLER_BLOB_ID`、`ORION_GH_AS_SHA`、`ORION_CI_GREEN_SHA`、`ORION_PIN_TOOL_SHA`，必须 `--env production` 且 body 为完整 40 位十六进制，其他名称、环境、值或 flags 拒绝。
-- [ ] `read` 的 gh 子命令仅为 `run list`、`run watch`、`run download`、`variable get`；`variable get` 只允许与 set 相同的九名称、`--env production` 且无额外 flags，其他名称、缺失/错误 environment 或额外参数均在读取凭证前拒绝。
-- [ ] `read` 的 API 仅为 `api --method GET repos/gitmono-dev/orion2/actions/runs`，host 固定 `github.com`；查询参数仅 `head_sha`、`branch=main`、`event=push`、`per_page=2`，禁止其他 repo/host/endpoint/参数。
-- [ ] `read -- variable set` 与其他写命令在读取凭证前拒绝，写后回读只用 `read -- variable get`。
-- [ ] `read` 的 aliases、extensions、GraphQL、method override、`-f`、`--raw-field`、`-F`、`--field`、`-R`、`--repo` 与 `--hostname` 均在读取凭证前拒绝，不影响 dispatch 已声明的 `-f` inputs。
+- [x] 缺失角色在读取受保护凭证 fd 前非零退出。
+- [x] 未知角色在读取受保护凭证 fd 前非零退出。
+- [x] `dispatch` 仅允许 `release.yml --ref main` 且唯一 input 为 `candidate_sha`，或 `operations-release.yml --ref main` 且 inputs 仅为 `mode`、`deployment_source_sha`；mode 仅 core/monitoring/control/backup/final，其他 workflow/ID/input/value 拒绝。
+- [x] `variable set` 仅允许 `ORION_CANDIDATE_SHA`、`OPERATIONS_SOURCE_SHA`、`OPERATIONS_RELEASE_HEAD_SHA`、`ORION_IMAGE_RESOLVER_TOOL_SHA`、`ORION_OPERATIONS_RESOLVER_TOOL_SHA`、`ORION_INSTALLER_BLOB_ID`、`ORION_GH_AS_SHA`、`ORION_CI_GREEN_SHA`、`ORION_PIN_TOOL_SHA`，必须 `--env production` 且 body 为完整 40 位十六进制，其他名称、环境、值或 flags 拒绝。
+- [x] `read` 的 gh 子命令仅为 `run list`、`run watch`、`run download`、`variable get`；`variable get` 只允许与 set 相同的九名称、`--env production` 且无额外 flags，其他名称、缺失/错误 environment 或额外参数均在读取凭证前拒绝。
+- [x] `read` 的 API 仅为 `api --method GET repos/gitmono-dev/orion2/actions/runs`，host 固定 `github.com`；查询参数仅 `head_sha`、`branch=main`、`event=push`、`per_page=2`，禁止其他 repo/host/endpoint/参数。
+- [x] `read -- variable set` 与其他写命令在读取凭证前拒绝，写后回读只用 `read -- variable get`。
+- [x] `read` 的 aliases、extensions、GraphQL、method override、`-f`、`--raw-field`、`-F`、`--field`、`-R`、`--repo` 与 `--hostname` 均在读取凭证前拒绝，不影响 dispatch 已声明的 `-f` inputs。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-identity.sh --acl-fixtures` 退出码 0，逐项覆盖八类 ACL 结果并断言 fixture 数非零，负例包含其他 workflow/ID、read/write variable 名称、缺失/错误 environment、非 40 位值和额外 flags。
-- [ ] `bash -n scripts/deploy/gh-as.sh scripts/deploy/check-release-identity.sh` 通过，静态 allow-list 快照与 AC 完全相等。
+- [x] `scripts/deploy/check-release-identity.sh --acl-fixtures` 退出码 0，逐项覆盖八类 ACL 结果并断言 fixture 数非零，负例包含其他 workflow/ID、read/write variable 名称、缺失/错误 environment、非 40 位值和额外 flags。
+- [x] `bash -n scripts/deploy/gh-as.sh scripts/deploy/check-release-identity.sh` 通过，静态 allow-list 快照与 AC 完全相等。
 
 **Full-suite trigger:** T-2：发布角色 ACL。
 
