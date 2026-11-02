@@ -235,7 +235,7 @@ authorization values, query strings, request or response bodies, connection
 strings, and dependency addresses are never logged.
 
 `deploy/compose.yaml` includes `deploy/logging.yaml` unconditionally. The
-merged configuration applies the Docker `local` driver to all eight services,
+merged configuration applies the Docker `local` driver to all nine services,
 with `max-size=20m` and `max-file=5`. These files use Docker's binary local-log
 format and compressed rotation; operators use `docker logs` rather than
 assuming plain-text JSON storage.
@@ -319,6 +319,17 @@ do not count, and no recovery or notification assertion is included.
 or quiet windows for the same five scenarios. It requires the corresponding
 alerts to be absent after each recovery window and prints one success result per
 scenario, without notification assertions or a permanent-failure fixture.
+
+The `alertmanager` service uses the pinned `prom/alertmanager:v0.28.1` image at
+`sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba`.
+It listens only on `127.0.0.1:9093`, with an empty cluster listen address so no
+9094 listener is opened. The read-only template contains no webhook secret;
+startup reads the protected `ORION_ALERT_WEBHOOK_URL_FILE` directly in the
+renderer, without copying the secret into a command-line argument, and writes a
+root-restricted configuration in `/tmp` before starting Alertmanager. Prometheus sends alerts to `127.0.0.1:9093`. Webhook
+payloads contain only alert names, severity, status, recovery metadata and the
+bounded scrape job and loopback instance labels, and `send_resolved` is enabled. `alert-smoke.sh notify` verifies actual firing and
+resolved delivery, payload labels, and the Alertmanager PID listener set.
 
 ## Storage bootstrap and preflight
 

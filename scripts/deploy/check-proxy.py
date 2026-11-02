@@ -18,6 +18,7 @@ EXPECTED_IMAGES = {
     "blackbox": "prom/blackbox-exporter:v0.27.0@sha256:a50c4c0eda297baa1678cd4dc4712a67fdea713b832d43ce7fcc5f9bea05094d",
     "node-exporter": "prom/node-exporter:v1.10.2@sha256:3ac34ce007accad95afed72149e0d2b927b7e42fd1c866149b945b84737c62c3",
     "prometheus": "prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038",
+    "alertmanager": "prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba",
 }
 EXPECTED_LOCATIONS = {
     "location = /v1/health {",
@@ -34,8 +35,8 @@ EXPECTED_LOCATIONS = {
 def validate(compose_text, nginx_text):
     if "name: orion2" not in compose_text:
         raise ValueError("project name must be orion2")
-    if compose_text.count("network_mode: host") != 8 or "network_mode: bridge" in compose_text:
-        raise ValueError("all eight services must use host networking")
+    if compose_text.count("network_mode: host") != 9 or "network_mode: bridge" in compose_text:
+        raise ValueError("all nine services must use host networking")
     if re.search(r"^\s+ports:", compose_text, re.MULTILINE):
         raise ValueError("bridge port publishing is forbidden")
     for service, image in EXPECTED_IMAGES.items():
@@ -71,7 +72,7 @@ def validate_tls_profile(compose_text, nginx_text):
         if setting not in compose_text:
             raise ValueError(f"missing proxy TLS setting: {setting}")
     secret_mount = "${ORION_SECRET_DIR:-/etc/orion2/secrets}:/run/secrets:ro"
-    if compose_text.count(secret_mount) != 4:
+    if compose_text.count(secret_mount) != 5:
         raise ValueError("all secret consumers including proxy must mount the secret directory read-only")
     directives = (
         "listen ${ORION_PROXY_LISTEN} ssl;",

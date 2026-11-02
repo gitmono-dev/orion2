@@ -145,6 +145,43 @@ services:
         max-file: "5"
     restart: unless-stopped
 
+  alertmanager:
+    image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
+    network_mode: host
+    user: "65534:65534"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        awk '
+          BEGIN {
+            path = ENVIRON["ORION_ALERT_WEBHOOK_URL_FILE"]
+            if (path == "" || (getline url < path) <= 0 || url !~ /^https?:\/\//) exit 1
+            close(path)
+            marker = "__ORION_ALERT_WEBHOOK_URL__"
+          }
+          {
+            while ((offset = index($0, marker)) != 0) {
+              printf "%s%s", substr($0, 1, offset - 1), url
+              $0 = substr($0, offset + length(marker))
+            }
+            print
+          }
+        ' /etc/alertmanager/alertmanager.template.yml > /tmp/alertmanager.yml
+        exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager --web.listen-address=127.0.0.1:9093 --cluster.listen-address=
+    environment:
+      ORION_ALERT_WEBHOOK_URL_FILE: /run/secrets/orion_alert_webhook_url
+    volumes:
+      - ./alertmanager.yaml:/etc/alertmanager/alertmanager.template.yml:ro
+      - ${ORION_SECRET_DIR:-/etc/orion2/secrets}:/run/secrets:ro
+      - alertmanagerdata:/alertmanager
+    logging:
+      driver: local
+      options:
+        max-size: 20m
+        max-file: "5"
+    restart: unless-stopped
+
   proxy:
     image: nginx:1.29.3-alpine@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14
     network_mode: host
@@ -166,3 +203,4 @@ volumes:
   pgdata:
   rustfsdata:
   prometheusdata:
+  alertmanagerdata:

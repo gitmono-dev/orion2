@@ -9,9 +9,10 @@ import uuid
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = {"postgres", "rustfs", "storage-init", "server", "proxy", "blackbox", "node-exporter", "prometheus"}
+SERVICES = {"postgres", "rustfs", "storage-init", "server", "proxy", "blackbox", "node-exporter", "prometheus", "alertmanager"}
 NODE_EXPORTER_IMAGE = "prom/node-exporter:v1.10.2@sha256:3ac34ce007accad95afed72149e0d2b927b7e42fd1c866149b945b84737c62c3"
 PROMETHEUS_IMAGE = "prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038"
+ALERTMANAGER_IMAGE = "prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba"
 NGINX_IMAGE = "nginx:1.29.3-alpine@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14"
 
 
@@ -39,7 +40,7 @@ def check_compose_logging():
     document = yaml.safe_load(result.stdout)
     services = document.get("services", {})
     if set(services) != SERVICES:
-        raise SystemExit("logging configuration must cover exactly the eight stack services")
+        raise SystemExit("logging configuration must cover exactly the nine stack services")
     for name, service in services.items():
         logging = service.get("logging", {})
         if logging.get("driver") != "local":
@@ -323,6 +324,7 @@ def check_stack():
     config = yaml.safe_load((ROOT / "deploy" / "prometheus.yaml").read_text(encoding="utf-8"))
     expected = {
         "global": {"scrape_interval": "5s", "scrape_timeout": "3s"},
+        "alerting": {"alertmanagers": [{"static_configs": [{"targets": ["127.0.0.1:9093"]}]}]},
         "rule_files": ["/etc/prometheus/alerts.yaml"],
         "scrape_configs": [
             {
@@ -405,9 +407,74 @@ def check_alert_definitions():
     check_stack()
 
 
+def check_notify():
+    compose = yaml.safe_load((ROOT / "deploy" / "compose.yaml").read_text(encoding="utf-8"))
+    service = compose["services"]["alertmanager"]
+    if service.get("image") != ALERTMANAGER_IMAGE:
+        raise SystemExit("Alertmanager must use the pinned digest")
+    if service.get("user") != "65534:65534" or service.get("network_mode") != "host":
+        raise SystemExit("Alertmanager identity or network differs")
+    if service.get("entrypoint") != ["/bin/sh", "-ec"]:
+        raise SystemExit("Alertmanager must render its configuration from the protected secret file")
+    if service.get("environment") != {"ORION_ALERT_WEBHOOK_URL_FILE": "/run/secrets/orion_alert_webhook_url"}:
+        raise SystemExit("Alertmanager must accept only the webhook secret file")
+    command = service.get("command", [])
+    if len(command) != 1:
+        raise SystemExit("Alertmanager startup command must be a single bounded renderer")
+    for required in (
+        'ENVIRON["ORION_ALERT_WEBHOOK_URL_FILE"]',
+        "getline url < path",
+        "umask 077",
+        "substr($0, 1, offset - 1), url",
+        "--web.listen-address=127.0.0.1:9093",
+        "--cluster.listen-address=",
+    ):
+        if required not in command[0]:
+            raise SystemExit(f"Alertmanager renderer is missing: {required}")
+    if "awk -v url=" in command[0] or "webhook=" in command[0]:
+        raise SystemExit("Alertmanager webhook must not be copied into a command-line argument")
+    if service.get("volumes") != [
+        "./alertmanager.yaml:/etc/alertmanager/alertmanager.template.yml:ro",
+        "${ORION_SECRET_DIR:-/etc/orion2/secrets}:/run/secrets:ro",
+        "alertmanagerdata:/alertmanager",
+    ]:
+        raise SystemExit("Alertmanager mounts differ from the protected template, secret and data paths")
+    config = yaml.safe_load((ROOT / "deploy" / "alertmanager.yaml").read_text(encoding="utf-8"))
+    expected = {
+        "route": {
+            "receiver": "orion2-webhook",
+            "group_by": ["alertname"],
+            "group_wait": "0s",
+            "group_interval": "1s",
+            "repeat_interval": "1m",
+        },
+        "receivers": [{
+            "name": "orion2-webhook",
+            "webhook_configs": [{
+                "url": "__ORION_ALERT_WEBHOOK_URL__",
+                "send_resolved": True,
+                "timeout": "5s",
+            }],
+        }],
+    }
+    if config != expected:
+        raise SystemExit("Alertmanager route, payload or resolved-notification configuration differs")
+    smoke = (ROOT / "scripts" / "deploy" / "alert-smoke.sh").read_text(encoding="utf-8")
+    for required in (
+        "wait_notification firing",
+        "wait_notification resolved",
+        "notifications.jsonl",
+        "alertmanager listener ok",
+        'listeners == {"127.0.0.1:9093"}',
+    ):
+        if required not in smoke:
+            raise SystemExit(f"Alertmanager runtime verification is missing: {required}")
+    check_alert_definitions()
+
+
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile", "publish", "node", "stack", "alerts"):
-        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile|publish|node|stack|alerts")
+    if len(sys.argv) != 2 or sys.argv[1] not in ("logs", "signals", "textfile", "publish", "node", "stack", "alerts", "notify"):
+        raise SystemExit("usage: scripts/deploy/check-observability.py logs|signals|textfile|publish|node|stack|alerts|notify")
     if sys.argv[1] == "logs":
         check_compose_logging()
         check_rotation()
@@ -428,9 +495,12 @@ def main():
     elif sys.argv[1] == "stack":
         check_stack()
         print("observability stack ok")
-    else:
+    elif sys.argv[1] == "alerts":
         check_alert_definitions()
         print("observability alerts ok")
+    else:
+        check_notify()
+        print("observability notify ok")
 
 
 if __name__ == "__main__":
