@@ -56,9 +56,19 @@ configuration. Tokens are never command-line arguments. `exec gh` preserves the
 original arguments, exit status and signal delivery without leaving a wrapper
 process.
 
-Run `scripts/deploy/check-release-identity.sh --acl-fixtures` to exercise the
-allow-list with a local fake `gh`; this does not contact GitHub or consume real
-credentials. The fixture asserts every valid role boundary and rejects invalid
-workflow IDs, variable names, environments, SHA values, extra flags and shared
-credential sources. It also verifies that rejected calls never invoke `gh` or
-print a token canary.
+Each invocation receives a separate role-specific `GH_CONFIG_DIR` with mode
+0700. The wrapper does not enable shell tracing, dump its environment, create
+an intermediate token file or pass a token as an argument.
+
+Run `scripts/deploy/check-release-identity.sh --acl-fixtures` followed by
+`scripts/deploy/check-release-identity.sh --credential-fixtures` to exercise
+both boundaries with a local fake `gh`; these modes do not contact GitHub or
+consume real credentials. The 64 ACL fixtures assert every valid role boundary
+and reject invalid workflow IDs, variable names, environments, SHA values and
+extra flags. The 31 credential fixtures use three distinct token canaries and
+cover role selection, missing, reused or multiple descriptors, descriptor type,
+owner and mode, malformed descriptor values and inherited GitHub settings.
+They also verify argument fidelity, fixed repository and host, an isolated
+configuration directory, exit status 37 and TERM delivery with status 143
+without a wrapper process. Rejected calls neither read a token nor invoke `gh`;
+no token canary appears in stdout, stderr or fixture evidence.
