@@ -14,13 +14,29 @@ validate_sha() {
   [[ "$1" =~ ${SHA_PATTERN} ]] || fail
 }
 
-select_run() {
-  local sha="$1" response="$2" matches run_id
+select_run_record() {
+  local sha="$1" response="$2" matches
   matches="$(jq -ce --arg sha "${sha}" '[.workflow_runs[]? | select(.head_sha == $sha and .head_branch == "main" and .event == "push" and .name == "orion2 CI")]' <<< "${response}")" || fail
   [[ "$(jq -r 'length' <<< "${matches}")" == "1" ]] || fail
-  run_id="$(jq -er '.[0].id | select(type == "number" and . > 0 and (floor == .))' <<< "${matches}")" || fail
-  [[ "${run_id}" =~ ^[1-9][0-9]*$ ]] || fail
-  printf '%s\n' "${run_id}"
+  jq -ce '.[0]' <<< "${matches}" || fail
+}
+
+run_id() {
+  local record="$1" id
+  id="$(jq -er '.id | select(type == "number" and . > 0 and (floor == .))' <<< "${record}")" || fail
+  [[ "${id}" =~ ^[1-9][0-9]*$ ]] || fail
+  printf '%s\n' "${id}"
+}
+
+select_run() {
+  local record
+  record="$(select_run_record "$1" "$2")" || fail
+  run_id "${record}"
+}
+
+check_verdict() {
+  local sha="$1" record="$2"
+  jq -e --arg sha "${sha}" '.head_sha == $sha and .head_branch == "main" and .event == "push" and .name == "orion2 CI" and .status == "completed" and .conclusion == "success"' <<< "${record}" >/dev/null || fail
 }
 
 selection_case() {
@@ -71,9 +87,59 @@ self_test_selection() {
   printf 'CI run selection fixtures ok: %d\n' "${FIXTURES}"
 }
 
+verdict_case() {
+  local expected_rc="$1" sha="$2" branch="$3" event="$4" status="$5" conclusion="$6"
+  local conclusion_json record rc
+  if [[ "${conclusion}" == "null" ]]; then
+    conclusion_json=null
+  else
+    conclusion_json="\"${conclusion}\""
+  fi
+  record="{\"id\":4242,\"head_sha\":\"${sha}\",\"head_branch\":\"${branch}\",\"event\":\"${event}\",\"name\":\"orion2 CI\",\"status\":\"${status}\",\"conclusion\":${conclusion_json}}"
+  set +e
+  (check_verdict "${FIXTURE_SHA}" "${record}") >/dev/null 2>&1
+  rc=$?
+  set -e
+  [[ "${rc}" == "${expected_rc}" ]] || fail
+  VERDICT_FIXTURES=$((VERDICT_FIXTURES + 1))
+}
+
+self_test_verdict() {
+  VERDICT_FIXTURES=0
+  FIXTURE_SHA="0123456789abcdef0123456789abcdef01234567"
+  local other_sha="fedcba9876543210fedcba9876543210fedcba98"
+  verdict_case 0 "${FIXTURE_SHA}" main push completed success
+  verdict_case 2 "${FIXTURE_SHA}" main push queued null
+  verdict_case 2 "${FIXTURE_SHA}" main push in_progress null
+  verdict_case 2 "${FIXTURE_SHA}" main push completed failure
+  verdict_case 2 "${FIXTURE_SHA}" main push completed cancelled
+  verdict_case 2 "${other_sha}" main push completed success
+  verdict_case 2 "${FIXTURE_SHA}" other push completed success
+  verdict_case 2 "${FIXTURE_SHA}" main workflow_dispatch completed success
+  (( VERDICT_FIXTURES == 8 )) || fail
+  printf 'CI run verdict fixtures ok: %d\n' "${VERDICT_FIXTURES}"
+}
+
 if [[ "${1:-}" == "--self-test" ]]; then
-  [[ "$#" == "2" && "${2:-}" == "selection" ]] || fail
-  self_test_selection
+  case "${2:-}" in
+    selection)
+      [[ "$#" == "2" ]] || fail
+      self_test_selection
+      ;;
+    verdict)
+      [[ "$#" == "2" ]] || fail
+      self_test_verdict
+      ;;
+    '')
+      [[ "$#" == "1" ]] || fail
+      self_test_selection
+      self_test_verdict
+      printf 'CI run self-tests ok: selection=16 verdict=8\n'
+      ;;
+    *)
+      fail
+      ;;
+  esac
   exit 0
 fi
 [[ "$#" == "1" ]] || fail
@@ -83,4 +149,8 @@ ENDPOINT="repos/gitmono-dev/orion2/actions/runs?head_sha=${SHA}&branch=main&even
 if ! RESPONSE="$(timeout 30 "${SCRIPT_DIR}/gh-as.sh" read -- api --method GET "${ENDPOINT}")"; then
   fail
 fi
-select_run "${SHA}" "${RESPONSE}"
+if ! RECORD="$(select_run_record "${SHA}" "${RESPONSE}")"; then
+  fail
+fi
+check_verdict "${SHA}" "${RECORD}"
+run_id "${RECORD}"

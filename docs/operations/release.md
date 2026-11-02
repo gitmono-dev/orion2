@@ -38,7 +38,7 @@ The nine variable names are `ORION_CANDIDATE_SHA`, `OPERATIONS_SOURCE_SHA`,
 accept only a full 40-character lowercase hexadecimal value in `production`.
 Read-back uses `read -- variable get`, never the write role.
 
-## CI run selection
+## CI run selection and verdict
 
 `check-ci-green.sh <40 lowercase hex>` uses the `read` role and the fixed GET
 endpoint above. It returns the positive integer ID of exactly one run whose
@@ -49,10 +49,13 @@ IDs are rejected; the command never substitutes the caller's HEAD, another
 branch or another workflow, and never picks the newest of multiple matches.
 The query is bounded to two results and does not scan run history.
 
-This card only selects a run; it does not treat queued, in_progress, failed or
-cancelled status as a green verdict. Run
-`scripts/deploy/check-ci-green.sh --self-test selection` to execute 16 offline
-fixtures without contacting GitHub or reading credentials.
+After selection, the same run object must again match the requested SHA, main,
+push and `orion2 CI`, and must be `completed` with conclusion `success`.
+Queued, in_progress, failure and cancelled states are not green. Only a unique
+completed/success run returns its ID. Run
+`scripts/deploy/check-ci-green.sh --self-test selection` for 16 selection
+fixtures, `--self-test verdict` for eight verdict fixtures, or `--self-test`
+for all 24. These tests are offline and do not read credentials.
 
 ## Credential boundary
 
