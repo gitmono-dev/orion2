@@ -1850,7 +1850,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 逐一执行五类告警的实际恢复场景，不混入触发断言、规则定义或通知。
 
@@ -1860,20 +1860,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| 已触发告警不会自动证明依赖恢复后能够清除 | PRD-35 的触发场景 |
+| DB、S3、啟動／重啟、readiness、shutdown 五個有限故障序列在健康或靜默窗口後均無殘留告警，逐項輸出 `alert recover ok`，無永久故障或 skip | RUN_ID `prd-41-20261102t003507z` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts 與 logs 檢查通過；`production_bootstrap` 39/39、`production_healthcheck` 1/1 | RUN_ID `p41-int-20261102t003546z` |
+| 實作提交 `0ec5b472bdfbe91b7d0d1c4643071edd0d2a4698` 的遠端 orion2 CI 為 completed/success | [CI run 41368892400](https://github.com/gitmono-dev/orion2/actions/runs/41368892400) |
 
 **Acceptance criteria:**
 
-- [ ] DB outage 恢复后告警清除。
-- [ ] S3 outage 恢复后告警清除。
-- [ ] 启动/重启恢复后告警清除。
-- [ ] readiness 恢复后告警清除。
-- [ ] shutdown 完成后超时告警清除。
-- [ ] `alert-smoke.sh recover` 对五类场景逐项记录非零结果，skip 不算通过。
+- [x] DB outage 恢复后告警清除。
+- [x] S3 outage 恢复后告警清除。
+- [x] 启动/重启恢复后告警清除。
+- [x] readiness 恢复后告警清除。
+- [x] shutdown 完成后超时告警清除。
+- [x] `alert-smoke.sh recover` 对五类场景逐项记录非零结果，skip 不算通过。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-41-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh recover` 退出码 0，逐项验证五类恢复场景。
+- [x] `export RUN_ID="prd-41-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh recover` 退出码 0，逐项验证五类恢复场景。
 
 **Full-suite trigger:** T-5：告警恢复验收。
 
