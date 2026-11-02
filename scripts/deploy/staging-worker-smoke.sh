@@ -4,7 +4,7 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-[[ "${MODE}" == "secure" || "${MODE}" == "protocol" || "${MODE}" == "reconnect" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol|reconnect\n' >&2; exit 2; }
+[[ "${MODE}" == "secure" || "${MODE}" == "protocol" || "${MODE}" == "reconnect" || "${MODE}" == "recovery" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol|reconnect|recovery\n' >&2; exit 2; }
 [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]] || { printf 'RUN_ID is required and must be valid\n' >&2; exit 1; }
 source "${ROOT}/scripts/test-infra/common.sh"
 load_manifest
@@ -459,6 +459,100 @@ if [[ "${MODE}" == "reconnect" ]]; then
   check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
   printf 'staging worker reconnect lease=unique\n'
   printf 'staging worker reconnect smoke ok\n'
+  exit 0
+fi
+
+if [[ "${MODE}" == "recovery" ]]; then
+  create_task
+  ATTEMPT_ID="$(cat "${WORK}/attempt-id")"
+  export ORION_STAGING_RECONNECT_MAX=5 ORION_STAGING_RECONNECT_DELAY_MS=100
+  ORION_STAGING_CA_FILE="${WORK}/ca/ca.crt" ORION_STAGING_JWT_FD=3 \
+    timeout 120 "${WORKER_BIN}" reconnect 3<"${WORK}/secrets/valid.token" \
+    >"${WORK}/recovery.log" 2>&1 &
+  CLIENT_PID=$!
+  running=""
+  for _ in $(seq 1 80); do
+    status="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+      psql -U orion2 -d "${STAGING_DB}" -tAc \
+      "SELECT status FROM build_attempts WHERE attempt_id = '${ATTEMPT_ID}'")"
+    if [[ "${status}" == "running" ]]; then
+      running=1
+      break
+    fi
+    if ! kill -0 "${CLIENT_PID}" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.25
+  done
+  [[ "${running}" == "1" ]] || fail "TTL task did not reach acknowledged running state"
+  LEASE_ID="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+    psql -U orion2 -d "${STAGING_DB}" -tAc \
+    "SELECT lease_id FROM dispatch_leases WHERE attempt_id = '${ATTEMPT_ID}'")"
+  [[ -n "${LEASE_ID}" ]] || fail "TTL task lease was not recorded"
+
+  sleep 5
+  STOPPED="$(date +%s)"
+  kill -TERM "${UPSTREAM_PID}"
+  wait "${UPSTREAM_PID}"
+  UPSTREAM_PID=""
+  set +e
+  wait "${CLIENT_PID}"
+  CLIENT_RC=$?
+  set -e
+  CLIENT_PID=""
+  check_log "${WORK}/secrets/valid.token" "${WORK}/recovery.log"
+  [[ "${CLIENT_RC}" == "1" ]] || fail "TTL-stop client did not fail with a bounded reconnect error"
+  ELAPSED="$(( $(date +%s) - STOPPED ))"
+  if (( ELAPSED < 61 )); then
+    sleep "$(( 61 - ELAPSED ))"
+  fi
+
+  env \
+    ORION_LISTEN=127.0.0.1:8080 \
+    ORION_DATABASE_URL_FILE="${WORK}/secrets/database-url" \
+    ORION_JWT_HMAC_SECRET_FILE="${WORK}/secrets/jwt-hmac" \
+    ORION_JWT_ISSUER=https://orion2.internal/issuer \
+    ORION_JWT_AUDIENCE=orion.v1.server \
+    ORION_JWT_CURRENT_KEY_ID=orion2-current \
+    ORION_S3_ENDPOINT="${RUSTFS_ENDPOINT}" \
+    ORION_S3_BUCKET="${STAGING_BUCKET}" \
+    ORION_S3_ACCESS_KEY_ID_FILE="${WORK}/secrets/s3-access" \
+    ORION_S3_SECRET_ACCESS_KEY_FILE="${WORK}/secrets/s3-secret" \
+    ORION_DB_MAX_CONNECTIONS=2 \
+    ORION_MIGRATION_TIMEOUT_SECONDS=60 \
+    ORION_SHUTDOWN_TIMEOUT_SECONDS=10 \
+    ORION_LOCK_KEY="staging-worker-${RUN_ID}" \
+    "${SERVER_BIN}" >> "${WORK}/server.log" 2>&1 &
+  UPSTREAM_PID=$!
+  healthy=""
+  for _ in $(seq 1 60); do
+    if ORION_LISTEN=127.0.0.1:8080 "${SERVER_BIN}" health-check --ready >/dev/null 2>&1; then
+      healthy=1
+      break
+    fi
+    if ! kill -0 "${UPSTREAM_PID}" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 1
+  done
+  if [[ "${healthy}" != "1" ]]; then
+    tail -40 "${WORK}/server.log" >&2 || true
+    fail "TTL-stop server did not become ready after restart"
+  fi
+  run_client "${WORK}/secrets/valid.token" "${WORK}/ca/ca.crt" "${WORK}/ttl-recovery.log" 3 secure
+  [[ "${CLIENT_RC}" == "0" ]] || fail "TTL-stop client did not reconnect after lease expiry"
+  printf 'staging worker ttl reconnect ok\n'
+  state="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+    psql -U orion2 -d "${STAGING_DB}" -tAc \
+    "SELECT (SELECT status FROM dispatch_leases WHERE lease_id = '${LEASE_ID}') || '|' || (SELECT completed_at IS NULL FROM build_attempts WHERE attempt_id = '${ATTEMPT_ID}')")"
+  if [[ "${state}" != "expired|true" ]]; then
+    printf 'TTL recovery state: %s\n' "${state}" >&2
+    fail "TTL-stop recovery forged completion for the expired attempt"
+  fi
+  check_log "${WORK}/secrets/valid.token" "${WORK}/ttl-recovery.log"
+  check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
+  printf 'staging worker ttl no-forged-complete\n'
+  printf 'staging worker recovery smoke ok\n'
   exit 0
 fi
 

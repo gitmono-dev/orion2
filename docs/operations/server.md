@@ -535,3 +535,39 @@ Tests that migrate or reset the shared per-run database hold the target-wide
 `PROCESS_DB_LOCK`, so the complete integration target is also safe under
 Cargo's default parallel test threads; focused `--test-threads=1` is not used
 to hide fixture races.
+
+## TTL-stop client recovery
+
+A client that loses the server during a long task must stop reconnecting after
+its configured bound; a stopped server must not be reported as a completed task.
+After the full 60-second lease TTL has elapsed, restart the same database and
+bucket namespace and allow a fresh authenticated WS connection. Startup marks
+stale sessions disconnected and the janitor expires the old lease before any
+eligible work is reclaimed. A completion carrying the old lease is rejected as
+`stale_lease` and cannot set the attempt to succeeded or set its completion
+time. This is separate from the unexpired replay and lock-fencing scenarios.
+
+The `prd74_` integration test performs the real stop, waits beyond the TTL,
+connects again and verifies that an old completion is rejected without changing
+the unfinished attempt:
+
+```bash
+export RUN_ID="prd-74-$(date -u +%Y%m%dt%H%M%Sz)"
+scripts/test-infra/with-run.sh cargo test -p orion-server \
+  --test production_bootstrap -- --ignored --test-threads=1 prd74_
+```
+
+The staging recovery smoke additionally starts the real TLS client, stops the
+server, requires the client's bounded reconnect failure, restarts after the TTL
+and verifies a fresh connection with no forged completion. Build the explicit
+server binary first, then run:
+
+```bash
+export RUN_ID="prd-74-worker-$(date -u +%Y%m%dt%H%M%Sz)"
+cargo build -p orion-server --bin orion-server
+export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
+scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh recovery
+```
+
+These checks preserve the old attempt and do not change lease TTL, backup
+silencing, or production caller state.

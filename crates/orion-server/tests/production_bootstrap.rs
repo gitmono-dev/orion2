@@ -3254,6 +3254,103 @@ async fn prd46_stop_releases_lock_and_replays_only_unexpired_leases() {
 
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
+async fn prd74_ttl_stop_reconnects_without_completing_expired_attempt() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_SHUTDOWN_TIMEOUT_SECONDS".to_owned(), "1".to_owned());
+    let (mut first, first_address) = spawn_at(&config).await;
+    wait_healthy(&mut first.0, first_address);
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("fixture pool");
+    let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
+    let environment_id = unique_id("env-prd74");
+    let submitted = db
+        .submit_task(SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: unique_id("idem-prd74"),
+            targets: vec!["//app:ttl".to_owned()],
+            request_id: unique_id("req-prd74"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("TTL task");
+    let (mut worker, task_id, attempt_id, lease_id) =
+        open_worker_with_id(&session, first_address, &environment_id, "worker01").await;
+    assert_eq!(task_id, submitted.task_id);
+    assert_eq!(attempt_id, submitted.attempt_id);
+    worker
+        .send(Message::Text(
+            serde_json::to_string(&WsMessage::Ack {
+                namespace: "orion.v1".to_owned(),
+                version: 1,
+                worker_id: "worker01".to_owned(),
+                task_id: task_id.clone(),
+                attempt_id: attempt_id.clone(),
+                lease_id: lease_id.clone(),
+                accepted: true,
+            })
+            .expect("ack JSON")
+            .into(),
+        ))
+        .await
+        .expect("ack task");
+
+    send_signal(&first, "-TERM");
+    assert!(wait_output_async(first).await.status.success());
+    tokio::time::sleep(Duration::from_secs(61)).await;
+
+    let (mut second, second_address) = spawn_at(&config).await;
+    wait_healthy(&mut second.0, second_address);
+    let (mut recovered, recovered_task, recovered_attempt, recovered_lease) =
+        open_worker_with_id(&session, second_address, &environment_id, "worker01").await;
+    assert_eq!(recovered_task, task_id);
+    assert_eq!(recovered_attempt, attempt_id);
+    assert_ne!(recovered_lease, lease_id);
+    recovered
+        .send(Message::Text(
+            serde_json::to_string(&WsMessage::Complete {
+                namespace: "orion.v1".to_owned(),
+                version: 1,
+                worker_id: "worker01".to_owned(),
+                task_id,
+                attempt_id: attempt_id.clone(),
+                lease_id: lease_id.clone(),
+                success: true,
+                exit_code: Some(0),
+            })
+            .expect("stale complete JSON")
+            .into(),
+        ))
+        .await
+        .expect("send stale complete");
+    let response = tokio::time::timeout(Duration::from_secs(2), recovered.next())
+        .await
+        .expect("stale completion response timeout")
+        .expect("stale completion connection closed")
+        .expect("stale completion response");
+    assert_eq!(response, Message::Text("stale_lease".to_owned().into()));
+    let (lease_status, attempt_status, uncompleted): (String, String, bool) = sqlx::query_as(
+        "SELECT dispatch_leases.status, build_attempts.status, build_attempts.completed_at IS NULL
+         FROM dispatch_leases
+         JOIN build_attempts ON build_attempts.attempt_id = dispatch_leases.attempt_id
+         WHERE dispatch_leases.lease_id = $1",
+    )
+    .bind(&lease_id)
+    .fetch_one(&pool)
+    .await
+    .expect("expired lease and unfinished attempt");
+    assert_eq!(lease_status, "expired");
+    assert_ne!(attempt_status, "succeeded");
+    assert!(uncompleted);
+    drop(recovered);
+    drop(second);
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
 async fn prd06_secret_files_pool_and_redaction() {
     let session = InfraSession::from_env().expect("test infra");
     let _lock = PROCESS_DB_LOCK.lock().await;
