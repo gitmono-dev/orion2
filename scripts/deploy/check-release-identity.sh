@@ -3,10 +3,10 @@ set -euo pipefail
 umask 077
 
 MODE="${1:-}"
-[[ "${MODE}" == "--acl-fixtures" || "${MODE}" == "--credential-fixtures" ]] || { printf 'usage: check-release-identity.sh --acl-fixtures|--credential-fixtures\n' >&2; exit 2; }
+[[ "${MODE}" == "--acl-fixtures" || "${MODE}" == "--credential-fixtures" || "${MODE}" == "--sequential-fixtures" ]] || { printf 'usage: check-release-identity.sh --acl-fixtures|--credential-fixtures|--sequential-fixtures\n' >&2; exit 2; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 GH_AS="${ROOT}/scripts/deploy/gh-as.sh"
-WORK="$(mktemp -d "${ROOT}/target/tmp/prd70-identity.XXXXXX")"
+WORK="$(mktemp -d "${ROOT}/target/tmp/prd84-identity.XXXXXX")"
 CHILD_PID=""
 cleanup() {
   if [[ -n "${CHILD_PID}" ]]; then
@@ -21,6 +21,8 @@ MARKER="${WORK}/called"
 ARGS_LOG="${WORK}/arguments"
 CONTEXT_LOG="${WORK}/context"
 TOKEN_READ_MARKER="${WORK}/token-read"
+PREAD_LOG="${WORK}/pread-arguments"
+SEQUENCE_LOG="${WORK}/sequence"
 for role in read dispatch variable; do
   printf 'token-%s-canary\n' "${role}" > "${WORK}/${role}.token"
   chmod 0600 "${WORK}/${role}.token"
@@ -43,7 +45,7 @@ printf 'called\n' > "${FAKE_GH_MARKER:?required}"
 printf '%s\n' "$@" > "${FAKE_GH_ARGS:?required}"
 printf '%s|%s|%s|%s|%s\n' "${FAKE_GH_ROLE}" "${GH_REPO}" "${GH_HOST}" "$$" "${GH_CONFIG_DIR}" > "${FAKE_GH_CONTEXT:?required}"
 if [[ "${FAKE_GH_SIGNAL_TEST:-0}" == "1" ]]; then
-  exec python3 -c 'import os
+  exec /usr/bin/python3 -c 'import os
 import pathlib
 import signal
 signal.signal(signal.SIGTERM, lambda signum, frame: (_ for _ in ()).throw(SystemExit(143)))
@@ -55,10 +57,11 @@ printf '%s\n' "${FAKE_GH_STDOUT:-fake gh stdout}"
 printf '%s\n' "${FAKE_GH_STDERR:-fake gh stderr}" >&2
 exit "${FAKE_GH_RC:-0}"
 SH
-cat > "${WORK}/probe/bin/head" <<'SH'
+cat > "${WORK}/probe/bin/python3" <<'SH'
 #!/usr/bin/env bash
-: > "${FAKE_HEAD_MARKER:?required}"
-exec /usr/bin/head "$@"
+: > "${FAKE_PREAD_MARKER:?required}"
+printf '%s\n' "$@" > "${FAKE_PREAD_LOG:?required}"
+exec /usr/bin/python3 "$@"
 SH
 cat > "${WORK}/probe/bin/stat" <<'SH'
 #!/usr/bin/env bash
@@ -68,9 +71,10 @@ else
   exec /usr/bin/stat "$@"
 fi
 SH
-chmod 0755 "${WORK}/bin/gh" "${WORK}/probe/bin/head" "${WORK}/probe/bin/stat"
+chmod 0755 "${WORK}/bin/gh" "${WORK}/probe/bin/python3" "${WORK}/probe/bin/stat"
 export FAKE_GH_MARKER="${MARKER}" FAKE_GH_ARGS="${ARGS_LOG}"
 FIXTURES=0
+SEQUENCE_STEPS=0
 
 fail() {
   printf 'release identity fixture failed: %s\n' "$1" >&2
@@ -90,7 +94,8 @@ call() {
     "FAKE_GH_CONTEXT=${CONTEXT_LOG}"
     "FAKE_GH_ROLE=${role}"
     "FAKE_GH_EXPECTED_TOKEN_FILE=${WORK}/${role}.token"
-    "FAKE_HEAD_MARKER=${TOKEN_READ_MARKER}"
+    "FAKE_PREAD_MARKER=${TOKEN_READ_MARKER}"
+    "FAKE_PREAD_LOG=${PREAD_LOG}"
   )
   for name in GH_TOKEN GITHUB_TOKEN GH_REPO GH_HOST GH_CONFIG_DIR \
     ORION_RELEASE_READ_TOKEN_FD ORION_RELEASE_DISPATCH_TOKEN_FD ORION_RELEASE_VARIABLE_TOKEN_FD \
@@ -114,7 +119,7 @@ call() {
 
 assert_no_canaries() {
   local file evidence canary
-  for file in "${WORK}/stdout" "${WORK}/stderr" "${MARKER}" "${ARGS_LOG}" "${CONTEXT_LOG}"; do
+  for file in "${WORK}/stdout" "${WORK}/stderr" "${MARKER}" "${ARGS_LOG}" "${CONTEXT_LOG}" "${PREAD_LOG}" "${SEQUENCE_LOG}"; do
     [[ -e "${file}" ]] || continue
     evidence="$(<"${file}")"
     for canary in token-read-canary token-dispatch-canary token-variable-canary; do
@@ -128,7 +133,7 @@ run_case() {
   shift
   local reaches_gh="${allow_gh:-0}"
   FIXTURES=$((FIXTURES + 1))
-  rm -f "${MARKER}" "${ARGS_LOG}" "${CONTEXT_LOG}" "${TOKEN_READ_MARKER}" "${WORK}/stdout" "${WORK}/stderr"
+  rm -f "${MARKER}" "${ARGS_LOG}" "${CONTEXT_LOG}" "${TOKEN_READ_MARKER}" "${PREAD_LOG}" "${WORK}/stdout" "${WORK}/stderr"
   local rc=0
   set +e
   "$@" > "${WORK}/stdout" 2> "${WORK}/stderr"
@@ -136,9 +141,9 @@ run_case() {
   set -e
   [[ "${rc}" == "${expected}" ]] || fail "unexpected exit ${rc}, expected ${expected}: $*"
   if [[ "${expected}" == "0" || "${reaches_gh}" == "1" ]]; then
-    [[ -f "${MARKER}" && -f "${TOKEN_READ_MARKER}" ]] || fail "valid call did not read its token and reach fake gh: $*"
+    [[ -f "${MARKER}" && -f "${TOKEN_READ_MARKER}" && -f "${PREAD_LOG}" ]] || fail "valid call did not pread its token and reach fake gh: $*"
   else
-    [[ ! -e "${MARKER}" && ! -e "${TOKEN_READ_MARKER}" ]] || fail "rejected call read a token or reached fake gh: $*"
+    [[ ! -e "${MARKER}" && ! -e "${TOKEN_READ_MARKER}" && ! -e "${PREAD_LOG}" ]] || fail "rejected call read a token or reached fake gh: $*"
   fi
   assert_no_canaries "$*"
 }
@@ -153,6 +158,25 @@ allow_exit() {
 
 reject() {
   run_case 2 "$@"
+}
+
+record_step() {
+  local expected_role="$1" expected_fd="$2" label="$3"
+  shift 3
+  local actual_role actual_repo actual_host actual_pid actual_config
+  IFS='|' read -r actual_role actual_repo actual_host actual_pid actual_config < "${CONTEXT_LOG}"
+  [[ "${actual_role}" == "${expected_role}" ]] || fail "wrong role for ${label}: ${actual_role}"
+  printf '%s\n' "$@" > "${WORK}/expected-arguments"
+  cmp -s "${WORK}/expected-arguments" "${ARGS_LOG}" || fail "wrong gh arguments for ${label}"
+  printf '%s\n' "${ROOT}/scripts/deploy/pread-token.py" --fd "${expected_fd}" > "${WORK}/expected-pread"
+  cmp -s "${WORK}/expected-pread" "${PREAD_LOG}" || fail "wrong pread descriptor for ${label}"
+  python3 -c 'import os
+import sys
+descriptor = int(sys.argv[1])
+if os.lseek(descriptor, 0, os.SEEK_CUR) != os.fstat(descriptor).st_size:
+    raise SystemExit("pread advanced a shared descriptor offset")' "${expected_fd}" || fail "shared offset changed for ${label}"
+  printf '%s|%s\n' "${label}" "${actual_role}" >> "${SEQUENCE_LOG}"
+  SEQUENCE_STEPS=$((SEQUENCE_STEPS + 1))
 }
 
 exec 3< "${WORK}/read.token"
@@ -223,6 +247,7 @@ printf 'release identity ACL fixtures ok: %d\n' "${FIXTURES}"
 exit 0
 fi
 
+if [[ "${MODE}" == "--credential-fixtures" ]]; then
 for role in read dispatch variable; do
   case "${role}" in
     read) arguments=(-- run list) ;;
@@ -303,3 +328,42 @@ gh_as_snapshot="$(<"${GH_AS}")"
 FIXTURES=$((FIXTURES + 1))
 (( FIXTURES > 0 )) || fail "no credential fixtures were executed"
 printf 'release identity credential fixtures ok: %d\n' "${FIXTURES}"
+exit 0
+fi
+
+rm -f "${SEQUENCE_LOG}"
+for role in read dispatch variable; do
+  IFS='|' read -r kind owner mode < <(stat -Lc '%F|%u|%a' "${WORK}/${role}.token")
+  [[ "${kind}" == "regular file" && "${owner}" == "$(id -u)" && "${mode}" == "600" ]] || fail "unsealed sequential token file: ${role}"
+done
+python3 -c 'import os
+import sys
+for value in sys.argv[1:]:
+    descriptor = int(value)
+    os.lseek(descriptor, os.fstat(descriptor).st_size, os.SEEK_SET)' 3 4 5
+ENDPOINT="repos/gitmono-dev/orion2/actions/runs?head_sha=${SHA}&branch=main&event=push&per_page=2"
+allow call read -- api --method GET "${ENDPOINT}"
+record_step read 3 check-ci api --method GET "${ENDPOINT}"
+allow call variable -- variable set ORION_GH_AS_SHA --env production --body "${SHA}"
+record_step variable 5 variable-set variable set ORION_GH_AS_SHA --env production --body "${SHA}"
+allow call read -- variable get ORION_GH_AS_SHA --env production
+record_step read 3 variable-get variable get ORION_GH_AS_SHA --env production
+allow call read -- api --method GET "${ENDPOINT}"
+record_step read 3 resolve api --method GET "${ENDPOINT}"
+allow call read -- run watch 456 --exit-status --interval 9
+record_step read 3 watch run watch 456 --exit-status --interval 9
+allow call read -- api --method GET "${ENDPOINT}"
+record_step read 3 resolve api --method GET "${ENDPOINT}"
+allow call read -- run download 456 --name evidence --dir "${WORK}/download"
+record_step read 3 download run download 456 --name evidence --dir "${WORK}/download"
+printf '%s\n' 'check-ci|read' 'variable-set|variable' 'variable-get|read' 'resolve|read' 'watch|read' 'resolve|read' 'download|read' > "${WORK}/expected-sequence"
+cmp -s "${WORK}/expected-sequence" "${SEQUENCE_LOG}" || fail "sequential command roles or order changed"
+python3 -c 'import os
+import sys
+for value in sys.argv[1:]:
+    descriptor = int(value)
+    if os.lseek(descriptor, 0, os.SEEK_CUR) != os.fstat(descriptor).st_size:
+        raise SystemExit("pread advanced a shared descriptor offset")' 3 4 5
+(( SEQUENCE_STEPS == 7 && FIXTURES == 7 )) || fail "sequential fixtures were skipped"
+assert_no_canaries "sequential fixtures"
+printf 'release identity sequential fixtures ok: %d\n' "${SEQUENCE_STEPS}"

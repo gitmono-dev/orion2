@@ -48,27 +48,38 @@ other two descriptors must be absent. Missing, reused or multiple credential
 sources are rejected. Inherited `GH_TOKEN`, `GITHUB_TOKEN`, `GH_REPO`, `GH_HOST`
 and `GH_CONFIG_DIR` are also rejected.
 
-The wrapper checks command ACL before inspecting a descriptor. It reads at most
-16 KiB from the selected descriptor, rejects empty or oversized values, then
-injects the token only into that child process. It fixes
-`gitmono-dev/orion2` and `github.com` rather than using a git remote or shared
-configuration. Tokens are never command-line arguments. `exec gh` preserves the
-original arguments, exit status and signal delivery without leaving a wrapper
-process.
+The wrapper checks command ACL before inspecting a descriptor. It invokes the
+adjacent `pread-token.py` with Python 3, which uses `os.pread(fd, 16385, 0)` to
+read from offset zero without advancing the shared descriptor offset. Repeated
+calls with the same sealed regular file therefore do not return EOF. The
+wrapper rejects empty values and values larger than 16 KiB, then injects the
+token only into that child process. It fixes `gitmono-dev/orion2` and
+`github.com` rather than using a git remote or shared configuration. Tokens are
+never command-line arguments or intermediate plaintext files. `exec gh`
+preserves the original arguments, exit status and signal delivery without
+leaving a wrapper process.
 
 Each invocation receives a separate role-specific `GH_CONFIG_DIR` with mode
 0700. The wrapper does not enable shell tracing, dump its environment, create
 an intermediate token file or pass a token as an argument.
 
-Run `scripts/deploy/check-release-identity.sh --acl-fixtures` followed by
-`scripts/deploy/check-release-identity.sh --credential-fixtures` to exercise
-both boundaries with a local fake `gh`; these modes do not contact GitHub or
-consume real credentials. The 64 ACL fixtures assert every valid role boundary
-and reject invalid workflow IDs, variable names, environments, SHA values and
-extra flags. The 31 credential fixtures use three distinct token canaries and
-cover role selection, missing, reused or multiple descriptors, descriptor type,
-owner and mode, malformed descriptor values and inherited GitHub settings.
-They also verify argument fidelity, fixed repository and host, an isolated
-configuration directory, exit status 37 and TERM delivery with status 143
-without a wrapper process. Rejected calls neither read a token nor invoke `gh`;
-no token canary appears in stdout, stderr or fixture evidence.
+Run `scripts/deploy/check-release-identity.sh --acl-fixtures`,
+`scripts/deploy/check-release-identity.sh --credential-fixtures` and
+`scripts/deploy/check-release-identity.sh --sequential-fixtures` with a local
+fake `gh`; these modes do not contact GitHub or consume real credentials. The
+64 ACL fixtures assert every valid role boundary and reject invalid workflow
+IDs, variable names, environments, SHA values and extra flags. The 31 credential
+fixtures use three distinct token canaries and cover role selection, missing,
+reused or multiple descriptors, descriptor type, owner and mode, malformed
+descriptor values and inherited GitHub settings. They also verify argument
+fidelity, fixed repository and host, an isolated configuration directory, exit
+status 37 and TERM delivery with status 143 without a wrapper process.
+
+The seven sequential fixtures start with all three regular-file descriptors at
+EOF and execute `check-ci → variable set → variable get` and
+`resolve → watch → resolve → download`. They verify the expected role canary,
+helper descriptor and unchanged shared offset on every step. Rejected calls
+neither read a token nor invoke `gh`; no token canary appears in stdout, stderr
+or fixture evidence. `python3 scripts/deploy/pread-token.py --self-test`
+independently performs two real zero-offset reads from a sealed temporary
+regular file and verifies that its shared offset remains unchanged.

@@ -156,7 +156,8 @@ FD_PATH="/proc/self/fd/${FD}"
 [[ -f "${FD_PATH}" ]] || fail
 IFS='|' read -r kind owner mode < <(stat -Lc '%F|%u|%a' "${FD_PATH}")
 [[ "${kind}" == "regular file" && "${owner}" == "$(id -u)" && ( "${mode}" == "400" || "${mode}" == "600" ) ]] || fail
-TOKEN="$(timeout 5 head -c 16385 "${FD_PATH}")"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+TOKEN="$(timeout 5 python3 "${SCRIPT_DIR}/pread-token.py" --fd "${FD}")"
 (( ${#TOKEN} > 0 && ${#TOKEN} <= 16384 )) || fail
 [[ "${TOKEN}" != *$'\n'* && "${TOKEN}" != *$'\r'* && "${TOKEN}" != *$'\t'* && "${TOKEN}" != *' '* ]] || fail
 [[ "${TOKEN}" =~ ^[[:print:]]+$ ]] || fail
