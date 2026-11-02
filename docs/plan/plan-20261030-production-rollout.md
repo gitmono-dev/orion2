@@ -1913,7 +1913,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 用固定 digest 的 Alertmanager 交付 PRD-35/41 的告警，HTTP 仅监听 `127.0.0.1:9093`，`--cluster.listen-address=` 为空，分别验证通知与恢复。
 
@@ -1923,23 +1923,26 @@
 
 | 事实 | 证据 |
 |---|---|
-| Alertmanager 默认 HTTP 与集群端口在 host-network 下可能暴露，且无安全通知配置 | 当前无 Alertmanager 部署 |
+| Alertmanager 使用固定 digest、非 root、loopback HTTP 與空 cluster 配置；renderer 直接讀受保護 secret file，不把 webhook 放進命令列，Prometheus 只指向 `127.0.0.1:9093` | `deploy/compose.yaml`、`deploy/alertmanager.yaml`、`deploy/prometheus.yaml` |
+| 真實 firing 與 resolved 通知均送達，payload 僅有核准 labels 與恢復註記；stack-PID 只監聽 `127.0.0.1:9093`，沒有 9094，測試資源完成清理 | RUN_ID `prd-30-20261102t023728z` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts、notify 與 logs 檢查通過；`production_bootstrap` 39/39、`production_healthcheck` 1/1 | RUN_ID `p30-int-20261102t024019z` |
+| 實作提交 `284d096636269f905491ca6774cec40855ea7e39` 的遠端 orion2 CI 為 completed/success | [CI run 41379874293](https://github.com/gitmono-dev/orion2/actions/runs/41379874293) |
 
 **Acceptance criteria:**
 
-- [ ] Alertmanager 的不可变单节点配置快照等于 Description 的 digest、HTTP 与空 cluster 配置。
-- [ ] `alerting.alertmanagers` 指向 `127.0.0.1:9093`。
-- [ ] 通知配置只从受保护 secret 文件渲染。
-- [ ] 告警 payload 只含非敏感计数与状态。
-- [ ] `alert-smoke.sh notify` 实际送达一条触发通知。
-- [ ] `alert-smoke.sh notify` 实际送达一条恢复通知。
-- [ ] stack-PID 在 `127.0.0.1:9093` 监听 Alertmanager HTTP。
-- [ ] stack-PID 不监听 Alertmanager cluster 端口 9094。
+- [x] Alertmanager 的不可变单节点配置快照等于 Description 的 digest、HTTP 与空 cluster 配置。
+- [x] `alerting.alertmanagers` 指向 `127.0.0.1:9093`。
+- [x] 通知配置只从受保护 secret 文件渲染。
+- [x] 告警 payload 只含非敏感计数与状态。
+- [x] `alert-smoke.sh notify` 实际送达一条触发通知。
+- [x] `alert-smoke.sh notify` 实际送达一条恢复通知。
+- [x] stack-PID 在 `127.0.0.1:9093` 监听 Alertmanager HTTP。
+- [x] stack-PID 不监听 Alertmanager cluster 端口 9094。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-observability.py notify` 退出码 0，校验 digest、Alertmanager 目标、secret-file 渲染、payload 与监听地址。
-- [ ] `export RUN_ID="prd-30-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh notify` 退出码 0，验证通知、恢复与 stack-PID 端口。
+- [x] `python3 scripts/deploy/check-observability.py notify` 退出码 0，校验 digest、Alertmanager 目标、secret-file 渲染、payload 与监听地址。
+- [x] `export RUN_ID="prd-30-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh notify` 退出码 0，验证通知、恢复与 stack-PID 端口。
 
 **Full-suite trigger:** T-5：告警通知通道。
 
