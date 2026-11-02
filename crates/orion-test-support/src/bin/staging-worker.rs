@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::SinkExt;
-use orion_contracts::WsMessage;
+use futures_util::{SinkExt, StreamExt};
+use orion_contracts::{WsMessage, decode_ws_message};
 use rustls::{ClientConfig, RootCertStore};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, ServerName};
@@ -17,7 +17,10 @@ use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode, Uri};
-use tokio_tungstenite::{Connector, client_async_tls_with_config};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, client_async_tls_with_config};
+
+type ClientSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_JWT_BYTES: usize = 16 * 1024;
@@ -230,11 +233,20 @@ async fn http_health(config: &Config, tls: Arc<ClientConfig>) -> io::Result<()> 
     Ok(())
 }
 
-async fn websocket_register(
+fn websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .read_buffer_size(16 * 1024)
+        .write_buffer_size(16 * 1024)
+        .max_write_buffer_size(64 * 1024)
+        .max_message_size(Some(64 * 1024))
+        .max_frame_size(Some(16 * 1024))
+}
+
+async fn websocket_connect(
     config: &Config,
     tls: Arc<ClientConfig>,
     token: &str,
-) -> io::Result<()> {
+) -> io::Result<ClientSocket> {
     let mut request = config
         .ws_url
         .clone()
@@ -251,40 +263,192 @@ async fn websocket_register(
             .map_err(|_| fail("staging request ID header is invalid"))?,
     );
     let tcp = tcp_connect(config).await?;
-    let (mut socket, response) =
-        client_async_tls_with_config(request, tcp, None, Some(Connector::Rustls(tls)))
-            .await
-            .map_err(|_| fail("staging WS TLS or authentication failed"))?;
+    let (socket, response) = client_async_tls_with_config(
+        request,
+        tcp,
+        Some(websocket_config()),
+        Some(Connector::Rustls(tls)),
+    )
+    .await
+    .map_err(|_| fail("staging WS TLS or authentication failed"))?;
     if response.status() != StatusCode::SWITCHING_PROTOCOLS {
         return Err(fail("staging WS upgrade failed"));
     }
-    let register = WsMessage::Register {
-        namespace: "orion.v1".to_owned(),
-        version: 1,
-        worker_id: config.worker_id.clone(),
-        hostname: config.hostname.clone(),
-        environment_id: config.environment_id.clone(),
-    };
-    register
+    Ok(socket)
+}
+
+async fn send_ws(socket: &mut ClientSocket, message: WsMessage) -> io::Result<()> {
+    message
         .validate()
-        .map_err(|_| fail("staging register message is invalid"))?;
-    let frame =
-        serde_json::to_string(&register).map_err(|_| fail("staging register encoding failed"))?;
-    socket
-        .send(Message::Text(frame.into()))
+        .map_err(|_| fail("staging WS message is invalid"))?;
+    let frame = serde_json::to_string(&message).map_err(|_| fail("staging WS encoding failed"))?;
+    tokio::time::timeout(TIMEOUT, socket.send(Message::Text(frame.into())))
         .await
-        .map_err(|_| fail("staging register delivery failed"))?;
-    socket
-        .close(None)
+        .map_err(|_| fail("staging WS send timed out"))?
+        .map_err(|_| fail("staging WS delivery failed"))?;
+    Ok(())
+}
+
+async fn register(config: &Config, socket: &mut ClientSocket) -> io::Result<()> {
+    send_ws(
+        socket,
+        WsMessage::Register {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: config.worker_id.clone(),
+            hostname: config.hostname.clone(),
+            environment_id: config.environment_id.clone(),
+        },
+    )
+    .await
+}
+
+async fn close_ws(socket: &mut ClientSocket) -> io::Result<()> {
+    tokio::time::timeout(TIMEOUT, socket.close(None))
         .await
+        .map_err(|_| fail("staging WS close timed out"))?
         .map_err(|_| fail("staging WS close failed"))?;
     Ok(())
 }
 
+async fn websocket_register(
+    config: &Config,
+    tls: Arc<ClientConfig>,
+    token: &str,
+) -> io::Result<()> {
+    let mut socket = websocket_connect(config, tls, token).await?;
+    register(config, &mut socket).await?;
+    close_ws(&mut socket).await
+}
+
+async fn next_task(
+    config: &Config,
+    socket: &mut ClientSocket,
+) -> io::Result<(String, String, String, String)> {
+    loop {
+        let frame = tokio::time::timeout(TIMEOUT, socket.next())
+            .await
+            .map_err(|_| fail("staging task wait timed out"))?
+            .ok_or_else(|| fail("staging WS closed before task"))?
+            .map_err(|_| fail("staging WS receive failed"))?;
+        match frame {
+            Message::Text(text) => {
+                let value = serde_json::from_str(&text)
+                    .map_err(|_| fail("staging task frame is not JSON"))?;
+                let message =
+                    decode_ws_message(&value).map_err(|_| fail("staging task frame is invalid"))?;
+                let WsMessage::Task {
+                    worker_id,
+                    environment_id,
+                    task_id,
+                    attempt_id,
+                    lease_id,
+                    targets,
+                    ..
+                } = message
+                else {
+                    return Err(fail("staging expected a task message"));
+                };
+                if worker_id != config.worker_id
+                    || environment_id != config.environment_id
+                    || targets.len() != 1
+                {
+                    return Err(fail("staging task assignment is invalid"));
+                }
+                let target = targets.into_iter().next().expect("one target");
+                return Ok((task_id, attempt_id, lease_id, target));
+            }
+            Message::Ping(_) | Message::Pong(_) => continue,
+            Message::Close(_) => return Err(fail("staging WS closed before task")),
+            _ => return Err(fail("staging WS frame is unsupported")),
+        }
+    }
+}
+
+async fn websocket_protocol(
+    config: &Config,
+    tls: Arc<ClientConfig>,
+    token: &str,
+) -> io::Result<()> {
+    let mut socket = websocket_connect(config, tls, token).await?;
+    register(config, &mut socket).await?;
+    let (task_id, attempt_id, lease_id, target_path) = next_task(config, &mut socket).await?;
+    send_ws(
+        &mut socket,
+        WsMessage::Ack {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: config.worker_id.clone(),
+            task_id: task_id.clone(),
+            attempt_id: attempt_id.clone(),
+            lease_id: lease_id.clone(),
+            accepted: true,
+        },
+    )
+    .await?;
+    send_ws(
+        &mut socket,
+        WsMessage::Output {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: config.worker_id.clone(),
+            task_id: task_id.clone(),
+            attempt_id: attempt_id.clone(),
+            lease_id: lease_id.clone(),
+            sequence: 1,
+            chunk: "orion2 staging protocol output\n".to_owned(),
+        },
+    )
+    .await?;
+    let (target_package, target_name) = target_path
+        .rsplit_once(':')
+        .ok_or_else(|| fail("staging target path is invalid"))?;
+    let target_package = target_package.trim_start_matches("//").to_owned();
+    let target_name = target_name.to_owned();
+    send_ws(
+        &mut socket,
+        WsMessage::TargetStatus {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: config.worker_id.clone(),
+            task_id: task_id.clone(),
+            attempt_id: attempt_id.clone(),
+            lease_id: lease_id.clone(),
+            target_path,
+            target_package,
+            target_name,
+            target_configuration: "linux-x86_64".to_owned(),
+            category: "build".to_owned(),
+            identifier: "default".to_owned(),
+            action: "run".to_owned(),
+            status: "success".to_owned(),
+        },
+    )
+    .await?;
+    send_ws(
+        &mut socket,
+        WsMessage::Complete {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: config.worker_id.clone(),
+            task_id,
+            attempt_id,
+            lease_id,
+            success: true,
+            exit_code: Some(0),
+        },
+    )
+    .await?;
+    close_ws(&mut socket).await
+}
+
 #[tokio::main]
 async fn main() -> io::Result<()> {
-    if std::env::args().len() != 2 || std::env::args().nth(1).as_deref() != Some("secure") {
-        return Err(fail("usage: staging-worker secure"));
+    let mut arguments = std::env::args();
+    arguments.next();
+    let mode = arguments.next().unwrap_or_default();
+    if arguments.next().is_some() || !matches!(mode.as_str(), "secure" | "protocol") {
+        return Err(fail("usage: staging-worker secure|protocol"));
     }
     let config = Config::from_env()?;
     let tls = tls_config(&config.ca_file)?;
@@ -292,12 +456,29 @@ async fn main() -> io::Result<()> {
     tokio::time::timeout(TIMEOUT, http_health(&config, tls.clone()))
         .await
         .map_err(|_| fail("staging HTTP health timed out"))??;
-    tokio::time::timeout(TIMEOUT, websocket_register(&config, tls, &token))
-        .await
-        .map_err(|_| fail("staging WS registration timed out"))??;
-    println!(
-        "staging-worker secure ok version={}",
-        env!("CARGO_PKG_VERSION")
-    );
+    match mode.as_str() {
+        "secure" => {
+            tokio::time::timeout(TIMEOUT, websocket_register(&config, tls, &token))
+                .await
+                .map_err(|_| fail("staging WS registration timed out"))??;
+            println!(
+                "staging-worker secure ok version={}",
+                env!("CARGO_PKG_VERSION")
+            );
+        }
+        "protocol" => {
+            tokio::time::timeout(
+                Duration::from_secs(60),
+                websocket_protocol(&config, tls, &token),
+            )
+            .await
+            .map_err(|_| fail("staging WS protocol timed out"))??;
+            println!(
+                "staging-worker protocol ok version={}",
+                env!("CARGO_PKG_VERSION")
+            );
+        }
+        _ => unreachable!(),
+    }
     Ok(())
 }

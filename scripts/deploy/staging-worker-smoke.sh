@@ -4,7 +4,7 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-[[ "${MODE}" == "secure" ]] || { printf 'usage: staging-worker-smoke.sh secure\n' >&2; exit 2; }
+[[ "${MODE}" == "secure" || "${MODE}" == "protocol" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol\n' >&2; exit 2; }
 [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]] || { printf 'RUN_ID is required and must be valid\n' >&2; exit 1; }
 source "${ROOT}/scripts/test-infra/common.sh"
 load_manifest
@@ -78,9 +78,10 @@ for binary in "${SERVER_BIN}" "${WORKER_BIN}"; do
   [[ "${binary}" == /* && -f "${binary}" && ! -L "${binary}" && -x "${binary}" ]] || fail "staging binaries must be explicit executable regular files"
 done
 
-STAGING_DB="orion2_s_${RUN_ID//-/_}"
-STAGING_BUCKET="orion2-s-${RUN_ID}"
-python3 - "${WORK}" "${POSTGRES_PORT}" "${STAGING_DB}" <<'PY'
+STAGING_ROLE="orion2_staging_${MODE}"
+STAGING_DB="ors_${MODE}_${RUN_ID//-/_}"
+STAGING_BUCKET="or2-${MODE}-${RUN_ID}"
+STAGING_ROLE="${STAGING_ROLE}" STAGING_MODE="${MODE}" python3 - "${WORK}" "${POSTGRES_PORT}" "${STAGING_DB}" <<'PY'
 import os
 from pathlib import Path
 import secrets
@@ -88,11 +89,13 @@ import sys
 
 work = Path(sys.argv[1])
 pg_port, database = sys.argv[2:]
+role = os.environ["STAGING_ROLE"]
+mode = os.environ["STAGING_MODE"]
 password = secrets.token_hex(24)
 values = {
-    "database-url": f"postgresql://orion2_staging:{password}@127.0.0.1:{pg_port}/{database}",
+    "database-url": f"postgresql://{role}:{password}@127.0.0.1:{pg_port}/{database}",
     "jwt-hmac": secrets.token_hex(48),
-    "s3-access": f"orion2-staging-{os.environ['RUN_ID']}",
+    "s3-access": f"or2-{mode}-{os.environ['RUN_ID']}",
     "s3-secret": secrets.token_hex(32),
 }
 for name, value in values.items():
@@ -101,8 +104,8 @@ for name, value in values.items():
         output.write(value)
     path.chmod(0o600)
 sql = (
-    f"CREATE ROLE orion2_staging LOGIN PASSWORD '{password}';\n"
-    f'CREATE DATABASE "{database}" OWNER orion2_staging;\n'
+    f"CREATE ROLE {role} LOGIN PASSWORD '{password}';\n"
+    f'CREATE DATABASE "{database}" OWNER {role};\n'
 )
 path = work / "create-role.sql"
 path.write_text(sql, encoding="utf-8")
@@ -124,7 +127,7 @@ timeout 180 docker exec \
   -e ORION_STORAGE_SERVER_ACCESS_KEY_FILE=/tmp/staging-server-id \
   -e ORION_STORAGE_SERVER_SECRET_KEY_FILE=/tmp/staging-server-secret \
   -e ORION_STORAGE_BUCKET="${STAGING_BUCKET}" \
-  -e ORION_STORAGE_POLICY_NAME="orion2-${RUN_ID}-staging" \
+  -e ORION_STORAGE_POLICY_NAME="orion2-${MODE}-${RUN_ID}-staging" \
   -e ORION_STORAGE_ENDPOINT=http://rustfs:9000 \
   "${STORAGE_CONTAINER}" /bin/sh /tmp/staging-bootstrap.sh
 timeout 30 docker exec --user 0 "${STORAGE_CONTAINER}" /bin/sh -c \
@@ -225,12 +228,16 @@ issue_token() {
   )
 }
 issue_token valid runner.connect https://orion2.internal/issuer orion.v1.server 300
-issue_token wrong-scope task.read https://orion2.internal/issuer orion.v1.server 300
-issue_token expired runner.connect https://orion2.internal/issuer orion.v1.server 1 "$(( $(date +%s) - 30 ))"
-issue_token wrong-trust runner.connect https://orion2.invalid/issuer orion.v1.server 300
-RUN_ID="${RUN_ID}" "${ROOT}/scripts/deploy/gen-test-ca.sh" \
-  --output "${WORK}/wrong-cert" --ca-dir "${WORK}/wrong-ca" --days 1 \
-  --name orion2.internal --ip "${LISTEN_IP}" >/dev/null
+if [[ "${MODE}" == "secure" ]]; then
+  issue_token wrong-scope task.read https://orion2.internal/issuer orion.v1.server 300
+  issue_token expired runner.connect https://orion2.internal/issuer orion.v1.server 1 "$(( $(date +%s) - 30 ))"
+  issue_token wrong-trust runner.connect https://orion2.invalid/issuer orion.v1.server 300
+  RUN_ID="${RUN_ID}" "${ROOT}/scripts/deploy/gen-test-ca.sh" \
+    --output "${WORK}/wrong-cert" --ca-dir "${WORK}/wrong-ca" --days 1 \
+    --name orion2.internal --ip "${LISTEN_IP}" >/dev/null
+else
+  issue_token task-write task.write https://orion2.internal/issuer orion.v1.server 300
+fi
 
 export ORION_STAGING_CONNECT_ADDR="${LISTEN}"
 export ORION_STAGING_SERVER_NAME=orion2.internal
@@ -254,19 +261,24 @@ if sys.argv[3] in text:
     raise SystemExit("staging worker log contains a private address")
 if "Bearer " in text:
     raise SystemExit("staging worker log contains an authorization header")
+if "orion2 staging protocol output" in text:
+    raise SystemExit("staging worker log contains a payload")
 PY
 }
 
 run_client() {
-  local token="$1" ca="$2" log="$3" fd="${4:-3}"
+  local token="$1" ca="$2" log="$3" fd="${4:-3}" mode="${5:-${MODE}}" client_timeout=30
+  if [[ "${mode}" == "protocol" ]]; then
+    client_timeout=90
+  fi
   CLIENT_RC=0
   set +e
   if [[ "${fd}" == "3" ]]; then
     ORION_STAGING_CA_FILE="${ca}" ORION_STAGING_JWT_FD=3 \
-      timeout 30 "${WORKER_BIN}" secure 3<"${token}" >"${log}" 2>&1
+      timeout "${client_timeout}" "${WORKER_BIN}" "${mode}" 3<"${token}" >"${log}" 2>&1
   else
     ORION_STAGING_CA_FILE="${ca}" ORION_STAGING_JWT_FD=0 \
-      timeout 30 "${WORKER_BIN}" secure 0<"${token}" >"${log}" 2>&1
+      timeout "${client_timeout}" "${WORKER_BIN}" "${mode}" 0<"${token}" >"${log}" 2>&1
   fi
   CLIENT_RC=$?
   set -e
@@ -279,6 +291,85 @@ expect_reject() {
   [[ "${CLIENT_RC}" == "1" ]] || fail "staging worker did not reject ${label} with a bounded client error"
   printf 'staging worker rejected: %s\n' "${label}"
 }
+
+if [[ "${MODE}" == "protocol" ]]; then
+  python3 - "${WORK}" "${LISTEN_IP}" "${LISTEN_PORT}" "${RUN_ID}" <<'PY'
+import json
+from pathlib import Path
+import re
+import socket
+import ssl
+import sys
+
+work, host, port, run_id = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]), sys.argv[4]
+body = json.dumps({
+    "namespace": "orion.v1",
+    "version": 1,
+    "environment_id": "env01",
+    "targets": ["//app:server"],
+}, separators=(",", ":")).encode()
+token = (work / "secrets" / "task-write.token").read_text(encoding="utf-8").strip()
+headers = {
+    "Host": "orion2.internal",
+    "Authorization": f"Bearer {token}",
+    "X-Request-Id": f"req-create-{run_id}",
+    "Idempotency-Key": f"idem-{run_id}",
+    "Content-Type": "application/json",
+    "Content-Length": str(len(body)),
+    "Connection": "close",
+}
+request = "POST /v1/tasks HTTP/1.1\r\n" + "".join(
+    f"{name}: {value}\r\n" for name, value in headers.items()
+) + "\r\n"
+context = ssl.create_default_context(cafile=work / "ca" / "ca.crt")
+with socket.create_connection((host, port), timeout=5) as connection:
+    with context.wrap_socket(connection, server_hostname="orion2.internal") as client:
+        client.settimeout(5)
+        client.sendall(request.encode("ascii") + body)
+        response = b""
+        while len(response) <= 65536:
+            chunk = client.recv(4096)
+            if not chunk:
+                break
+            response += chunk
+if len(response) > 65536 or not response.startswith(b"HTTP/1.1 200 "):
+    raise SystemExit("protocol task creation failed")
+_, _, response_body = response.partition(b"\r\n\r\n")
+document = json.loads(response_body)
+if document.get("status") != "accepted":
+    raise SystemExit("protocol task was not accepted")
+for field in ("task_id", "attempt_id"):
+    value = document.get(field, "")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value) or ".." in value:
+        raise SystemExit("protocol response ID is invalid")
+    (work / field.replace("_", "-")).write_text(value, encoding="utf-8")
+PY
+  run_client "${WORK}/secrets/valid.token" "${WORK}/ca/ca.crt" "${WORK}/protocol.log" 3 protocol
+  [[ "${CLIENT_RC}" == "0" ]] || fail "staging protocol client failed"
+  python3 - "${WORK}/protocol.log" <<'PY'
+from pathlib import Path
+import sys
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+assert "staging-worker protocol ok version=" in text
+PY
+  ATTEMPT_ID="$(cat "${WORK}/attempt-id")"
+  verified=""
+  for _ in $(seq 1 60); do
+    state="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+      psql -U orion2 -d "${STAGING_DB}" -tAc \
+      "SELECT (SELECT status FROM build_attempts WHERE attempt_id = '${ATTEMPT_ID}') || '|' || (SELECT status FROM target_statuses WHERE attempt_id = '${ATTEMPT_ID}' AND target_path = '//app:server') || '|' || (SELECT latest_committed_sequence FROM build_log_cursors WHERE attempt_id = '${ATTEMPT_ID}') || '|' || (SELECT status FROM build_log_cursors WHERE attempt_id = '${ATTEMPT_ID}')")"
+    if [[ "${state}" == "succeeded|success|1|complete" ]]; then
+      verified=1
+      break
+    fi
+    sleep 0.25
+  done
+  [[ "${verified}" == "1" ]] || fail "staging protocol DB state did not reach succeeded, target success, output one and complete"
+  check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
+  printf 'staging worker protocol verified\n'
+  printf 'staging worker protocol smoke ok\n'
+  exit 0
+fi
 
 run_client "${WORK}/secrets/valid.token" "${WORK}/ca/ca.crt" "${WORK}/valid.log"
 [[ "${CLIENT_RC}" == "0" ]] || fail "secure staging-worker connection failed"

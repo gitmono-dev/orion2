@@ -3,6 +3,8 @@ use std::process::Command;
 
 use orion_test_support::InfraSession;
 
+static SMOKE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
 
@@ -15,6 +17,7 @@ fn executable(path: &Path) -> bool {
 #[test]
 #[ignore = "requires test infrastructure"]
 fn prd20_secure_client_tls_jwt_fd_and_binary_locations() {
+    let _guard = SMOKE_LOCK.lock().expect("staging smoke lock");
     let session = InfraSession::from_env().expect("test infra");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -48,6 +51,44 @@ fn prd20_secure_client_tls_jwt_fd_and_binary_locations() {
     ] {
         assert!(text.contains(expected), "missing {expected}");
     }
+    assert!(!text.contains("192.168.1.30"));
+    assert!(!text.contains("Bearer "));
+    assert!(!text.contains(session.jwt_hmac_secret()));
+}
+
+#[test]
+#[ignore = "requires test infrastructure"]
+fn prd58_protocol_completes_task_with_bounded_frames_and_cleanup() {
+    let _guard = SMOKE_LOCK.lock().expect("staging smoke lock");
+    let session = InfraSession::from_env().expect("test infra");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    let server = PathBuf::from(std::env::var("ORION_SERVER_BIN").expect("explicit server binary"));
+    let worker = PathBuf::from(env!("CARGO_BIN_EXE_staging-worker"));
+    assert!(executable(&server), "explicit server binary is invalid");
+    assert!(executable(&worker), "own staging-worker binary is invalid");
+
+    let output = Command::new(root.join("scripts/deploy/staging-worker-smoke.sh"))
+        .arg("protocol")
+        .env("ORION_SERVER_BIN", &server)
+        .env("ORION_STAGING_WORKER_BIN", &worker)
+        .output()
+        .expect("run staging-worker protocol smoke");
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "staging-worker protocol smoke failed: {text}"
+    );
+    for expected in [
+        "staging worker protocol verified",
+        "staging worker protocol smoke ok",
+    ] {
+        assert!(text.contains(expected), "missing {expected}");
+    }
+    assert!(!text.contains("orion2 staging protocol output"));
     assert!(!text.contains("192.168.1.30"));
     assert!(!text.contains("Bearer "));
     assert!(!text.contains(session.jwt_hmac_secret()));

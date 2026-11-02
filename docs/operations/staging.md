@@ -24,8 +24,8 @@ Timeouts, HTTP response size, JWT size and CA size are bounded. Output does not
 contain tokens, authorization headers, private endpoints, payloads or signing
 URLs.
 
-The smoke creates a dedicated run-scoped database and bucket, owned by separate
-least-privilege credentials, plus a separate JWT HMAC secret. It never resets or
+Each smoke mode creates its own run-scoped role, database, bucket, access key and
+policy, owned by separate least-privilege credentials, plus a separate JWT HMAC secret. It never resets or
 borrows the schema migration ownership of the primary test database. It checks
 successful registration and disconnection in PostgreSQL, then proves rejection
 of an unrelated CA, wrong scope, expired token, wrong trust domain, unprotected
@@ -68,6 +68,38 @@ disables TLS verification, or changes firewall configuration.
 
 All containers, the server child process, certificates, tokens and temporary
 files are removed on success or failure. The surrounding `with-run.sh` removes
-the run-scoped database and bucket. Protocol completion, business renewal and
-reconnection are separate later task cards; this secure client smoke does not
-claim those behaviors.
+the run-scoped database and bucket.
+
+## Protocol smoke
+
+The `protocol` mode submits one bounded `//app:server` task through the TLS HTTP
+proxy, then requires the worker to register, accept exactly one server task, send
+ack, write one output chunk, report target success and complete. It uses the
+existing `WsMessage` variants and validates the server assignment before acting.
+Incoming and outgoing WebSocket buffers, frames and messages are capped; no
+unbounded task or log queue is created. The worker closes its socket on success
+or error and starts no subprocess.
+
+The smoke checks the final attempt status, target status, committed sequence and
+log finalization in the dedicated database. It also checks that the runner and
+caller tokens, private entry and output body do not appear in client or server
+logs. This is an actual protocol round trip, not a fake adapter or a frame-only
+assertion, and it still does not execute Buck2.
+
+```bash
+export RUN_ID="prd-58-$(date -u +%Y%m%dt%H%M%Sz)"
+cargo build -p orion-server --bin orion-server
+export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
+scripts/test-infra/with-run.sh cargo test -p orion-test-support \
+  --test staging_worker -- --ignored --test-threads=1 prd58_
+```
+
+```bash
+export RUN_ID="prd-58-worker-$(date -u +%Y%m%dt%H%M%Sz)"
+cargo build -p orion-server --bin orion-server
+export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
+scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh protocol
+```
+
+Business renewal and reconnection remain separate later task cards; protocol
+completion does not claim those behaviors.
