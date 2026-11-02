@@ -1787,7 +1787,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 逐一执行五类告警的实际触发场景，不混入恢复断言、规则定义或通知。
 
@@ -1797,20 +1797,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| 规则存在不能证明每个故障都会触发 | PRD-27/43 的规则定义 |
+| DB、S3、啟動／重啟、readiness、shutdown 五個獨立有限場景均實際進入 firing，逐項輸出 `alert trigger ok`，無 skip | RUN_ID `prd-35-20261101t233907z` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts 與 logs 檢查通過；`production_bootstrap` 39/39、`production_healthcheck` 1/1 | RUN_ID `p35-int-20261101t233948z` |
+| 實作提交 `0319fbacf08b0c76a04ba6bf4ca4da7a68252269` 的遠端 orion2 CI 為 completed/success | [CI run 41364008497](https://github.com/gitmono-dev/orion2/actions/runs/41364008497) |
 
 **Acceptance criteria:**
 
-- [ ] DB outage 场景实际触发。
-- [ ] S3 outage 场景实际触发。
-- [ ] 启动失败/重启耗尽场景实际触发。
-- [ ] 连续 readiness 失败场景实际触发。
-- [ ] shutdown timeout 场景实际触发。
-- [ ] `alert-smoke.sh trigger` 对五类场景逐项记录非零结果，skip 不算通过。
+- [x] DB outage 场景实际触发。
+- [x] S3 outage 场景实际触发。
+- [x] 启动失败/重启耗尽场景实际触发。
+- [x] 连续 readiness 失败场景实际触发。
+- [x] shutdown timeout 场景实际触发。
+- [x] `alert-smoke.sh trigger` 对五类场景逐项记录非零结果，skip 不算通过。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-35-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh trigger` 退出码 0，逐项验证五类触发场景。
+- [x] `export RUN_ID="prd-35-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/alert-smoke.sh trigger` 退出码 0，逐项验证五类触发场景。
 
 **Full-suite trigger:** T-5：告警触发验收。
 
