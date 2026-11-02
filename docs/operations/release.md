@@ -57,6 +57,23 @@ completed/success run returns its ID. Run
 fixtures, `--self-test verdict` for eight verdict fixtures, or `--self-test`
 for all 24. These tests are offline and do not read credentials.
 
+## Release tool pins
+
+`check-release-pins.sh --assert-gh-as` and `--assert-ci-green` read the
+corresponding non-secret SHA from the production Environment through the `read`
+role. The selected `BOOTSTRAP_TOOL_ROOT` or `PIN_TOOL_ROOT` must be an absolute,
+non-symlink, clean detached checkout whose HEAD equals that registered commit.
+The checker then compares the tool's blob ID and the on-disk SHA-256 with the
+content stored in that commit. Missing or malformed pins, wrong checkouts,
+missing blobs and content mismatches are rejected; the current HEAD is never a
+substitute for a registered pin.
+
+`--authorized` performs both assertions in read-only mode. It does not change
+the working directory or write Environment values. Registration remains an
+explicit CI-gated `variable set` followed by `read` and the relevant assertion.
+Run `check-release-pins.sh --offline-fixtures` for ten local blob and negative
+fixtures; this mode does not read the Environment or credentials.
+
 ## Credential boundary
 
 `read`, `dispatch` and `variable` use respectively
