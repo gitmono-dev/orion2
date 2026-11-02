@@ -4877,7 +4877,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在候选镜像前证明停止超过 lease TTL 后真实 WS 客户端能有界重连，且不伪造完成状态。
 
@@ -4887,17 +4887,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| TTL 停止后的客户端恢复不能重复用 fence/replay 结果冒充，也不能混入备份告警验收 | PRD-46 的租约重放与 PRD-48 的真实 WS 客户端 |
+| 真實 server 停止超過 60 秒 TTL 後，客戶端實際重連並收到新 lease；舊 lease 的 complete 回覆 `stale_lease`，舊 lease 為 expired 且 attempt 沒有完成時間，不會偽造完成 | RUN_ID `prd-74-20261102t080611z`、`prd-74-worker-20261102t081241z` |
+| staging 客戶端在停機期間以一般有界錯誤退出，server 超過 TTL 重啟後以真實 TLS 建立新連線；client/server logs 不含 token 或 payload，未完成狀態保留 | `scripts/deploy/staging-worker-smoke.sh` recovery |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts、notify 與 logs 檢查通過；`production_bootstrap` 40/40、`production_healthcheck` 1/1、`staging_worker` 3/3 | RUN_ID `p74-int-20261102t081433z` |
+| 實作提交 `b803ad5c6a367565917898366692b214e32265ef` 的遠端 orion2 CI 為 completed/success | [CI run 41413140603](https://github.com/gitmono-dev/orion2/actions/runs/41413140603) |
 
 **Acceptance criteria:**
 
-- [ ] 停止超过 lease TTL 后，真实 WS 客户端在有界时间内实际重连。
-- [ ] 已过期的 attempt 不因重连或恢复而伪造完成状态。
+- [x] 停止超过 lease TTL 后，真实 WS 客户端在有界时间内实际重连。
+- [x] 已过期的 attempt 不因重连或恢复而伪造完成状态。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-74-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd74_` 退出码 0 且 prd74_* passed >= 1，分别覆盖 TTL 停止重连与过期完成拒绝。
-- [ ] `export RUN_ID="prd-74-worker-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh recovery` 退出码 0，验证真实 WS 客户端 TTL 停止重连与不伪造完成。
+- [x] `export RUN_ID="prd-74-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd74_` 退出码 0 且 prd74_* passed >= 1，分别覆盖 TTL 停止重连与过期完成拒绝。
+- [x] `export RUN_ID="prd-74-worker-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh recovery` 退出码 0，验证真实 WS 客户端 TTL 停止重连与不伪造完成。
 
 **Full-suite trigger:** T-1：TTL 停止后的客户端恢复。
 
