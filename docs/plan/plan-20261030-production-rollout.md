@@ -2377,7 +2377,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** remote-pending / 空
 
 **Description:** 在完整 CI verdict 后交付独立 `check-release-pins.sh`，以 `--assert-gh-as`、`--assert-ci-green` 和授权 `--authorized` 模式验证 gh-as 与 check-ci-green 的固定 blob，登记并回读 `ORION_GH_AS_SHA` 与 `ORION_CI_GREEN_SHA`。离线 fixture 不需要凭证，Environment 只在授权步骤读取。
 
@@ -2387,7 +2387,9 @@
 
 | 事实 | 证据 |
 |---|---|
-| pin 断言不能没有 owner 或负例，且只有在 verdict 完整后才能登记 | PRD-70/71/78 的工具与 CI 行为 |
+| 10 個離線 pin fixtures 與完整全量驗證通過，涵蓋兩類 blob 正例、缺值、磁碟內容錯配與非 40 位負例，未讀取 Environment 或 token | `scripts/deploy/check-release-pins.sh --offline-fixtures`；RUN_ID `p83-int-20261102t165454z` |
+| 離線實作提交 `82095de5aa50086fcf2f04d1b19858eaaa37a457` 的遠端 orion2 CI 為 completed/success | [CI run 41488143340](https://github.com/gitmono-dev/orion2/actions/runs/41488143340) |
+| `BOOTSTRAP_TOOL_ROOT`、`ORION_BOOTSTRAP_TOOL_SHA`、variable/read 角色 FD 均未提供；未執行 production `variable set/get`，未登記 `ORION_GH_AS_SHA` 或 `ORION_CI_GREEN_SHA`，正式驗收等待 DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 2026-11-02 17:33:09 UTC 的變數存在性檢查；本卡維持 remote-pending |
 
 **Acceptance criteria:**
 
@@ -2402,7 +2404,7 @@
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-pins.sh --offline-fixtures` 退出码 0，覆盖两类 blob 正例、缺值、错配和非 40 位负例，不需要 Environment 或 token。
+- [x] `scripts/deploy/check-release-pins.sh --offline-fixtures` 退出码 0，覆盖两类 blob 正例、缺值、错配和非 40 位负例，不需要 Environment 或 token。
 - [ ] 在本卡精确提交的独立 `BOOTSTRAP_TOOL_ROOT`，以 out-of-band `ORION_BOOTSTRAP_TOOL_SHA` 执行 `bash -euo pipefail -c 'test -n "${BOOTSTRAP_TOOL_ROOT}" && test -n "${ORION_BOOTSTRAP_TOOL_SHA}" && export BOOTSTRAP_TOOL_ROOT ORION_BOOTSTRAP_TOOL_SHA && check_root() { q="$1"; while :; do test "${q:0:1}" = "/" && test -d "${q}" && ! test -L "${q}" && test "$(stat -c "%u" "${q}")" -eq 0 && test -z "$(find "${q}" -maxdepth 0 -perm /022)" || return 1; if test "${q}" = "/"; then return 0; fi; q="$(dirname "${q}")"; done; }; check_root "${BOOTSTRAP_TOOL_ROOT}" && test -z "$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra status --short)" && ! (cd "${BOOTSTRAP_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && GH_AS_SHA="$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra rev-parse HEAD)" && test "${GH_AS_SHA}" = "${ORION_BOOTSTRAP_TOOL_SHA}" && export GH_AS_SHA && EXPECTED_PIN_CHECKER_BLOB="$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_BOOTSTRAP_TOOL_SHA}" scripts/deploy/check-release-pins.sh)" && test "$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/check-release-pins.sh)" = "${EXPECTED_PIN_CHECKER_BLOB}" && test "$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_PIN_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${BOOTSTRAP_TOOL_ROOT}/scripts/deploy/check-release-pins.sh" | cut -d\  -f1)" && (cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/check-ci-green.sh "${GH_AS_SHA}") && (cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/gh-as.sh variable -- variable set ORION_GH_AS_SHA --env production --body "${GH_AS_SHA}") && test "$(cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/gh-as.sh read -- variable get ORION_GH_AS_SHA --env production)" = "${GH_AS_SHA}" && (cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/check-release-pins.sh --assert-gh-as)'`；缺值、任一祖先权限、checkout 或 checker blob 不符均在 GH 前停止。
 - [ ] 在同一外部锚定 root 独立重验后执行 `bash -euo pipefail -c 'test -n "${BOOTSTRAP_TOOL_ROOT}" && test -n "${ORION_BOOTSTRAP_TOOL_SHA}" && export BOOTSTRAP_TOOL_ROOT ORION_BOOTSTRAP_TOOL_SHA && check_root() { q="$1"; while :; do test "${q:0:1}" = "/" && test -d "${q}" && ! test -L "${q}" && test "$(stat -c "%u" "${q}")" -eq 0 && test -z "$(find "${q}" -maxdepth 0 -perm /022)" || return 1; if test "${q}" = "/"; then return 0; fi; q="$(dirname "${q}")"; done; }; check_root "${BOOTSTRAP_TOOL_ROOT}" && test -z "$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra status --short)" && ! (cd "${BOOTSTRAP_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && CI_GREEN_SHA="$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra rev-parse HEAD)" && test "${CI_GREEN_SHA}" = "${ORION_BOOTSTRAP_TOOL_SHA}" && export CI_GREEN_SHA && EXPECTED_PIN_CHECKER_BLOB="$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_BOOTSTRAP_TOOL_SHA}" scripts/deploy/check-release-pins.sh)" && test "$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/check-release-pins.sh)" = "${EXPECTED_PIN_CHECKER_BLOB}" && test "$(cd "${BOOTSTRAP_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_PIN_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${BOOTSTRAP_TOOL_ROOT}/scripts/deploy/check-release-pins.sh" | cut -d\  -f1)" && (cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/check-ci-green.sh "${CI_GREEN_SHA}") && (cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/gh-as.sh variable -- variable set ORION_CI_GREEN_SHA --env production --body "${CI_GREEN_SHA}") && test "$(cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/gh-as.sh read -- variable get ORION_CI_GREEN_SHA --env production)" = "${CI_GREEN_SHA}" && (cd "${BOOTSTRAP_TOOL_ROOT}" && scripts/deploy/check-release-pins.sh --assert-ci-green)'`，两次登记都独立完成完整校验，任一 out-of-band 输入缺失均 blocked。
 
