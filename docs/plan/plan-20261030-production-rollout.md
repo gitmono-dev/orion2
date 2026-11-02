@@ -1980,7 +1980,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在候选镜像发布前交付固定版本的 `staging-worker` 安全客户端，配置真实 HTTP/JWT/WS、TLS 信任与 binary 定位，供 PRD-58/48 验收。
 
@@ -1990,22 +1990,25 @@
 
 | 事实 | 证据 |
 |---|---|
-| 现有测试 adapter 不是经私网反代连接候选镜像的独立客户端；`orion-test-support` 尚无 staging-worker | `crates/orion-test-support/Cargo.toml`、`src/bin/` |
+| `staging-worker` 只使用既有 DTO、`CARGO_PKG_VERSION` 與鎖定 Tokio/rustls；強制 HTTPS/WSS、單一 RUN_ID CA 與受保護 JWT fd，不使用 insecure TLS 或跨 crate binary fallback | `crates/orion-test-support/src/bin/staging-worker.rs`、`Cargo.lock` |
+| 獨立 database/bucket 與最小權限憑證避免主資料庫 migration 擁有者差異；真實 TLS register、錯誤 CA/scope/過期/trust domain 與無保護 fd 負例全部通過 | RUN_ID `prd-20-sequence-20261102t042557z`、`prd-20-worker-20261102t042635z` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts、notify 與 logs 檢查通過；`production_bootstrap` 39/39、`production_healthcheck` 1/1、`staging_worker` 1/1 | RUN_ID `p20-int-20261102t042714z` |
+| 實作提交 `d0ae85e4b3ef852d643a4b14737ac5837ccf8462` 的遠端 orion2 CI 為 completed/success，包含新 TLS/WS target | [CI run 41389543740](https://github.com/gitmono-dev/orion2/actions/runs/41389543740) |
 
 **Acceptance criteria:**
 
-- [ ] `staging-worker` 的完整实现边界快照只含既有 DTO、`CARGO_PKG_VERSION` 与客户端协议，不复制 server 状态机。
-- [ ] 固定版本 Tokio/rustls 与本次 RUN_ID CA 的完整信任配置快照禁止 insecure TLS。
-- [ ] 短效 JWT 只从受保护 fd 取得。
-- [ ] 错误 scope 的 token 被拒绝。
-- [ ] 过期 token 被拒绝。
-- [ ] 错误 trust domain 的 token 被拒绝。
-- [ ] `staging_worker` 的完整 binary 定位快照使用自身 bin 与显式 `ORION_SERVER_BIN`，不依赖跨 crate 的 `CARGO_BIN_EXE_*`。
+- [x] `staging-worker` 的完整实现边界快照只含既有 DTO、`CARGO_PKG_VERSION` 与客户端协议，不复制 server 状态机。
+- [x] 固定版本 Tokio/rustls 与本次 RUN_ID CA 的完整信任配置快照禁止 insecure TLS。
+- [x] 短效 JWT 只从受保护 fd 取得。
+- [x] 错误 scope 的 token 被拒绝。
+- [x] 过期 token 被拒绝。
+- [x] 错误 trust domain 的 token 被拒绝。
+- [x] `staging_worker` 的完整 binary 定位快照使用自身 bin 与显式 `ORION_SERVER_BIN`，不依赖跨 crate 的 `CARGO_BIN_EXE_*`。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-20-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh cargo test -p orion-test-support --test staging_worker -- --ignored --test-threads=1 prd20_` 退出码 0 且 prd20_* passed >= 1，覆盖 TLS/CA、JWT 拒绝与 binary 定位。
-- [ ] `export RUN_ID="prd-20-worker-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh secure` 退出码 0，验证 TLS/JWT 与受保护凭证路径。
+- [x] `export RUN_ID="prd-20-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh cargo test -p orion-test-support --test staging_worker -- --ignored --test-threads=1 prd20_` 退出码 0 且 prd20_* passed >= 1，覆盖 TLS/CA、JWT 拒绝与 binary 定位。
+- [x] `export RUN_ID="prd-20-worker-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh secure` 退出码 0，验证 TLS/JWT 与受保护凭证路径。
 
 **Full-suite trigger:** T-4、T-5：新增 ignored target 与安全客户端。
 
