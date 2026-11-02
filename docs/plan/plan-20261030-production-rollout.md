@@ -4499,7 +4499,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 让 staging-worker 经 TLS proxy 完成 register、ack、output、target-status 与 complete，并保证队列、清理与日志有界。
 
@@ -4509,23 +4509,26 @@
 
 | 事实 | 证据 |
 |---|---|
-| 安全客户端不等于真实协议闭环已执行 | PRD-20 的 staging-worker |
+| 真實 caller 建立單一目標任務後，客戶端依序完成 register、ack、output、target-status 與 complete；attempt 為 succeeded、target 為 success、committed sequence 為 1 且 log 為 complete | RUN_ID `prd-58-20261102t054330z`、`prd-58-worker-20261102t054414z` |
+| WS frame/message/write buffer 與任務數均有界，socket 與子進程完成清理；client/server logs 不含 token、私密入口或 output 正文，多模式 role/database/bucket/access key/policy 互相隔離 | `crates/orion-test-support/src/bin/staging-worker.rs`、`scripts/deploy/staging-worker-smoke.sh` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts、notify 與 logs 檢查通過；`production_bootstrap` 39/39、`production_healthcheck` 1/1、`staging_worker` 2/2 | RUN_ID `p58-int-20261102t054454z` |
+| 實作提交 `86236bbe3beefa70e9500f72674f74e1d837cdf2` 的遠端 orion2 CI 為 completed/success | [CI run 41396809725](https://github.com/gitmono-dev/orion2/actions/runs/41396809725) |
 
 **Acceptance criteria:**
 
-- [ ] 客户端实际完成 register。
-- [ ] 客户端实际完成 ack。
-- [ ] 客户端实际写入 output。
-- [ ] 客户端实际写入 target-status。
-- [ ] 客户端实际完成 complete。
-- [ ] WS 队列始终有界。
-- [ ] 退出关闭 socket 与子进程。
-- [ ] 日志不含 token 或正文。
+- [x] 客户端实际完成 register。
+- [x] 客户端实际完成 ack。
+- [x] 客户端实际写入 output。
+- [x] 客户端实际写入 target-status。
+- [x] 客户端实际完成 complete。
+- [x] WS 队列始终有界。
+- [x] 退出关闭 socket 与子进程。
+- [x] 日志不含 token 或正文。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-58-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh cargo test -p orion-test-support --test staging_worker -- --ignored --test-threads=1 prd58_` 退出码 0 且 prd58_* passed >= 1。
-- [ ] `export RUN_ID="prd-58-worker-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh protocol` 退出码 0 并完成实际协议闭环。
+- [x] `export RUN_ID="prd-58-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh cargo test -p orion-test-support --test staging_worker -- --ignored --test-threads=1 prd58_` 退出码 0 且 prd58_* passed >= 1。
+- [x] `export RUN_ID="prd-58-worker-$(date -u +%Y%m%dt%H%M%Sz)" && cargo build -p orion-server --bin orion-server && export ORION_SERVER_BIN="${PWD}/target/debug/orion-server" && scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh protocol` 退出码 0 并完成实际协议闭环。
 
 **Full-suite trigger:** T-5：staging WS 协议闭环。
 
