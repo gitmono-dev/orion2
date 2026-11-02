@@ -2243,7 +2243,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 交付 `check-ci-green.sh` 的精确 CI run 查询与唯一选择，输入完整 SHA，不以当前 HEAD、其他分支或其他 workflow 代替；`ORION_GH_AS_SHA` 由 PRD-83 在完整 CI verdict 后登记。
 
@@ -2253,23 +2253,26 @@
 
 | 事实 | 证据 |
 |---|---|
-| 当前没有按提交固定发布前置 CI run 的查询 | `.github/workflows/ci.yml` |
+| 16 個離線 selection fixtures 全數通過，涵蓋完整 SHA、精確 head SHA、main、push、`orion2 CI`、缺失、多結果、非整數/非正數 ID 與 malformed JSON；唯一完全匹配才回傳正整數 run ID，未接觸 GitHub 或讀取憑證 | `scripts/deploy/check-ci-green.sh --self-test selection` |
+| 查詢在 SHA 驗證後才以 read 角色呼叫固定 GET `repos/gitmono-dev/orion2/actions/runs`，僅 `head_sha`、`branch=main`、`event=push`、`per_page=2`；本卡不判定 queued/in_progress/failure/cancelled 為綠燈 | `scripts/deploy/check-ci-green.sh`、`docs/operations/release.md` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts、notify 與 logs 檢查通過；`production_bootstrap` 40/40、`production_healthcheck` 1/1、`staging_worker` 3/3 | RUN_ID `p71-int-20261102t144236z` |
+| 實作提交 `5efea8a7954d73fe2a944e289f15981a065dd19f` 的遠端 orion2 CI 為 completed/success | [CI run 41466517810](https://github.com/gitmono-dev/orion2/actions/runs/41466517810) |
 
 **Acceptance criteria:**
 
-- [ ] 非完整 40 位十六进制 SHA 在查询前拒绝。
-- [ ] 查询只接受响应 head SHA 等于输入 SHA 的 run。
-- [ ] 查询只接受 main 分支的 run。
-- [ ] 查询只接受 `push` 事件的 run。
-- [ ] 查询只接受 `orion2 CI` workflow 的 run。
-- [ ] 缺 run 时非零退出。
-- [ ] 多个同条件 run 时非零退出，不任选其一。
-- [ ] 只有一个完全匹配的 run 时返回其正整数 run ID，不按创建时间从多结果中任选。
+- [x] 非完整 40 位十六进制 SHA 在查询前拒绝。
+- [x] 查询只接受响应 head SHA 等于输入 SHA 的 run。
+- [x] 查询只接受 main 分支的 run。
+- [x] 查询只接受 `push` 事件的 run。
+- [x] 查询只接受 `orion2 CI` workflow 的 run。
+- [x] 缺 run 时非零退出。
+- [x] 多个同条件 run 时非零退出，不任选其一。
+- [x] 只有一个完全匹配的 run 时返回其正整数 run ID，不按创建时间从多结果中任选。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-ci-green.sh --self-test selection` 退出码 0，覆盖 SHA、main、push、workflow、缺失、多结果与唯一 ID fixture。
-- [ ] `bash -n scripts/deploy/check-ci-green.sh` 通过，API endpoint、GET 方法与过滤参数快照符合 PRD-69。
+- [x] `scripts/deploy/check-ci-green.sh --self-test selection` 退出码 0，覆盖 SHA、main、push、workflow、缺失、多结果与唯一 ID fixture。
+- [x] `bash -n scripts/deploy/check-ci-green.sh` 通过，API endpoint、GET 方法与过滤参数快照符合 PRD-69。
 
 **Full-suite trigger:** T-2：CI run 选择。
 
