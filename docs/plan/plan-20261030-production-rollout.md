@@ -2113,7 +2113,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 为已匹配的 gh-as 角色命令交付三个角色专属受保护 fd、单次子进程凭证隔离与 `exec gh` 语义，不复用跨角色认证上下文；`ORION_GH_AS_SHA` 由 PRD-83 在完整 CI verdict 后登记。
 
@@ -2123,23 +2123,26 @@
 
 | 事实 | 证据 |
 |---|---|
-| 单一继承 fd 无法证明 read、dispatch、variable 使用不同最小权限身份 | PRD-69 的 ACL fixture 与发布命令的角色切换 |
+| 64 個 ACL fixtures 與 31 個憑證 fixtures 全數通過；三個不同 token canary 只注入所選角色的單次 fake gh，stdout、stderr、參數與上下文證據均零洩漏，角色交叉權限與不合規來源在讀取前拒絕 | `scripts/deploy/check-release-identity.sh --acl-fixtures`、`scripts/deploy/check-release-identity.sh --credential-fixtures` |
+| owner/mode、缺失、復用、多選、非數字、FD<3、非 regular file 與繼承 GH 環境均有拒絕 fixture；固定 repo/host 與獨立 0700 設定目錄，`exec gh` 保留參數、退出碼 37 與 TERM→143，且無 wrapper 殘留 | `scripts/deploy/gh-as.sh`、`docs/operations/release.md` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts、notify 與 logs 檢查通過；`production_bootstrap` 40/40、`production_healthcheck` 1/1、`staging_worker` 3/3 | RUN_ID `p70-int-20261102t104746z` |
+| 實作提交 `56bd2af1709043377dfcfbdb60800565faa3e115` 的遠端 orion2 CI 為 completed/success | [CI run 41433259206](https://github.com/gitmono-dev/orion2/actions/runs/41433259206) |
 
 **Acceptance criteria:**
 
-- [ ] 仅接受 `ORION_RELEASE_DISPATCH_TOKEN_FD`、`ORION_RELEASE_VARIABLE_TOKEN_FD`、`ORION_RELEASE_READ_TOKEN_FD` 三个角色专属来源，拒绝继承的 `GH_TOKEN`、`GITHUB_TOKEN`、`GH_REPO`、`GH_HOST` 与 `GH_CONFIG_DIR`。
-- [ ] 所选 fd 的 owner/mode 校验失败时，在读取 token 或调用 gh 前退出。
-- [ ] wrapper 只选择当前角色对应 fd，缺失、复用或多选均失败；token 只注入该次 gh 子进程，并自行固定 `gitmono-dev/orion2` 与 `github.com`，不依赖 git remote 或共享配置。
-- [ ] `exec gh` 原样移交参数，不在父 shell 展开查询结果或拼接凭证参数。
-- [ ] gh 的退出码原样成为执行器退出码。
-- [ ] exec 后的信号直接作用于 gh 子进程，不遗留 wrapper 进程。
-- [ ] 三个不同 token canary 在各自 stdout、stderr 与证据中的出现次数均为零，且不发生跨角色输出。
-- [ ] 完整执行配置快照不包含 `set -x`、环境打印或 token 命令行参数。
+- [x] 仅接受 `ORION_RELEASE_DISPATCH_TOKEN_FD`、`ORION_RELEASE_VARIABLE_TOKEN_FD`、`ORION_RELEASE_READ_TOKEN_FD` 三个角色专属来源，拒绝继承的 `GH_TOKEN`、`GITHUB_TOKEN`、`GH_REPO`、`GH_HOST` 与 `GH_CONFIG_DIR`。
+- [x] 所选 fd 的 owner/mode 校验失败时，在读取 token 或调用 gh 前退出。
+- [x] wrapper 只选择当前角色对应 fd，缺失、复用或多选均失败；token 只注入该次 gh 子进程，并自行固定 `gitmono-dev/orion2` 与 `github.com`，不依赖 git remote 或共享配置。
+- [x] `exec gh` 原样移交参数，不在父 shell 展开查询结果或拼接凭证参数。
+- [x] gh 的退出码原样成为执行器退出码。
+- [x] exec 后的信号直接作用于 gh 子进程，不遗留 wrapper 进程。
+- [x] 三个不同 token canary 在各自 stdout、stderr 与证据中的出现次数均为零，且不发生跨角色输出。
+- [x] 完整执行配置快照不包含 `set -x`、环境打印或 token 命令行参数。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-identity.sh --acl-fixtures && scripts/deploy/check-release-identity.sh --credential-fixtures` 全部退出码 0，先重验 ACL，再用三个不同 canary 证明 read 不能 dispatch/set、dispatch 不能 set/read、variable 不能 dispatch/read，并覆盖缺失、复用、多选、参数、退出码和信号。
-- [ ] `bash -n scripts/deploy/gh-as.sh scripts/deploy/check-release-identity.sh` 通过，执行配置快照与 AC 完全相等。
+- [x] `scripts/deploy/check-release-identity.sh --acl-fixtures && scripts/deploy/check-release-identity.sh --credential-fixtures` 全部退出码 0，先重验 ACL，再用三个不同 canary 证明 read 不能 dispatch/set、dispatch 不能 set/read、variable 不能 dispatch/read，并覆盖缺失、复用、多选、参数、退出码和信号。
+- [x] `bash -n scripts/deploy/gh-as.sh scripts/deploy/check-release-identity.sh` 通过，执行配置快照与 AC 完全相等。
 
 **Full-suite trigger:** T-2：凭证子进程隔离。
 
