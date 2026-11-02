@@ -38,6 +38,22 @@ The nine variable names are `ORION_CANDIDATE_SHA`, `OPERATIONS_SOURCE_SHA`,
 accept only a full 40-character lowercase hexadecimal value in `production`.
 Read-back uses `read -- variable get`, never the write role.
 
+## CI run selection
+
+`check-ci-green.sh <40 lowercase hex>` uses the `read` role and the fixed GET
+endpoint above. It returns the positive integer ID of exactly one run whose
+`head_sha` equals the input, `head_branch` is `main`, `event` is `push` and
+workflow `name` is `orion2 CI`. Malformed SHA values are rejected before any
+query. Missing runs, multiple matching runs, malformed responses and invalid
+IDs are rejected; the command never substitutes the caller's HEAD, another
+branch or another workflow, and never picks the newest of multiple matches.
+The query is bounded to two results and does not scan run history.
+
+This card only selects a run; it does not treat queued, in_progress, failed or
+cancelled status as a green verdict. Run
+`scripts/deploy/check-ci-green.sh --self-test selection` to execute 16 offline
+fixtures without contacting GitHub or reading credentials.
+
 ## Credential boundary
 
 `read`, `dispatch` and `variable` use respectively
