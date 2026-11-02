@@ -3,10 +3,10 @@ set -euo pipefail
 umask 077
 
 MODE="${1:-}"
-[[ "${MODE}" == "--acl-fixtures" || "${MODE}" == "--credential-fixtures" || "${MODE}" == "--sequential-fixtures" ]] || { printf 'usage: check-release-identity.sh --acl-fixtures|--credential-fixtures|--sequential-fixtures\n' >&2; exit 2; }
+[[ "${MODE}" == "--acl-fixtures" || "${MODE}" == "--credential-fixtures" || "${MODE}" == "--sequential-fixtures" || "${MODE}" == "--source-rejection-fixtures" ]] || { printf 'usage: check-release-identity.sh --acl-fixtures|--credential-fixtures|--sequential-fixtures|--source-rejection-fixtures\n' >&2; exit 2; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 GH_AS="${ROOT}/scripts/deploy/gh-as.sh"
-WORK="$(mktemp -d "${ROOT}/target/tmp/prd84-identity.XXXXXX")"
+WORK="$(mktemp -d "${ROOT}/target/tmp/prd87-identity.XXXXXX")"
 CHILD_PID=""
 cleanup() {
   if [[ -n "${CHILD_PID}" ]]; then
@@ -111,10 +111,17 @@ call() {
   if [[ -n "${fd_name}" && ! -v ${fd_name} ]]; then
     environment+=("${fd_name}=${fd_number}")
   fi
-  if [[ "${GH_AS_EXEC_CALL:-0}" == "1" ]]; then
+  if [[ -n "${GH_AS_OPEN_SYMLINK:-}" ]]; then
+    python3 -c 'import os
+import sys
+descriptor = os.open(sys.argv[1], os.O_PATH | os.O_NOFOLLOW)
+os.dup2(descriptor, int(sys.argv[2]))
+os.execv("/usr/bin/env", sys.argv[3:])' "${GH_AS_OPEN_SYMLINK}" "${fd_number}" env -i "${environment[@]}" "${GH_AS}" "${role}" "$@"
+  elif [[ "${GH_AS_EXEC_CALL:-0}" == "1" ]]; then
     exec env -i "${environment[@]}" "${GH_AS}" "${role}" "$@"
+  else
+    env -i "${environment[@]}" "${GH_AS}" "${role}" "$@"
   fi
-  env -i "${environment[@]}" "${GH_AS}" "${role}" "$@"
 }
 
 assert_no_canaries() {
@@ -331,6 +338,7 @@ printf 'release identity credential fixtures ok: %d\n' "${FIXTURES}"
 exit 0
 fi
 
+if [[ "${MODE}" == "--sequential-fixtures" ]]; then
 rm -f "${SEQUENCE_LOG}"
 for role in read dispatch variable; do
   IFS='|' read -r kind owner mode < <(stat -Lc '%F|%u|%a' "${WORK}/${role}.token")
@@ -367,3 +375,37 @@ for value in sys.argv[1:]:
 (( SEQUENCE_STEPS == 7 && FIXTURES == 7 )) || fail "sequential fixtures were skipped"
 assert_no_canaries "sequential fixtures"
 printf 'release identity sequential fixtures ok: %d\n' "${SEQUENCE_STEPS}"
+exit 0
+fi
+
+declare -A REJECTIONS=( [unsealed]=0 [pipe]=0 [symlink]=0 [directory]=0 [ambient]=0 )
+reject_source() {
+  local category="$1"
+  shift
+  reject "$@"
+  REJECTIONS[${category}]=$(( ${REJECTIONS[${category}]} + 1 ))
+}
+chmod 0640 "${WORK}/read.token"
+reject_source unsealed call read -- run list
+chmod 0600 "${WORK}/read.token"
+FAKE_STAT_OWNER=$(( $(id -u) + 1 )) reject_source unsealed call read -- run list
+mkfifo "${WORK}/fifo"
+exec 6<> "${WORK}/fifo"
+ORION_RELEASE_READ_TOKEN_FD=6 reject_source pipe call read -- run list
+exec 6<&-
+ln -s -- "${WORK}/read.token" "${WORK}/read-link"
+GH_AS_OPEN_SYMLINK="${WORK}/read-link" reject_source symlink call read -- run list
+exec 6< "${WORK}/tmp"
+ORION_RELEASE_READ_TOKEN_FD=6 reject_source directory call read -- run list
+exec 6<&-
+for name in GH_TOKEN GITHUB_TOKEN GH_REPO GH_HOST GH_CONFIG_DIR; do
+  printf -v "${name}" '%s' 'untrusted-inherited-value'
+  reject_source ambient call read -- run list
+  unset "${name}"
+done
+for category in unsealed pipe symlink directory ambient; do
+  (( ${REJECTIONS[${category}]} > 0 )) || fail "missing source rejection fixture: ${category}"
+done
+(( FIXTURES == 10 )) || fail "unexpected source rejection fixture count: ${FIXTURES}"
+printf 'release identity source rejection fixtures ok: %d (unsealed=%d pipe=%d symlink=%d directory=%d ambient=%d)\n' \
+  "${FIXTURES}" "${REJECTIONS[unsealed]}" "${REJECTIONS[pipe]}" "${REJECTIONS[symlink]}" "${REJECTIONS[directory]}" "${REJECTIONS[ambient]}"

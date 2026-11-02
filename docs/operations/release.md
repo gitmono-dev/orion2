@@ -48,6 +48,13 @@ other two descriptors must be absent. Missing, reused or multiple credential
 sources are rejected. Inherited `GH_TOKEN`, `GITHUB_TOKEN`, `GH_REPO`, `GH_HOST`
 and `GH_CONFIG_DIR` are also rejected.
 
+Unsealed regular files with the wrong owner or mode, pipes, symlink descriptors
+and directories are rejected before the token helper or `gh` runs. There is no
+fallback to ambient tokens, inherited `gh` authentication or host configuration.
+Callers must open credential files without following symlinks, for example with
+`O_NOFOLLOW`; the wrapper validates the resulting descriptor rather than
+reconstructing how an already-opened path was traversed.
+
 The wrapper checks command ACL before inspecting a descriptor. It invokes the
 adjacent `pread-token.py` with Python 3, which uses `os.pread(fd, 16385, 0)` to
 read from offset zero without advancing the shared descriptor offset. Repeated
@@ -64,16 +71,22 @@ Each invocation receives a separate role-specific `GH_CONFIG_DIR` with mode
 an intermediate token file or pass a token as an argument.
 
 Run `scripts/deploy/check-release-identity.sh --acl-fixtures`,
-`scripts/deploy/check-release-identity.sh --credential-fixtures` and
-`scripts/deploy/check-release-identity.sh --sequential-fixtures` with a local
-fake `gh`; these modes do not contact GitHub or consume real credentials. The
-64 ACL fixtures assert every valid role boundary and reject invalid workflow
+`scripts/deploy/check-release-identity.sh --credential-fixtures`,
+`scripts/deploy/check-release-identity.sh --sequential-fixtures` and
+`scripts/deploy/check-release-identity.sh --source-rejection-fixtures` with a
+local fake `gh`; these modes do not contact GitHub or consume real credentials.
+The 64 ACL fixtures assert every valid role boundary and reject invalid workflow
 IDs, variable names, environments, SHA values and extra flags. The 31 credential
 fixtures use three distinct token canaries and cover role selection, missing,
 reused or multiple descriptors, descriptor type, owner and mode, malformed
 descriptor values and inherited GitHub settings. They also verify argument
 fidelity, fixed repository and host, an isolated configuration directory, exit
 status 37 and TERM delivery with status 143 without a wrapper process.
+
+The ten source-rejection fixtures independently count unsealed regular files,
+pipes, symlink descriptors, directories and ambient authentication. Each case
+proves that neither the token helper nor `gh` runs and that no canary reaches
+stdout, stderr or fixture evidence.
 
 The seven sequential fixtures start with all three regular-file descriptors at
 EOF and execute `check-ci → variable set → variable get` and
