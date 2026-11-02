@@ -2180,7 +2180,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 为三个角色 fd 增加密封 regular-file 正例和实际 `pread-token.py` helper，以 Python3 `os.pread` 保证同一角色的连续 gh 调用不共享文件 offset。
 
@@ -2190,19 +2190,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| 普通 pipe 或共享文件 offset 会让第二次同角色 read 得到 EOF | PRD-70 的三角色 fd 与 PRD-12/49 的连续读取命令 |
+| `gh-as` 在 owner/mode 檢查後呼叫固定相鄰 helper，實際以 `os.pread(fd, 16385, 0)` 零偏移讀取；self-test 在密封臨時 regular file 連讀兩次內容相同，共享 offset 固定為 7，token 不進 argv 或暫存明文 | `scripts/deploy/gh-as.sh`、`scripts/deploy/pread-token.py --self-test` |
+| 64 個 ACL、31 個憑證與 7 個連續 fixtures 全數通過；三個 fd 先推到 EOF，`check-ci → variable set → variable get` 依序使用 read/variable/read，`resolve → watch → resolve → download` 全部使用 read，逐步角色、canary、fd 與不變 offset 均驗證 | `scripts/deploy/check-release-identity.sh --sequential-fixtures`、`docs/operations/release.md` |
+| fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts、notify 與 logs 檢查通過；`production_bootstrap` 40/40、`production_healthcheck` 1/1、`staging_worker` 3/3 | RUN_ID `p84-int-20261102t115600z` |
+| 實作提交 `b47f51f5dd920e54cd4561db0d65ac330f339779` 的遠端 orion2 CI 為 completed/success | [CI run 41442271575](https://github.com/gitmono-dev/orion2/actions/runs/41442271575) |
 
 **Acceptance criteria:**
 
-- [ ] 每个角色正例只从 owner/mode 校验通过的密封 regular file 读取；五类负例由 PRD-87 独立验收。
-- [ ] `pread-token.py` 实际调用 `os.pread(fd, size, 0)`，每次 gh-as 调用独立零偏移读取，不推进共享 offset，也不把 token 写入命令行或临时明文文件。
-- [ ] `check-ci → variable set → variable get` 的 fixture 依次使用 read、variable、read 凭证，同角色第二次读取不返回 EOF。
-- [ ] `resolve → watch → resolve → download` 的 fixture 连续使用 read 凭证，不跨角色提权或发生第二次读取失败。
+- [x] 每个角色正例只从 owner/mode 校验通过的密封 regular file 读取；五类负例由 PRD-87 独立验收。
+- [x] `pread-token.py` 实际调用 `os.pread(fd, size, 0)`，每次 gh-as 调用独立零偏移读取，不推进共享 offset，也不把 token 写入命令行或临时明文文件。
+- [x] `check-ci → variable set → variable get` 的 fixture 依次使用 read、variable、read 凭证，同角色第二次读取不返回 EOF。
+- [x] `resolve → watch → resolve → download` 的 fixture 连续使用 read 凭证，不跨角色提权或发生第二次读取失败。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-identity.sh --acl-fixtures && scripts/deploy/check-release-identity.sh --credential-fixtures && scripts/deploy/check-release-identity.sh --sequential-fixtures` 全部退出码 0，实际执行两条连续命令序列并校验各自角色 canary。
-- [ ] `python3 scripts/deploy/pread-token.py --self-test` 退出码 0，真实临时 regular file 经两次 `os.pread` 返回相同内容且共享 offset 不变；`bash -n scripts/deploy/gh-as.sh scripts/deploy/check-release-identity.sh` 只用于 shell 语法检查，不冒充 pread 语义验证。
+- [x] `scripts/deploy/check-release-identity.sh --acl-fixtures && scripts/deploy/check-release-identity.sh --credential-fixtures && scripts/deploy/check-release-identity.sh --sequential-fixtures` 全部退出码 0，实际执行两条连续命令序列并校验各自角色 canary。
+- [x] `python3 scripts/deploy/pread-token.py --self-test` 退出码 0，真实临时 regular file 经两次 `os.pread` 返回相同内容且共享 offset 不变；`bash -n scripts/deploy/gh-as.sh scripts/deploy/check-release-identity.sh` 只用于 shell 语法检查，不冒充 pread 语义验证。
 
 **Full-suite trigger:** T-2：同角色可重复凭证存取。
 
