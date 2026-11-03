@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-02 17:33:09 UTC。
+最新同步：2026-11-03 08:30:57 UTC。
 
 ## 计划一览
 
@@ -13,7 +13,7 @@
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
-| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张串行任务卡。模板 `v2.14-orion`；已完成至 PRD-78；PRD-83 離線實作與 CI 已完成，正式登記待授權，下一卡仍為 PRD-83 |
+| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张串行任务卡。模板 `v2.14-orion`；已完成至 PRD-83；兩個初始發布工具 pin 已登記並通過授權驗收，下一卡為 PRD-86 |
 
 ## 现行任务卡
 
@@ -135,7 +135,7 @@
 | PRD-87 | plan-20261030-production-rollout | done | complete | PRD-84、DEP-02、DEP-PRD-04 |
 | PRD-71 | plan-20261030-production-rollout | done | complete | PRD-87、DEP-02、DEP-PRD-04 |
 | PRD-78 | plan-20261030-production-rollout | done | complete | PRD-71、DEP-02、DEP-PRD-04 |
-| PRD-83 | plan-20261030-production-rollout | remote-pending | 空 | PRD-78、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-83 | plan-20261030-production-rollout | done | complete | PRD-78、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
 | PRD-86 | plan-20261030-production-rollout | pending | 空 | PRD-83、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
 | PRD-91 | plan-20261030-production-rollout | pending | 空 | PRD-86、DEP-02、DEP-PRD-01 |
 | PRD-103 | plan-20261030-production-rollout | pending | 空 | PRD-91、DEP-02、DEP-PRD-01 |
