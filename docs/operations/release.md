@@ -74,6 +74,23 @@ explicit CI-gated `variable set` followed by `read` and the relevant assertion.
 Run `check-release-pins.sh --offline-fixtures` for ten local blob and negative
 fixtures; this mode does not read the Environment or credentials.
 
+`with-release-pins.sh` is the read-only authorization entrypoint. It must run
+from `PIN_TOOL_ROOT/scripts/deploy` and invokes gh-as, the CI checker and the
+pin checker only through absolute paths in that root. It cross-checks the
+production `ORION_PIN_TOOL_SHA` with the out-of-band expected SHA, checks that
+pin's CI verdict and runs both existing pin assertions. It does not change the
+working directory, bootstrap a root or register Environment variables.
+
+`rotate-release-pin.sh` runs only from the previous fixed root. The new root is
+an input to validate, never a source of executable registration tools. Both the
+CI-gated registration and its readback use the old root's gh-as. A candidate
+helper cannot register its own root.
+
+Run `with-release-pins.sh --offline-fixtures` and
+`rotate-release-pin.sh --offline-fixtures` to verify fixed-path execution,
+unchanged working directories, old-root-only registration and candidate
+rejection without credentials or Environment access.
+
 ## Credential boundary
 
 `read`, `dispatch` and `variable` use respectively

@@ -5886,7 +5886,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** remote-pending / 空
 
 **Description:** 交付只读授权入口 `with-release-pins.sh` 与只在旧固定根执行的 `rotate-release-pin.sh`；由外部锚定的 PRD-83 root 登记初始 pin，新 wrapper 永远没有 bootstrap 或变量写路径。
 
@@ -5896,7 +5896,10 @@
 
 | 事实 | 证据 |
 |---|---|
-| 新 wrapper 若负责登记自身，仍可跳过检查并自证 | PRD-83 的外部信任锚与 R19 审查 |
+| 固定 root 的 gh-as、CI checker、pin checker 都以絕對路徑執行，CWD 不變，候選 wrapper 被拒絕；rotation 的五個場景證明僅舊 root 可登記且候選 helper 不能自登記 | `scripts/deploy/with-release-pins.sh --offline-fixtures`；`scripts/deploy/rotate-release-pin.sh --offline-fixtures`；無 token 或 Environment 存取 |
+| `bash -n` 與 wrapper 靜態快照通過，無 bootstrap、`gh-as.sh variable`、variable set 或 Environment 寫入口 | 2026-11-03 PRD-86 focused gate |
+| fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查全通過；`production_bootstrap` 40/40、healthcheck 1/1、staging worker 3/3 | RUN_ID `p86-int-20261103t085525z`；`evidence ok` |
+| 尚未登記 `ORION_PIN_TOOL_SHA`；等待本實作提交推送、精確提交 CI 成功與 PRD-83 root 外部錨定驗收 | 本卡維持 remote-pending |
 
 **Acceptance criteria:**
 
@@ -5911,8 +5914,8 @@
 
 **Verification:**
 
-- [ ] `scripts/deploy/with-release-pins.sh --offline-fixtures && scripts/deploy/rotate-release-pin.sh --offline-fixtures` 退出码 0，证明三个工具来自固定 root、CWD 不变，且候选 helper 不能在自身 root 登记；不需要 token/Environment。
-- [ ] `bash -n scripts/deploy/with-release-pins.sh scripts/deploy/rotate-release-pin.sh` 通过，wrapper 静态快照不含 `gh-as.sh variable`、Environment write 或 `--bootstrap` 分支。
+- [x] `scripts/deploy/with-release-pins.sh --offline-fixtures && scripts/deploy/rotate-release-pin.sh --offline-fixtures` 退出码 0，证明三个工具来自固定 root、CWD 不变，且候选 helper 不能在自身 root 登记；不需要 token/Environment。
+- [x] `bash -n scripts/deploy/with-release-pins.sh scripts/deploy/rotate-release-pin.sh` 通过，wrapper 静态快照不含 `gh-as.sh variable`、Environment write 或 `--bootstrap` 分支。
 - [ ] 在本卡 CI 成功后，以 out-of-band PRD-83 pins 执行 `bash -euo pipefail -c 'test -n "${PRD83_TOOL_ROOT}" && test -n "${PIN_TOOL_ROOT}" && test -n "${ORION_GH_AS_SHA}" && test -n "${ORION_CI_GREEN_SHA}" && test -n "${ORION_EXPECTED_PIN_TOOL_SHA}" && export PRD83_TOOL_ROOT PIN_TOOL_ROOT ORION_GH_AS_SHA ORION_CI_GREEN_SHA ORION_EXPECTED_PIN_TOOL_SHA && check_root() { q="$1"; while :; do test "${q:0:1}" = "/" && test -d "${q}" && ! test -L "${q}" && test "$(stat -c "%u" "${q}")" -eq 0 && test -z "$(find "${q}" -maxdepth 0 -perm /022)" || return 1; if test "${q}" = "/"; then return 0; fi; q="$(dirname "${q}")"; done; }; test "${PRD83_TOOL_ROOT:0:1}" = "/" && test "${PIN_TOOL_ROOT:0:1}" = "/" && test "${PRD83_TOOL_ROOT}" != "${PIN_TOOL_ROOT}" && test -d "${PRD83_TOOL_ROOT}" && test -d "${PIN_TOOL_ROOT}" && ! test -L "${PRD83_TOOL_ROOT}" && ! test -L "${PIN_TOOL_ROOT}" && test "$(stat -c "%u" "${PRD83_TOOL_ROOT}")" -eq 0 && test "$(stat -c "%u" "${PIN_TOOL_ROOT}")" -eq 0 && check_root "${PRD83_TOOL_ROOT}" && check_root "${PIN_TOOL_ROOT}" && test -z "$(cd "${PRD83_TOOL_ROOT}" && libra status --short)" && test -z "$(cd "${PIN_TOOL_ROOT}" && libra status --short)" && ! (cd "${PRD83_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && ! (cd "${PIN_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && test "$(cd "${PRD83_TOOL_ROOT}" && libra rev-parse HEAD)" = "${ORION_GH_AS_SHA}" && test "${ORION_GH_AS_SHA}" = "${ORION_CI_GREEN_SHA}" && PIN_TOOL_SHA="$(cd "${PIN_TOOL_ROOT}" && libra rev-parse HEAD)" && test "${PIN_TOOL_SHA}" = "${ORION_EXPECTED_PIN_TOOL_SHA}" && export PIN_TOOL_SHA && EXPECTED_GH_AS_BLOB="$(cd "${PRD83_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_GH_AS_SHA}" scripts/deploy/gh-as.sh)" && test "$(cd "${PRD83_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && test "$(cd "${PRD83_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PRD83_TOOL_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && EXPECTED_CI_GREEN_BLOB="$(cd "${PRD83_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_CI_GREEN_SHA}" scripts/deploy/check-ci-green.sh)" && test "$(cd "${PRD83_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/check-ci-green.sh)" = "${EXPECTED_CI_GREEN_BLOB}" && test "$(cd "${PRD83_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_CI_GREEN_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PRD83_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" | cut -d\  -f1)" && EXPECTED_WRAPPER_BLOB="$(cd "${PRD83_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${PIN_TOOL_SHA}" scripts/deploy/with-release-pins.sh)" && test "$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/with-release-pins.sh)" = "${EXPECTED_WRAPPER_BLOB}" && test "$(cd "${PRD83_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_WRAPPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" | cut -d\  -f1)" && (cd "${PRD83_TOOL_ROOT}" && scripts/deploy/check-ci-green.sh "${PIN_TOOL_SHA}") && (cd "${PRD83_TOOL_ROOT}" && scripts/deploy/gh-as.sh variable -- variable set ORION_PIN_TOOL_SHA --env production --body "${PIN_TOOL_SHA}") && test "$(cd "${PRD83_TOOL_ROOT}" && scripts/deploy/gh-as.sh read -- variable get ORION_PIN_TOOL_SHA --env production)" = "${PIN_TOOL_SHA}"'`，新 wrapper 不参与自己的登记。
 
 **Full-suite trigger:** T-2：独立授权信任根。
