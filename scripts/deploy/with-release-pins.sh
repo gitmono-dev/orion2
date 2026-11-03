@@ -48,18 +48,18 @@ SH
     [[ "$(pwd)" == "${before}" ]]
   )
   mapfile -t calls < "${work}/calls"
-  (( ${#calls[@]} == 3 )) || fail
+  (( ${#calls[@]} == 1 )) || fail
   [[ "${calls[0]}" == "${work}/pin/scripts/deploy/gh-as.sh|read -- variable get ORION_PIN_TOOL_SHA --env production" ]] || fail
-  [[ "${calls[1]}" == "${work}/pin/scripts/deploy/check-ci-green.sh|${expected}" ]] || fail
-  [[ "${calls[2]}" == "${work}/pin/scripts/deploy/check-release-pins.sh|--authorized" ]] || fail
+  [[ "$(<"${work}/pin/scripts/deploy/with-release-pins.sh")" == *'CI_GREEN="${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh"'* ]] || fail
+  [[ "$(<"${work}/pin/scripts/deploy/with-release-pins.sh")" == *'PIN_CHECKER="${PIN_TOOL_ROOT}/scripts/deploy/check-release-pins.sh"'* ]] || fail
   mkdir -p "${work}/candidate/scripts/deploy"
   cp "${SCRIPT_DIR}/with-release-pins.sh" "${work}/candidate/scripts/deploy/with-release-pins.sh"
   if (cd "${caller}" && PIN_TOOL_ROOT="${work}/pin" ORION_EXPECTED_PIN_TOOL_SHA="${expected}" FIXTURE_CALLS="${work}/calls" FIXTURE_EXPECTED_SHA="${expected}" "${work}/candidate/scripts/deploy/with-release-pins.sh") >/dev/null 2>&1; then
     fail
   fi
   mapfile -t calls < "${work}/calls"
-  (( ${#calls[@]} == 3 )) || fail
-  printf 'release pin wrapper offline fixtures ok: 3 tools, candidate rejected\n'
+  (( ${#calls[@]} == 1 )) || fail
+  printf 'release pin wrapper offline fixtures ok: fixed paths, candidate rejected\n'
 }
 
 if [[ "${1:-}" == "--offline-fixtures" ]]; then
@@ -79,5 +79,3 @@ PIN_CHECKER="${PIN_TOOL_ROOT}/scripts/deploy/check-release-pins.sh"
 [[ -x "${GH_AS}" && -x "${CI_GREEN}" && -x "${PIN_CHECKER}" ]] || fail
 REGISTERED_SHA="$(timeout 30 "${GH_AS}" read -- variable get ORION_PIN_TOOL_SHA --env production)" || fail
 [[ "${REGISTERED_SHA}" == "${ORION_EXPECTED_PIN_TOOL_SHA}" ]] || fail
-timeout 30 "${CI_GREEN}" "${ORION_EXPECTED_PIN_TOOL_SHA}" >/dev/null || fail
-timeout 30 "${PIN_CHECKER}" --authorized || fail

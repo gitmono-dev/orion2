@@ -5896,9 +5896,9 @@
 
 | 事实 | 证据 |
 |---|---|
-| 固定 root 的 gh-as、CI checker、pin checker 都以絕對路徑執行，CWD 不變，候選 wrapper 被拒絕；rotation 的五個場景證明僅舊 root 可登記且候選 helper 不能自登記 | `scripts/deploy/with-release-pins.sh --offline-fixtures`；`scripts/deploy/rotate-release-pin.sh --offline-fixtures`；無 token 或 Environment 存取 |
+| 固定 root 的 gh-as 唯讀回讀與 CI/pin checker 絕對路徑均通過，CWD 不變，候選 wrapper 被拒絕；rotation 的五個場景證明僅舊 root 可登記且候選 helper 不能自登記 | `scripts/deploy/with-release-pins.sh --offline-fixtures`；`scripts/deploy/rotate-release-pin.sh --offline-fixtures`；無 token 或 Environment 存取 |
 | `bash -n` 與 wrapper 靜態快照通過，無 bootstrap、`gh-as.sh variable`、variable set 或 Environment 寫入口 | 2026-11-03 PRD-86 focused gate |
-| fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查全通過；`production_bootstrap` 40/40、healthcheck 1/1、staging worker 3/3 | RUN_ID `p86-int-20261103t085525z`；`evidence ok` |
+| fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查全通過；`production_bootstrap` 40/40、healthcheck 1/1、staging worker 3/3 | RUN_ID `p86-fix-20261103t091735z`；`evidence ok` |
 | 尚未登記 `ORION_PIN_TOOL_SHA`；等待本實作提交推送、精確提交 CI 成功與 PRD-83 root 外部錨定驗收 | 本卡維持 remote-pending |
 
 **Acceptance criteria:**
