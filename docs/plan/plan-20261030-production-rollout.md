@@ -6206,7 +6206,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** remote-pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 交付共享 `release-root.sh` 路径/权限校验并接入授权 wrapper，逐项拒绝不安全的信任根。
 
@@ -6218,15 +6218,16 @@
 |---|---|
 | 合法根與相對路徑、symlink、caller 同根、錯誤 owner、可寫 root／父目錄及 wrapper canary 共八個場景通過；非 root fixture 使用真實 UID 與有界臨時根，不偽造 stat，失敗時無 GH/token 讀取 | `scripts/deploy/check-release-pins.sh --pin-root-path-fixtures` 輸出 `pin root path fixtures ok: 8` |
 | `bash -n` 通過，`run-integration.sh` 已納入離線門；既有 wrapper、rotation、pin、CI 與 identity fixtures 全通過 | 2026-11-04 PRD-91 focused gate |
-| canonical `/opt/orion2-tools/pin` 以 expected owner 0 通過實際路徑與祖先權限檢查；fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查全通過 | `release-root.sh --check-pin-path`；RUN_ID `p91-int-20261104t072954z`；`evidence ok`；實作 CI 待完成，本卡維持 remote-pending |
+| canonical `/opt/orion2-tools/pin` 以 expected owner 0 通過實際路徑與祖先權限檢查；fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查全通過 | `release-root.sh --check-pin-path`；RUN_ID `p91-int-20261104t072954z`；`evidence ok` |
+| 實作提交 `63caaab0977532c60d5f79c41f27a7a0b6d27748` 的精確 main push CI 為 completed/success | [CI run 41794333877](https://github.com/gitmono-dev/orion2/actions/runs/41794333877) |
 
 **Acceptance criteria:**
 
-- [ ] 相对 `PIN_TOOL_ROOT` 在任何 GH/token 读取前拒绝。
-- [ ] symlink `PIN_TOOL_ROOT` 在任何 GH/token 读取前拒绝。
-- [ ] 与 caller 相同的 `PIN_TOOL_ROOT` 在任何 GH/token 读取前拒绝。
-- [ ] root owner/mode 不符合授权身份及只读约束时，在任何 GH/token 读取前拒绝。
-- [ ] 任一父目录 group/world-writable 或 owner 不符时，在任何 GH/token 读取前拒绝。
+- [x] 相对 `PIN_TOOL_ROOT` 在任何 GH/token 读取前拒绝。
+- [x] symlink `PIN_TOOL_ROOT` 在任何 GH/token 读取前拒绝。
+- [x] 与 caller 相同的 `PIN_TOOL_ROOT` 在任何 GH/token 读取前拒绝。
+- [x] root owner/mode 不符合授权身份及只读约束时，在任何 GH/token 读取前拒绝。
+- [x] 任一父目录 group/world-writable 或 owner 不符时，在任何 GH/token 读取前拒绝。
 
 **Verification:**
 
