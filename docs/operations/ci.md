@@ -1,7 +1,13 @@
 # orion2 CI
 
 Pinned toolchain is `rust-toolchain.toml` (`channel = "1.98.0"` with `rustfmt`
-and `clippy`). Test images stay digest-pinned in `docker-compose.test.yml`.
+and `clippy`). Remote CI also installs `libra 0.30.108` from
+`download.libra.tools` and requires linux-amd64 SHA-256
+`0fe136a733b7a5f8b16e5044a8013c2d580fcea73d52570b4df74d26b43bcfb4`.
+The binary stays in the runner's temporary directory and is added to
+`GITHUB_PATH` without sudo, so real checkout/root fixtures use the required
+Libra implementation rather than a Git substitute. Test images stay
+digest-pinned in `docker-compose.test.yml`.
 This workflow is not an Orion production server and does not store secrets or
 raw payloads. The GitHub Actions display name is `orion2 CI`. Job `pt01` sets
 `timeout-minutes: 75` (aws-lc compile). `validate-workflow.py` parses the

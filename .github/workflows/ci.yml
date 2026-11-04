@@ -25,6 +25,23 @@ jobs:
           toolchain: "1.98.0"
           components: rustfmt, clippy
 
+      - name: Pinned Libra
+        shell: bash
+        run: |
+          set -euo pipefail
+          install_dir="${RUNNER_TEMP}/libra-0.30.108/bin"
+          mkdir -p "${install_dir}"
+          curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused \
+            --fail --location --silent --show-error \
+            https://download.libra.tools/libra/releases/v0.30.108/libra-linux-amd64 \
+            --output "${install_dir}/libra"
+          printf '%s  %s\n' \
+            '0fe136a733b7a5f8b16e5044a8013c2d580fcea73d52570b4df74d26b43bcfb4' \
+            "${install_dir}/libra" | sha256sum --check --strict
+          chmod 0755 "${install_dir}/libra"
+          printf '%s\n' "${install_dir}" >> "${GITHUB_PATH}"
+          "${install_dir}/libra" --version
+
       - name: Ignore sync
         run: python3 scripts/check-ignore-sync.py
 
