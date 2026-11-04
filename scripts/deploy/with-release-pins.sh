@@ -49,8 +49,9 @@ SH
 set -euo pipefail
 printf '%s|%s\n' "${BASH_SOURCE[0]}" "$*" >> "${FIXTURE_CALLS}"
 SH
+  printf 'fixture pread\n' > "${work}/pin/scripts/deploy/pread-token.py"
   chmod 0755 "${work}/pin/scripts/deploy/"*.sh
-  (cd "${work}/pin" && libra add scripts/deploy && libra commit -m "fixture pin wrapper" && libra switch --detach HEAD)
+  (cd "${work}/pin" && libra config user.name "Orion Fixture" && libra config user.email "orion-fixture@localhost" && libra add scripts/deploy && libra commit -m "fixture pin wrapper" && libra switch --detach HEAD)
   expected="$(cd "${work}/pin" && libra rev-parse HEAD)"
   : > "${work}/calls"
   caller="$(cd "${work}/caller" && pwd)"
@@ -95,6 +96,21 @@ ROOT_CHECKER="${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh"
 CALLER_ROOT="$(pwd -P)"
 "${ROOT_CHECKER}" --check-pin-path "${PIN_TOOL_ROOT}" --expected-owner 0 --caller-root "${CALLER_ROOT}" || fail
 "${ROOT_CHECKER}" --check-root "${PIN_TOOL_ROOT}" --expected-head "${ORION_EXPECTED_PIN_TOOL_SHA}" || fail
+
+for TOOL_NAME in gh-as.sh pread-token.py check-ci-green.sh check-release-pins.sh release-root.sh with-release-pins.sh; do
+  TOOL_PATH="scripts/deploy/${TOOL_NAME}"
+  TOOL_FILE="${PIN_TOOL_ROOT}/${TOOL_PATH}"
+  [[ -f "${TOOL_FILE}" && ! -L "${TOOL_FILE}" ]] || fail
+  EXPECTED_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format '%(objectname)' "${ORION_EXPECTED_PIN_TOOL_SHA}" "${TOOL_PATH}")" || fail
+  [[ "${EXPECTED_BLOB}" =~ ${SHA_PATTERN} ]] || fail
+  ACTUAL_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format '%(objectname)' HEAD "${TOOL_PATH}")" || fail
+  [[ "${ACTUAL_BLOB}" == "${EXPECTED_BLOB}" ]] || fail
+  EXPECTED_HASH="$(cd "${PIN_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_BLOB}" | sha256sum)"
+  EXPECTED_HASH="${EXPECTED_HASH%% *}"
+  ACTUAL_HASH="$(sha256sum "${TOOL_FILE}")"
+  ACTUAL_HASH="${ACTUAL_HASH%% *}"
+  [[ -n "${EXPECTED_HASH}" && "${ACTUAL_HASH}" == "${EXPECTED_HASH}" ]] || fail
+done
 
 GH_AS="${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh"
 CI_GREEN="${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh"

@@ -119,9 +119,26 @@ read occurs; the final two use a fake read only after local validation. Real
 fixture commits and explicit fixture UIDs keep these tests independent of real
 credentials and the production Environment.
 
+Before the Environment read, the entrypoint also compares `gh-as.sh`,
+`pread-token.py`, `check-ci-green.sh`, `check-release-pins.sh`,
+`release-root.sh` and its own blob and on-disk SHA-256 with the expected pin
+tree. Hostile working-directory tools, a lying gh-as or checker, and a modified
+wrapper cannot substitute self-attestation for this external root. Dirty or
+writable old roots fail before credentials. Rotation still uses only the old
+root's helper, so a candidate wrapper cannot register itself.
+
+Run `check-release-pins.sh --pin-impersonation-fixtures` for the positive path
+and seven impersonation/rotation cases. Run
+`check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md`
+to parse every task card's authorized command with `shlex.split`, require the
+five-token `bash -euo pipefail -c` wrapper, run `bash -n` on the decoded script,
+and enforce the operator gate and `libra cat-file -p`. Negative fixtures cover
+unbalanced quotes, non-five-token wrappers and missing `-p`.
+
 `rotate-release-pin.sh` runs only from the previous fixed root. The new root is
 an input to validate, never a source of executable registration tools. Both the
-CI-gated registration and its readback use the old root's gh-as. A candidate
+CI-gated registration and its readback use the old root's gh-as. The CI, variable
+and read invocations each clear the other two role descriptors. A candidate
 helper cannot register its own root.
 
 Run `with-release-pins.sh --offline-fixtures` and

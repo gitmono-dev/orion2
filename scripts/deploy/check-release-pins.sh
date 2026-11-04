@@ -198,8 +198,9 @@ SH
 #!/usr/bin/env bash
 exit 99
 SH
+  printf 'fixture pread\n' > "${work}/pin/scripts/deploy/pread-token.py"
   chmod 0755 "${work}/pin/scripts/deploy/"*.sh
-  (cd "${work}/pin" && libra add scripts/deploy && libra commit -m "fixture pin checkout" && libra switch --detach HEAD)
+  (cd "${work}/pin" && libra config user.name "Orion Fixture" && libra config user.email "orion-fixture@localhost" && libra add scripts/deploy && libra commit -m "fixture pin checkout" && libra switch --detach HEAD)
   expected="$(cd "${work}/pin" && libra rev-parse HEAD)"
   other_sha=0123456789abcdef0123456789abcdef01234567
   [[ "${other_sha}" != "${expected}" ]] || other_sha=fedcba9876543210fedcba9876543210fedcba98
@@ -235,6 +236,112 @@ SH
   run_wrapper 2 "${expected}" "${other_sha}" 0
   [[ -e "${work}/reads" ]] || fail
   printf 'pin root checkout fixtures ok: 8\n'
+}
+
+pin_impersonation_fixtures() {
+  local root work expected other_sha
+  root="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+  work="$(mktemp -d "${root}/target/tmp/prd93-impersonation.XXXXXX")"
+  work="$(cd "${work}" && pwd)"
+  trap "rm -rf -- '${work}'" EXIT
+  libra init "${work}/pin"
+  mkdir -p "${work}/pin/scripts/deploy" "${work}/caller"
+  cp "${root}/scripts/deploy/with-release-pins.sh" "${work}/pin/scripts/deploy/with-release-pins.sh"
+  cp "${root}/scripts/deploy/release-root.sh" "${work}/pin/scripts/deploy/release-root.sh"
+  python3 - "${work}/pin/scripts/deploy/with-release-pins.sh" "$(id -u)" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines()
+matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-pin-path')]
+assert len(matches) == 1
+lines[matches[0]] = lines[matches[0]].replace("--expected-owner 0", f"--expected-owner {sys.argv[2]}")
+matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-root')]
+assert len(matches) == 1
+lines[matches[0]] = lines[matches[0]].replace(" || fail", f" --expected-owner {sys.argv[2]} || fail")
+path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+  cat > "${work}/pin/scripts/deploy/gh-as.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'read\n' >> "${FAKE_READS}"
+printf '%s\n' "${FAKE_PIN}"
+SH
+  cat > "${work}/pin/scripts/deploy/check-ci-green.sh" <<'SH'
+#!/usr/bin/env bash
+exit 99
+SH
+  cat > "${work}/pin/scripts/deploy/check-release-pins.sh" <<'SH'
+#!/usr/bin/env bash
+exit 99
+SH
+  printf 'fixture pread\n' > "${work}/pin/scripts/deploy/pread-token.py"
+  chmod 0755 "${work}/pin/scripts/deploy/"*.sh
+  (cd "${work}/pin" && libra config user.name "Orion Fixture" && libra config user.email "orion-fixture@localhost" && libra add scripts/deploy && libra commit -m "fixture pin impersonation" && libra switch --detach HEAD)
+  expected="$(cd "${work}/pin" && libra rev-parse HEAD)"
+  other_sha=0123456789abcdef0123456789abcdef01234567
+  [[ "${other_sha}" != "${expected}" ]] || other_sha=fedcba9876543210fedcba9876543210fedcba98
+  cp "${work}/pin/scripts/deploy/gh-as.sh" "${work}/gh-as.good"
+  cp "${work}/pin/scripts/deploy/check-release-pins.sh" "${work}/checker.good"
+  cp "${work}/pin/scripts/deploy/with-release-pins.sh" "${work}/wrapper.good"
+  cat > "${work}/canary.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+: > "${FIXTURE_CANARY}"
+exit 99
+SH
+  chmod 0755 "${work}/canary.sh"
+
+  run_wrapper() {
+    local expected_rc="$1" fake_sha="$2" rc
+    rm -f -- "${work}/reads"
+    set +e
+    (cd "${work}/caller" && PIN_TOOL_ROOT="${work}/pin" ORION_EXPECTED_PIN_TOOL_SHA="${expected}" FAKE_READS="${work}/reads" FAKE_PIN="${fake_sha}" FIXTURE_CANARY="${work}/canary-called" "${work}/pin/scripts/deploy/with-release-pins.sh") >/dev/null 2>&1
+    rc=$?
+    set -e
+    [[ "${rc}" == "${expected_rc}" ]] || fail
+  }
+
+  run_wrapper 0 "${expected}"
+  [[ -e "${work}/reads" && ! -e "${work}/canary-called" ]] || fail
+  mkdir -p "${work}/caller/scripts/deploy"
+  for tool in gh-as.sh check-ci-green.sh check-release-pins.sh; do
+    cp "${work}/canary.sh" "${work}/caller/scripts/deploy/${tool}"
+  done
+  run_wrapper 0 "${expected}"
+  [[ -e "${work}/reads" && ! -e "${work}/canary-called" ]] || fail
+
+  cp "${work}/gh-as.good" "${work}/pin/scripts/deploy/gh-as.sh"
+  run_wrapper 2 "${other_sha}"
+  [[ -e "${work}/reads" ]] || fail
+  cp "${work}/gh-as.good" "${work}/pin/scripts/deploy/gh-as.sh"
+  cat > "${work}/pin/scripts/deploy/check-release-pins.sh" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
+  run_wrapper 2 "${expected}"
+  [[ ! -e "${work}/reads" ]] || fail
+  cp "${work}/checker.good" "${work}/pin/scripts/deploy/check-release-pins.sh"
+  printf 'lying wrapper\n' >> "${work}/pin/scripts/deploy/with-release-pins.sh"
+  run_wrapper 2 "${expected}"
+  [[ ! -e "${work}/reads" ]] || fail
+  cp "${work}/wrapper.good" "${work}/pin/scripts/deploy/with-release-pins.sh"
+
+  cp "${root}/scripts/deploy/rotate-release-pin.sh" "${work}/pin/scripts/deploy/rotate-release-pin.sh"
+  if (cd "${work}/caller" && FAKE_READS="${work}/reads" FAKE_PIN="${expected}" "${work}/pin/scripts/deploy/rotate-release-pin.sh" --new-root "${work}/pin" --expected-new-sha "${expected}" --pin-name ORION_PIN_TOOL_SHA) >/dev/null 2>&1; then
+    fail
+  fi
+  [[ ! -e "${work}/reads" ]] || fail
+  rm -f -- "${work}/pin/scripts/deploy/rotate-release-pin.sh"
+  printf 'dirty\n' > "${work}/pin/untracked"
+  run_wrapper 2 "${expected}"
+  [[ ! -e "${work}/reads" ]] || fail
+  rm -f -- "${work}/pin/untracked"
+  chmod 0777 "${work}/pin"
+  run_wrapper 2 "${expected}"
+  [[ ! -e "${work}/reads" ]] || fail
+  chmod 0755 "${work}/pin"
+  printf 'pin impersonation fixtures ok: 8\n'
 }
 
 generic_root_fixtures() {
@@ -287,6 +394,73 @@ SH
   printf 'generic root fixtures ok: 7\n'
 }
 
+command_contract() {
+  local plan="$1"
+  [[ -f "${plan}" ]] || fail
+  python3 - "${plan}" <<'PY'
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+
+EXEMPT = {"PRD-83", "PRD-86", "PRD-93", "PRD-97"}
+OPERATOR = {"PRD-24", "PRD-17", "PRD-50"}
+WRAPPER = '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh"'
+
+
+def validate_command(card, command):
+    tokens = shlex.split(command, posix=True)
+    assert len(tokens) == 5, f"{card}: expected five shell tokens"
+    assert tokens[:4] == ["bash", "-euo", "pipefail", "-c"], f"{card}: invalid wrapper"
+    script = tokens[4]
+    if card not in EXEMPT:
+        assert script.startswith(WRAPPER), f"{card}: missing fixed pin entrypoint"
+    if card in OPERATOR:
+        assert "--operator-root" in script, f"{card}: missing operator root"
+    if card == "PRD-97":
+        assert "ORION_EXPECTED_OPERATOR_TOOL_SHA" in script, f"{card}: missing operator SHA"
+    inner = shlex.split(script, posix=True)
+    for index, token in enumerate(inner):
+        if token == "cat-file":
+            assert index + 1 < len(inner) and inner[index + 1] == "-p", f"{card}: cat-file without -p"
+    result = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"{card}: bash -n failed: {result.stderr}")
+
+
+def expect_failure(card, command):
+    try:
+        validate_command(card, command)
+    except (AssertionError, ValueError, RuntimeError):
+        return
+    raise AssertionError(f"negative command contract accepted: {card}")
+
+
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+card = None
+commands = []
+for line in text.splitlines():
+    if re.match(r"^## ", line):
+        card = None
+    match = re.match(r"^### Task (PRD-[0-9]+):", line)
+    if match:
+        card = match.group(1)
+    if card is not None:
+        for command in re.findall(r"`(bash -euo pipefail -c '[^`\n]*)`", line):
+            commands.append((card, command))
+
+assert commands, "no authorized commands found"
+for card, command in commands:
+    validate_command(card, command)
+expect_failure("PRD-93", "bash -euo pipefail -c 'unterminated")
+expect_failure("PRD-93", "bash -euo pipefail -c")
+expect_failure("PRD-93", "bash -euo pipefail -c 'libra cat-file deadbeef'")
+expect_failure("PRD-24", "bash -euo pipefail -c '\"" + chr(36) + "{PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh\"'")
+print(f"command contract ok: {len(commands)}")
+PY
+}
+
 MODE="${1:-}"
 case "${MODE}" in
   --offline-fixtures)
@@ -301,9 +475,17 @@ case "${MODE}" in
     (( $# == 1 )) || fail
     pin_root_checkout_fixtures
     ;;
+  --pin-impersonation-fixtures)
+    (( $# == 1 )) || fail
+    pin_impersonation_fixtures
+    ;;
   --generic-root-fixtures)
     (( $# == 1 )) || fail
     generic_root_fixtures
+    ;;
+  --command-contract)
+    (( $# == 2 )) || fail
+    command_contract "$2"
     ;;
   --assert-gh-as)
     (( $# == 1 )) || fail

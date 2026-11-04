@@ -6334,7 +6334,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** remote-pending / 空
 
 **Description:** 验证 hostile CWD、说谎 gh-as、自接受 checker 与说谎 wrapper 均不能绕过外部固定根，并将最终 pin 轮换到本卡。
 
@@ -6344,7 +6344,9 @@
 
 | 事实 | 证据 |
 |---|---|
-| 自称成功的候选工具不能替代外部 root 的独立断言 | R19 self-attestation 审查 |
+| 正確外部路徑、hostile CWD、說謊 gh-as/checker/wrapper、自登記、dirty 與可寫舊 root 共八個場景通過；失敗時無不當 GH/token 調用 | `scripts/deploy/check-release-pins.sh --pin-impersonation-fixtures` 輸出 `pin impersonation fixtures ok: 8` |
+| 以 `shlex.split` 實際解析 37 個授權命令，五-token wrapper、解碼後 `bash -n`、operator gate 與 `cat-file -p` 全通過；巢狀引號、非五 token 與缺 `-p` 負例均拒絕 | `scripts/deploy/check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 輸出 `command contract ok: 37` |
+| 既有 wrapper/root/pin fixtures 與 `bash -n` 全通過；rotation 的 CI、variable、read 呼叫均隔離另外兩個角色 FD，空 HOME fixture identity 亦通過；fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查全通過 | 2026-11-04 PRD-93 focused gate；RUN_ID `p93-fix-20261104t085655z`；`evidence ok`；實作 CI 與最終輪換待完成，本卡維持 remote-pending |
 
 **Acceptance criteria:**
 
@@ -6359,8 +6361,8 @@
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-pins.sh --pin-impersonation-fixtures` 退出码 0，分别证明 hostile CWD、说谎 gh-as、自接受 checker、说谎 wrapper 与正确外部路径；dirty/writable old root 在任何 token 读取前拒绝。
-- [ ] `scripts/deploy/check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 退出码 0；该模式必须用 Python3 `shlex.split` 实际解析所有卡的 `bash -euo pipefail -c`，断言每个授权包装恰好为 `bash`、`-euo`、`pipefail`、`-c`、解码后 script 五个 shell tokens，并对该 script 运行 `bash -n` 而非执行命令。只允许 PRD-83/86/93/97 的外部锚定登记例外，验证生产命令的 operator gate，并以负例拒绝嵌套引号错误、非五 token 包装及不带 `-p` 的 `libra cat-file`；不得只用正则截取 inner script。
+- [x] `scripts/deploy/check-release-pins.sh --pin-impersonation-fixtures` 退出码 0，分别证明 hostile CWD、说谎 gh-as、自接受 checker、说谎 wrapper 与正确外部路径；dirty/writable old root 在任何 token 读取前拒绝。
+- [x] `scripts/deploy/check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 退出码 0；该模式必须用 Python3 `shlex.split` 实际解析所有卡的 `bash -euo pipefail -c`，断言每个授权包装恰好为 `bash`、`-euo`、`pipefail`、`-c`、解码后 script 五个 shell tokens，并对该 script 运行 `bash -n` 而非执行命令。只允许 PRD-83/86/93/97 的外部锚定登记例外，验证生产命令的 operator gate，并以负例拒绝嵌套引号错误、非五 token 包装及不带 `-p` 的 `libra cat-file`；不得只用正则截取 inner script。
 - [ ] 本卡 CI 成功后执行 `bash -euo pipefail -c 'test -n "${PRD86_TOOL_ROOT}" && test -n "${PIN_TOOL_ROOT}" && test -n "${ORION_PREVIOUS_PIN_TOOL_SHA}" && test -n "${ORION_EXPECTED_PIN_TOOL_SHA}" && export PRD86_TOOL_ROOT PIN_TOOL_ROOT ORION_PREVIOUS_PIN_TOOL_SHA ORION_EXPECTED_PIN_TOOL_SHA && check_root() { q="$1"; while :; do test "${q:0:1}" = "/" && test -d "${q}" && ! test -L "${q}" && test "$(stat -c "%u" "${q}")" -eq 0 && test -z "$(find "${q}" -maxdepth 0 -perm /022)" || return 1; if test "${q}" = "/"; then return 0; fi; q="$(dirname "${q}")"; done; }; test "${PRD86_TOOL_ROOT:0:1}" = "/" && test "${PIN_TOOL_ROOT:0:1}" = "/" && test "${PRD86_TOOL_ROOT}" != "${PIN_TOOL_ROOT}" && check_root "${PRD86_TOOL_ROOT}" && check_root "${PIN_TOOL_ROOT}" && test -z "$(cd "${PRD86_TOOL_ROOT}" && libra status --short)" && test -z "$(cd "${PIN_TOOL_ROOT}" && libra status --short)" && ! (cd "${PRD86_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && ! (cd "${PIN_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && test "$(cd "${PRD86_TOOL_ROOT}" && libra rev-parse HEAD)" = "${ORION_PREVIOUS_PIN_TOOL_SHA}" && test "$(cd "${PIN_TOOL_ROOT}" && libra rev-parse HEAD)" = "${ORION_EXPECTED_PIN_TOOL_SHA}" && EXPECTED_HELPER_BLOB="$(cd "${PRD86_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_PREVIOUS_PIN_TOOL_SHA}" scripts/deploy/rotate-release-pin.sh)" && test "$(cd "${PRD86_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/rotate-release-pin.sh)" = "${EXPECTED_HELPER_BLOB}" && test "$(cd "${PRD86_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PRD86_TOOL_ROOT}/scripts/deploy/rotate-release-pin.sh" | cut -d\  -f1)" && (cd "${PRD86_TOOL_ROOT}" && scripts/deploy/rotate-release-pin.sh --new-root "${PIN_TOOL_ROOT}" --expected-new-sha "${ORION_EXPECTED_PIN_TOOL_SHA}" --pin-name ORION_PIN_TOOL_SHA) && "${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh"'`，旧 root helper 登记后正常运行新 wrapper。
 
 **Full-suite trigger:** T-2：冒名工具拒绝与 pin 轮换。

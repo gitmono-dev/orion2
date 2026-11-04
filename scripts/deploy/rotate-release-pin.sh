@@ -24,13 +24,20 @@ offline_fixtures() {
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s|%s\n' "${BASH_SOURCE[0]}" "$*" >> "${FIXTURE_CALLS}"
-if [[ "${1:-}" == "read" ]]; then
-  printf '%s\n' "${FIXTURE_EXPECTED_SHA}"
-fi
+case "${1:-}" in
+  read)
+    [[ -z "${ORION_RELEASE_VARIABLE_TOKEN_FD:-}" && -z "${ORION_RELEASE_DISPATCH_TOKEN_FD:-}" ]] || exit 81
+    printf '%s\n' "${FIXTURE_EXPECTED_SHA}"
+    ;;
+  variable)
+    [[ -z "${ORION_RELEASE_READ_TOKEN_FD:-}" && -z "${ORION_RELEASE_DISPATCH_TOKEN_FD:-}" ]] || exit 82
+    ;;
+esac
 SH
   cat > "${work}/old/scripts/deploy/check-ci-green.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
+[[ -z "${ORION_RELEASE_VARIABLE_TOKEN_FD:-}" && -z "${ORION_RELEASE_DISPATCH_TOKEN_FD:-}" ]] || exit 83
 printf '%s|%s\n' "${BASH_SOURCE[0]}" "$*" >> "${FIXTURE_CALLS}"
 SH
   cat > "${work}/new/scripts/deploy/gh-as.sh" <<'SH'
@@ -44,6 +51,7 @@ SH
   export FIXTURE_CALLS="${work}/calls"
   export FIXTURE_EXPECTED_SHA="${expected}"
   export FIXTURE_CANARY="${work}/candidate-called"
+  export ORION_RELEASE_READ_TOKEN_FD=4 ORION_RELEASE_VARIABLE_TOKEN_FD=5 ORION_RELEASE_DISPATCH_TOKEN_FD=6
   before="$(cd "${work}/caller" && pwd)"
   (
     cd "${work}/caller"
@@ -91,7 +99,7 @@ PIN_NAME="$6"
 GH_AS="${OLD_ROOT}/scripts/deploy/gh-as.sh"
 CI_GREEN="${OLD_ROOT}/scripts/deploy/check-ci-green.sh"
 [[ -x "${GH_AS}" && -x "${CI_GREEN}" ]] || fail
-timeout 30 "${CI_GREEN}" "${EXPECTED_NEW_SHA}" >/dev/null || fail
-timeout 30 "${GH_AS}" variable -- variable set "${PIN_NAME}" --env production --body "${EXPECTED_NEW_SHA}" || fail
-REGISTERED_SHA="$(timeout 30 "${GH_AS}" read -- variable get "${PIN_NAME}" --env production)" || fail
+env -u ORION_RELEASE_VARIABLE_TOKEN_FD -u ORION_RELEASE_DISPATCH_TOKEN_FD timeout 30 "${CI_GREEN}" "${EXPECTED_NEW_SHA}" >/dev/null || fail
+env -u ORION_RELEASE_READ_TOKEN_FD -u ORION_RELEASE_DISPATCH_TOKEN_FD timeout 30 "${GH_AS}" variable -- variable set "${PIN_NAME}" --env production --body "${EXPECTED_NEW_SHA}" || fail
+REGISTERED_SHA="$(env -u ORION_RELEASE_VARIABLE_TOKEN_FD -u ORION_RELEASE_DISPATCH_TOKEN_FD timeout 30 "${GH_AS}" read -- variable get "${PIN_NAME}" --env production)" || fail
 [[ "${REGISTERED_SHA}" == "${EXPECTED_NEW_SHA}" ]] || fail
