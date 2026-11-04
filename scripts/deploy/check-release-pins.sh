@@ -158,6 +158,85 @@ SH
   printf 'pin root path fixtures ok: 8\n'
 }
 
+pin_root_checkout_fixtures() {
+  local root work expected other_sha
+  root="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+  work="$(mktemp -d "${root}/target/tmp/prd92-pin-checkout.XXXXXX")"
+  work="$(cd "${work}" && pwd)"
+  trap "rm -rf -- '${work}'" EXIT
+  libra init "${work}/pin"
+  mkdir -p "${work}/pin/scripts/deploy" "${work}/caller"
+  cp "${root}/scripts/deploy/with-release-pins.sh" "${work}/pin/scripts/deploy/with-release-pins.sh"
+  cp "${root}/scripts/deploy/release-root.sh" "${work}/pin/scripts/deploy/release-root.sh"
+  python3 - "${work}/pin/scripts/deploy/with-release-pins.sh" "$(id -u)" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines()
+matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-pin-path')]
+assert len(matches) == 1
+lines[matches[0]] = lines[matches[0]].replace("--expected-owner 0", f"--expected-owner {sys.argv[2]}")
+matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-root')]
+assert len(matches) == 1
+lines[matches[0]] = lines[matches[0]].replace(" || fail", f" --expected-owner {sys.argv[2]} || fail")
+path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+  cat > "${work}/pin/scripts/deploy/gh-as.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'read\n' >> "${FAKE_READS}"
+if [[ "${FAKE_READ_RC}" != "0" ]]; then
+  exit "${FAKE_READ_RC}"
+fi
+printf '%s\n' "${FAKE_PIN}"
+SH
+  cat > "${work}/pin/scripts/deploy/check-ci-green.sh" <<'SH'
+#!/usr/bin/env bash
+exit 99
+SH
+  cat > "${work}/pin/scripts/deploy/check-release-pins.sh" <<'SH'
+#!/usr/bin/env bash
+exit 99
+SH
+  chmod 0755 "${work}/pin/scripts/deploy/"*.sh
+  (cd "${work}/pin" && libra add scripts/deploy && libra commit -m "fixture pin checkout" && libra switch --detach HEAD)
+  expected="$(cd "${work}/pin" && libra rev-parse HEAD)"
+  other_sha=0123456789abcdef0123456789abcdef01234567
+  [[ "${other_sha}" != "${expected}" ]] || other_sha=fedcba9876543210fedcba9876543210fedcba98
+
+  run_wrapper() {
+    local expected_rc="$1" expected_sha="$2" fake_sha="$3" fake_rc="$4" rc
+    rm -f -- "${work}/reads"
+    set +e
+    (cd "${work}/caller" && PIN_TOOL_ROOT="${work}/pin" ORION_EXPECTED_PIN_TOOL_SHA="${expected_sha}" FAKE_READS="${work}/reads" FAKE_PIN="${fake_sha}" FAKE_READ_RC="${fake_rc}" "${work}/pin/scripts/deploy/with-release-pins.sh") >/dev/null 2>&1
+    rc=$?
+    set -e
+    [[ "${rc}" == "${expected_rc}" ]] || fail
+  }
+
+  run_wrapper 0 "${expected}" "${expected}" 0
+  [[ -e "${work}/reads" ]] || fail
+  printf 'dirty\n' > "${work}/pin/untracked"
+  run_wrapper 2 "${expected}" "${expected}" 0
+  [[ ! -e "${work}/reads" ]] || fail
+  rm -f -- "${work}/pin/untracked"
+  (cd "${work}/pin" && libra switch main)
+  run_wrapper 2 "${expected}" "${expected}" 0
+  [[ ! -e "${work}/reads" ]] || fail
+  (cd "${work}/pin" && libra switch --detach "${expected}")
+  run_wrapper 2 '' "${expected}" 0
+  [[ ! -e "${work}/reads" ]] || fail
+  run_wrapper 2 abc "${expected}" 0
+  [[ ! -e "${work}/reads" ]] || fail
+  run_wrapper 2 "${other_sha}" "${expected}" 0
+  [[ ! -e "${work}/reads" ]] || fail
+  run_wrapper 2 "${expected}" "${expected}" 1
+  [[ -e "${work}/reads" ]] || fail
+  run_wrapper 2 "${expected}" "${other_sha}" 0
+  [[ -e "${work}/reads" ]] || fail
+  printf 'pin root checkout fixtures ok: 8\n'
+}
+
 generic_root_fixtures() {
   local root work checker owner wrong_owner expected other_sha
   root="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -217,6 +296,10 @@ case "${MODE}" in
   --pin-root-path-fixtures)
     (( $# == 1 )) || fail
     pin_root_path_fixtures
+    ;;
+  --pin-root-checkout-fixtures)
+    (( $# == 1 )) || fail
+    pin_root_checkout_fixtures
     ;;
   --generic-root-fixtures)
     (( $# == 1 )) || fail

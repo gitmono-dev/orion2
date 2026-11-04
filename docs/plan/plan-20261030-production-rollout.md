@@ -6270,7 +6270,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** remote-pending / 空
 
 **Description:** 在任何 GH/token 读取前，以 out-of-band `ORION_EXPECTED_PIN_TOOL_SHA` 校验 root checkout；Environment 仅用于之后的交叉核对。
 
@@ -6280,7 +6280,8 @@
 
 | 事实 | 证据 |
 |---|---|
-| 让未验证 root 先读取自己的 pin 会形成循环信任 | R19 pin-read 顺序审查 |
+| 真實 fixture commit 的合法 checkout 通過；dirty、attached、缺值、非 40 位、HEAD 錯配在 fake read 前拒絕；Environment 缺值與錯配僅在本地驗證後使用 fake read 並拒絕 | `scripts/deploy/check-release-pins.sh --pin-root-checkout-fixtures` 輸出 `pin root checkout fixtures ok: 8` |
+| `bash -n`、既有 wrapper/root/pin fixtures 與 `run-integration.sh` 離線門通過；fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查全通過，全部測試不讀真實 Environment 或憑證 | 2026-11-04 PRD-92 focused gate；RUN_ID `p92-int-20261104t081337z`；`evidence ok`；實作 CI 待完成，本卡維持 remote-pending |
 
 **Acceptance criteria:**
 
@@ -6294,8 +6295,8 @@
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-pins.sh --pin-root-checkout-fixtures` 退出码 0，七类结果分别非零，前五类 canary 证明没有 GH/token 读取，后两类只在本地验证后使用 fake read。
-- [ ] `bash -n scripts/deploy/release-root.sh scripts/deploy/with-release-pins.sh scripts/deploy/check-release-pins.sh` 通过，全部离线 fixture 不读取真实 Environment。
+- [x] `scripts/deploy/check-release-pins.sh --pin-root-checkout-fixtures` 退出码 0，七类结果分别非零，前五类 canary 证明没有 GH/token 读取，后两类只在本地验证后使用 fake read。
+- [x] `bash -n scripts/deploy/release-root.sh scripts/deploy/with-release-pins.sh scripts/deploy/check-release-pins.sh` 通过，全部离线 fixture 不读取真实 Environment。
 
 **Full-suite trigger:** T-2：pin root checkout 与预期 SHA。
 

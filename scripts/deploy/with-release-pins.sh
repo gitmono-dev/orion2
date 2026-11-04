@@ -15,6 +15,7 @@ offline_fixtures() {
   work="$(mktemp -d "${SCRIPT_DIR}/../../target/tmp/prd86-wrapper.XXXXXX")"
   work="$(cd "${work}" && pwd)"
   trap "rm -rf -- '${work}'" EXIT
+  libra init "${work}/pin"
   mkdir -p "${work}/pin/scripts/deploy" "${work}/caller"
   cp "${SCRIPT_DIR}/with-release-pins.sh" "${work}/pin/scripts/deploy/with-release-pins.sh"
   cp "${SCRIPT_DIR}/release-root.sh" "${work}/pin/scripts/deploy/release-root.sh"
@@ -27,9 +28,11 @@ lines = content.splitlines()
 matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-pin-path')]
 assert len(matches) == 1
 lines[matches[0]] = lines[matches[0]].replace("--expected-owner 0", f"--expected-owner {sys.argv[2]}")
+matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-root')]
+assert len(matches) == 1
+lines[matches[0]] = lines[matches[0]].replace(" || fail", f" --expected-owner {sys.argv[2]} || fail")
 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
-  expected=0123456789abcdef0123456789abcdef01234567
   cat > "${work}/pin/scripts/deploy/gh-as.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -47,6 +50,8 @@ set -euo pipefail
 printf '%s|%s\n' "${BASH_SOURCE[0]}" "$*" >> "${FIXTURE_CALLS}"
 SH
   chmod 0755 "${work}/pin/scripts/deploy/"*.sh
+  (cd "${work}/pin" && libra add scripts/deploy && libra commit -m "fixture pin wrapper" && libra switch --detach HEAD)
+  expected="$(cd "${work}/pin" && libra rev-parse HEAD)"
   : > "${work}/calls"
   caller="$(cd "${work}/caller" && pwd)"
   before="$(cd "${work}/caller" && pwd)"
@@ -89,6 +94,7 @@ ROOT_CHECKER="${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh"
 [[ -x "${ROOT_CHECKER}" ]] || fail
 CALLER_ROOT="$(pwd -P)"
 "${ROOT_CHECKER}" --check-pin-path "${PIN_TOOL_ROOT}" --expected-owner 0 --caller-root "${CALLER_ROOT}" || fail
+"${ROOT_CHECKER}" --check-root "${PIN_TOOL_ROOT}" --expected-head "${ORION_EXPECTED_PIN_TOOL_SHA}" || fail
 
 GH_AS="${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh"
 CI_GREEN="${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh"

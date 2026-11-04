@@ -106,6 +106,19 @@ six rejection cases: wrong HEAD, dirty checkout, attached HEAD, symlink root,
 wrong owner and writable ancestors. The canary verifier runs only for the valid
 checkout.
 
+The authorization entrypoint also calls `--check-root` with the protected
+`ORION_EXPECTED_PIN_TOOL_SHA` before any gh-as or token access. A dirty or
+attached checkout, a missing or malformed expected SHA, or a HEAD mismatch is
+rejected locally. Only after these checks does it read `ORION_PIN_TOOL_SHA` from
+the production Environment and require the registered value to equal the same
+out-of-band SHA. A missing or mismatched Environment pin still fails closed.
+
+Run `check-release-pins.sh --pin-root-checkout-fixtures` for one valid checkout
+and seven result cases. The first five failures use a canary to prove no fake
+read occurs; the final two use a fake read only after local validation. Real
+fixture commits and explicit fixture UIDs keep these tests independent of real
+credentials and the production Environment.
+
 `rotate-release-pin.sh` runs only from the previous fixed root. The new root is
 an input to validate, never a source of executable registration tools. Both the
 CI-gated registration and its readback use the old root's gh-as. A candidate
