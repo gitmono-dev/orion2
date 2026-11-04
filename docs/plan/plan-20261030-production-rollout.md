@@ -6206,7 +6206,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** remote-pending / 空
 
 **Description:** 交付共享 `release-root.sh` 路径/权限校验并接入授权 wrapper，逐项拒绝不安全的信任根。
 
@@ -6216,7 +6216,9 @@
 
 | 事实 | 证据 |
 |---|---|
-| clean/detached 不能防止可写 root 或父目录被替换 | R19 root 权限审查 |
+| 合法根與相對路徑、symlink、caller 同根、錯誤 owner、可寫 root／父目錄及 wrapper canary 共八個場景通過；非 root fixture 使用真實 UID 與有界臨時根，不偽造 stat，失敗時無 GH/token 讀取 | `scripts/deploy/check-release-pins.sh --pin-root-path-fixtures` 輸出 `pin root path fixtures ok: 8` |
+| `bash -n` 通過，`run-integration.sh` 已納入離線門；既有 wrapper、rotation、pin、CI 與 identity fixtures 全通過 | 2026-11-04 PRD-91 focused gate |
+| canonical `/opt/orion2-tools/pin` 以 expected owner 0 通過實際路徑與祖先權限檢查；fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查全通過 | `release-root.sh --check-pin-path`；RUN_ID `p91-int-20261104t072954z`；`evidence ok`；實作 CI 待完成，本卡維持 remote-pending |
 
 **Acceptance criteria:**
 
@@ -6228,8 +6230,8 @@
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-pins.sh --pin-root-path-fixtures` 退出码 0，五类结果分别非零，canary 证明无 GH/token 读取；生产要求 root-owned，非 root fixture 使用显式 fixture owner 与安全边界，不伪造 stat。
-- [ ] `bash -n scripts/deploy/release-root.sh scripts/deploy/with-release-pins.sh scripts/deploy/check-release-pins.sh` 通过，`scripts/ci/run-integration.sh` 纳入该离线门。
+- [x] `scripts/deploy/check-release-pins.sh --pin-root-path-fixtures` 退出码 0，五类结果分别非零，canary 证明无 GH/token 读取；生产要求 root-owned，非 root fixture 使用显式 fixture owner 与安全边界，不伪造 stat。
+- [x] `bash -n scripts/deploy/release-root.sh scripts/deploy/with-release-pins.sh scripts/deploy/check-release-pins.sh` 通过，`scripts/ci/run-integration.sh` 纳入该离线门。
 
 **Full-suite trigger:** T-2：pin root 路径与权限。
 

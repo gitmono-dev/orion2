@@ -82,6 +82,18 @@ assertions run in their respective authorized steps, not against a new pin root
 with an old checkout SHA. The entrypoint does not change the working directory,
 bootstrap a root or register Environment variables.
 
+Before reading credentials or calling GitHub, the entrypoint runs
+`release-root.sh --check-pin-path` from the selected root. The root must be an
+absolute, non-symlink directory distinct from the caller. The root and every
+ancestor must be root-owned in production and must not be group- or
+world-writable. Relative paths, symlinks, caller-owned roots, unexpected owners
+and writable ancestors are rejected before gh-as or token access.
+
+Run `check-release-pins.sh --pin-root-path-fixtures` for eight path, ownership,
+permission and wrapper-canary checks. Non-root fixtures pass their real UID
+explicitly and use the repository's bounded temporary directory; they do not
+fake `stat` results or enable non-root production roots.
+
 `rotate-release-pin.sh` runs only from the previous fixed root. The new root is
 an input to validate, never a source of executable registration tools. Both the
 CI-gated registration and its readback use the old root's gh-as. A candidate

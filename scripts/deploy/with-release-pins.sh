@@ -17,6 +17,18 @@ offline_fixtures() {
   trap "rm -rf -- '${work}'" EXIT
   mkdir -p "${work}/pin/scripts/deploy" "${work}/caller"
   cp "${SCRIPT_DIR}/with-release-pins.sh" "${work}/pin/scripts/deploy/with-release-pins.sh"
+  cp "${SCRIPT_DIR}/release-root.sh" "${work}/pin/scripts/deploy/release-root.sh"
+  python3 - "${work}/pin/scripts/deploy/with-release-pins.sh" "$(id -u)" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+content = path.read_text(encoding="utf-8")
+lines = content.splitlines()
+matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-pin-path')]
+assert len(matches) == 1
+lines[matches[0]] = lines[matches[0]].replace("--expected-owner 0", f"--expected-owner {sys.argv[2]}")
+path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
   expected=0123456789abcdef0123456789abcdef01234567
   cat > "${work}/pin/scripts/deploy/gh-as.sh" <<'SH'
 #!/usr/bin/env bash
@@ -72,6 +84,11 @@ fi
 [[ -d "${PIN_TOOL_ROOT}" && ! -L "${PIN_TOOL_ROOT}" ]] || fail
 [[ "${SCRIPT_DIR}" == "${PIN_TOOL_ROOT}/scripts/deploy" ]] || fail
 [[ "${ORION_EXPECTED_PIN_TOOL_SHA:-}" =~ ${SHA_PATTERN} ]] || fail
+
+ROOT_CHECKER="${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh"
+[[ -x "${ROOT_CHECKER}" ]] || fail
+CALLER_ROOT="$(pwd -P)"
+"${ROOT_CHECKER}" --check-pin-path "${PIN_TOOL_ROOT}" --expected-owner 0 --caller-root "${CALLER_ROOT}" || fail
 
 GH_AS="${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh"
 CI_GREEN="${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh"

@@ -100,11 +100,73 @@ reject_sha() {
   [[ "${rc}" == "2" ]] || fail
 }
 
+pin_root_path_fixtures() {
+  local root work checker owner wrong_owner rc
+  root="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+  work="$(mktemp -d "${root}/target/tmp/prd91-pin-path.XXXXXX")"
+  work="$(cd "${work}" && pwd)"
+  trap "rm -rf -- '${work}'" EXIT
+  checker="${root}/scripts/deploy/release-root.sh"
+  owner="$(id -u)"
+  wrong_owner=$((owner + 1))
+  export FIXTURE_CANARY="${work}/gh-called"
+  mkdir -p "${work}/bin" "${work}/valid" "${work}/caller"
+  cat > "${work}/bin/gh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+: > "${FIXTURE_CANARY}"
+exit 99
+SH
+  chmod 0755 "${work}/bin/gh"
+  export PATH="${work}/bin:${PATH}"
+
+  "${checker}" --check-pin-path "${work}/valid" --expected-owner "${owner}" --caller-root "${work}/caller"
+  [[ ! -e "${FIXTURE_CANARY}" ]] || fail
+
+  reject_pin_path() {
+    set +e
+    "${checker}" "$@" >/dev/null 2>&1
+    rc=$?
+    set -e
+    [[ "${rc}" == "2" ]] || fail
+    [[ ! -e "${FIXTURE_CANARY}" ]] || fail
+  }
+
+  reject_pin_path --check-pin-path relative --expected-owner "${owner}" --caller-root "${work}/caller"
+  ln -s "${work}/valid" "${work}/linked"
+  reject_pin_path --check-pin-path "${work}/linked" --expected-owner "${owner}" --caller-root "${work}/caller"
+  reject_pin_path --check-pin-path "${work}/valid" --expected-owner "${owner}" --caller-root "${work}/valid"
+  reject_pin_path --check-pin-path "${work}/valid" --expected-owner "${wrong_owner}" --caller-root "${work}/caller"
+  chmod 0777 "${work}/valid"
+  reject_pin_path --check-pin-path "${work}/valid" --expected-owner "${owner}" --caller-root "${work}/caller"
+  chmod 0755 "${work}/valid"
+  mkdir -p "${work}/writable/child"
+  chmod 0777 "${work}/writable"
+  reject_pin_path --check-pin-path "${work}/writable/child" --expected-owner "${owner}" --caller-root "${work}/caller"
+  chmod 0755 "${work}/writable"
+
+  mkdir -p "${work}/wrapper/scripts/deploy"
+  cp "${root}/scripts/deploy/with-release-pins.sh" "${work}/wrapper/scripts/deploy/with-release-pins.sh"
+  cp "${checker}" "${work}/wrapper/scripts/deploy/release-root.sh"
+  for tool in gh-as.sh check-ci-green.sh check-release-pins.sh; do
+    cp "${work}/bin/gh" "${work}/wrapper/scripts/deploy/${tool}"
+  done
+  if (cd "${work}/wrapper" && PIN_TOOL_ROOT="${work}/wrapper" ORION_EXPECTED_PIN_TOOL_SHA=0123456789abcdef0123456789abcdef01234567 FIXTURE_CANARY="${FIXTURE_CANARY}" "${work}/wrapper/scripts/deploy/with-release-pins.sh") >/dev/null 2>&1; then
+    fail
+  fi
+  [[ ! -e "${FIXTURE_CANARY}" ]] || fail
+  printf 'pin root path fixtures ok: 8\n'
+}
+
 MODE="${1:-}"
 case "${MODE}" in
   --offline-fixtures)
     (( $# == 1 )) || fail
     offline_fixtures
+    ;;
+  --pin-root-path-fixtures)
+    (( $# == 1 )) || fail
+    pin_root_path_fixtures
     ;;
   --assert-gh-as)
     (( $# == 1 )) || fail
