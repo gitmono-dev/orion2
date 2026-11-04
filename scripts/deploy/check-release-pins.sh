@@ -246,9 +246,7 @@ generic_root_fixtures() {
   checker="${root}/scripts/deploy/release-root.sh"
   owner="$(id -u)"
   wrong_owner=$((owner + 1))
-  expected="$(cd "${root}" && libra rev-parse HEAD)"
   other_sha=0123456789abcdef0123456789abcdef01234567
-  [[ "${other_sha}" != "${expected}" ]] || other_sha=fedcba9876543210fedcba9876543210fedcba98
   export FIXTURE_CANARY="${work}/verifier-called"
   cat > "${work}/verifier.sh" <<'SH'
 #!/usr/bin/env bash
@@ -257,6 +255,8 @@ set -euo pipefail
 SH
   chmod 0755 "${work}/verifier.sh"
   libra clone "${root}" "${work}/valid"
+  expected="$(cd "${work}/valid" && libra rev-parse HEAD)"
+  [[ "${other_sha}" != "${expected}" ]] || other_sha=fedcba9876543210fedcba9876543210fedcba98
   (cd "${work}/valid" && libra switch --detach "${expected}")
 
   "${checker}" --check-root "${work}/valid" --expected-head "${expected}" --expected-owner "${owner}"
