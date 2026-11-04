@@ -151,6 +151,7 @@ run_step init "${SCRIPTS}/init-bucket.sh"
 run_step empty "${SCRIPTS}/assert-empty-db.sh"
 run_step roundtrip "${SCRIPTS}/object-roundtrip.sh"
 run_step pin-root-path-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --pin-root-path-fixtures
+run_step generic-root-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --generic-root-fixtures
 
 INFRA_LOG="${ARTIFACT}/infra_harness.log"
 if (( ORIG == 0 )); then

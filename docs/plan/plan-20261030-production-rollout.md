@@ -6961,7 +6961,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** remote-pending / 空
 
 **Description:** 为 `release-root.sh --check-root <root> --expected-head <sha>` 交付通用实现与独立 fixture，覆盖 release、resolver 与 installed 工具根。
 
@@ -6971,7 +6971,8 @@
 
 | 事实 | 证据 |
 |---|---|
-| 通用 root 接口若只有调用命令而没有实现与 fixture，无法作为验收门 | R21 root-interface 审查 |
+| 一個真實合法 clone 與 HEAD 錯配、dirty、attached、symlink、錯誤 owner、可寫祖先六類拒絕全通過；失敗時 canary verifier 未執行，顯式 fixture owner 使用真實 UID | `scripts/deploy/check-release-pins.sh --generic-root-fixtures` 輸出 `generic root fixtures ok: 7` |
+| `bash -n`、既有 pin-root path fixtures、介面調用快照與 `run-integration.sh` 離線門通過；fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查全通過 | 2026-11-04 PRD-103 focused gate；RUN_ID `p103-int-20261104t074851z`；`evidence ok`；實作 CI 待完成，本卡維持 remote-pending |
 
 **Acceptance criteria:**
 
@@ -6985,8 +6986,8 @@
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-pins.sh --generic-root-fixtures` 退出码 0，分别执行一个合法根与六类拒绝，canary 证明失败时不执行 verifier，支持 host root-owned 与显式 fixture owner 两种真实模式。
-- [ ] `bash -n scripts/deploy/release-root.sh scripts/deploy/check-release-pins.sh` 通过，`scripts/ci/run-integration.sh` 包含该离线门，接口快照与所有 `--check-root` 调用一致。
+- [x] `scripts/deploy/check-release-pins.sh --generic-root-fixtures` 退出码 0，分别执行一个合法根与六类拒绝，canary 证明失败时不执行 verifier，支持 host root-owned 与显式 fixture owner 两种真实模式。
+- [x] `bash -n scripts/deploy/release-root.sh scripts/deploy/check-release-pins.sh` 通过，`scripts/ci/run-integration.sh` 包含该离线门，接口快照与所有 `--check-root` 调用一致。
 
 **Full-suite trigger:** T-2：通用 root checkout 守门。
 

@@ -94,6 +94,18 @@ permission and wrapper-canary checks. Non-root fixtures pass their real UID
 explicitly and use the repository's bounded temporary directory; they do not
 fake `stat` results or enable non-root production roots.
 
+`release-root.sh --check-root <root> --expected-head <sha>` adds the generic
+checkout gate used by release, resolver and installed-tool verifiers. Before a
+verifier runs, the root must pass the same path and permission checks, be clean
+and detached, and have exactly the expected HEAD. Production defaults to owner
+UID 0. Fixtures may append `--expected-owner <uid>` with their real UID; this is
+an explicit test boundary, not an ambient production override.
+
+Run `check-release-pins.sh --generic-root-fixtures` for one valid real clone and
+six rejection cases: wrong HEAD, dirty checkout, attached HEAD, symlink root,
+wrong owner and writable ancestors. The canary verifier runs only for the valid
+checkout.
+
 `rotate-release-pin.sh` runs only from the previous fixed root. The new root is
 an input to validate, never a source of executable registration tools. Both the
 CI-gated registration and its readback use the old root's gh-as. A candidate
