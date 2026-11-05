@@ -317,6 +317,62 @@ fn openapi_operations_reference_adr_dtos() {
     }
 }
 
+fn error_statuses(operation: &Value) -> BTreeSet<String> {
+    operation["responses"]
+        .as_object()
+        .expect("responses")
+        .keys()
+        .filter(|status| !status.starts_with('2') && !status.starts_with('1'))
+        .cloned()
+        .collect()
+}
+
+fn status_set(statuses: &[&str]) -> BTreeSet<String> {
+    statuses.iter().map(|status| (*status).to_owned()).collect()
+}
+
+#[test]
+fn openapi_error_status_sets_match_adr() {
+    let doc = openapi_snapshot();
+    let paths = &doc["paths"];
+    let write = status_set(&["400", "401", "404", "409", "503"]);
+    let read = status_set(&["400", "401", "404"]);
+    assert_eq!(error_statuses(&paths["/v1/tasks"]["post"]), write);
+    assert_eq!(error_statuses(&paths["/v1/tasks/{task_id}"]["get"]), read);
+    assert_eq!(
+        error_statuses(&paths["/v1/tasks/{task_id}/retry"]["post"]),
+        write
+    );
+    assert_eq!(
+        error_statuses(&paths["/v1/attempts/{attempt_id}/logs"]["get"]),
+        read
+    );
+    assert_eq!(
+        error_statuses(&paths["/v1/attempts/{attempt_id}/targets"]["get"]),
+        read
+    );
+    for (path, method) in [
+        ("/v1/tasks", "post"),
+        ("/v1/tasks/{task_id}", "get"),
+        ("/v1/tasks/{task_id}/retry", "post"),
+        ("/v1/attempts/{attempt_id}/logs", "get"),
+        ("/v1/attempts/{attempt_id}/targets", "get"),
+    ] {
+        for (status, response) in paths[path][method]["responses"]
+            .as_object()
+            .expect("responses")
+        {
+            if status.starts_with('4') || status.starts_with('5') {
+                assert_eq!(
+                    response["content"]["application/json"]["schema"]["$ref"],
+                    "#/components/schemas/ErrorEnvelope",
+                    "{method} {path} {status}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn openapi_logs_stream_is_event_stream() {
     let doc = openapi_snapshot();

@@ -2846,7 +2846,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / locally-accepted
 
 **Description:** 每个 operation 的错误状态集合等于 ADR-BCP-04 为该路径列出的集合。一条验收是一次集合相等。
 
@@ -2860,15 +2860,15 @@
 
 **Acceptance criteria:**
 
-- [ ] `POST /v1/tasks` 的错误状态集合等于 ADR 为该路径列出的集合。
-- [ ] `GET /v1/tasks/{task_id}` 的错误状态集合等于 ADR 为该路径列出的集合。
-- [ ] retry 的错误状态集合等于 ADR 为该路径列出的集合。
-- [ ] logs GET 的错误状态集合等于 ADR 为该路径列出的集合。
-- [ ] targets GET 的错误状态集合等于 ADR 为该路径列出的集合。
+- [x] `POST /v1/tasks` 的错误状态集合等于 ADR 为该路径列出的集合。
+- [x] `GET /v1/tasks/{task_id}` 的错误状态集合等于 ADR 为该路径列出的集合。
+- [x] retry 的错误状态集合等于 ADR 为该路径列出的集合。
+- [x] logs GET 的错误状态集合等于 ADR 为该路径列出的集合。
+- [x] targets GET 的错误状态集合等于 ADR 为该路径列出的集合。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4334,6 +4334,7 @@
 | 2026-11-05 14:45:22 UTC | PT04-10 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test --workspace --no-fail-fast`；`cargo build --workspace --tests` | 退出码 0（全量除外）。wire_fixtures 6 passed；schema_snapshot 7 passed；rejection_cases 14 passed。全量只有 `orion-test-support --test blackbox` 6 failed：本机沙箱禁止建 socket（`bind loopback: Operation not permitted`），直接运行 fixture 二进制与 `python3` 建 socket 同样 EPERM，属环境限制，与本卡无关 | 本机，未推送。Acceptance 停在 locally-accepted |
 | 2026-11-05 14:54:08 UTC | PT04-42 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace --no-fail-fast`；`cargo build --workspace --tests` | 退出码 0（全量除外）。schema_snapshot 8 passed。全量只有 `orion-test-support --test blackbox` 6 failed：本机沙箱禁止建 socket（EPERM），与本卡无关 | 本机，未推送。Acceptance 停在 locally-accepted |
 | 2026-11-05 14:55:29 UTC | PT04-45 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot` | 退出码 0。schema_snapshot 9 passed。全量触发条件为 none，未跑全量 | 本机，未推送。Acceptance 停在 locally-accepted |
+| 2026-11-05 14:57:35 UTC | PT04-46 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot` | 退出码 0。schema_snapshot 10 passed。全量触发条件为 none，未跑全量 | 本机，未推送。Acceptance 停在 locally-accepted |
 
 ## 完成判据
 

@@ -1090,6 +1090,16 @@
             },
             "description": "SSE stream of log.chunk then log.complete"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request, header, or body (invalid_request)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1099,6 +1109,16 @@
               }
             },
             "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown resource or other environment (not_found)"
           }
         },
         "security": [
@@ -1165,6 +1185,16 @@
             },
             "description": "Target status page"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request, header, or body (invalid_request)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1174,6 +1204,16 @@
               }
             },
             "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown resource or other environment (not_found)"
           }
         },
         "security": [
@@ -1256,7 +1296,7 @@
                 }
               }
             },
-            "description": "Fail-closed contract error"
+            "description": "Invalid request, header, or body (invalid_request)"
           },
           "401": {
             "content": {
@@ -1267,6 +1307,36 @@
               }
             },
             "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown resource or other environment (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "State or idempotency conflict (conflict)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Queue full or storage unavailable (unavailable)"
           }
         },
         "security": [
@@ -1313,6 +1383,16 @@
             },
             "description": "Task with its latest attempt"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request, header, or body (invalid_request)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1322,6 +1402,16 @@
               }
             },
             "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown resource or other environment (not_found)"
           }
         },
         "security": [
@@ -1378,6 +1468,16 @@
             },
             "description": "New attempt accepted"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request, header, or body (invalid_request)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1387,6 +1487,36 @@
               }
             },
             "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown resource or other environment (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "State or idempotency conflict (conflict)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Queue full or storage unavailable (unavailable)"
           }
         },
         "security": [

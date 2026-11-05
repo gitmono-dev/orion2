@@ -61,6 +61,22 @@ fn error_response(description: &str) -> Value {
     })
 }
 
+fn invalid_request() -> Value {
+    error_response("Invalid request, header, or body (invalid_request)")
+}
+
+fn not_found() -> Value {
+    error_response("Unknown resource or other environment (not_found)")
+}
+
+fn conflict() -> Value {
+    error_response("State or idempotency conflict (conflict)")
+}
+
+fn unavailable() -> Value {
+    error_response("Queue full or storage unavailable (unavailable)")
+}
+
 fn unauthorized() -> Value {
     error_response("Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)")
 }
@@ -134,15 +150,11 @@ pub fn openapi_v1() -> Value {
                                 }
                             }
                         },
-                        "400": {
-                            "description": "Fail-closed contract error",
-                            "content": {
-                                "application/json": {
-                                    "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
-                                }
-                            }
-                        },
-                        "401": unauthorized()
+                        "400": invalid_request(),
+                        "401": unauthorized(),
+                        "404": not_found(),
+                        "409": conflict(),
+                        "503": unavailable()
                     }
                 }
             },
@@ -153,7 +165,9 @@ pub fn openapi_v1() -> Value {
                     "parameters": [path_id("task_id"), request_id_header()],
                     "responses": {
                         "200": json_response("Task with its latest attempt", "TaskGetResponse"),
-                        "401": unauthorized()
+                        "400": invalid_request(),
+                        "401": unauthorized(),
+                        "404": not_found()
                     }
                 }
             },
@@ -172,7 +186,11 @@ pub fn openapi_v1() -> Value {
                     },
                     "responses": {
                         "200": json_response("New attempt accepted", "RetryResponse"),
-                        "401": unauthorized()
+                        "400": invalid_request(),
+                        "401": unauthorized(),
+                        "404": not_found(),
+                        "409": conflict(),
+                        "503": unavailable()
                     }
                 }
             },
@@ -207,7 +225,9 @@ pub fn openapi_v1() -> Value {
                                 }
                             }
                         },
-                        "401": unauthorized()
+                        "400": invalid_request(),
+                        "401": unauthorized(),
+                        "404": not_found()
                     }
                 }
             },
@@ -235,7 +255,9 @@ pub fn openapi_v1() -> Value {
                     ],
                     "responses": {
                         "200": json_response("Target status page", "TargetStatusListResponse"),
-                        "401": unauthorized()
+                        "400": invalid_request(),
+                        "401": unauthorized(),
+                        "404": not_found()
                     }
                 }
             },
