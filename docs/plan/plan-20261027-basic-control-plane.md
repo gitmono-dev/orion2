@@ -517,7 +517,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / locally-accepted
 
 **Description:** 冻结两个 server JWT policy，并写 OpenAPI 的路径、401、必填 header 和 SSE content type。DTO 由 PT04-33 承接。security scheme 与 DTO 引用由 PT04-42、PT04-45 承接。错误状态集合由 PT04-46 承接。
 
@@ -531,20 +531,20 @@
 
 **Acceptance criteria:**
 
-- [ ] `SERVER_HTTP_JWT_POLICY` 等于 ADR-BCP-04 写出的那个值。
-- [ ] `SERVER_RUNNER_JWT_POLICY` 等于 ADR-BCP-04 写出的那个值。
-- [ ] OpenAPI 的 path 集合等于 ADR-BCP-04 的路径列表。
-- [ ] 受保护 operation 声明 401 响应。
-- [ ] 受保护 operation 声明必填 header `X-Request-Id`。
-- [ ] logs GET 的成功响应 content type 是 `text/event-stream`。
-- [ ] `TEST_JWT_POLICY.aud` 仍是 `orion.v1.scheduler`。
-- [ ] `POST /v1/tasks` 声明必填 header `Idempotency-Key`。
+- [x] `SERVER_HTTP_JWT_POLICY` 等于 ADR-BCP-04 写出的那个值。
+- [x] `SERVER_RUNNER_JWT_POLICY` 等于 ADR-BCP-04 写出的那个值。
+- [x] OpenAPI 的 path 集合等于 ADR-BCP-04 的路径列表。
+- [x] 受保护 operation 声明 401 响应。
+- [x] 受保护 operation 声明必填 header `X-Request-Id`。
+- [x] logs GET 的成功响应 content type 是 `text/event-stream`。
+- [x] `TEST_JWT_POLICY.aud` 仍是 `orion.v1.scheduler`。
+- [x] `POST /v1/tasks` 声明必填 header `Idempotency-Key`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-contracts --test wire_fixtures` 退出码是 0，摘要 passed 大于 0。
-- [ ] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
-- [ ] `cargo test -p orion-contracts --test rejection_cases` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test wire_fixtures` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test rejection_cases` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-1: 公开 HTTP 与 JWT 类型变化`
 
@@ -4330,7 +4330,8 @@
 | 2026-10-27 10:51:21 UTC | PT04-40 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 9 passed | 已推送 `d5d5ef2`。Acceptance 停在 locally-accepted |
 | 2026-10-27 10:56:25 UTC | PT04-55 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 12 passed | 已推送 `cad5560`。Acceptance 停在 locally-accepted |
 | 2026-10-27 11:02:44 UTC | PT04-02 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test -p orion-test-support --test fake_worker`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。wire_fixtures 4 passed；schema_snapshot 2 passed；rejection_cases 13 passed；fake_worker 8 passed。全量无失败 | 已推送 `cca9202`。Acceptance 停在 locally-accepted |
-| 2026-10-27 11:11:18 UTC | PT04-33 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。schema_snapshot 3 passed。全量无失败 | 本机，未推送。Acceptance 停在 locally-accepted |
+| 2026-10-27 11:11:18 UTC | PT04-33 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。schema_snapshot 3 passed。全量无失败 | 已推送 `d432999`。Acceptance 停在 locally-accepted |
+| 2026-11-05 14:45:22 UTC | PT04-10 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test --workspace --no-fail-fast`；`cargo build --workspace --tests` | 退出码 0（全量除外）。wire_fixtures 6 passed；schema_snapshot 7 passed；rejection_cases 14 passed。全量只有 `orion-test-support --test blackbox` 6 failed：本机沙箱禁止建 socket（`bind loopback: Operation not permitted`），直接运行 fixture 二进制与 `python3` 建 socket 同样 EPERM，属环境限制，与本卡无关 | 本机，未推送。Acceptance 停在 locally-accepted |
 
 ## 完成判据
 

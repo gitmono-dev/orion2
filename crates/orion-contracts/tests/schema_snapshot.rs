@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 
 use orion_contracts::{
     ErrorEnvelope, HealthResponse, INVENTORY, ImageObjectKey, JwtClaims, LogManifest,
-    LogManifestObjectKey, LogObjectKey, RetryRequest, RetryResponse, SseEvent, TargetStatusItem,
-    TargetStatusListResponse, TaskCreateRequest, TaskCreateResponse, TaskGetResponse, WsMessage,
-    openapi_v1, snapshot_path,
+    LogManifestObjectKey, LogObjectKey, OPENAPI_V1_OPERATIONS, OPENAPI_V1_PROTECTED_OPERATIONS,
+    RetryRequest, RetryResponse, SseEvent, TargetStatusItem, TargetStatusListResponse,
+    TaskCreateRequest, TaskCreateResponse, TaskGetResponse, WsMessage, openapi_v1, snapshot_path,
 };
 use serde_json::Value;
 
@@ -150,6 +150,108 @@ fn assert_fields(name: &str, expected: &[&str]) {
         .collect();
     let expected: BTreeSet<&str> = expected.iter().copied().collect();
     assert_eq!(fields, expected, "{name}");
+}
+
+const ADR_PATHS: &[&str] = &[
+    "/v1/health",
+    "/v1/tasks",
+    "/v1/tasks/{task_id}",
+    "/v1/tasks/{task_id}/retry",
+    "/v1/attempts/{attempt_id}/logs",
+    "/v1/attempts/{attempt_id}/targets",
+    "/v1/workers",
+];
+
+fn openapi_snapshot() -> Value {
+    let path = snapshot_path("openapi-orion-v1.json");
+    let text =
+        fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+    serde_json::from_str(&text).expect("openapi json")
+}
+
+fn required_header<'a>(operation: &'a Value, name: &str) -> Option<&'a Value> {
+    operation["parameters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|param| param["in"] == "header" && param["name"] == name)
+        .filter(|param| param["required"] == Value::Bool(true))
+}
+
+#[test]
+fn openapi_path_set_matches_adr() {
+    let doc = openapi_snapshot();
+    let paths: BTreeSet<&str> = doc["paths"]
+        .as_object()
+        .expect("paths")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let expected: BTreeSet<&str> = ADR_PATHS.iter().copied().collect();
+    assert_eq!(paths, expected);
+
+    let operations: BTreeSet<(&str, &str)> = doc["paths"]
+        .as_object()
+        .expect("paths")
+        .iter()
+        .flat_map(|(path, item)| {
+            item.as_object()
+                .expect("path item")
+                .keys()
+                .map(move |method| (path.as_str(), method.as_str()))
+        })
+        .collect();
+    let expected: BTreeSet<(&str, &str)> = OPENAPI_V1_OPERATIONS.iter().copied().collect();
+    assert_eq!(operations, expected);
+}
+
+#[test]
+fn openapi_protected_operations_declare_401_and_request_id() {
+    let doc = openapi_snapshot();
+    let protected: BTreeSet<(&str, &str)> =
+        OPENAPI_V1_PROTECTED_OPERATIONS.iter().copied().collect();
+    for (path, method) in OPENAPI_V1_OPERATIONS {
+        let operation = &doc["paths"][*path][*method];
+        assert!(operation.is_object(), "{method} {path}");
+        let is_protected = protected.contains(&(*path, *method));
+        assert_eq!(
+            operation["responses"].get("401").is_some(),
+            is_protected,
+            "401 on {method} {path}"
+        );
+        assert_eq!(
+            required_header(operation, "X-Request-Id").is_some(),
+            is_protected,
+            "X-Request-Id on {method} {path}"
+        );
+    }
+    assert!(!protected.contains(&("/v1/health", "get")));
+    assert_eq!(protected.len(), OPENAPI_V1_OPERATIONS.len() - 1);
+}
+
+#[test]
+fn openapi_logs_stream_is_event_stream() {
+    let doc = openapi_snapshot();
+    let content =
+        doc["paths"]["/v1/attempts/{attempt_id}/logs"]["get"]["responses"]["200"]["content"]
+            .as_object()
+            .expect("logs 200 content");
+    let types: Vec<&str> = content.keys().map(String::as_str).collect();
+    assert_eq!(types, vec!["text/event-stream"]);
+}
+
+#[test]
+fn openapi_idempotency_key_is_required_only_on_create() {
+    let doc = openapi_snapshot();
+    for (path, method) in OPENAPI_V1_OPERATIONS {
+        let operation = &doc["paths"][*path][*method];
+        let on_create = *path == "/v1/tasks" && *method == "post";
+        assert_eq!(
+            required_header(operation, "Idempotency-Key").is_some(),
+            on_create,
+            "Idempotency-Key on {method} {path}"
+        );
+    }
 }
 
 #[test]

@@ -35,6 +35,22 @@ pub const TEST_JWT_POLICY: JwtPolicy = JwtPolicy {
     max_ttl_secs: 900,
 };
 
+/// Server policy for protected HTTP routes. Each route still checks its own scope.
+pub const SERVER_HTTP_JWT_POLICY: JwtPolicy = JwtPolicy {
+    iss: "https://orion.test/issuer",
+    aud: "orion.v1.server",
+    allowed_scopes: &["task.write", "task.read", "log.read"],
+    max_ttl_secs: 900,
+};
+
+/// Server policy for the worker WebSocket `GET /v1/workers`.
+pub const SERVER_RUNNER_JWT_POLICY: JwtPolicy = JwtPolicy {
+    iss: "https://orion.test/issuer",
+    aud: "orion.v1.server",
+    allowed_scopes: &["runner.connect"],
+    max_ttl_secs: 900,
+};
+
 impl JwtClaims {
     pub fn example(now: i64) -> Self {
         Self {

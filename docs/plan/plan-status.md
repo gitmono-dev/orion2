@@ -25,7 +25,7 @@
 | PT04-55 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-40 |
 | PT04-02 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-55 |
 | PT04-33 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-02 |
-| PT04-10 | plan-20261027-basic-control-plane | pending | 空 | PT04-33 |
+| PT04-10 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-33 |
 | PT04-42 | plan-20261027-basic-control-plane | pending | 空 | PT04-10 |
 | PT04-45 | plan-20261027-basic-control-plane | pending | 空 | PT04-42 |
 | PT04-46 | plan-20261027-basic-control-plane | pending | 空 | PT04-45 |

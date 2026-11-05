@@ -11,6 +11,71 @@ fn schema_for<T: schemars::JsonSchema>() -> Value {
     serde_json::to_value(schemars::schema_for!(T)).expect("json schema value")
 }
 
+/// Every route of the control plane, in ADR-BCP-04 order: (path, method).
+pub const OPENAPI_V1_OPERATIONS: &[(&str, &str)] = &[
+    ("/v1/health", "get"),
+    ("/v1/tasks", "post"),
+    ("/v1/tasks/{task_id}", "get"),
+    ("/v1/tasks/{task_id}/retry", "post"),
+    ("/v1/attempts/{attempt_id}/logs", "get"),
+    ("/v1/attempts/{attempt_id}/targets", "get"),
+    ("/v1/workers", "get"),
+];
+
+/// Operations that require a Bearer JWT. Only `GET /v1/health` is public.
+pub const OPENAPI_V1_PROTECTED_OPERATIONS: &[(&str, &str)] = &[
+    ("/v1/tasks", "post"),
+    ("/v1/tasks/{task_id}", "get"),
+    ("/v1/tasks/{task_id}/retry", "post"),
+    ("/v1/attempts/{attempt_id}/logs", "get"),
+    ("/v1/attempts/{attempt_id}/targets", "get"),
+    ("/v1/workers", "get"),
+];
+
+fn error_response(description: &str) -> Value {
+    json!({
+        "description": description,
+        "content": {
+            "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+            }
+        }
+    })
+}
+
+fn unauthorized() -> Value {
+    error_response("Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)")
+}
+
+fn request_id_header() -> Value {
+    json!({
+        "name": "X-Request-Id",
+        "in": "header",
+        "required": true,
+        "description": "Caller request id. Must pass validate_id; echoed as error.request_id.",
+        "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
+    })
+}
+
+fn idempotency_key_header() -> Value {
+    json!({
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Create-only idempotency key.",
+        "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
+    })
+}
+
+fn path_id(name: &str) -> Value {
+    json!({
+        "name": name,
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
+    })
+}
+
 /// OpenAPI 3.1 document generated from the same Rust types as the JSON Schema snapshots.
 pub fn openapi_v1() -> Value {
     json!({
@@ -21,9 +86,18 @@ pub fn openapi_v1() -> Value {
             "description": "Frozen orion.v1 wire contracts. Not compatible with Mega /v2."
         },
         "paths": {
+            "/v1/health": {
+                "get": {
+                    "operationId": "getHealth",
+                    "responses": {
+                        "200": { "description": "Server is up" }
+                    }
+                }
+            },
             "/v1/tasks": {
                 "post": {
                     "operationId": "createTask",
+                    "parameters": [request_id_header(), idempotency_key_header()],
                     "requestBody": {
                         "required": true,
                         "content": {
@@ -48,7 +122,100 @@ pub fn openapi_v1() -> Value {
                                     "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
                                 }
                             }
+                        },
+                        "401": unauthorized()
+                    }
+                }
+            },
+            "/v1/tasks/{task_id}": {
+                "get": {
+                    "operationId": "getTask",
+                    "parameters": [path_id("task_id"), request_id_header()],
+                    "responses": {
+                        "200": { "description": "Task with its latest attempt" },
+                        "401": unauthorized()
+                    }
+                }
+            },
+            "/v1/tasks/{task_id}/retry": {
+                "post": {
+                    "operationId": "retryTask",
+                    "parameters": [path_id("task_id"), request_id_header()],
+                    "responses": {
+                        "200": { "description": "New attempt accepted" },
+                        "401": unauthorized()
+                    }
+                }
+            },
+            "/v1/attempts/{attempt_id}/logs": {
+                "get": {
+                    "operationId": "streamAttemptLogs",
+                    "parameters": [
+                        path_id("attempt_id"),
+                        request_id_header(),
+                        {
+                            "name": "after",
+                            "in": "query",
+                            "required": false,
+                            "description": "Resume cursor (decimal sequence).",
+                            "schema": { "type": "string" }
+                        },
+                        {
+                            "name": "Last-Event-ID",
+                            "in": "header",
+                            "required": false,
+                            "description": "SSE resume cursor. Must equal `after` when both are sent.",
+                            "schema": { "type": "string" }
                         }
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "SSE stream of log.chunk then log.complete",
+                            "content": {
+                                "text/event-stream": {
+                                    "schema": { "type": "string" }
+                                }
+                            }
+                        },
+                        "401": unauthorized()
+                    }
+                }
+            },
+            "/v1/attempts/{attempt_id}/targets": {
+                "get": {
+                    "operationId": "listAttemptTargets",
+                    "parameters": [
+                        path_id("attempt_id"),
+                        request_id_header(),
+                        {
+                            "name": "limit",
+                            "in": "query",
+                            "required": false,
+                            "description": "Page size, default 50, range 1..=100.",
+                            "schema": { "type": "integer", "minimum": 1, "maximum": 100 }
+                        },
+                        {
+                            "name": "cursor",
+                            "in": "query",
+                            "required": false,
+                            "description": "Opaque `updated_at|status_id` cursor from next_cursor.",
+                            "schema": { "type": "string" }
+                        }
+                    ],
+                    "responses": {
+                        "200": { "description": "Target status page" },
+                        "401": unauthorized()
+                    }
+                }
+            },
+            "/v1/workers": {
+                "get": {
+                    "operationId": "connectWorker",
+                    "description": "WebSocket upgrade for workers. Frames are WsMessage.",
+                    "parameters": [request_id_header()],
+                    "responses": {
+                        "101": { "description": "Switching to the worker WebSocket" },
+                        "401": unauthorized()
                     }
                 }
             }

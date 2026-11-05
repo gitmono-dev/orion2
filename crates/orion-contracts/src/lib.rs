@@ -22,9 +22,11 @@ pub use http::{
     TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
 };
 pub use inventory::{INVENTORY, InventoryItem, fixture_path, snapshot_path};
-pub use jwt::{JwtClaims, JwtPolicy, TEST_JWT_POLICY};
+pub use jwt::{
+    JwtClaims, JwtPolicy, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, TEST_JWT_POLICY,
+};
 pub use object_key::{ImageObjectKey, LogManifest, LogManifestObjectKey, LogObjectKey};
-pub use openapi::openapi_v1;
+pub use openapi::{OPENAPI_V1_OPERATIONS, OPENAPI_V1_PROTECTED_OPERATIONS, openapi_v1};
 pub use schema::{
     ORION_V1_NAMESPACE, ORION_V1_SCHEMA_VERSION, SchemaVersion, schema_version,
     validate_schema_version,
