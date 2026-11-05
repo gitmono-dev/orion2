@@ -2721,7 +2721,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / locally-accepted
 
 **Description:** 为受保护 operation 声明 bearer security scheme。health 不要求 security。
 
@@ -2735,18 +2735,18 @@
 
 **Acceptance criteria:**
 
-- [ ] components 里存在 HTTP bearer security scheme。
-- [ ] `POST /v1/tasks` 的 security 引用该 scheme。
-- [ ] `GET /v1/tasks/{task_id}` 的 security 引用该 scheme。
-- [ ] retry operation 的 security 引用该 scheme。
-- [ ] logs GET 的 security 引用该 scheme。
-- [ ] targets GET 的 security 引用该 scheme。
-- [ ] health GET 不声明 security。
-- [ ] `GET /v1/workers` 的 security 引用 bearer scheme。
+- [x] components 里存在 HTTP bearer security scheme。
+- [x] `POST /v1/tasks` 的 security 引用该 scheme。
+- [x] `GET /v1/tasks/{task_id}` 的 security 引用该 scheme。
+- [x] retry operation 的 security 引用该 scheme。
+- [x] logs GET 的 security 引用该 scheme。
+- [x] targets GET 的 security 引用该 scheme。
+- [x] health GET 不声明 security。
+- [x] `GET /v1/workers` 的 security 引用 bearer scheme。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-1: OpenAPI security`
 
@@ -4332,6 +4332,7 @@
 | 2026-10-27 11:02:44 UTC | PT04-02 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test -p orion-test-support --test fake_worker`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。wire_fixtures 4 passed；schema_snapshot 2 passed；rejection_cases 13 passed；fake_worker 8 passed。全量无失败 | 已推送 `cca9202`。Acceptance 停在 locally-accepted |
 | 2026-10-27 11:11:18 UTC | PT04-33 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。schema_snapshot 3 passed。全量无失败 | 已推送 `d432999`。Acceptance 停在 locally-accepted |
 | 2026-11-05 14:45:22 UTC | PT04-10 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test --workspace --no-fail-fast`；`cargo build --workspace --tests` | 退出码 0（全量除外）。wire_fixtures 6 passed；schema_snapshot 7 passed；rejection_cases 14 passed。全量只有 `orion-test-support --test blackbox` 6 failed：本机沙箱禁止建 socket（`bind loopback: Operation not permitted`），直接运行 fixture 二进制与 `python3` 建 socket 同样 EPERM，属环境限制，与本卡无关 | 本机，未推送。Acceptance 停在 locally-accepted |
+| 2026-11-05 14:54:08 UTC | PT04-42 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace --no-fail-fast`；`cargo build --workspace --tests` | 退出码 0（全量除外）。schema_snapshot 8 passed。全量只有 `orion-test-support --test blackbox` 6 failed：本机沙箱禁止建 socket（EPERM），与本卡无关 | 本机，未推送。Acceptance 停在 locally-accepted |
 
 ## 完成判据
 

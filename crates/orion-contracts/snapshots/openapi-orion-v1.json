@@ -712,6 +712,13 @@
         ],
         "title": "WsMessage"
       }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "bearerFormat": "JWT",
+        "scheme": "bearer",
+        "type": "http"
+      }
     }
   },
   "info": {
@@ -786,7 +793,12 @@
             },
             "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/v1/attempts/{attempt_id}/targets": {
@@ -849,7 +861,12 @@
             },
             "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/v1/health": {
@@ -930,7 +947,12 @@
             },
             "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/v1/tasks/{task_id}": {
@@ -973,7 +995,12 @@
             },
             "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/v1/tasks/{task_id}/retry": {
@@ -1016,7 +1043,12 @@
             },
             "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/v1/workers": {
@@ -1050,7 +1082,12 @@
             },
             "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     }
   }

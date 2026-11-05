@@ -230,6 +230,38 @@ fn openapi_protected_operations_declare_401_and_request_id() {
 }
 
 #[test]
+fn openapi_bearer_security_scheme_covers_exactly_protected_operations() {
+    let doc = openapi_snapshot();
+    let scheme = &doc["components"]["securitySchemes"]["bearerAuth"];
+    assert_eq!(scheme["type"], "http");
+    assert_eq!(scheme["scheme"], "bearer");
+    assert!(doc.get("security").is_none(), "no root-level security");
+
+    let protected: BTreeSet<(&str, &str)> =
+        OPENAPI_V1_PROTECTED_OPERATIONS.iter().copied().collect();
+    for (path, method) in OPENAPI_V1_OPERATIONS {
+        let operation = &doc["paths"][*path][*method];
+        assert!(operation.is_object(), "{method} {path}");
+        if protected.contains(&(*path, *method)) {
+            assert_eq!(
+                operation["security"],
+                serde_json::json!([{ "bearerAuth": [] }]),
+                "security on {method} {path}"
+            );
+        } else {
+            assert!(
+                operation.get("security").is_none(),
+                "{method} {path} must not declare security"
+            );
+        }
+    }
+    assert_eq!(
+        doc["paths"]["/v1/workers"]["get"]["security"],
+        serde_json::json!([{ "bearerAuth": [] }])
+    );
+}
+
+#[test]
 fn openapi_logs_stream_is_event_stream() {
     let doc = openapi_snapshot();
     let content =
