@@ -261,6 +261,62 @@ fn openapi_bearer_security_scheme_covers_exactly_protected_operations() {
     );
 }
 
+fn schema_ref(value: &Value) -> &str {
+    value["content"]["application/json"]["schema"]["$ref"]
+        .as_str()
+        .expect("json $ref")
+}
+
+#[test]
+fn openapi_operations_reference_adr_dtos() {
+    let doc = openapi_snapshot();
+    let paths = &doc["paths"];
+    let ok = |path: &str, method: &str| &paths[path][method]["responses"]["200"];
+    assert_eq!(
+        schema_ref(ok("/v1/health", "get")),
+        "#/components/schemas/HealthResponse"
+    );
+    assert_eq!(
+        schema_ref(&paths["/v1/tasks"]["post"]["requestBody"]),
+        "#/components/schemas/TaskCreateRequest"
+    );
+    assert_eq!(
+        schema_ref(ok("/v1/tasks", "post")),
+        "#/components/schemas/TaskCreateResponse"
+    );
+    assert_eq!(
+        schema_ref(ok("/v1/tasks/{task_id}", "get")),
+        "#/components/schemas/TaskGetResponse"
+    );
+    assert_eq!(
+        schema_ref(&paths["/v1/tasks/{task_id}/retry"]["post"]["requestBody"]),
+        "#/components/schemas/RetryRequest"
+    );
+    assert_eq!(
+        schema_ref(ok("/v1/tasks/{task_id}/retry", "post")),
+        "#/components/schemas/RetryResponse"
+    );
+    assert_eq!(
+        schema_ref(ok("/v1/attempts/{attempt_id}/targets", "get")),
+        "#/components/schemas/TargetStatusListResponse"
+    );
+    for name in [
+        "HealthResponse",
+        "TaskCreateRequest",
+        "TaskCreateResponse",
+        "TaskGetResponse",
+        "RetryRequest",
+        "RetryResponse",
+        "TargetStatusListResponse",
+        "TargetStatusItem",
+    ] {
+        assert!(
+            doc["components"]["schemas"].get(name).is_some(),
+            "component {name}"
+        );
+    }
+}
+
 #[test]
 fn openapi_logs_stream_is_event_stream() {
     let doc = openapi_snapshot();

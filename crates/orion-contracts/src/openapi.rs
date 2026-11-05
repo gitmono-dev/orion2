@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
 
 use crate::error::ErrorEnvelope;
-use crate::http::{TaskCreateRequest, TaskCreateResponse};
+use crate::http::{
+    HealthResponse, RetryRequest, RetryResponse, TargetStatusItem, TargetStatusListResponse,
+    TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
+};
 use crate::jwt::JwtClaims;
 use crate::object_key::{ImageObjectKey, LogManifest, LogManifestObjectKey, LogObjectKey};
 use crate::sse::SseEvent;
@@ -31,6 +34,17 @@ pub const OPENAPI_V1_PROTECTED_OPERATIONS: &[(&str, &str)] = &[
     ("/v1/attempts/{attempt_id}/targets", "get"),
     ("/v1/workers", "get"),
 ];
+
+fn json_response(description: &str, schema: &str) -> Value {
+    json!({
+        "description": description,
+        "content": {
+            "application/json": {
+                "schema": { "$ref": format!("#/components/schemas/{schema}") }
+            }
+        }
+    })
+}
 
 fn bearer_security() -> Value {
     json!([{ "bearerAuth": [] }])
@@ -94,7 +108,7 @@ pub fn openapi_v1() -> Value {
                 "get": {
                     "operationId": "getHealth",
                     "responses": {
-                        "200": { "description": "Server is up" }
+                        "200": json_response("Server is up", "HealthResponse")
                     }
                 }
             },
@@ -138,7 +152,7 @@ pub fn openapi_v1() -> Value {
                     "security": bearer_security(),
                     "parameters": [path_id("task_id"), request_id_header()],
                     "responses": {
-                        "200": { "description": "Task with its latest attempt" },
+                        "200": json_response("Task with its latest attempt", "TaskGetResponse"),
                         "401": unauthorized()
                     }
                 }
@@ -148,8 +162,16 @@ pub fn openapi_v1() -> Value {
                     "operationId": "retryTask",
                     "security": bearer_security(),
                     "parameters": [path_id("task_id"), request_id_header()],
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": { "$ref": "#/components/schemas/RetryRequest" }
+                            }
+                        }
+                    },
                     "responses": {
-                        "200": { "description": "New attempt accepted" },
+                        "200": json_response("New attempt accepted", "RetryResponse"),
                         "401": unauthorized()
                     }
                 }
@@ -212,7 +234,7 @@ pub fn openapi_v1() -> Value {
                         }
                     ],
                     "responses": {
-                        "200": { "description": "Target status page" },
+                        "200": json_response("Target status page", "TargetStatusListResponse"),
                         "401": unauthorized()
                     }
                 }
@@ -241,6 +263,12 @@ pub fn openapi_v1() -> Value {
             "schemas": {
                 "TaskCreateRequest": schema_for::<TaskCreateRequest>(),
                 "TaskCreateResponse": schema_for::<TaskCreateResponse>(),
+                "HealthResponse": schema_for::<HealthResponse>(),
+                "TaskGetResponse": schema_for::<TaskGetResponse>(),
+                "RetryRequest": schema_for::<RetryRequest>(),
+                "RetryResponse": schema_for::<RetryResponse>(),
+                "TargetStatusItem": schema_for::<TargetStatusItem>(),
+                "TargetStatusListResponse": schema_for::<TargetStatusListResponse>(),
                 "ErrorEnvelope": schema_for::<ErrorEnvelope>(),
                 "WsMessage": schema_for::<WsMessage>(),
                 "SseEvent": schema_for::<SseEvent>(),

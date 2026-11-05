@@ -2784,7 +2784,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / locally-accepted
 
 **Description:** 每个成功响应或请求体引用 ADR 中的 DTO。
 
@@ -2798,17 +2798,17 @@
 
 **Acceptance criteria:**
 
-- [ ] health 的 200 响应引用 HealthResponse。
-- [ ] `POST /v1/tasks` 的请求体引用 TaskCreateRequest。
-- [ ] `POST /v1/tasks` 的 200 响应引用 TaskCreateResponse。
-- [ ] `GET /v1/tasks/{task_id}` 的 200 响应引用 TaskGetResponse。
-- [ ] retry 的请求体引用 RetryRequest。
-- [ ] retry 的 200 响应引用 RetryResponse。
-- [ ] targets GET 的 200 响应引用 TargetStatusListResponse。
+- [x] health 的 200 响应引用 HealthResponse。
+- [x] `POST /v1/tasks` 的请求体引用 TaskCreateRequest。
+- [x] `POST /v1/tasks` 的 200 响应引用 TaskCreateResponse。
+- [x] `GET /v1/tasks/{task_id}` 的 200 响应引用 TaskGetResponse。
+- [x] retry 的请求体引用 RetryRequest。
+- [x] retry 的 200 响应引用 RetryResponse。
+- [x] targets GET 的 200 响应引用 TargetStatusListResponse。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-contracts --test schema_snapshot` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4333,6 +4333,7 @@
 | 2026-10-27 11:11:18 UTC | PT04-33 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。schema_snapshot 3 passed。全量无失败 | 已推送 `d432999`。Acceptance 停在 locally-accepted |
 | 2026-11-05 14:45:22 UTC | PT04-10 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test --workspace --no-fail-fast`；`cargo build --workspace --tests` | 退出码 0（全量除外）。wire_fixtures 6 passed；schema_snapshot 7 passed；rejection_cases 14 passed。全量只有 `orion-test-support --test blackbox` 6 failed：本机沙箱禁止建 socket（`bind loopback: Operation not permitted`），直接运行 fixture 二进制与 `python3` 建 socket 同样 EPERM，属环境限制，与本卡无关 | 本机，未推送。Acceptance 停在 locally-accepted |
 | 2026-11-05 14:54:08 UTC | PT04-42 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace --no-fail-fast`；`cargo build --workspace --tests` | 退出码 0（全量除外）。schema_snapshot 8 passed。全量只有 `orion-test-support --test blackbox` 6 failed：本机沙箱禁止建 socket（EPERM），与本卡无关 | 本机，未推送。Acceptance 停在 locally-accepted |
+| 2026-11-05 14:55:29 UTC | PT04-45 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot` | 退出码 0。schema_snapshot 9 passed。全量触发条件为 none，未跑全量 | 本机，未推送。Acceptance 停在 locally-accepted |
 
 ## 完成判据
 
