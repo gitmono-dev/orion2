@@ -1,0 +1,55 @@
+groups:
+  - name: orion2-dependency-startup
+    rules:
+      - alert: Orion Database Outage
+        expr: increase(orion_monitor_signals_total{type="dependency",dependency_kind="db",status="unavailable"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+          dependency_kind: db
+        annotations:
+          summary: A database dependency failure was reported.
+          recovery: Resolves after five minutes without a new unavailable database signal.
+      - alert: Orion S3 Outage
+        expr: increase(orion_monitor_signals_total{type="dependency",dependency_kind="s3",status="unavailable"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+          dependency_kind: s3
+        annotations:
+          summary: An object-store dependency failure was reported.
+          recovery: Resolves after five minutes without a new unavailable object-store signal.
+      - alert: Orion Startup Failure
+        expr: increase(orion_monitor_signals_total{type="container_exit",status="stopped"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: A monitored container exited; inspect whether startup failed.
+          recovery: Resolves after five minutes without a new stopped-container signal.
+      - alert: Orion Restart Exhaustion
+        expr: increase(orion_monitor_signals_total{type="container_restart"}[15m]) >= 3
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: A monitored container restarted at least three times in fifteen minutes.
+          recovery: Resolves when the trailing fifteen-minute window contains fewer than three restarts.
+  - name: orion2-readiness-shutdown
+    rules:
+      - alert: Orion Readiness Failure
+        expr: probe_success == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Blackbox readiness has failed continuously for one minute.
+          recovery: Resolves when probe_success returns to one.
+      - alert: Orion Shutdown Deadline
+        expr: increase(orion_monitor_signals_total{type="shutdown_deadline",status="deadline"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: A monitored container exceeded its shutdown deadline.
+          recovery: Resolves after five minutes without a new shutdown-deadline signal.

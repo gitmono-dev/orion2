@@ -9,14 +9,11 @@ adapters.
 ## Surfaces
 
 - Schema helper: `schema_version()` / `validate_schema_version`
-- HTTP: `GET /v1/health`, `POST /v1/tasks`, `GET /v1/tasks/{task_id}`,
-  `POST /v1/tasks/{task_id}/retry`, `GET /v1/attempts/{attempt_id}/logs` (SSE),
-  `GET /v1/attempts/{attempt_id}/targets`, `GET /v1/workers` (WebSocket)
+- HTTP: health, task create/get/retry, attempt logs/targets, and worker upgrade contracts
 - Error envelope
 - WS: `register`, `heartbeat`, `task`, `ack`, `output`, `complete`, `target_status`
-- SSE: `log.chunk`, `log.complete` with cursor/sequence
-- JWT claims: `iss`, `aud`, `sub`, `environment_id`, `scope`, `exp`, `nbf`, `jti`
-- JWT policies: `TEST_JWT_POLICY`, `SERVER_HTTP_JWT_POLICY`, `SERVER_RUNNER_JWT_POLICY`
+- SSE: `log.chunk`, `log.complete` with cursor/sequence and `text/event-stream` OpenAPI content
+- JWT claims and scheduler, server HTTP, and server runner policies
 - Object key: `environment/{id}/build/{attempt}/log/{sequence}.json`
 - Image object key: `environment/{environment_id}/image/{image_id}/sha256/{hex64}`
 

@@ -11,6 +11,7 @@ Servers and MegaUI consume these types; they must not fork wire JSON.
 | ID | Surface | Success fixture | Rejection fixture | Snapshot | Test target |
 |---|---|---|---|---|---|
 | http.post.v1.tasks | `POST /v1/tasks` | `fixtures/http/task.create.success.json` | `fixtures/http/task.create.rejection.empty-targets.json` | `snapshots/schema.http.task-create-request.json` | `wire_fixtures` |
+| http.get.v1.ready | `GET /v1/ready` (loopback only) | `fixtures/http/ready.success.json` | `fixtures/http/ready.unavailable.json` | `snapshots/schema.http.ready-response.json` | `wire_fixtures` |
 | error.envelope | error envelope | `fixtures/error/envelope.success.json` | `fixtures/error/envelope.rejection.missing-code.json` | `snapshots/schema.error-envelope.json` | `schema_snapshot` |
 | error.conflict | persistence conflict | `fixtures/error/conflict.success.json` | `fixtures/error/envelope.rejection.missing-code.json` | `snapshots/schema.error-envelope.json` | `rejection_cases` |
 | error.not_found | persistence not found | `fixtures/error/not_found.success.json` | `fixtures/error/envelope.rejection.missing-code.json` | `snapshots/schema.error-envelope.json` | `rejection_cases` |
@@ -26,45 +27,46 @@ Servers and MegaUI consume these types; they must not fork wire JSON.
 | sse.log.chunk | SSE `log.chunk` | `fixtures/sse/log.chunk.success.json` | `fixtures/sse/log.chunk.rejection.sequence-zero.json` | `snapshots/schema.sse-event.json` | `wire_fixtures` |
 | sse.log.complete | SSE `log.complete` | `fixtures/sse/log.complete.success.json` | `fixtures/sse/resume.rejection.illegal-cursor.json` | `snapshots/schema.sse-event.json` | `wire_fixtures` |
 | jwt.claims | JWT claims | `fixtures/jwt/claims.success.json` | `fixtures/jwt/expired.rejection.json` | `snapshots/schema.jwt-claims.json` | `rejection_cases` |
-| jwt.server.http | server HTTP JWT claims | `fixtures/jwt/server-http.success.json` | `fixtures/jwt/server-scheduler-aud.rejection.json` | `snapshots/schema.jwt-claims.json` | `rejection_cases` |
-| jwt.server.runner | server runner JWT claims | `fixtures/jwt/server-runner.success.json` | `fixtures/jwt/server-runner-scope.rejection.json` | `snapshots/schema.jwt-claims.json` | `rejection_cases` |
+| jwt.server_http | server HTTP JWT claims | `fixtures/jwt/server-http.success.json` | `fixtures/jwt/scope.rejection.json` | `snapshots/schema.jwt-claims.json` | `wire_fixtures` |
+| jwt.server_runner | server runner JWT claims | `fixtures/jwt/server-runner.success.json` | `fixtures/jwt/scope.rejection.json` | `snapshots/schema.jwt-claims.json` | `wire_fixtures` |
 | object_key.log | `environment/{id}/build/{attempt}/log/{sequence}.json` | `fixtures/object-key/log.success.json` | `fixtures/object-key/traversal.rejection.json` | `snapshots/schema.object-key.json` | `rejection_cases` |
 | object_key.log.manifest | `environment/{id}/build/{attempt}/log/manifest.json` | `fixtures/object-key/log.manifest.success.json` | `fixtures/object-key/log.manifest.traversal.rejection.json` | `snapshots/schema.log-manifest-object-key.json` | `rejection_cases` |
 | log.manifest | compact log manifest JSON | `fixtures/log/manifest.success.json` | `fixtures/log/manifest.rejection.sequence-zero.json` | `snapshots/schema.log-manifest.json` | `rejection_cases` |
 | sse.encode | SSE `id`/`event`/`data` frame | `fixtures/sse/log.chunk.success.json` | `fixtures/sse/log.chunk.rejection.sequence-zero.json` | `snapshots/schema.sse-event.json` | `wire_fixtures` |
 | object_key.image | `environment/{environment_id}/image/{image_id}/sha256/{hex64}` | `fixtures/object-key/image.success.json` | `fixtures/object-key/image.traversal.rejection.json` | `snapshots/schema.image-object-key.json` | `rejection_cases` |
 
-## HTTP routes
+## HTTP contract
 
-| Method | Path | Auth | Required headers | Success |
-|---|---|---|---|---|
-| GET | `/v1/health` | none | none | 200 JSON |
-| POST | `/v1/tasks` | Bearer, scope `task.write` | `X-Request-Id`, `Idempotency-Key` | 200 JSON |
-| GET | `/v1/tasks/{task_id}` | Bearer, scope `task.read` | `X-Request-Id` | 200 JSON |
-| POST | `/v1/tasks/{task_id}/retry` | Bearer, scope `task.write` | `X-Request-Id` | 200 JSON |
-| GET | `/v1/attempts/{attempt_id}/logs` | Bearer, scope `log.read` | `X-Request-Id` | 200 `text/event-stream` |
-| GET | `/v1/attempts/{attempt_id}/targets` | Bearer, scope `task.read` | `X-Request-Id` | 200 JSON |
-| GET | `/v1/workers` (WebSocket) | Bearer, scope `runner.connect` | `X-Request-Id` | 101 |
+Business paths are `GET /v1/health`, `POST /v1/tasks`,
+`GET /v1/tasks/{task_id}`, `POST /v1/tasks/{task_id}/retry`,
+`GET /v1/attempts/{attempt_id}/logs`, `GET /v1/attempts/{attempt_id}/targets`,
+and `GET /v1/workers` (WebSocket). Health is public. The other business
+operations declare a 401 response and require `X-Request-Id`; create also
+requires `Idempotency-Key`. The logs success response is `text/event-stream`.
 
-Every protected operation declares a 401 `ErrorEnvelope` response. A JWT or
-scope failure uses `error.code` `invalid_jwt`. A missing or illegal
-`X-Request-Id` is a 400 with `error.code` `invalid_request`. When the header is
-legal, `error.request_id` echoes it.
+The server also provides `GET /v1/ready` only to loopback clients. It uses the
+cached startup result, `SELECT 1`, and the readiness sentinel HeadObject probe.
+It returns 200 with `status=ready`, or 503 with `status=unavailable`, without
+dependency addresses, credentials, payloads, or log bodies. These probes do not
+rerun migration or write business data or objects.
 
-## JWT policies
+The production proxy exposes only the business paths above. `/v1/ready` and
+every other path return 404 without reaching the server. Database, bucket, and
+upstream listeners are not public proxy targets. The proxy listen address must
+be an approved private address; there is no public bridge-port mapping.
 
-| Policy | `iss` | `aud` | Scopes | `max_ttl_secs` |
-|---|---|---|---|---|
-| `TEST_JWT_POLICY` | `https://orion.test/issuer` | `orion.v1.scheduler` | `runner.dispatch` | 900 |
-| `SERVER_HTTP_JWT_POLICY` | `https://orion.test/issuer` | `orion.v1.server` | `task.write`, `task.read`, `log.read` | 900 |
-| `SERVER_RUNNER_JWT_POLICY` | `https://orion.test/issuer` | `orion.v1.server` | `runner.connect` | 900 |
-
-The server verifies HS256 only, then runs `JwtClaims::validate` with the
-matching policy, then checks the route scope. Any other scope is a 401.
+`SERVER_HTTP_JWT_POLICY` and `SERVER_RUNNER_JWT_POLICY` use issuer
+`https://orion.test/issuer`, audience `orion.v1.server`, HS256, and a 900-second
+maximum TTL. HTTP scopes are `task.write`, `task.read`, and `log.read`; the
+runner scope is `runner.connect`. `TEST_JWT_POLICY` remains audience
+`orion.v1.scheduler` with scope `runner.dispatch`.
 
 ## HTTP DTOs
 
 `HealthResponse` fields: `namespace`, `version`, `status`.
+
+`ReadyResponse` fields: `namespace`, `version`, `status`; `status` is `ready`
+or `unavailable` and is used for the loopback 200 and 503 responses.
 
 `TaskGetResponse` fields: `namespace`, `version`, `task_id`, `attempt_id`, `status`, `targets`, `created_at`, `updated_at`.
 
@@ -87,11 +89,16 @@ Timestamps are RFC3339 strings. `orion-contracts` does not depend on `chrono`.
 `attempt_id`, `lease_id`, `target_path`, `target_package`, `target_name`,
 `target_configuration`, `category`, `identifier`, `action`, `status`.
 
+The first frame must be a valid register within 5 seconds. Only one connected
+session is allowed per worker and environment; duplicate sessions are rejected.
+The server-generated register audit request ID is distinct from the session ID,
+and `credential_id` equals `worker_id`.
+
 OpenAPI snapshot: `crates/orion-contracts/snapshots/openapi-orion-v1.json`.
 
 JWT fixtures are claims JSON only. They use the test issuer `https://orion.test/issuer` and must not include signing keys. Service tokens are short-lived (`exp - nbf <= 900`).
 
-SSE resume: the event `cursor` equals the decimal `sequence`. Clients resume with that cursor; `01`, empty, and non-digits are rejected.
+SSE resume: the event `cursor` equals the decimal `sequence`. Clients resume with `after=<cursor>` or the same `Last-Event-ID`; when both are present they must match or the response is 400. `01`, empty, and non-digits are rejected. History is read in pages of at most 50 events, live events are deduplicated by event type and sequence, and `log.complete` is emitted once even when it shares the last chunk's sequence. A resume cursor suppresses replayed chunks, not the distinct completion event. Hub lag emits an `unavailable` error frame and ends the stream for a subsequent resume.
 
 Object keys reject `..`, absolute prefixes, extra segments, leading-zero sequences, environment-boundary mismatch, and image keys that are not `sha256/{hex64}`. Manifest keys use `.../log/manifest.json` and never embed a chunk-key list; `last_sequence` must be >= 1.
 

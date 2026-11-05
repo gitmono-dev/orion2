@@ -157,7 +157,7 @@ assert_prefix_absent() {
     exit 1
   fi
   load_manifest
-  listed="$(compose exec -T rustfs-init /bin/sh -c "mc ls rustfs/${ORION_TEST_S3_BUCKET}/${ORION_TEST_S3_PREFIX}/" || true)"
+  listed="$(compose exec -T rustfs-init /bin/sh -c "/usr/bin/rc ls rustfs/${ORION_TEST_S3_BUCKET}/${ORION_TEST_S3_PREFIX}/" || true)"
   if [[ -n "$(printf '%s' "${listed}" | tr -d '[:space:]')" ]]; then
     echo "run prefix still present: ${ORION_TEST_S3_PREFIX}" >&2
     printf '%s\n' "${listed}" >&2

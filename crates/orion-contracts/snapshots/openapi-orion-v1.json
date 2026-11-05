@@ -228,6 +228,31 @@
         "title": "LogObjectKey",
         "type": "object"
       },
+      "ReadyResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "`GET /v1/ready` response body.",
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "namespace",
+          "status",
+          "version"
+        ],
+        "title": "ReadyResponse",
+        "type": "object"
+      },
       "RetryRequest": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
@@ -455,84 +480,11 @@
       "TargetStatusListResponse": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
-        "definitions": {
-          "TargetStatusItem": {
-            "additionalProperties": false,
-            "description": "One row of `GET /v1/attempts/{attempt_id}/targets`.",
-            "properties": {
-              "action": {
-                "type": "string"
-              },
-              "attempt_id": {
-                "type": "string"
-              },
-              "category": {
-                "type": "string"
-              },
-              "created_at": {
-                "type": "string"
-              },
-              "identifier": {
-                "type": "string"
-              },
-              "namespace": {
-                "type": "string"
-              },
-              "status": {
-                "type": "string"
-              },
-              "status_id": {
-                "type": "string"
-              },
-              "target_configuration": {
-                "type": "string"
-              },
-              "target_name": {
-                "type": "string"
-              },
-              "target_package": {
-                "type": "string"
-              },
-              "target_path": {
-                "type": "string"
-              },
-              "task_id": {
-                "type": "string"
-              },
-              "updated_at": {
-                "type": "string"
-              },
-              "version": {
-                "format": "uint32",
-                "minimum": 0.0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "action",
-              "attempt_id",
-              "category",
-              "created_at",
-              "identifier",
-              "namespace",
-              "status",
-              "status_id",
-              "target_configuration",
-              "target_name",
-              "target_package",
-              "target_path",
-              "task_id",
-              "updated_at",
-              "version"
-            ],
-            "type": "object"
-          }
-        },
         "description": "`GET /v1/attempts/{attempt_id}/targets` response body.",
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/definitions/TargetStatusItem"
+              "$ref": "#/components/schemas/TargetStatusItem"
             },
             "type": "array"
           },
@@ -1037,43 +989,20 @@
   "paths": {
     "/v1/attempts/{attempt_id}/logs": {
       "get": {
-        "operationId": "streamAttemptLogs",
+        "operationId": "getAttemptLogs",
         "parameters": [
           {
             "in": "path",
             "name": "attempt_id",
             "required": true,
             "schema": {
-              "maxLength": 128,
-              "minLength": 1,
               "type": "string"
             }
           },
           {
-            "description": "Caller request id. Must pass validate_id; echoed as error.request_id.",
             "in": "header",
             "name": "X-Request-Id",
             "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "description": "Resume cursor (decimal sequence).",
-            "in": "query",
-            "name": "after",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "SSE resume cursor. Must equal `after` when both are sent.",
-            "in": "header",
-            "name": "Last-Event-ID",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -1082,13 +1011,9 @@
         "responses": {
           "200": {
             "content": {
-              "text/event-stream": {
-                "schema": {
-                  "type": "string"
-                }
-              }
+              "text/event-stream": {}
             },
-            "description": "SSE stream of log.chunk then log.complete"
+            "description": "Log event stream"
           },
           "400": {
             "content": {
@@ -1098,7 +1023,7 @@
                 }
               }
             },
-            "description": "Invalid request, header, or body (invalid_request)"
+            "description": "Invalid log cursor"
           },
           "401": {
             "content": {
@@ -1108,7 +1033,7 @@
                 }
               }
             },
-            "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
+            "description": "JWT or scope rejected"
           },
           "404": {
             "content": {
@@ -1118,7 +1043,7 @@
                 }
               }
             },
-            "description": "Unknown resource or other environment (not_found)"
+            "description": "Attempt was not found in this environment"
           }
         },
         "security": [
@@ -1130,45 +1055,20 @@
     },
     "/v1/attempts/{attempt_id}/targets": {
       "get": {
-        "operationId": "listAttemptTargets",
+        "operationId": "getAttemptTargets",
         "parameters": [
           {
             "in": "path",
             "name": "attempt_id",
             "required": true,
             "schema": {
-              "maxLength": 128,
-              "minLength": 1,
               "type": "string"
             }
           },
           {
-            "description": "Caller request id. Must pass validate_id; echoed as error.request_id.",
             "in": "header",
             "name": "X-Request-Id",
             "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "description": "Page size, default 50, range 1..=100.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "maximum": 100,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Opaque `updated_at|status_id` cursor from next_cursor.",
-            "in": "query",
-            "name": "cursor",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -1193,7 +1093,7 @@
                 }
               }
             },
-            "description": "Invalid request, header, or body (invalid_request)"
+            "description": "Invalid target status query"
           },
           "401": {
             "content": {
@@ -1203,7 +1103,7 @@
                 }
               }
             },
-            "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
+            "description": "JWT or scope rejected"
           },
           "404": {
             "content": {
@@ -1213,7 +1113,7 @@
                 }
               }
             },
-            "description": "Unknown resource or other environment (not_found)"
+            "description": "Attempt was not found in this environment"
           }
         },
         "security": [
@@ -1235,7 +1135,35 @@
                 }
               }
             },
-            "description": "Server is up"
+            "description": "Server healthy"
+          }
+        }
+      }
+    },
+    "/v1/ready": {
+      "get": {
+        "description": "Loopback-only startup and dependency readiness probe",
+        "operationId": "getReady",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyResponse"
+                }
+              }
+            },
+            "description": "Server ready"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyResponse"
+                }
+              }
+            },
+            "description": "Startup, database, or object store unavailable"
           }
         }
       }
@@ -1245,24 +1173,18 @@
         "operationId": "createTask",
         "parameters": [
           {
-            "description": "Caller request id. Must pass validate_id; echoed as error.request_id.",
             "in": "header",
             "name": "X-Request-Id",
             "required": true,
             "schema": {
-              "maxLength": 128,
-              "minLength": 1,
               "type": "string"
             }
           },
           {
-            "description": "Create-only idempotency key.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 128,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -1296,7 +1218,7 @@
                 }
               }
             },
-            "description": "Invalid request, header, or body (invalid_request)"
+            "description": "Fail-closed contract error"
           },
           "401": {
             "content": {
@@ -1306,7 +1228,7 @@
                 }
               }
             },
-            "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
+            "description": "JWT or scope rejected"
           },
           "404": {
             "content": {
@@ -1316,7 +1238,7 @@
                 }
               }
             },
-            "description": "Unknown resource or other environment (not_found)"
+            "description": "Task environment was not found"
           },
           "409": {
             "content": {
@@ -1326,7 +1248,7 @@
                 }
               }
             },
-            "description": "State or idempotency conflict (conflict)"
+            "description": "Idempotency key conflict"
           },
           "503": {
             "content": {
@@ -1336,7 +1258,7 @@
                 }
               }
             },
-            "description": "Queue full or storage unavailable (unavailable)"
+            "description": "Pending attempt queue is full"
           }
         },
         "security": [
@@ -1355,19 +1277,14 @@
             "name": "task_id",
             "required": true,
             "schema": {
-              "maxLength": 128,
-              "minLength": 1,
               "type": "string"
             }
           },
           {
-            "description": "Caller request id. Must pass validate_id; echoed as error.request_id.",
             "in": "header",
             "name": "X-Request-Id",
             "required": true,
             "schema": {
-              "maxLength": 128,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -1381,7 +1298,7 @@
                 }
               }
             },
-            "description": "Task with its latest attempt"
+            "description": "Current task and latest attempt"
           },
           "400": {
             "content": {
@@ -1391,7 +1308,7 @@
                 }
               }
             },
-            "description": "Invalid request, header, or body (invalid_request)"
+            "description": "Invalid task query"
           },
           "401": {
             "content": {
@@ -1401,7 +1318,7 @@
                 }
               }
             },
-            "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
+            "description": "JWT or scope rejected"
           },
           "404": {
             "content": {
@@ -1411,7 +1328,7 @@
                 }
               }
             },
-            "description": "Unknown resource or other environment (not_found)"
+            "description": "Task was not found in this environment"
           }
         },
         "security": [
@@ -1430,19 +1347,14 @@
             "name": "task_id",
             "required": true,
             "schema": {
-              "maxLength": 128,
-              "minLength": 1,
               "type": "string"
             }
           },
           {
-            "description": "Caller request id. Must pass validate_id; echoed as error.request_id.",
             "in": "header",
             "name": "X-Request-Id",
             "required": true,
             "schema": {
-              "maxLength": 128,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -1466,7 +1378,7 @@
                 }
               }
             },
-            "description": "New attempt accepted"
+            "description": "Retry accepted"
           },
           "400": {
             "content": {
@@ -1476,7 +1388,7 @@
                 }
               }
             },
-            "description": "Invalid request, header, or body (invalid_request)"
+            "description": "Invalid retry request"
           },
           "401": {
             "content": {
@@ -1486,7 +1398,7 @@
                 }
               }
             },
-            "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
+            "description": "JWT or scope rejected"
           },
           "404": {
             "content": {
@@ -1496,7 +1408,7 @@
                 }
               }
             },
-            "description": "Unknown resource or other environment (not_found)"
+            "description": "Task was not found in this environment"
           },
           "409": {
             "content": {
@@ -1506,7 +1418,7 @@
                 }
               }
             },
-            "description": "State or idempotency conflict (conflict)"
+            "description": "Task and latest attempt must both be failed"
           },
           "503": {
             "content": {
@@ -1516,7 +1428,7 @@
                 }
               }
             },
-            "description": "Queue full or storage unavailable (unavailable)"
+            "description": "Pending attempt queue is full"
           }
         },
         "security": [
@@ -1528,24 +1440,20 @@
     },
     "/v1/workers": {
       "get": {
-        "description": "WebSocket upgrade for workers. Frames are WsMessage.",
         "operationId": "connectWorker",
         "parameters": [
           {
-            "description": "Caller request id. Must pass validate_id; echoed as error.request_id.",
             "in": "header",
             "name": "X-Request-Id",
             "required": true,
             "schema": {
-              "maxLength": 128,
-              "minLength": 1,
               "type": "string"
             }
           }
         ],
         "responses": {
           "101": {
-            "description": "Switching to the worker WebSocket"
+            "description": "WebSocket upgrade"
           },
           "401": {
             "content": {
@@ -1555,7 +1463,7 @@
                 }
               }
             },
-            "description": "Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)"
+            "description": "JWT or scope rejected"
           }
         },
         "security": [

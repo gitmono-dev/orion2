@@ -107,6 +107,17 @@ parse_existing_orion_db_log append
 parse_existing_orion_db_log hub
 parse_existing_orion_db_log resume
 parse_existing_orion_db_log rustfs
+parse_existing_orion_db_log http
+parse_existing_orion_db_log ws
+parse_existing_orion_db_log ws_ack
+parse_existing_orion_db_log ws_output
+parse_existing_orion_db_log sse
+parse_existing_orion_db_log targets
+parse_existing_orion_db_log janitor
+parse_existing_orion_db_log app_state
+parse_existing_orion_db_log production_bootstrap
+parse_existing_orion_db_log production_healthcheck
+parse_existing_orion_db_log staging_worker
 
 python3 - "${DIR}/counts" "${DIR}/case_counts.json" <<'PY'
 import json, sys

@@ -24,11 +24,38 @@ pub struct ServerConfig {
     s3_bucket: String,
     s3_access_key_id: String,
     s3_secret_access_key: String,
+    migration_timeout: std::time::Duration,
+    shutdown_timeout: std::time::Duration,
+    lock_key: String,
+    database_max_connections: u32,
+    jwt_issuer: String,
+    jwt_audience: String,
+    jwt_key_ring: Option<orion_contracts::OwnedJwtKeyRing>,
 }
 
 impl ServerConfig {
+    pub const STARTUP_TIMEOUT_DEFAULT: std::time::Duration = std::time::Duration::from_secs(90);
+    pub const MIGRATION_TIMEOUT_DEFAULT: std::time::Duration = std::time::Duration::from_secs(60);
+    pub const SHUTDOWN_TIMEOUT_DEFAULT: std::time::Duration = std::time::Duration::from_secs(30);
+
     pub fn listen(&self) -> &str {
         &self.listen
+    }
+
+    pub fn migration_timeout(&self) -> std::time::Duration {
+        self.migration_timeout
+    }
+
+    pub fn shutdown_timeout(&self) -> std::time::Duration {
+        self.shutdown_timeout
+    }
+
+    pub fn database_max_connections(&self) -> u32 {
+        self.database_max_connections
+    }
+
+    pub fn advisory_lock_key(&self) -> i64 {
+        orion_db::advisory_lock_key(&self.lock_key)
     }
 
     pub fn listen_host(&self) -> &str {
@@ -36,6 +63,57 @@ impl ServerConfig {
             .split_once(':')
             .map(|(host, _)| host)
             .unwrap_or("")
+    }
+
+    pub fn database_url(&self) -> &str {
+        &self.database_url
+    }
+
+    pub(crate) fn jwt_hmac_secret(&self) -> &str {
+        &self.jwt_hmac_secret
+    }
+
+    pub(crate) fn s3_config(&self) -> orion_logs::AwsS3Config {
+        orion_logs::AwsS3Config {
+            endpoint: self.s3_endpoint.clone(),
+            bucket: self.s3_bucket.clone(),
+            access_key_id: self.s3_access_key_id.clone(),
+            secret: self.s3_secret_access_key.clone(),
+        }
+    }
+
+    pub(crate) fn jwt_policies(
+        &self,
+    ) -> (
+        orion_contracts::OwnedJwtPolicy,
+        orion_contracts::OwnedJwtPolicy,
+    ) {
+        let mut http =
+            orion_contracts::OwnedJwtPolicy::from(&orion_contracts::SERVER_HTTP_JWT_POLICY);
+        let mut runner =
+            orion_contracts::OwnedJwtPolicy::from(&orion_contracts::SERVER_RUNNER_JWT_POLICY);
+        http.iss = self.jwt_issuer.clone();
+        http.aud = self.jwt_audience.clone();
+        runner.iss = self.jwt_issuer.clone();
+        runner.aud = self.jwt_audience.clone();
+        (http, runner)
+    }
+
+    pub fn jwt_key_ids(&self) -> (Option<&str>, Option<&str>) {
+        let current = self
+            .jwt_key_ring
+            .as_ref()
+            .map(|ring| ring.current.id.as_str());
+        let previous = self
+            .jwt_key_ring
+            .as_ref()
+            .and_then(|ring| ring.previous.as_ref())
+            .map(|previous| previous.id.as_str());
+        (current, previous)
+    }
+
+    pub(crate) fn jwt_key_ring(&self) -> Option<orion_contracts::OwnedJwtKeyRing> {
+        self.jwt_key_ring.clone()
     }
 
     fn is_complete(&self) -> bool {
@@ -46,6 +124,8 @@ impl ServerConfig {
             && !self.s3_bucket.is_empty()
             && !self.s3_access_key_id.is_empty()
             && !self.s3_secret_access_key.is_empty()
+            && !self.jwt_issuer.is_empty()
+            && !self.jwt_audience.is_empty()
     }
 }
 
@@ -59,6 +139,12 @@ impl fmt::Debug for ServerConfig {
             .field("s3_bucket", &self.s3_bucket)
             .field("s3_access_key_id", &"***")
             .field("s3_secret_access_key", &"***")
+            .field("migration_timeout", &self.migration_timeout)
+            .field("shutdown_timeout", &self.shutdown_timeout)
+            .field("lock_key", &self.lock_key)
+            .field("jwt_issuer", &self.jwt_issuer)
+            .field("jwt_audience", &self.jwt_audience)
+            .field("jwt_key_ring", &self.jwt_key_ring)
             .finish()
     }
 }
@@ -125,6 +211,78 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         return Err(ConfigError::short_hmac());
     }
     parse_loopback_listen(&values[0])?;
+    let migration_timeout = match get("ORION_MIGRATION_TIMEOUT_SECONDS") {
+        Some(value) => {
+            let seconds = value.parse::<u64>().map_err(|_| ConfigError {
+                message: "ORION_MIGRATION_TIMEOUT_SECONDS must be 1..60".to_owned(),
+            })?;
+            if !(1..=60).contains(&seconds) {
+                return Err(ConfigError {
+                    message: "ORION_MIGRATION_TIMEOUT_SECONDS must be 1..60".to_owned(),
+                });
+            }
+            std::time::Duration::from_secs(seconds)
+        }
+        None => ServerConfig::MIGRATION_TIMEOUT_DEFAULT,
+    };
+    let shutdown_timeout = match get("ORION_SHUTDOWN_TIMEOUT_SECONDS") {
+        Some(value) => {
+            let seconds = value.parse::<u64>().map_err(|_| ConfigError {
+                message: "ORION_SHUTDOWN_TIMEOUT_SECONDS must be 1..30".to_owned(),
+            })?;
+            if !(1..=30).contains(&seconds) {
+                return Err(ConfigError {
+                    message: "ORION_SHUTDOWN_TIMEOUT_SECONDS must be 1..30".to_owned(),
+                });
+            }
+            std::time::Duration::from_secs(seconds)
+        }
+        None => ServerConfig::SHUTDOWN_TIMEOUT_DEFAULT,
+    };
+    let lock_key = get("ORION_LOCK_KEY").unwrap_or_else(|| "orion2-production".to_owned());
+    if lock_key.is_empty()
+        || lock_key.len() > 128
+        || !lock_key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err(ConfigError {
+            message:
+                "ORION_LOCK_KEY must contain 1..128 alphanumeric, dot, underscore or dash bytes"
+                    .to_owned(),
+        });
+    }
+    let jwt_issuer = get("ORION_JWT_ISSUER")
+        .unwrap_or_else(|| orion_contracts::SERVER_HTTP_JWT_POLICY.iss.to_owned());
+    let jwt_audience = get("ORION_JWT_AUDIENCE")
+        .unwrap_or_else(|| orion_contracts::SERVER_HTTP_JWT_POLICY.aud.to_owned());
+    if !jwt_issuer.starts_with("https://")
+        || jwt_issuer
+            .bytes()
+            .any(|byte| matches!(byte, b'\r' | b'\n' | 0))
+        || jwt_audience.is_empty()
+        || jwt_audience
+            .bytes()
+            .any(|byte| matches!(byte, b'\r' | b'\n' | 0))
+    {
+        return Err(ConfigError {
+            message: "ORION_JWT_ISSUER and ORION_JWT_AUDIENCE are invalid".to_owned(),
+        });
+    }
+    let database_max_connections = match get("ORION_DB_MAX_CONNECTIONS") {
+        Some(value) => {
+            let max = value.parse::<u32>().map_err(|_| ConfigError {
+                message: "ORION_DB_MAX_CONNECTIONS must be 2..=50".to_owned(),
+            })?;
+            if !(2..=50).contains(&max) {
+                return Err(ConfigError {
+                    message: "ORION_DB_MAX_CONNECTIONS must be 2..=50".to_owned(),
+                });
+            }
+            max
+        }
+        None => 10,
+    };
     Ok(ServerConfig {
         listen: values[0].clone(),
         database_url: values[1].clone(),
@@ -133,7 +291,117 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         s3_bucket: values[4].clone(),
         s3_access_key_id: values[5].clone(),
         s3_secret_access_key: values[6].clone(),
+        migration_timeout,
+        shutdown_timeout,
+        lock_key,
+        database_max_connections,
+        jwt_issuer,
+        jwt_audience,
+        jwt_key_ring: None,
     })
+}
+
+pub fn load_config_with_secret_files(
+    get: impl Fn(&str) -> Option<String>,
+    read: impl Fn(&str) -> Option<String>,
+) -> Result<ServerConfig, ConfigError> {
+    for name in ["ORION_JWT_ISSUER", "ORION_JWT_AUDIENCE"] {
+        if get(name).filter(|value| !value.is_empty()).is_none() {
+            return Err(ConfigError::missing(name));
+        }
+    }
+    if get("ORION_JWT_ISSUER").as_deref() == Some(orion_contracts::TEST_JWT_POLICY.iss) {
+        return Err(ConfigError {
+            message: "ORION_JWT_ISSUER must not use the test trust domain".to_owned(),
+        });
+    }
+    let current_key_id = get("ORION_JWT_CURRENT_KEY_ID")
+        .filter(|id| orion_contracts::ids::validate_id("jwt key id", id).is_ok())
+        .ok_or_else(|| ConfigError {
+            message: "ORION_JWT_CURRENT_KEY_ID must be a valid key ID".to_owned(),
+        })?;
+    if get("ORION_JWT_PREVIOUS_HMAC_SECRET").is_some() {
+        return Err(ConfigError {
+            message: "ORION_JWT_PREVIOUS_HMAC_SECRET is forbidden; use *_FILE".to_owned(),
+        });
+    }
+    let previous_id = get("ORION_JWT_PREVIOUS_KEY_ID");
+    let previous_file = get("ORION_JWT_PREVIOUS_HMAC_SECRET_FILE");
+    if previous_id.is_some() != previous_file.is_some() {
+        return Err(ConfigError {
+            message: "previous JWT key ID and secret file must be configured together".to_owned(),
+        });
+    }
+    let previous = match (previous_id, previous_file) {
+        (Some(id), Some(path)) => {
+            if orion_contracts::ids::validate_id("jwt key id", &id).is_err() || id == current_key_id
+            {
+                return Err(ConfigError {
+                    message: "ORION_JWT_PREVIOUS_KEY_ID must be distinct and valid".to_owned(),
+                });
+            }
+            let secret = read(&path).and_then(|mut value| {
+                while matches!(value.chars().last(), Some('\n' | '\r')) {
+                    value.pop();
+                }
+                if value.is_empty() || value.contains('\r') || value.contains('\n') {
+                    None
+                } else {
+                    Some(value)
+                }
+            });
+            let Some(secret) = secret.filter(|secret| secret.len() >= 32) else {
+                return Err(ConfigError {
+                    message: "ORION_JWT_PREVIOUS_HMAC_SECRET_FILE is invalid".to_owned(),
+                });
+            };
+            Some(orion_contracts::OwnedJwtKey { id, secret })
+        }
+        (None, None) => None,
+        _ => unreachable!(),
+    };
+    const SECRETS: [(&str, &str); 4] = [
+        ("ORION_DATABASE_URL", "ORION_DATABASE_URL_FILE"),
+        ("ORION_JWT_HMAC_SECRET", "ORION_JWT_HMAC_SECRET_FILE"),
+        ("ORION_S3_ACCESS_KEY_ID", "ORION_S3_ACCESS_KEY_ID_FILE"),
+        (
+            "ORION_S3_SECRET_ACCESS_KEY",
+            "ORION_S3_SECRET_ACCESS_KEY_FILE",
+        ),
+    ];
+    let mut secrets = std::collections::HashMap::new();
+    for (name, file) in SECRETS {
+        if get(name).is_some() {
+            return Err(ConfigError {
+                message: format!("{name} is forbidden; use {file}"),
+            });
+        }
+        let Some(path) = get(file).filter(|value| !value.is_empty()) else {
+            return Err(ConfigError::missing(file));
+        };
+        let Some(secret) = read(&path).and_then(|mut value| {
+            while matches!(value.chars().last(), Some('\n' | '\r')) {
+                value.pop();
+            }
+            if value.is_empty() || value.contains('\r') || value.contains('\n') {
+                None
+            } else {
+                Some(value)
+            }
+        }) else {
+            return Err(ConfigError::missing(file));
+        };
+        secrets.insert(name, secret);
+    }
+    let mut config = load_config(|name| secrets.get(name).cloned().or_else(|| get(name)))?;
+    config.jwt_key_ring = Some(orion_contracts::OwnedJwtKeyRing {
+        current: orion_contracts::OwnedJwtKey {
+            id: current_key_id,
+            secret: config.jwt_hmac_secret.clone(),
+        },
+        previous,
+    });
+    Ok(config)
 }
 
 /// Load configuration, then bind. The bind callback is not called on error.
@@ -153,7 +421,10 @@ pub fn boot_with(
 ///
 /// Returns before `TcpListener::bind` when configuration is rejected.
 pub fn boot_from_process_env() -> Result<std::net::TcpListener, ConfigError> {
-    let config = load_config(|name| std::env::var(name).ok())?;
+    let config = load_config_with_secret_files(
+        |name| std::env::var(name).ok(),
+        |path| std::fs::read_to_string(path).ok(),
+    )?;
     if !config.is_complete() {
         return Err(ConfigError::short_hmac());
     }
@@ -224,5 +495,246 @@ mod tests {
         assert!(!struct_body.contains(&needle));
         let debug = format!("{config:?}");
         assert!(!debug.contains(&needle));
+    }
+
+    fn secret_file_env() -> HashMap<String, String> {
+        let mut env = legal_env();
+        for name in [
+            "ORION_DATABASE_URL",
+            "ORION_JWT_HMAC_SECRET",
+            "ORION_S3_ACCESS_KEY_ID",
+            "ORION_S3_SECRET_ACCESS_KEY",
+        ] {
+            env.remove(name);
+        }
+        for (name, path) in [
+            ("ORION_DATABASE_URL_FILE", "/database"),
+            ("ORION_JWT_HMAC_SECRET_FILE", "/jwt"),
+            ("ORION_S3_ACCESS_KEY_ID_FILE", "/s3-id"),
+            ("ORION_S3_SECRET_ACCESS_KEY_FILE", "/s3-secret"),
+        ] {
+            env.insert(name.to_owned(), path.to_owned());
+        }
+        env.insert(
+            "ORION_JWT_ISSUER".to_owned(),
+            "https://orion.staging.test/issuer".to_owned(),
+        );
+        env.insert(
+            "ORION_JWT_AUDIENCE".to_owned(),
+            "orion.v1.staging.server".to_owned(),
+        );
+        env.insert(
+            "ORION_JWT_CURRENT_KEY_ID".to_owned(),
+            "staging-current".to_owned(),
+        );
+        env
+    }
+
+    fn read_test_secret(path: &str) -> Option<String> {
+        let name = match path {
+            "/database" => "ORION_DATABASE_URL",
+            "/jwt" => "ORION_JWT_HMAC_SECRET",
+            "/s3-id" => "ORION_S3_ACCESS_KEY_ID",
+            "/s3-secret" => "ORION_S3_SECRET_ACCESS_KEY",
+            _ => return None,
+        };
+        legal_env().get(name).cloned()
+    }
+
+    #[test]
+    fn secret_files_are_additive_and_redacted() {
+        let env = secret_file_env();
+        let config =
+            super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+                .expect("secret file config");
+        assert_eq!(config.database_max_connections(), 10);
+        assert!(!format!("{config:?}").contains("secret-value"));
+    }
+
+    #[test]
+    fn prd19_secret_config_requires_explicit_non_test_trust() {
+        let mut env = secret_file_env();
+        let config =
+            super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+                .expect("staging trust");
+        let (http, runner) = config.jwt_policies();
+        assert_eq!(http.iss, "https://orion.staging.test/issuer");
+        assert_eq!(http.aud, "orion.v1.staging.server");
+        assert_eq!(runner.allowed_scopes, ["runner.connect"]);
+        env.remove("ORION_JWT_AUDIENCE");
+        super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+            .expect_err("missing audience");
+        env.insert(
+            "ORION_JWT_AUDIENCE".to_owned(),
+            "orion.v1.staging.server".to_owned(),
+        );
+        env.insert(
+            "ORION_JWT_ISSUER".to_owned(),
+            orion_contracts::TEST_JWT_POLICY.iss.to_owned(),
+        );
+        super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+            .expect_err("test issuer");
+    }
+
+    #[test]
+    fn prd19_staging_and_production_configuration_is_isolated() {
+        let staging = super::load_config(|key| legal_env().get(key).cloned()).expect("staging");
+        let mut env = legal_env();
+        for (name, value) in [
+            ("ORION_LISTEN", "127.0.0.1:10"),
+            (
+                "ORION_DATABASE_URL",
+                "postgres://production@127.0.0.1/orion2",
+            ),
+            (
+                "ORION_JWT_HMAC_SECRET",
+                "production-test-only-hmac-secret-32b",
+            ),
+            ("ORION_S3_BUCKET", "orion2-production"),
+            ("ORION_S3_ACCESS_KEY_ID", "production-access"),
+            ("ORION_S3_SECRET_ACCESS_KEY", "production-secret"),
+            ("ORION_JWT_ISSUER", "https://orion.production.test/issuer"),
+            ("ORION_JWT_AUDIENCE", "orion.v1.production.server"),
+        ] {
+            env.insert(name.to_owned(), value.to_owned());
+        }
+        let production = super::load_config(|key| env.get(key).cloned()).expect("production");
+        assert_ne!(staging.listen, production.listen);
+        assert_ne!(staging.database_url, production.database_url);
+        assert_ne!(staging.jwt_hmac_secret, production.jwt_hmac_secret);
+        assert_ne!(staging.s3_bucket, production.s3_bucket);
+        assert_ne!(staging.s3_access_key_id, production.s3_access_key_id);
+        assert_ne!(
+            staging.s3_secret_access_key,
+            production.s3_secret_access_key
+        );
+        assert_ne!(staging.jwt_issuer, production.jwt_issuer);
+        assert_ne!(staging.jwt_audience, production.jwt_audience);
+    }
+
+    #[test]
+    fn prd52_loads_current_then_previous_from_protected_files() {
+        let mut env = secret_file_env();
+        env.insert(
+            "ORION_JWT_PREVIOUS_KEY_ID".to_owned(),
+            "staging-previous".to_owned(),
+        );
+        env.insert(
+            "ORION_JWT_PREVIOUS_HMAC_SECRET_FILE".to_owned(),
+            "/jwt-previous".to_owned(),
+        );
+        let previous_secret = "previous-test-only-hmac-secret-32-bytes";
+        let config = super::load_config_with_secret_files(
+            |key| env.get(key).cloned(),
+            |path| {
+                if path == "/jwt-previous" {
+                    Some(previous_secret.to_owned())
+                } else {
+                    read_test_secret(path)
+                }
+            },
+        )
+        .expect("key ring");
+        let ring = config.jwt_key_ring().expect("configured key ring");
+        assert_eq!(ring.current.id, "staging-current");
+        assert_eq!(
+            ring.previous.as_ref().map(|previous| previous.id.as_str()),
+            Some("staging-previous")
+        );
+        assert_eq!(
+            ring.decoding_secret(Some("staging-previous")),
+            Some(previous_secret)
+        );
+        assert_eq!(ring.decoding_secret(Some("unknown")), None);
+        assert!(!format!("{config:?}").contains(previous_secret));
+        env.insert(
+            "ORION_JWT_PREVIOUS_HMAC_SECRET".to_owned(),
+            "plaintext-is-forbidden".to_owned(),
+        );
+        super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+            .expect_err("direct previous secret");
+        env.remove("ORION_JWT_PREVIOUS_HMAC_SECRET");
+        env.remove("ORION_JWT_PREVIOUS_HMAC_SECRET_FILE");
+        super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+            .expect_err("unpaired previous configuration");
+    }
+
+    #[test]
+    fn direct_secret_environment_is_rejected() {
+        let mut env = secret_file_env();
+        env.insert(
+            "ORION_JWT_HMAC_SECRET".to_owned(),
+            "plaintext-must-not-be-used".to_owned(),
+        );
+        super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+            .expect_err("direct secret environment");
+    }
+
+    #[test]
+    fn pool_limits_are_enforced() {
+        for value in ["2", "50"] {
+            let mut env = secret_file_env();
+            env.insert("ORION_DB_MAX_CONNECTIONS".to_owned(), value.to_owned());
+            let config =
+                super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+                    .expect("valid pool limit");
+            assert_eq!(
+                config.database_max_connections(),
+                value.parse::<u32>().expect("limit")
+            );
+        }
+        for value in ["1", "51", "invalid"] {
+            let mut env = secret_file_env();
+            env.insert("ORION_DB_MAX_CONNECTIONS".to_owned(), value.to_owned());
+            super::load_config_with_secret_files(|key| env.get(key).cloned(), read_test_secret)
+                .expect_err("invalid pool limit");
+        }
+    }
+
+    #[test]
+    fn prd51_restart_loads_new_secret_files_without_hot_reload() {
+        let env = secret_file_env();
+        let values = std::cell::RefCell::new(legal_env());
+        let load = || {
+            super::load_config_with_secret_files(
+                |key| env.get(key).cloned(),
+                |path| {
+                    let name = match path {
+                        "/database" => "ORION_DATABASE_URL",
+                        "/jwt" => "ORION_JWT_HMAC_SECRET",
+                        "/s3-id" => "ORION_S3_ACCESS_KEY_ID",
+                        "/s3-secret" => "ORION_S3_SECRET_ACCESS_KEY",
+                        _ => return None,
+                    };
+                    values.borrow().get(name).cloned()
+                },
+            )
+            .expect("rotation configuration")
+        };
+        let old = load();
+        for (name, value) in [
+            ("ORION_DATABASE_URL", "postgres://new-role@127.0.0.1/orion2"),
+            (
+                "ORION_JWT_HMAC_SECRET",
+                "new-test-only-jwt-hmac-secret-32-bytes",
+            ),
+            ("ORION_S3_ACCESS_KEY_ID", "new-access"),
+            ("ORION_S3_SECRET_ACCESS_KEY", "new-secret-value"),
+        ] {
+            values
+                .borrow_mut()
+                .insert(name.to_owned(), value.to_owned());
+        }
+        let new = load();
+        assert_eq!(old.database_url, "postgres://127.0.0.1/orion2");
+        assert_eq!(old.s3_access_key_id, "access");
+        assert_eq!(new.database_url, "postgres://new-role@127.0.0.1/orion2");
+        assert_eq!(
+            new.jwt_hmac_secret,
+            "new-test-only-jwt-hmac-secret-32-bytes"
+        );
+        assert_eq!(new.s3_access_key_id, "new-access");
+        assert_eq!(new.s3_secret_access_key, "new-secret-value");
+        assert!(!format!("{new:?}").contains("new-secret-value"));
     }
 }

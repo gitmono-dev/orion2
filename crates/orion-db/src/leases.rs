@@ -11,8 +11,9 @@ use crate::constants::{
 };
 use crate::ids::IdGenerator;
 use crate::store::{
-    ClaimResult, CompleteAttempt, ExpireLeasesQuery, ExpireLeasesResult, OrionDb, RegisterSession,
-    conflict, invalid_request, not_found, persist_error, stale_lease, unique_violation_conflict,
+    ClaimResult, CompleteAttempt, ExpireLeasesQuery, ExpireLeasesResult, LeaseRecord, OrionDb,
+    RegisterSession, conflict, invalid_request, not_found, persist_error, stale_lease,
+    unique_violation_conflict,
 };
 use crate::tasks::{PgTxn, insert_audit, insert_lifecycle};
 
@@ -129,15 +130,27 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         sqlx::query(
             "UPDATE dispatch_leases SET expires_at = $3
              WHERE environment_id = $1 AND worker_id = $2
-               AND status IN ('claimed', 'acked')",
+               AND status IN ('claimed', 'acked') AND expires_at > $4",
         )
         .bind(environment_id)
         .bind(worker_id)
         .bind(expires_at)
+        .bind(now)
         .execute(&mut **txn)
         .await
         .map_err(persist_error)?;
         Ok(())
+    }
+
+    pub async fn mark_connected_sessions_disconnected(&self) -> Result<()> {
+        let mut txn = self.pool.begin().await.map_err(persist_error)?;
+        sqlx::query(
+            "UPDATE worker_sessions SET status = 'disconnected' WHERE status = 'connected'",
+        )
+        .execute(&mut *txn)
+        .await
+        .map_err(persist_error)?;
+        txn.commit().await.map_err(persist_error)
     }
 
     pub async fn disconnect(
@@ -720,23 +733,37 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             if current_lease.as_deref() == Some(lease_id.as_str())
                 && (attempt_status == "leased" || attempt_status == "running")
             {
-                sqlx::query(
-                    "UPDATE build_attempts
-                     SET status = 'pending', worker_id = NULL, lease_id = NULL, updated_at = $3
+                let cursor_status: Option<String> = sqlx::query_scalar(
+                    "SELECT status FROM build_log_cursors
                      WHERE attempt_id = $1 AND environment_id = $2",
                 )
                 .bind(&attempt_id)
                 .bind(&environment_id)
+                .fetch_optional(&mut **txn)
+                .await
+                .map_err(persist_error)?;
+                let finalized = cursor_status.as_deref() == Some("complete");
+                let next_attempt_status = if finalized { "failed" } else { "pending" };
+                let next_task_status = if finalized { "failed" } else { "accepted" };
+                sqlx::query(
+                    "UPDATE build_attempts
+                     SET status = $3, worker_id = NULL, lease_id = NULL, updated_at = $4
+                     WHERE attempt_id = $1 AND environment_id = $2",
+                )
+                .bind(&attempt_id)
+                .bind(&environment_id)
+                .bind(next_attempt_status)
                 .bind(now)
                 .execute(&mut **txn)
                 .await
                 .map_err(persist_error)?;
                 sqlx::query(
-                    "UPDATE tasks SET status = 'accepted', updated_at = $3
+                    "UPDATE tasks SET status = $3, updated_at = $4
                      WHERE task_id = $1 AND environment_id = $2",
                 )
                 .bind(&task_id)
                 .bind(&environment_id)
+                .bind(next_task_status)
                 .bind(now)
                 .execute(&mut **txn)
                 .await
@@ -756,6 +783,45 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             expired += 1;
         }
         Ok(ExpireLeasesResult { expired, has_more })
+    }
+
+    pub async fn get_active_lease(
+        &self,
+        environment_id: &str,
+        worker_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<LeaseRecord> {
+        validate_id("environment_id", environment_id)?;
+        validate_id("worker_id", worker_id)?;
+        let row = sqlx::query(
+            "SELECT lease_id, attempt_id, environment_id, worker_id, generation, status,
+                    claimed_at, expires_at, acked_at
+             FROM dispatch_leases
+             WHERE environment_id = $1 AND worker_id = $2
+               AND status IN ('claimed', 'acked') AND expires_at > $3
+             ORDER BY claimed_at DESC, lease_id DESC
+             LIMIT 1",
+        )
+        .bind(environment_id)
+        .bind(worker_id)
+        .bind(now)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(persist_error)?;
+        let Some(row) = row else {
+            return Err(not_found("active lease was not found"));
+        };
+        Ok(LeaseRecord {
+            lease_id: row.try_get("lease_id").map_err(persist_error)?,
+            attempt_id: row.try_get("attempt_id").map_err(persist_error)?,
+            environment_id: row.try_get("environment_id").map_err(persist_error)?,
+            worker_id: row.try_get("worker_id").map_err(persist_error)?,
+            generation: row.try_get("generation").map_err(persist_error)?,
+            status: row.try_get("status").map_err(persist_error)?,
+            claimed_at: row.try_get("claimed_at").map_err(persist_error)?,
+            expires_at: row.try_get("expires_at").map_err(persist_error)?,
+            acked_at: row.try_get("acked_at").map_err(persist_error)?,
+        })
     }
 
     pub async fn require_active_lease(

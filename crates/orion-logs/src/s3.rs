@@ -168,6 +168,32 @@ impl ObjectStore for AwsS3Store {
         }
     }
 
+    async fn head_object(&self, key: &str) -> Result<()> {
+        let result = self
+            .client
+            .head_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .send()
+            .await;
+        match result {
+            Ok(_) => Ok(()),
+            Err(err) => {
+                if let Some(raw) = err.raw_response() {
+                    let status = raw.status().as_u16();
+                    if status == 404 {
+                        return Err(ErrorEnvelope::new(
+                            ErrorEnvelope::NOT_FOUND,
+                            "object was not found",
+                        ));
+                    }
+                    return Err(http_envelope(status));
+                }
+                Err(map_sdk(err))
+            }
+        }
+    }
+
     async fn delete(&self, key: &str) -> Result<()> {
         let result = self
             .client
@@ -188,6 +214,59 @@ impl ObjectStore for AwsS3Store {
                 }
                 Err(map_sdk(err))
             }
+        }
+    }
+}
+
+const PREFLIGHT_BODY: &[u8] = b"orion2 preflight\n";
+
+pub fn preflight_object_key(boot_id: &str) -> Result<String> {
+    if boot_id.is_empty()
+        || boot_id.len() > 128
+        || !boot_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return Err(ErrorEnvelope::new(
+            ErrorEnvelope::INVALID_REQUEST,
+            "invalid preflight boot id",
+        ));
+    }
+    Ok(format!(".preflight/{boot_id}"))
+}
+
+pub async fn cleanup_preflight_object<S: ObjectStore>(store: &S, key: &str) {
+    if matches!(store.get(key).await, Ok(body) if body.as_slice() == PREFLIGHT_BODY) {
+        let _ = store.delete(key).await;
+    }
+}
+
+pub async fn preflight_roundtrip<S: ObjectStore>(store: &S, boot_id: &str) -> Result<()> {
+    let key = preflight_object_key(boot_id)?;
+    match store.put_if_absent(&key, PREFLIGHT_BODY).await {
+        Ok(PutOutcome::Created) => {
+            let result = match store.get(&key).await {
+                Ok(body) if body.as_slice() == PREFLIGHT_BODY => Ok(()),
+                Ok(_) => Err(ErrorEnvelope::new(
+                    ErrorEnvelope::UNAVAILABLE,
+                    "object store preflight content mismatch",
+                )),
+                Err(err) => Err(err),
+            };
+            let cleanup = store.delete(&key).await;
+            match (result, cleanup) {
+                (Ok(()), Ok(())) => Ok(()),
+                (Err(err), _) => Err(err),
+                (Ok(()), Err(err)) => Err(err),
+            }
+        }
+        Ok(PutOutcome::Exists) => Err(ErrorEnvelope::new(
+            ErrorEnvelope::CONFLICT,
+            "object store preflight object already exists",
+        )),
+        Err(err) => {
+            cleanup_preflight_object(store, &key).await;
+            Err(err)
         }
     }
 }

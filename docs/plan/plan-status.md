@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-10-27 11:11:18 UTC。
+最新同步：2026-11-04 09:06:57 UTC。
 
 ## 计划一览
 
@@ -12,7 +12,8 @@
 | [plan-20260913.md](plan-20260913.md) | PT-02 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt02/` |
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
-| [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已排期，未实现 | 现行执行版本。模板 `v2.14-orion` |
+| [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
+| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张串行任务卡。模板 `v2.14-orion`；已完成至 PRD-91；PRD-103/92 等待最終修復 CI；PRD-93 離線與全量驗證通過，下一卡仍為 PRD-93 |
 
 ## 现行任务卡
 
@@ -20,68 +21,182 @@
 
 | 任务 | 计划 | Lifecycle | Acceptance | 阻塞 |
 |---|---|---|---|---|
-| PT04-01 | plan-20261027-basic-control-plane | in-progress | locally-accepted | 无 |
-| PT04-40 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-01 |
-| PT04-55 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-40 |
-| PT04-02 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-55 |
-| PT04-33 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-02 |
-| PT04-10 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-33 |
-| PT04-42 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-10 |
-| PT04-45 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-42 |
-| PT04-46 | plan-20261027-basic-control-plane | in-progress | locally-accepted | PT04-45 |
-| PT04-03 | plan-20261027-basic-control-plane | pending | 空 | PT04-46 |
-| PT04-15 | plan-20261027-basic-control-plane | pending | 空 | PT04-03 |
-| PT04-11 | plan-20261027-basic-control-plane | pending | 空 | PT04-15 |
-| PT04-16 | plan-20261027-basic-control-plane | pending | 空 | PT04-11 |
-| PT04-31 | plan-20261027-basic-control-plane | pending | 空 | PT04-16 |
-| PT04-17 | plan-20261027-basic-control-plane | pending | 空 | PT04-31 |
-| PT04-68 | plan-20261027-basic-control-plane | pending | 空 | PT04-17 |
-| PT04-18 | plan-20261027-basic-control-plane | pending | 空 | PT04-68 |
-| PT04-04 | plan-20261027-basic-control-plane | pending | 空 | PT04-18 |
-| PT04-59 | plan-20261027-basic-control-plane | pending | 空 | PT04-04 |
-| PT04-60 | plan-20261027-basic-control-plane | pending | 空 | PT04-59 |
-| PT04-51 | plan-20261027-basic-control-plane | pending | 空 | PT04-60 |
-| PT04-48 | plan-20261027-basic-control-plane | pending | 空 | PT04-51 |
-| PT04-53 | plan-20261027-basic-control-plane | pending | 空 | PT04-48 |
-| PT04-34 | plan-20261027-basic-control-plane | pending | 空 | PT04-53 |
-| PT04-35 | plan-20261027-basic-control-plane | pending | 空 | PT04-34 |
-| PT04-36 | plan-20261027-basic-control-plane | pending | 空 | PT04-35 |
-| PT04-19 | plan-20261027-basic-control-plane | pending | 空 | PT04-36 |
-| PT04-52 | plan-20261027-basic-control-plane | pending | 空 | PT04-19 |
-| PT04-12 | plan-20261027-basic-control-plane | pending | 空 | PT04-52 |
-| PT04-62 | plan-20261027-basic-control-plane | pending | 空 | PT04-12 |
-| PT04-61 | plan-20261027-basic-control-plane | pending | 空 | PT04-62 |
-| PT04-37 | plan-20261027-basic-control-plane | pending | 空 | PT04-61 |
-| PT04-38 | plan-20261027-basic-control-plane | pending | 空 | PT04-37 |
-| PT04-54 | plan-20261027-basic-control-plane | pending | 空 | PT04-38 |
-| PT04-56 | plan-20261027-basic-control-plane | pending | 空 | PT04-54 |
-| PT04-66 | plan-20261027-basic-control-plane | pending | 空 | PT04-56 |
-| PT04-05 | plan-20261027-basic-control-plane | pending | 空 | PT04-66 |
-| PT04-64 | plan-20261027-basic-control-plane | pending | 空 | PT04-05 |
-| PT04-65 | plan-20261027-basic-control-plane | pending | 空 | PT04-64 |
-| PT04-30 | plan-20261027-basic-control-plane | pending | 空 | PT04-65 |
-| PT04-14 | plan-20261027-basic-control-plane | pending | 空 | PT04-30 |
-| PT04-67 | plan-20261027-basic-control-plane | pending | 空 | PT04-14 |
-| PT04-13 | plan-20261027-basic-control-plane | pending | 空 | PT04-67 |
-| PT04-27 | plan-20261027-basic-control-plane | pending | 空 | PT04-13 |
-| PT04-21 | plan-20261027-basic-control-plane | pending | 空 | PT04-27 |
-| PT04-28 | plan-20261027-basic-control-plane | pending | 空 | PT04-21 |
-| PT04-58 | plan-20261027-basic-control-plane | pending | 空 | PT04-28 |
-| PT04-06 | plan-20261027-basic-control-plane | pending | 空 | PT04-58 |
-| PT04-57 | plan-20261027-basic-control-plane | pending | 空 | PT04-06 |
-| PT04-32 | plan-20261027-basic-control-plane | pending | 空 | PT04-57 |
-| PT04-24 | plan-20261027-basic-control-plane | pending | 空 | PT04-32 |
-| PT04-29 | plan-20261027-basic-control-plane | pending | 空 | PT04-24 |
-| PT04-47 | plan-20261027-basic-control-plane | pending | 空 | PT04-29 |
-| PT04-07 | plan-20261027-basic-control-plane | pending | 空 | PT04-47 |
-| PT04-39 | plan-20261027-basic-control-plane | pending | 空 | PT04-07 |
-| PT04-22 | plan-20261027-basic-control-plane | pending | 空 | PT04-39 |
-| PT04-63 | plan-20261027-basic-control-plane | pending | 空 | PT04-22 |
-| PT04-08 | plan-20261027-basic-control-plane | pending | 空 | PT04-63 |
-| PT04-69 | plan-20261027-basic-control-plane | pending | 空 | PT04-08 |
-| PT04-23 | plan-20261027-basic-control-plane | pending | 空 | PT04-69 |
-| PT04-26 | plan-20261027-basic-control-plane | pending | 空 | PT04-23 |
-| PT04-09 | plan-20261027-basic-control-plane | pending | 空 | PT04-26 |
+| PT04-01 | plan-20261027-basic-control-plane | done | complete | 无 |
+| PT04-40 | plan-20261027-basic-control-plane | done | complete | PT04-01 |
+| PT04-55 | plan-20261027-basic-control-plane | done | complete | PT04-40 |
+| PT04-02 | plan-20261027-basic-control-plane | done | complete | PT04-55 |
+| PT04-33 | plan-20261027-basic-control-plane | done | complete | PT04-02 |
+| PT04-10 | plan-20261027-basic-control-plane | done | complete | PT04-33 |
+| PT04-42 | plan-20261027-basic-control-plane | done | complete | PT04-10 |
+| PT04-45 | plan-20261027-basic-control-plane | done | complete | PT04-42 |
+| PT04-46 | plan-20261027-basic-control-plane | done | complete | PT04-45 |
+| PT04-03 | plan-20261027-basic-control-plane | done | complete | PT04-46 |
+| PT04-15 | plan-20261027-basic-control-plane | done | complete | PT04-03 |
+| PT04-11 | plan-20261027-basic-control-plane | done | complete | PT04-15 |
+| PT04-16 | plan-20261027-basic-control-plane | done | complete | PT04-11 |
+| PT04-31 | plan-20261027-basic-control-plane | done | complete | PT04-16 |
+| PT04-17 | plan-20261027-basic-control-plane | done | complete | PT04-31 |
+| PT04-68 | plan-20261027-basic-control-plane | done | complete | PT04-17 |
+| PT04-18 | plan-20261027-basic-control-plane | done | complete | PT04-68 |
+| PT04-04 | plan-20261027-basic-control-plane | done | complete | PT04-18 |
+| PT04-59 | plan-20261027-basic-control-plane | done | complete | PT04-04 |
+| PT04-60 | plan-20261027-basic-control-plane | done | complete | PT04-59 |
+| PT04-51 | plan-20261027-basic-control-plane | done | complete | PT04-60 |
+| PT04-48 | plan-20261027-basic-control-plane | done | complete | PT04-51 |
+| PT04-53 | plan-20261027-basic-control-plane | done | complete | PT04-48 |
+| PT04-34 | plan-20261027-basic-control-plane | done | complete | PT04-53 |
+| PT04-35 | plan-20261027-basic-control-plane | done | complete | PT04-34 |
+| PT04-36 | plan-20261027-basic-control-plane | done | complete | PT04-35 |
+| PT04-19 | plan-20261027-basic-control-plane | done | complete | PT04-36 |
+| PT04-52 | plan-20261027-basic-control-plane | done | complete | PT04-19 |
+| PT04-12 | plan-20261027-basic-control-plane | done | complete | PT04-52 |
+| PT04-62 | plan-20261027-basic-control-plane | done | complete | PT04-12 |
+| PT04-61 | plan-20261027-basic-control-plane | done | complete | PT04-62 |
+| PT04-37 | plan-20261027-basic-control-plane | done | complete | PT04-61 |
+| PT04-38 | plan-20261027-basic-control-plane | done | complete | PT04-37 |
+| PT04-54 | plan-20261027-basic-control-plane | done | complete | PT04-38 |
+| PT04-56 | plan-20261027-basic-control-plane | done | complete | PT04-54 |
+| PT04-66 | plan-20261027-basic-control-plane | done | complete | PT04-56 |
+| PT04-05 | plan-20261027-basic-control-plane | done | complete | PT04-66 |
+| PT04-64 | plan-20261027-basic-control-plane | done | complete | PT04-05 |
+| PT04-65 | plan-20261027-basic-control-plane | done | complete | PT04-64 |
+| PT04-30 | plan-20261027-basic-control-plane | done | complete | PT04-65 |
+| PT04-14 | plan-20261027-basic-control-plane | done | complete | PT04-30 |
+| PT04-67 | plan-20261027-basic-control-plane | done | complete | PT04-14 |
+| PT04-13 | plan-20261027-basic-control-plane | done | complete | PT04-67 |
+| PT04-27 | plan-20261027-basic-control-plane | done | complete | PT04-13 |
+| PT04-21 | plan-20261027-basic-control-plane | done | complete | PT04-27 |
+| PT04-28 | plan-20261027-basic-control-plane | done | complete | PT04-21 |
+| PT04-58 | plan-20261027-basic-control-plane | done | complete | PT04-28 |
+| PT04-06 | plan-20261027-basic-control-plane | done | complete | PT04-58 |
+| PT04-57 | plan-20261027-basic-control-plane | done | complete | PT04-06 |
+| PT04-32 | plan-20261027-basic-control-plane | done | complete | PT04-57 |
+| PT04-24 | plan-20261027-basic-control-plane | done | complete | PT04-32 |
+| PT04-29 | plan-20261027-basic-control-plane | done | complete | PT04-24 |
+| PT04-47 | plan-20261027-basic-control-plane | done | complete | PT04-29 |
+| PT04-07 | plan-20261027-basic-control-plane | done | complete | PT04-47 |
+| PT04-39 | plan-20261027-basic-control-plane | done | complete | PT04-07 |
+| PT04-22 | plan-20261027-basic-control-plane | done | complete | PT04-39 |
+| PT04-63 | plan-20261027-basic-control-plane | done | complete | PT04-22 |
+| PT04-08 | plan-20261027-basic-control-plane | done | complete | PT04-63 |
+| PT04-69 | plan-20261027-basic-control-plane | done | complete | PT04-08 |
+| PT04-23 | plan-20261027-basic-control-plane | done | complete | PT04-69 |
+| PT04-26 | plan-20261027-basic-control-plane | done | complete | PT04-23 |
+| PT04-09 | plan-20261027-basic-control-plane | done | complete | PT04-26 |
+
+## 生产上线任务卡
+
+下列 ID 都属于 `plan-20261030-production-rollout.md`。它们只覆盖 PT-04 之后的生产运行，不表示 PT-05 至 PT-10 已完成。
+
+| 任务 | 计划 | Lifecycle | Acceptance | 阻塞 |
+|---|---|---|---|---|
+| PRD-01 | plan-20261030-production-rollout | done | complete | DEP-01、DEP-02 |
+| PRD-02 | plan-20261030-production-rollout | done | complete | PRD-01、DEP-02 |
+| PRD-21 | plan-20261030-production-rollout | done | complete | PRD-02、DEP-02 |
+| PRD-03 | plan-20261030-production-rollout | done | complete | PRD-02、PRD-21、DEP-02 |
+| PRD-04 | plan-20261030-production-rollout | done | complete | PRD-03、DEP-02 |
+| PRD-47 | plan-20261030-production-rollout | done | complete | PRD-04、DEP-02 |
+| PRD-45 | plan-20261030-production-rollout | done | complete | PRD-47、DEP-02 |
+| PRD-05 | plan-20261030-production-rollout | done | complete | PRD-45、DEP-02 |
+| PRD-46 | plan-20261030-production-rollout | done | complete | PRD-05、DEP-02 |
+| PRD-06 | plan-20261030-production-rollout | done | complete | PRD-46、DEP-02 |
+| PRD-51 | plan-20261030-production-rollout | done | complete | PRD-06、DEP-02 |
+| PRD-19 | plan-20261030-production-rollout | done | complete | PRD-51、DEP-02 |
+| PRD-52 | plan-20261030-production-rollout | done | complete | PRD-19、DEP-02 |
+| PRD-44 | plan-20261030-production-rollout | done | complete | PRD-52、DEP-02 |
+| PRD-07 | plan-20261030-production-rollout | done | complete | PRD-44、DEP-PRD-01 |
+| PRD-53 | plan-20261030-production-rollout | done | complete | PRD-07、DEP-PRD-01 |
+| PRD-54 | plan-20261030-production-rollout | done | complete | PRD-53、DEP-PRD-01 |
+| PRD-25 | plan-20261030-production-rollout | done | complete | PRD-54、DEP-02、DEP-PRD-01 |
+| PRD-08 | plan-20261030-production-rollout | done | complete | PRD-25、DEP-02、DEP-PRD-01 |
+| PRD-55 | plan-20261030-production-rollout | done | complete | PRD-08、DEP-02、DEP-PRD-01 |
+| PRD-22 | plan-20261030-production-rollout | done | complete | PRD-55、DEP-02、DEP-PRD-01 |
+| PRD-56 | plan-20261030-production-rollout | done | complete | PRD-22、DEP-02、DEP-PRD-01 |
+| PRD-09 | plan-20261030-production-rollout | done | complete | PRD-56、DEP-02 |
+| PRD-57 | plan-20261030-production-rollout | done | complete | PRD-09、DEP-02 |
+| PRD-10 | plan-20261030-production-rollout | done | complete | PRD-57、DEP-PRD-01 |
+| PRD-26 | plan-20261030-production-rollout | done | complete | PRD-10、DEP-PRD-01 |
+| PRD-33 | plan-20261030-production-rollout | done | complete | PRD-26、DEP-PRD-01 |
+| PRD-42 | plan-20261030-production-rollout | done | complete | PRD-33、DEP-PRD-01 |
+| PRD-29 | plan-20261030-production-rollout | done | complete | PRD-42、DEP-PRD-01 |
+| PRD-34 | plan-20261030-production-rollout | done | complete | PRD-29、DEP-PRD-01 |
+| PRD-27 | plan-20261030-production-rollout | done | complete | PRD-34、DEP-PRD-01 |
+| PRD-43 | plan-20261030-production-rollout | done | complete | PRD-27、DEP-PRD-01 |
+| PRD-35 | plan-20261030-production-rollout | done | complete | PRD-43、DEP-PRD-01 |
+| PRD-41 | plan-20261030-production-rollout | done | complete | PRD-35、DEP-PRD-01 |
+| PRD-30 | plan-20261030-production-rollout | done | complete | PRD-41、DEP-PRD-01 |
+| PRD-20 | plan-20261030-production-rollout | done | complete | PRD-30、DEP-02、DEP-PRD-01 |
+| PRD-58 | plan-20261030-production-rollout | done | complete | PRD-20、DEP-02、DEP-PRD-01 |
+| PRD-48 | plan-20261030-production-rollout | done | complete | PRD-58、DEP-02、DEP-PRD-01 |
+| PRD-74 | plan-20261030-production-rollout | done | complete | PRD-46、PRD-48、DEP-02、DEP-PRD-01 |
+| PRD-69 | plan-20261030-production-rollout | done | complete | PRD-74、DEP-02、DEP-PRD-03、DEP-PRD-04 |
+| PRD-70 | plan-20261030-production-rollout | done | complete | PRD-69、DEP-02、DEP-PRD-04 |
+| PRD-84 | plan-20261030-production-rollout | done | complete | PRD-70、DEP-02、DEP-PRD-01、DEP-PRD-04 |
+| PRD-87 | plan-20261030-production-rollout | done | complete | PRD-84、DEP-02、DEP-PRD-04 |
+| PRD-71 | plan-20261030-production-rollout | done | complete | PRD-87、DEP-02、DEP-PRD-04 |
+| PRD-78 | plan-20261030-production-rollout | done | complete | PRD-71、DEP-02、DEP-PRD-04 |
+| PRD-83 | plan-20261030-production-rollout | done | complete | PRD-78、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-86 | plan-20261030-production-rollout | done | complete | PRD-83、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-91 | plan-20261030-production-rollout | done | complete | PRD-86、DEP-02、DEP-PRD-01 |
+| PRD-103 | plan-20261030-production-rollout | remote-pending | 空 | PRD-91、DEP-02、DEP-PRD-01 |
+| PRD-92 | plan-20261030-production-rollout | remote-pending | 空 | PRD-103、DEP-02、DEP-PRD-01 |
+| PRD-93 | plan-20261030-production-rollout | remote-pending | 空 | PRD-92、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-72 | plan-20261030-production-rollout | pending | 空 | PRD-93、DEP-02、DEP-PRD-04 |
+| PRD-81 | plan-20261030-production-rollout | pending | 空 | PRD-72、DEP-02、DEP-PRD-04 |
+| PRD-76 | plan-20261030-production-rollout | pending | 空 | PRD-81、DEP-02、DEP-PRD-03、DEP-PRD-04 |
+| PRD-89 | plan-20261030-production-rollout | pending | 空 | PRD-76、DEP-02、DEP-PRD-01、DEP-PRD-04 |
+| PRD-101 | plan-20261030-production-rollout | pending | 空 | PRD-89、DEP-02、DEP-PRD-04 |
+| PRD-95 | plan-20261030-production-rollout | pending | 空 | PRD-101、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-11 | plan-20261030-production-rollout | pending | 空 | PRD-95、DEP-02、DEP-PRD-03、DEP-PRD-04 |
+| PRD-12 | plan-20261030-production-rollout | pending | 空 | PRD-11、PRD-95、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-13 | plan-20261030-production-rollout | pending | 空 | PRD-12、DEP-PRD-01 |
+| PRD-59 | plan-20261030-production-rollout | pending | 空 | PRD-13、DEP-02、DEP-PRD-01、DEP-PRD-02 |
+| PRD-32 | plan-20261030-production-rollout | pending | 空 | PRD-59、DEP-PRD-01 |
+| PRD-36 | plan-20261030-production-rollout | pending | 空 | PRD-32、DEP-PRD-01 |
+| PRD-60 | plan-20261030-production-rollout | pending | 空 | PRD-36、DEP-PRD-01 |
+| PRD-14 | plan-20261030-production-rollout | pending | 空 | PRD-60、DEP-PRD-01 |
+| PRD-61 | plan-20261030-production-rollout | pending | 空 | PRD-14、DEP-PRD-01 |
+| PRD-62 | plan-20261030-production-rollout | pending | 空 | PRD-61、DEP-02、DEP-PRD-01 |
+| PRD-23 | plan-20261030-production-rollout | pending | 空 | PRD-62、DEP-02、DEP-PRD-01 |
+| PRD-63 | plan-20261030-production-rollout | pending | 空 | PRD-23、PRD-74、DEP-PRD-01 |
+| PRD-73 | plan-20261030-production-rollout | pending | 空 | PRD-63、DEP-02、DEP-PRD-04 |
+| PRD-82 | plan-20261030-production-rollout | pending | 空 | PRD-73、DEP-02、DEP-PRD-04 |
+| PRD-77 | plan-20261030-production-rollout | pending | 空 | PRD-82、DEP-02、DEP-PRD-03、DEP-PRD-04 |
+| PRD-90 | plan-20261030-production-rollout | pending | 空 | PRD-77、DEP-02、DEP-PRD-01、DEP-PRD-04 |
+| PRD-102 | plan-20261030-production-rollout | pending | 空 | PRD-90、DEP-02、DEP-PRD-04 |
+| PRD-96 | plan-20261030-production-rollout | pending | 空 | PRD-102、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-28 | plan-20261030-production-rollout | pending | 空 | PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-37 | plan-20261030-production-rollout | pending | 空 | PRD-28、PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-38 | plan-20261030-production-rollout | pending | 空 | PRD-37、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-39 | plan-20261030-production-rollout | pending | 空 | PRD-38、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-40 | plan-20261030-production-rollout | pending | 空 | PRD-39、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-31 | plan-20261030-production-rollout | pending | 空 | PRD-40、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-79 | plan-20261030-production-rollout | pending | 空 | PRD-31、DEP-PRD-01 |
+| PRD-75 | plan-20261030-production-rollout | pending | 空 | PRD-79、DEP-PRD-01、DEP-PRD-04 |
+| PRD-85 | plan-20261030-production-rollout | pending | 空 | PRD-75、DEP-PRD-01、DEP-PRD-04 |
+| PRD-88 | plan-20261030-production-rollout | pending | 空 | PRD-85、DEP-02、DEP-PRD-01 |
+| PRD-94 | plan-20261030-production-rollout | pending | 空 | PRD-88、DEP-02、DEP-PRD-01 |
+| PRD-80 | plan-20261030-production-rollout | pending | 空 | PRD-94、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-49 | plan-20261030-production-rollout | pending | 空 | PRD-31、PRD-75、PRD-80、PRD-96、DEP-PRD-01、DEP-PRD-04 |
+| PRD-107 | plan-20261030-production-rollout | pending | 空 | PRD-49、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
+| PRD-15 | plan-20261030-production-rollout | pending | 空 | PRD-107、PRD-59、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
+| PRD-64 | plan-20261030-production-rollout | pending | 空 | PRD-15、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
+| PRD-65 | plan-20261030-production-rollout | pending | 空 | PRD-64、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
+| PRD-16 | plan-20261030-production-rollout | pending | 空 | PRD-65、PRD-107、PRD-57、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
+| PRD-67 | plan-20261030-production-rollout | pending | 空 | PRD-16、PRD-107、PRD-74、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
+| PRD-66 | plan-20261030-production-rollout | pending | 空 | PRD-67、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
+| PRD-68 | plan-20261030-production-rollout | pending | 空 | PRD-66、DEP-PRD-01、DEP-PRD-02 |
+| PRD-98 | plan-20261030-production-rollout | pending | 空 | PRD-68、DEP-PRD-01、DEP-PRD-02 |
+| PRD-104 | plan-20261030-production-rollout | pending | 空 | PRD-98、DEP-PRD-01、DEP-PRD-02 |
+| PRD-99 | plan-20261030-production-rollout | pending | 空 | PRD-104、DEP-PRD-01、DEP-PRD-02 |
+| PRD-105 | plan-20261030-production-rollout | pending | 空 | PRD-99、DEP-PRD-01、DEP-PRD-02 |
+| PRD-100 | plan-20261030-production-rollout | pending | 空 | PRD-105、DEP-PRD-01、DEP-PRD-02 |
+| PRD-106 | plan-20261030-production-rollout | pending | 空 | PRD-100、DEP-PRD-01、DEP-PRD-02 |
+| PRD-97 | plan-20261030-production-rollout | pending | 空 | PRD-106、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-03、DEP-PRD-04 |
+| PRD-24 | plan-20261030-production-rollout | pending | 空 | PRD-97、DEP-PRD-01、DEP-PRD-02 |
+| PRD-17 | plan-20261030-production-rollout | pending | 空 | PRD-24、DEP-PRD-01、DEP-PRD-02 |
+| PRD-50 | plan-20261030-production-rollout | pending | 空 | PRD-17、DEP-PRD-01、DEP-PRD-02 |
+| PRD-18 | plan-20261030-production-rollout | pending | 空 | PRD-50、DEP-02、DEP-PRD-04 |
 
 ## 延后项
 
@@ -93,11 +208,21 @@
 | DEFER-BCP-04 | plan-20261027-basic-control-plane | MegaUI 构建页 | PT-09 |
 | DEFER-BCP-05 | plan-20261027-basic-control-plane | 非 loopback、mTLS、多 scheduler | plan-long 既有延后项 |
 | DEFER-BCP-06 | plan-20261027-basic-control-plane | mega2 与 megaui 计划原文里的过时 Orion 句子 | 由那两个仓库自己排期 |
+| DEFER-PRD-01 | plan-20261030-production-rollout | 真实 Buck2 runner 与真实 build | `plan-long.md` PT-05 |
+| DEFER-PRD-02 | plan-20261030-production-rollout | image catalog、presign、KVM/scheduler | `plan-long.md` PT-06 至 PT-08 |
+| DEFER-PRD-03 | plan-20261030-production-rollout | MegaUI BFF、RBAC、浏览器页面 | `plan-long.md` PT-09 |
+| DEFER-PRD-04 | plan-20261030-production-rollout | 多 scheduler HA、跨 host VM、强制 mTLS | `plan-long.md` DEFER-ORION-01、05 |
+| DEFER-PRD-05 | plan-20261030-production-rollout | 多 region 日志复制与灾难恢复 | `plan-long.md` DEFER-ORION-02 |
+| DEFER-PRD-06 | plan-20261030-production-rollout | Mega 历史数据迁移或旧 API 兼容 | `plan-long.md` DEFER-ORION-03、04 |
 
 ## 跨计划依赖
 
 | ID | 状态 | 说明 |
 |---|---|---|
-| DEP-01 | 可用 | PT-01 至 PT-03 的库已在仓库中 |
+| DEP-01 | 可用 | PT-01 至 PT-04 的库和控制面已在仓库中 |
 | DEP-02 | 执行时检查 | PostgreSQL 与 RustFS 由 `scripts/test-infra` 提供 |
 | DEP-03 | 不阻塞 | 不修改 mega2 与 megaui |
+| DEP-PRD-01 | 执行时检查 | 单 host、私网、registry、secret manager、NTP、固定版本备份工具、独立故障域 repository/容量、短效 DB 管理身份、只读 deploy key/mirror、Python3/gh/jq/libra；受保护配置提供 out-of-band bootstrap SHA、ORION_EXPECTED_PIN_TOOL_SHA、ORION_EXPECTED_OPERATOR_TOOL_SHA、ORION_EXPECTED_RESOLVER_TOOL_SHA、ORION_EXPECTED_STAGING_TOOL_SHA 与 ORION_EXPECTED_INSTALL_TOOL_SHA，独立 PIN_TOOL_ROOT、FIXED_RESOLVER_ROOT、RELEASE_TOOL_ROOT、OPERATOR_TOOL_ROOT、STAGING_TOOL_ROOT 与 INSTALL_TOOL_ROOT 为 root-owned、每个祖先 non-symlink 且不可写的绝对 clean detached checkout；使用批准的 canonical host layout，merged-/usr 的 /bin 不得作为工具 root，缺值或不符即 blocked |
+| DEP-PRD-02 | 执行时检查 | 至少一个非测试维护 caller、独立 staging/生产凭证与目标环境未确认前，不执行流量切换 |
+| DEP-PRD-03 | 执行时检查 | PRD-69/70 角色执行器；PRD-11/28/31/76/77/80/83/86/93/95/96/97 的 Environment variable 写权限，以及 PRD-12/37-40/31 的 actions:write dispatch；审批不得绕过，禁止用于 PRD-18；PRD-84/85/87/88/89/90/91/92/94 不是 write consumer |
+| DEP-PRD-04 | 执行时检查 | 相容的 Actions/Checks 与非秘密 Environment variable 唯读权限，供 PRD-69 至 PRD-73、PRD-75 至 PRD-78、PRD-80 至 PRD-107、resolver aggregate、watch/download 与 PRD-18；PRD-18 只读工具 pin 与本地记录，不读 run-selection Environment variable，禁止 dispatch 或变量写 |

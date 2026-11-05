@@ -1,0 +1,19 @@
+x-default-logging: &default-logging
+  driver: local
+  options:
+    max-size: 20m
+    max-file: "5"
+
+services:
+  postgres:
+    logging: *default-logging
+  rustfs:
+    logging: *default-logging
+  storage-init:
+    logging: *default-logging
+  server:
+    logging: *default-logging
+  proxy:
+    logging: *default-logging
+  blackbox:
+    logging: *default-logging

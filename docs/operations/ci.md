@@ -1,7 +1,13 @@
 # orion2 CI
 
 Pinned toolchain is `rust-toolchain.toml` (`channel = "1.98.0"` with `rustfmt`
-and `clippy`). Test images stay digest-pinned in `docker-compose.test.yml`.
+and `clippy`). Remote CI also installs `libra 0.30.108` from
+`download.libra.tools` and requires linux-amd64 SHA-256
+`0fe136a733b7a5f8b16e5044a8013c2d580fcea73d52570b4df74d26b43bcfb4`.
+The binary stays in the runner's temporary directory and is added to
+`GITHUB_PATH` without sudo, so real checkout/root fixtures use the required
+Libra implementation rather than a Git substitute. Test images stay
+digest-pinned in `docker-compose.test.yml`.
 This workflow is not an Orion production server and does not store secrets or
 raw payloads. The GitHub Actions display name is `orion2 CI`. Job `pt01` sets
 `timeout-minutes: 75` (aws-lc compile). `validate-workflow.py` parses the
@@ -27,14 +33,23 @@ scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"
 scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"
 ```
 
-`run-integration.sh` still runs the PT-01 object-roundtrip and infra
-harness, then asserts `public` is empty again, creates
-`artifacts/pt01/${RUN_ID}/logs`, and tees each `orion-db` ignored target
-(`migrate`, `tasks`, `leases`, `target_status`, `images`, `log_cursor`,
-`crash_windows`, `forward_upgrade`, `log_lease`) plus `orion-logs`
-ignored targets (`append`, `hub`, `resume`, `rustfs`) before teardown.
-`collect-evidence.sh` parses those existing logs and does not re-run
-ignored tests.
+`run-integration.sh` runs the PT-01 object-roundtrip and infra harness, then
+asserts `public` is empty again, creates `artifacts/pt01/${RUN_ID}/logs`, and
+tees every `orion-db` ignored target (`migrate`, `tasks`, `leases`,
+`target_status`, `images`, `log_cursor`, `crash_windows`, `forward_upgrade`,
+`log_lease`), `orion-logs` ignored target (`append`, `hub`, `resume`, `rustfs`),
+and `orion-server` ignored target (`http`, `ws`, `ws_ack`, `ws_output`, `sse`,
+`targets`, `janitor`, `app_state`, `production_bootstrap`,
+`production_healthcheck`) before teardown.
+`collect-evidence.sh` parses those existing logs and does not re-run ignored
+tests. `check-evidence.sh` requires non-zero passes for each target.
+`sanitize.py` reads the tracked example's non-comment values for redaction, and
+`check-evidence.sh` rejects those values and fixed credential patterns.
+
+For one focused target, use `scripts/test-infra/with-run.sh` as described in
+`operations/server.md`; it provides independent setup/command subprocesses and
+EXIT cleanup for its own `RUN_ID`. It does not replace the complete integration
+profile or its evidence checks.
 
 Missing `RUN_ID`, Docker, readiness, zero-test targets, leftover fixtures, or
 a secret in `artifacts/pt01/<RUN_ID>` all fail non-zero. `run-integration.sh`

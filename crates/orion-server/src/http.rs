@@ -1,0 +1,594 @@
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{
+    Json, Router,
+    extract::{ConnectInfo, DefaultBodyLimit, Path, State, rejection::JsonRejection},
+    routing::{get, post},
+};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+use orion_contracts::ids::validate_id;
+use orion_contracts::{
+    ErrorEnvelope, HealthResponse, JwtClaims, ReadyResponse, RetryRequest, RetryResponse,
+    SERVER_HTTP_JWT_POLICY, TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
+};
+use orion_db::{OrionDb, RandomIdGenerator, RetryTask, SubmitTask, SystemClock};
+
+type AppLogService = orion_logs::LogService<
+    SystemClock,
+    RandomIdGenerator,
+    orion_logs::RetryingStore<orion_logs::AwsS3Store>,
+>;
+
+const STARTUP_READY: u8 = 1;
+const STARTUP_FAILED: u8 = 2;
+const READINESS_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[derive(Clone)]
+pub struct AppState {
+    db: Arc<OrionDb<SystemClock, RandomIdGenerator>>,
+    jwt_hmac_secret: Arc<str>,
+    jwt_key_ring: Option<orion_contracts::OwnedJwtKeyRing>,
+    http_jwt_policy: orion_contracts::OwnedJwtPolicy,
+    runner_jwt_policy: orion_contracts::OwnedJwtPolicy,
+    workers: crate::ws::WorkerRegistry,
+    logs: Option<Arc<AppLogService>>,
+    shutdown: crate::Shutdown,
+    startup_readiness: Arc<std::sync::atomic::AtomicU8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductionStateSnapshot {
+    pub database_max_connections: u32,
+    pub jwt_hmac_secret_bytes: usize,
+    pub object_store: &'static str,
+    pub jwt_issuer: String,
+    pub jwt_audience: String,
+}
+
+impl AppState {
+    pub async fn connect(database_url: &str, jwt_hmac_secret: &str) -> Result<Self, ErrorEnvelope> {
+        Self::connect_with_max_connections(database_url, jwt_hmac_secret, 10).await
+    }
+
+    pub async fn connect_with_max_connections(
+        database_url: &str,
+        jwt_hmac_secret: &str,
+        max_connections: u32,
+    ) -> Result<Self, ErrorEnvelope> {
+        let pool = orion_db::connect_with_max_connections(database_url, max_connections)
+            .await
+            .map_err(|_| {
+                ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "database connection failed")
+            })?;
+        Ok(Self {
+            db: Arc::new(OrionDb::new(pool, SystemClock, RandomIdGenerator)),
+            jwt_hmac_secret: Arc::from(jwt_hmac_secret.to_owned()),
+            jwt_key_ring: None,
+            http_jwt_policy: orion_contracts::OwnedJwtPolicy::from(&SERVER_HTTP_JWT_POLICY),
+            runner_jwt_policy: orion_contracts::OwnedJwtPolicy::from(
+                &orion_contracts::SERVER_RUNNER_JWT_POLICY,
+            ),
+            workers: crate::ws::WorkerRegistry::default(),
+            logs: None,
+            shutdown: crate::Shutdown::new(crate::ServerConfig::SHUTDOWN_TIMEOUT_DEFAULT),
+            startup_readiness: Arc::new(std::sync::atomic::AtomicU8::new(0)),
+        })
+    }
+
+    pub async fn from_config(config: &crate::ServerConfig) -> Result<Self, ErrorEnvelope> {
+        let mut state = Self::connect_with_max_connections(
+            config.database_url(),
+            config.jwt_hmac_secret(),
+            config.database_max_connections(),
+        )
+        .await?
+        .with_log_store(config.s3_config())?;
+        (state.http_jwt_policy, state.runner_jwt_policy) = config.jwt_policies();
+        state.jwt_key_ring = config.jwt_key_ring();
+        state.shutdown = crate::Shutdown::new(config.shutdown_timeout());
+        Ok(state)
+    }
+
+    pub fn shutdown(&self) -> &crate::Shutdown {
+        &self.shutdown
+    }
+
+    pub fn database_is_closed(&self) -> bool {
+        self.db.pool().is_closed()
+    }
+
+    pub(crate) fn http_jwt_policy(&self) -> &orion_contracts::OwnedJwtPolicy {
+        &self.http_jwt_policy
+    }
+
+    pub(crate) fn runner_jwt_policy(&self) -> &orion_contracts::OwnedJwtPolicy {
+        &self.runner_jwt_policy
+    }
+
+    pub async fn migrate(&self, deadline: std::time::Duration) -> Result<(), ErrorEnvelope> {
+        tokio::select! {
+            _ = self.shutdown().cancelled() => {
+                Err(ErrorEnvelope::new(
+                    ErrorEnvelope::UNAVAILABLE,
+                    "database migration cancelled",
+                ))
+            }
+            result = tokio::time::timeout(deadline, orion_db::migrate(self.db.pool())) => {
+                match result {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(_)) => Err(ErrorEnvelope::new(
+                        ErrorEnvelope::UNAVAILABLE,
+                        "database migration failed",
+                    )),
+                    Err(_) => Err(ErrorEnvelope::new(
+                        ErrorEnvelope::UNAVAILABLE,
+                        "database migration timed out",
+                    )),
+                }
+            }
+        }
+    }
+
+    pub async fn preflight_readiness(&self) -> Result<(), ErrorEnvelope> {
+        let store = self.logs()?.store();
+        tokio::select! {
+            _ = self.shutdown().cancelled() => {
+                Err(ErrorEnvelope::new(
+                    ErrorEnvelope::UNAVAILABLE,
+                    "object store preflight cancelled",
+                ))
+            }
+            result = orion_logs::ObjectStore::head_object(
+                store,
+                orion_logs::READINESS_SENTINEL_KEY,
+            ) => {
+                result.map_err(|_| {
+                    ErrorEnvelope::new(
+                        ErrorEnvelope::UNAVAILABLE,
+                        "object store preflight failed",
+                    )
+                })
+            }
+        }
+    }
+
+    pub async fn preflight_roundtrip(&self, boot_id: &str) -> Result<(), ErrorEnvelope> {
+        let store = self.logs()?.store();
+        let key = orion_logs::s3::preflight_object_key(boot_id)?;
+        tokio::select! {
+            _ = self.shutdown().cancelled() => {
+                let _ = tokio::time::timeout(
+                    self.shutdown().remaining(),
+                    orion_logs::s3::cleanup_preflight_object(store, &key),
+                )
+                .await;
+                Err(ErrorEnvelope::new(
+                    ErrorEnvelope::UNAVAILABLE,
+                    "object store preflight cancelled",
+                ))
+            }
+            result = orion_logs::s3::preflight_roundtrip(store, boot_id) => result,
+        }
+    }
+
+    pub fn mark_startup_ready(&self) {
+        self.startup_readiness
+            .store(STARTUP_READY, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn mark_startup_failed(&self) {
+        self.startup_readiness
+            .store(STARTUP_FAILED, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn startup_is_ready(&self) -> bool {
+        self.startup_readiness
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == STARTUP_READY
+    }
+
+    pub fn production_snapshot(&self) -> ProductionStateSnapshot {
+        ProductionStateSnapshot {
+            database_max_connections: self.db.pool().options().get_max_connections(),
+            jwt_hmac_secret_bytes: self.jwt_hmac_secret.len(),
+            object_store: if self.logs.is_some() {
+                "AwsS3"
+            } else {
+                "unavailable"
+            },
+            jwt_issuer: self.http_jwt_policy.iss.clone(),
+            jwt_audience: self.http_jwt_policy.aud.clone(),
+        }
+    }
+
+    pub fn with_log_store(
+        mut self,
+        config: orion_logs::AwsS3Config,
+    ) -> Result<Self, ErrorEnvelope> {
+        let store = orion_logs::AwsS3Store::new(config)?;
+        let db = OrionDb::new(self.db.pool().clone(), SystemClock, RandomIdGenerator);
+        self.logs = Some(Arc::new(AppLogService::new(
+            db,
+            orion_logs::RetryingStore::new(store),
+        )));
+        Ok(self)
+    }
+
+    pub(crate) fn logs(&self) -> Result<&AppLogService, ErrorEnvelope> {
+        self.logs.as_deref().ok_or_else(|| {
+            ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "object store is not configured")
+        })
+    }
+
+    pub(crate) fn db(&self) -> &OrionDb<SystemClock, RandomIdGenerator> {
+        &self.db
+    }
+
+    pub(crate) fn jwt_hmac_secret(&self) -> &str {
+        &self.jwt_hmac_secret
+    }
+
+    pub(crate) fn workers(&self) -> &crate::ws::WorkerRegistry {
+        &self.workers
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/v1/health", get(health))
+        .route("/v1/ready", get(ready))
+        .route("/v1/tasks", post(create_task))
+        .route("/v1/tasks/{task_id}", get(get_task))
+        .route("/v1/tasks/{task_id}/retry", post(retry_task))
+        .route("/v1/attempts/{attempt_id}/logs", get(crate::sse::logs))
+        .route("/v1/workers", get(crate::ws::workers))
+        .layer(DefaultBodyLimit::max(65536))
+        .layer(axum::middleware::from_fn(log_request))
+        .with_state(state)
+}
+
+async fn log_request(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let started = std::time::Instant::now();
+    let request_id = request
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| validate_id("request_id", value).is_ok())
+        .unwrap_or("unavailable")
+        .to_owned();
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|path| path.as_str().to_owned())
+        .unwrap_or_else(|| "unmatched".to_owned());
+    let dependency_kind = match route.as_str() {
+        "/v1/health" | "unmatched" => "none",
+        "/v1/ready" => "readiness",
+        "/v1/attempts/{attempt_id}/logs" => "object_store",
+        _ => "database",
+    };
+    let response = next.run(request).await;
+    let event = serde_json::json!({
+        "request_id": request_id,
+        "route": route,
+        "status": response.status().as_u16(),
+        "duration_ms": started.elapsed().as_millis(),
+        "dependency_kind": dependency_kind,
+    });
+    eprintln!("{event}");
+    response
+}
+
+pub(crate) struct ApiError(Box<Response>);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        *self.0
+    }
+}
+
+async fn ready(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+) -> Response {
+    if !peer.ip().is_loopback() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if !state.startup_is_ready() {
+        return ready_unavailable();
+    }
+    let database = tokio::time::timeout(
+        READINESS_PROBE_TIMEOUT,
+        sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(state.db().pool()),
+    )
+    .await;
+    if !matches!(database, Ok(Ok(1))) {
+        return ready_unavailable();
+    }
+    let object = tokio::time::timeout(READINESS_PROBE_TIMEOUT, state.preflight_readiness()).await;
+    if !matches!(object, Ok(Ok(()))) {
+        return ready_unavailable();
+    }
+    (StatusCode::OK, Json(ReadyResponse::ready())).into_response()
+}
+
+fn ready_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(ReadyResponse::unavailable()),
+    )
+        .into_response()
+}
+
+async fn health() -> Json<HealthResponse> {
+    Json(HealthResponse::ok())
+}
+
+async fn get_task(
+    State(state): State<AppState>,
+    Path(task_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<TaskGetResponse>, ApiError> {
+    let (claims, request_id) = authorize(&state, &headers, "task.read")?;
+    validate_id("task_id", &task_id).map_err(|err| request_error(err, &request_id))?;
+    let task = state
+        .db()
+        .get_task(&claims.environment_id, &task_id)
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+    let attempt = state
+        .db()
+        .get_latest_attempt(&claims.environment_id, &task_id)
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+    Ok(Json(TaskGetResponse {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        task_id: task.task_id,
+        attempt_id: attempt.attempt_id,
+        status: attempt.status,
+        targets: task.request_targets,
+        created_at: task.created_at.to_rfc3339(),
+        updated_at: task.updated_at.to_rfc3339(),
+    }))
+}
+
+async fn retry_task(
+    State(state): State<AppState>,
+    Path(task_id): Path<String>,
+    headers: HeaderMap,
+    body: Result<Json<RetryRequest>, JsonRejection>,
+) -> Result<Json<RetryResponse>, ApiError> {
+    let request_id = headers
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| validate_id("request_id", value).is_ok())
+        .unwrap_or("");
+    let Json(request) = body.map_err(|_| {
+        request_error(
+            ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "request body must be valid JSON and at most 65536 bytes",
+            ),
+            request_id,
+        )
+    })?;
+    let (claims, request_id) = authorize(&state, &headers, "task.write")?;
+    validate_id("task_id", &task_id).map_err(|err| request_error(err, &request_id))?;
+    validate_id("actor", &claims.sub).map_err(|err| jwt_error(err, &request_id))?;
+    request
+        .validate()
+        .map_err(|err| request_error(err, &request_id))?;
+    let environment_id = claims.environment_id.clone();
+
+    let result = state
+        .db()
+        .retry_task(RetryTask {
+            environment_id: claims.environment_id,
+            task_id,
+            request_id: request_id.clone(),
+            actor: claims.sub,
+        })
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+    let _ = crate::ws::try_dispatch_environment(&state, &environment_id).await;
+    Ok(Json(RetryResponse::accepted(
+        result.task_id,
+        result.attempt_id,
+    )))
+}
+
+async fn create_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<TaskCreateRequest>, JsonRejection>,
+) -> Result<Json<TaskCreateResponse>, ApiError> {
+    let request_id = headers
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| validate_id("request_id", value).is_ok())
+        .unwrap_or("");
+    let Json(request) = body.map_err(|_| {
+        request_error(
+            ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "request body must be valid JSON and at most 65536 bytes",
+            ),
+            request_id,
+        )
+    })?;
+    let (claims, request_id) = authorize(&state, &headers, "task.write")?;
+    let idempotency_key = required_id_header(&headers, "idempotency-key", &request_id)?;
+    if claims.environment_id != request.environment_id {
+        return Err(error_response(
+            StatusCode::NOT_FOUND,
+            ErrorEnvelope::NOT_FOUND,
+            "task was not found in this environment",
+            &request_id,
+        ));
+    }
+    validate_id("actor", &claims.sub).map_err(|err| jwt_error(err, &request_id))?;
+    request
+        .validate()
+        .map_err(|err| request_error(err, &request_id))?;
+    let environment_id = claims.environment_id.clone();
+
+    let result = state
+        .db()
+        .submit_task(SubmitTask {
+            environment_id: request.environment_id,
+            idempotency_key: idempotency_key.to_owned(),
+            targets: request.targets,
+            request_id: request_id.clone(),
+            actor: claims.sub,
+        })
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+    let _ = crate::ws::try_dispatch_environment(&state, &environment_id).await;
+    Ok(Json(TaskCreateResponse::accepted(
+        result.task_id,
+        result.attempt_id,
+    )))
+}
+
+fn authorize(
+    state: &AppState,
+    headers: &HeaderMap,
+    scope: &str,
+) -> Result<(JwtClaims, String), ApiError> {
+    authorize_with_policy(state, headers, scope, state.http_jwt_policy())
+}
+
+pub(crate) fn authorize_with_policy(
+    state: &AppState,
+    headers: &HeaderMap,
+    scope: &str,
+    policy: &orion_contracts::OwnedJwtPolicy,
+) -> Result<(JwtClaims, String), ApiError> {
+    let request_id = required_id_header(headers, "x-request-id", "")?;
+    let token = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or_else(|| {
+            error_response(
+                StatusCode::UNAUTHORIZED,
+                ErrorEnvelope::INVALID_JWT,
+                "missing bearer token",
+                request_id,
+            )
+        })?;
+    let key_id = jsonwebtoken::decode_header(token)
+        .map_err(|err| jwt_error(err, request_id))?
+        .kid;
+    let secret = match &state.jwt_key_ring {
+        Some(key_ring) => {
+            let Some(secret) = key_ring.decoding_secret(key_id.as_deref()) else {
+                return Err(error_response(
+                    StatusCode::UNAUTHORIZED,
+                    ErrorEnvelope::INVALID_JWT,
+                    "jwt key id is not allowed",
+                    request_id,
+                ));
+            };
+            secret
+        }
+        None => state.jwt_hmac_secret(),
+    };
+    let mut validation = Validation::new(Algorithm::HS256);
+    validation.required_spec_claims.clear();
+    validation.validate_exp = false;
+    validation.validate_nbf = false;
+    validation.validate_aud = false;
+    let claims = decode::<JwtClaims>(
+        token,
+        &DecodingKey::from_secret(secret.as_bytes()),
+        &validation,
+    )
+    .map_err(|err| jwt_error(err, request_id))?
+    .claims;
+    claims
+        .validate_owned(unix_now(), policy)
+        .map_err(|err| jwt_error(err, request_id))?;
+    if claims.scope != scope {
+        return Err(error_response(
+            StatusCode::UNAUTHORIZED,
+            ErrorEnvelope::INVALID_JWT,
+            "jwt scope is not allowed for this operation",
+            request_id,
+        ));
+    }
+    Ok((claims, request_id.to_owned()))
+}
+
+fn required_id_header<'a>(
+    headers: &'a HeaderMap,
+    name: &str,
+    request_id: &str,
+) -> Result<&'a str, ApiError> {
+    let value = headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| {
+            error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorEnvelope::INVALID_REQUEST,
+                format!("missing required header {name}"),
+                request_id,
+            )
+        })?;
+    validate_id(name, value).map_err(|err| request_error(err, request_id))?;
+    Ok(value)
+}
+
+pub(crate) fn request_error(err: ErrorEnvelope, request_id: &str) -> ApiError {
+    error_response(
+        StatusCode::BAD_REQUEST,
+        err.code().to_owned(),
+        err.error.message,
+        request_id,
+    )
+}
+
+fn jwt_error(err: impl std::fmt::Display, request_id: &str) -> ApiError {
+    let _ = err;
+    error_response(
+        StatusCode::UNAUTHORIZED,
+        ErrorEnvelope::INVALID_JWT,
+        "jwt validation failed",
+        request_id,
+    )
+}
+
+pub(crate) fn submit_error(err: ErrorEnvelope, request_id: &str) -> ApiError {
+    let status = match err.code() {
+        ErrorEnvelope::CONFLICT => StatusCode::CONFLICT,
+        ErrorEnvelope::NOT_FOUND => StatusCode::NOT_FOUND,
+        ErrorEnvelope::UNAVAILABLE => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    error_response(status, err.code().to_owned(), err.error.message, request_id)
+}
+
+pub(crate) fn error_response(
+    status: StatusCode,
+    code: impl Into<String>,
+    message: impl Into<String>,
+    request_id: &str,
+) -> ApiError {
+    let mut envelope = ErrorEnvelope::new(code, message);
+    if !request_id.is_empty() {
+        envelope.error.request_id = Some(request_id.to_owned());
+    }
+    ApiError(Box::new((status, Json(envelope)).into_response()))
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}

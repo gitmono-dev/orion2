@@ -21,14 +21,22 @@ pub enum StoreRetryClass {
     NoRetry,
 }
 
-/// Wraps an inner store with `PUT_TIMEOUT_MS` and retry of timeout/5xx only.
+/// Wraps an inner store with a bounded operation timeout and retry of timeout/5xx only.
 pub struct RetryingStore<S> {
     inner: S,
+    timeout: Duration,
 }
 
 impl<S> RetryingStore<S> {
     pub fn new(inner: S) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            timeout: Duration::from_millis(PUT_TIMEOUT_MS),
+        }
+    }
+
+    pub fn with_timeout(inner: S, timeout: Duration) -> Self {
+        Self { inner, timeout }
     }
 
     pub fn inner(&self) -> &S {
@@ -44,7 +52,7 @@ impl<S: ObjectStore> RetryingStore<S> {
     {
         let mut attempt: u32 = 0;
         loop {
-            let timed = tokio::time::timeout(Duration::from_millis(PUT_TIMEOUT_MS), op()).await;
+            let timed = tokio::time::timeout(self.timeout, op()).await;
             let outcome = match timed {
                 Ok(result) => result,
                 Err(_) => Err(timeout_envelope()),
@@ -126,6 +134,10 @@ impl<S: ObjectStore> ObjectStore for RetryingStore<S> {
 
     async fn get(&self, key: &str) -> Result<Vec<u8>> {
         self.with_retry(|| self.inner.get(key)).await
+    }
+
+    async fn head_object(&self, key: &str) -> Result<()> {
+        self.with_retry(|| self.inner.head_object(key)).await
     }
 
     async fn delete(&self, key: &str) -> Result<()> {

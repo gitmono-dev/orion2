@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 
 use crate::error::ErrorEnvelope;
 use crate::http::{
-    HealthResponse, RetryRequest, RetryResponse, TargetStatusItem, TargetStatusListResponse,
-    TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
+    HealthResponse, ReadyResponse, RetryRequest, RetryResponse, TargetStatusItem,
+    TargetStatusListResponse, TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
 };
 use crate::jwt::JwtClaims;
 use crate::object_key::{ImageObjectKey, LogManifest, LogManifestObjectKey, LogObjectKey};
@@ -14,40 +14,42 @@ fn schema_for<T: schemars::JsonSchema>() -> Value {
     serde_json::to_value(schemars::schema_for!(T)).expect("json schema value")
 }
 
-/// Every route of the control plane, in ADR-BCP-04 order: (path, method).
-pub const OPENAPI_V1_OPERATIONS: &[(&str, &str)] = &[
-    ("/v1/health", "get"),
-    ("/v1/tasks", "post"),
-    ("/v1/tasks/{task_id}", "get"),
-    ("/v1/tasks/{task_id}/retry", "post"),
-    ("/v1/attempts/{attempt_id}/logs", "get"),
-    ("/v1/attempts/{attempt_id}/targets", "get"),
-    ("/v1/workers", "get"),
-];
+fn target_status_list_schema() -> Value {
+    let mut schema = schema_for::<TargetStatusListResponse>();
+    schema["properties"]["items"]["items"]["$ref"] =
+        Value::String("#/components/schemas/TargetStatusItem".to_owned());
+    schema
+        .as_object_mut()
+        .expect("target status list object")
+        .remove("definitions");
+    schema
+}
 
-/// Operations that require a Bearer JWT. Only `GET /v1/health` is public.
-pub const OPENAPI_V1_PROTECTED_OPERATIONS: &[(&str, &str)] = &[
-    ("/v1/tasks", "post"),
-    ("/v1/tasks/{task_id}", "get"),
-    ("/v1/tasks/{task_id}/retry", "post"),
-    ("/v1/attempts/{attempt_id}/logs", "get"),
-    ("/v1/attempts/{attempt_id}/targets", "get"),
-    ("/v1/workers", "get"),
-];
-
-fn json_response(description: &str, schema: &str) -> Value {
+fn request_id_parameter() -> Value {
     json!({
-        "description": description,
-        "content": {
-            "application/json": {
-                "schema": { "$ref": format!("#/components/schemas/{schema}") }
-            }
-        }
+        "name": "X-Request-Id",
+        "in": "header",
+        "required": true,
+        "schema": { "type": "string" }
     })
 }
 
-fn bearer_security() -> Value {
-    json!([{ "bearerAuth": [] }])
+fn idempotency_key_parameter() -> Value {
+    json!({
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": { "type": "string" }
+    })
+}
+
+fn path_parameter(name: &str) -> Value {
+    json!({
+        "name": name,
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string" }
+    })
 }
 
 fn error_response(description: &str) -> Value {
@@ -61,53 +63,12 @@ fn error_response(description: &str) -> Value {
     })
 }
 
-fn invalid_request() -> Value {
-    error_response("Invalid request, header, or body (invalid_request)")
+fn unauthorized_response() -> Value {
+    error_response("JWT or scope rejected")
 }
 
-fn not_found() -> Value {
-    error_response("Unknown resource or other environment (not_found)")
-}
-
-fn conflict() -> Value {
-    error_response("State or idempotency conflict (conflict)")
-}
-
-fn unavailable() -> Value {
-    error_response("Queue full or storage unavailable (unavailable)")
-}
-
-fn unauthorized() -> Value {
-    error_response("Missing, malformed, or rejected Bearer JWT, or wrong scope (invalid_jwt)")
-}
-
-fn request_id_header() -> Value {
-    json!({
-        "name": "X-Request-Id",
-        "in": "header",
-        "required": true,
-        "description": "Caller request id. Must pass validate_id; echoed as error.request_id.",
-        "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
-    })
-}
-
-fn idempotency_key_header() -> Value {
-    json!({
-        "name": "Idempotency-Key",
-        "in": "header",
-        "required": true,
-        "description": "Create-only idempotency key.",
-        "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
-    })
-}
-
-fn path_id(name: &str) -> Value {
-    json!({
-        "name": name,
-        "in": "path",
-        "required": true,
-        "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
-    })
+fn bearer_security() -> Value {
+    json!([{ "bearerAuth": [] }])
 }
 
 /// OpenAPI 3.1 document generated from the same Rust types as the JSON Schema snapshots.
@@ -124,7 +85,38 @@ pub fn openapi_v1() -> Value {
                 "get": {
                     "operationId": "getHealth",
                     "responses": {
-                        "200": json_response("Server is up", "HealthResponse")
+                        "200": {
+                            "description": "Server healthy",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/HealthResponse" }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "/v1/ready": {
+                "get": {
+                    "operationId": "getReady",
+                    "description": "Loopback-only startup and dependency readiness probe",
+                    "responses": {
+                        "200": {
+                            "description": "Server ready",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/ReadyResponse" }
+                                }
+                            }
+                        },
+                        "503": {
+                            "description": "Startup, database, or object store unavailable",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/ReadyResponse" }
+                                }
+                            }
+                        }
                     }
                 }
             },
@@ -132,7 +124,7 @@ pub fn openapi_v1() -> Value {
                 "post": {
                     "operationId": "createTask",
                     "security": bearer_security(),
-                    "parameters": [request_id_header(), idempotency_key_header()],
+                    "parameters": [request_id_parameter(), idempotency_key_parameter()],
                     "requestBody": {
                         "required": true,
                         "content": {
@@ -150,11 +142,11 @@ pub fn openapi_v1() -> Value {
                                 }
                             }
                         },
-                        "400": invalid_request(),
-                        "401": unauthorized(),
-                        "404": not_found(),
-                        "409": conflict(),
-                        "503": unavailable()
+                        "400": error_response("Fail-closed contract error"),
+                        "401": unauthorized_response(),
+                        "404": error_response("Task environment was not found"),
+                        "409": error_response("Idempotency key conflict"),
+                        "503": error_response("Pending attempt queue is full")
                     }
                 }
             },
@@ -162,12 +154,19 @@ pub fn openapi_v1() -> Value {
                 "get": {
                     "operationId": "getTask",
                     "security": bearer_security(),
-                    "parameters": [path_id("task_id"), request_id_header()],
+                    "parameters": [path_parameter("task_id"), request_id_parameter()],
                     "responses": {
-                        "200": json_response("Task with its latest attempt", "TaskGetResponse"),
-                        "400": invalid_request(),
-                        "401": unauthorized(),
-                        "404": not_found()
+                        "200": {
+                            "description": "Current task and latest attempt",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/TaskGetResponse" }
+                                }
+                            }
+                        },
+                        "400": error_response("Invalid task query"),
+                        "401": unauthorized_response(),
+                        "404": error_response("Task was not found in this environment")
                     }
                 }
             },
@@ -175,7 +174,7 @@ pub fn openapi_v1() -> Value {
                 "post": {
                     "operationId": "retryTask",
                     "security": bearer_security(),
-                    "parameters": [path_id("task_id"), request_id_header()],
+                    "parameters": [path_parameter("task_id"), request_id_parameter()],
                     "requestBody": {
                         "required": true,
                         "content": {
@@ -185,79 +184,55 @@ pub fn openapi_v1() -> Value {
                         }
                     },
                     "responses": {
-                        "200": json_response("New attempt accepted", "RetryResponse"),
-                        "400": invalid_request(),
-                        "401": unauthorized(),
-                        "404": not_found(),
-                        "409": conflict(),
-                        "503": unavailable()
+                        "200": {
+                            "description": "Retry accepted",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/RetryResponse" }
+                                }
+                            }
+                        },
+                        "400": error_response("Invalid retry request"),
+                        "401": unauthorized_response(),
+                        "404": error_response("Task was not found in this environment"),
+                        "409": error_response("Task and latest attempt must both be failed"),
+                        "503": error_response("Pending attempt queue is full")
                     }
                 }
             },
             "/v1/attempts/{attempt_id}/logs": {
                 "get": {
-                    "operationId": "streamAttemptLogs",
+                    "operationId": "getAttemptLogs",
                     "security": bearer_security(),
-                    "parameters": [
-                        path_id("attempt_id"),
-                        request_id_header(),
-                        {
-                            "name": "after",
-                            "in": "query",
-                            "required": false,
-                            "description": "Resume cursor (decimal sequence).",
-                            "schema": { "type": "string" }
-                        },
-                        {
-                            "name": "Last-Event-ID",
-                            "in": "header",
-                            "required": false,
-                            "description": "SSE resume cursor. Must equal `after` when both are sent.",
-                            "schema": { "type": "string" }
-                        }
-                    ],
+                    "parameters": [path_parameter("attempt_id"), request_id_parameter()],
                     "responses": {
                         "200": {
-                            "description": "SSE stream of log.chunk then log.complete",
-                            "content": {
-                                "text/event-stream": {
-                                    "schema": { "type": "string" }
-                                }
-                            }
+                            "description": "Log event stream",
+                            "content": { "text/event-stream": {} }
                         },
-                        "400": invalid_request(),
-                        "401": unauthorized(),
-                        "404": not_found()
+                        "400": error_response("Invalid log cursor"),
+                        "401": unauthorized_response(),
+                        "404": error_response("Attempt was not found in this environment")
                     }
                 }
             },
             "/v1/attempts/{attempt_id}/targets": {
                 "get": {
-                    "operationId": "listAttemptTargets",
+                    "operationId": "getAttemptTargets",
                     "security": bearer_security(),
-                    "parameters": [
-                        path_id("attempt_id"),
-                        request_id_header(),
-                        {
-                            "name": "limit",
-                            "in": "query",
-                            "required": false,
-                            "description": "Page size, default 50, range 1..=100.",
-                            "schema": { "type": "integer", "minimum": 1, "maximum": 100 }
-                        },
-                        {
-                            "name": "cursor",
-                            "in": "query",
-                            "required": false,
-                            "description": "Opaque `updated_at|status_id` cursor from next_cursor.",
-                            "schema": { "type": "string" }
-                        }
-                    ],
+                    "parameters": [path_parameter("attempt_id"), request_id_parameter()],
                     "responses": {
-                        "200": json_response("Target status page", "TargetStatusListResponse"),
-                        "400": invalid_request(),
-                        "401": unauthorized(),
-                        "404": not_found()
+                        "200": {
+                            "description": "Target status page",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/TargetStatusListResponse" }
+                                }
+                            }
+                        },
+                        "400": error_response("Invalid target status query"),
+                        "401": unauthorized_response(),
+                        "404": error_response("Attempt was not found in this environment")
                     }
                 }
             },
@@ -265,11 +240,10 @@ pub fn openapi_v1() -> Value {
                 "get": {
                     "operationId": "connectWorker",
                     "security": bearer_security(),
-                    "description": "WebSocket upgrade for workers. Frames are WsMessage.",
-                    "parameters": [request_id_header()],
+                    "parameters": [request_id_parameter()],
                     "responses": {
-                        "101": { "description": "Switching to the worker WebSocket" },
-                        "401": unauthorized()
+                        "101": { "description": "WebSocket upgrade" },
+                        "401": unauthorized_response()
                     }
                 }
             }
@@ -286,11 +260,12 @@ pub fn openapi_v1() -> Value {
                 "TaskCreateRequest": schema_for::<TaskCreateRequest>(),
                 "TaskCreateResponse": schema_for::<TaskCreateResponse>(),
                 "HealthResponse": schema_for::<HealthResponse>(),
+                "ReadyResponse": schema_for::<ReadyResponse>(),
                 "TaskGetResponse": schema_for::<TaskGetResponse>(),
                 "RetryRequest": schema_for::<RetryRequest>(),
                 "RetryResponse": schema_for::<RetryResponse>(),
+                "TargetStatusListResponse": target_status_list_schema(),
                 "TargetStatusItem": schema_for::<TargetStatusItem>(),
-                "TargetStatusListResponse": schema_for::<TargetStatusListResponse>(),
                 "ErrorEnvelope": schema_for::<ErrorEnvelope>(),
                 "WsMessage": schema_for::<WsMessage>(),
                 "SseEvent": schema_for::<SseEvent>(),

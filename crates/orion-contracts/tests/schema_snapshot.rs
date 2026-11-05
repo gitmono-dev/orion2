@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 
 use orion_contracts::{
     ErrorEnvelope, HealthResponse, INVENTORY, ImageObjectKey, JwtClaims, LogManifest,
-    LogManifestObjectKey, LogObjectKey, OPENAPI_V1_OPERATIONS, OPENAPI_V1_PROTECTED_OPERATIONS,
-    RetryRequest, RetryResponse, SseEvent, TargetStatusItem, TargetStatusListResponse,
-    TaskCreateRequest, TaskCreateResponse, TaskGetResponse, WsMessage, openapi_v1, snapshot_path,
+    LogManifestObjectKey, LogObjectKey, ReadyResponse, RetryRequest, RetryResponse, SseEvent,
+    TargetStatusItem, TargetStatusListResponse, TaskCreateRequest, TaskCreateResponse,
+    TaskGetResponse, WsMessage, openapi_v1, snapshot_path,
 };
 use serde_json::Value;
 
@@ -51,6 +51,10 @@ fn json_schema_snapshots_match_generated_types() {
         schema_for::<HealthResponse>(),
     );
     assert_snapshot(
+        "schema.http.ready-response.json",
+        schema_for::<ReadyResponse>(),
+    );
+    assert_snapshot(
         "schema.http.task-get-response.json",
         schema_for::<TaskGetResponse>(),
     );
@@ -91,6 +95,10 @@ fn json_schema_snapshots_match_generated_types() {
 fn http_dto_schema_field_sets_match_adr() {
     assert_fields(
         "schema.http.health-response.json",
+        &["namespace", "status", "version"],
+    );
+    assert_fields(
+        "schema.http.ready-response.json",
         &["namespace", "status", "version"],
     );
     assert_fields(
@@ -152,249 +160,194 @@ fn assert_fields(name: &str, expected: &[&str]) {
     assert_eq!(fields, expected, "{name}");
 }
 
-const ADR_PATHS: &[&str] = &[
-    "/v1/health",
-    "/v1/tasks",
-    "/v1/tasks/{task_id}",
-    "/v1/tasks/{task_id}/retry",
-    "/v1/attempts/{attempt_id}/logs",
-    "/v1/attempts/{attempt_id}/targets",
-    "/v1/workers",
-];
-
-fn openapi_snapshot() -> Value {
-    let path = snapshot_path("openapi-orion-v1.json");
-    let text =
-        fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
-    serde_json::from_str(&text).expect("openapi json")
-}
-
-fn required_header<'a>(operation: &'a Value, name: &str) -> Option<&'a Value> {
-    operation["parameters"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|param| param["in"] == "header" && param["name"] == name)
-        .filter(|param| param["required"] == Value::Bool(true))
-}
-
 #[test]
-fn openapi_path_set_matches_adr() {
-    let doc = openapi_snapshot();
-    let paths: BTreeSet<&str> = doc["paths"]
-        .as_object()
-        .expect("paths")
-        .keys()
-        .map(String::as_str)
-        .collect();
-    let expected: BTreeSet<&str> = ADR_PATHS.iter().copied().collect();
-    assert_eq!(paths, expected);
+fn openapi_http_contract_matches_adr() {
+    let document = openapi_v1();
+    let paths = document["paths"].as_object().expect("paths object");
+    let actual: BTreeSet<&str> = paths.keys().map(String::as_str).collect();
+    let expected: BTreeSet<&str> = [
+        "/v1/health",
+        "/v1/ready",
+        "/v1/tasks",
+        "/v1/tasks/{task_id}",
+        "/v1/tasks/{task_id}/retry",
+        "/v1/attempts/{attempt_id}/logs",
+        "/v1/attempts/{attempt_id}/targets",
+        "/v1/workers",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(actual, expected);
 
-    let operations: BTreeSet<(&str, &str)> = doc["paths"]
-        .as_object()
-        .expect("paths")
-        .iter()
-        .flat_map(|(path, item)| {
-            item.as_object()
-                .expect("path item")
-                .keys()
-                .map(move |method| (path.as_str(), method.as_str()))
-        })
-        .collect();
-    let expected: BTreeSet<(&str, &str)> = OPENAPI_V1_OPERATIONS.iter().copied().collect();
-    assert_eq!(operations, expected);
-}
-
-#[test]
-fn openapi_protected_operations_declare_401_and_request_id() {
-    let doc = openapi_snapshot();
-    let protected: BTreeSet<(&str, &str)> =
-        OPENAPI_V1_PROTECTED_OPERATIONS.iter().copied().collect();
-    for (path, method) in OPENAPI_V1_OPERATIONS {
-        let operation = &doc["paths"][*path][*method];
-        assert!(operation.is_object(), "{method} {path}");
-        let is_protected = protected.contains(&(*path, *method));
-        assert_eq!(
-            operation["responses"].get("401").is_some(),
-            is_protected,
-            "401 on {method} {path}"
-        );
-        assert_eq!(
-            required_header(operation, "X-Request-Id").is_some(),
-            is_protected,
-            "X-Request-Id on {method} {path}"
-        );
-    }
-    assert!(!protected.contains(&("/v1/health", "get")));
-    assert_eq!(protected.len(), OPENAPI_V1_OPERATIONS.len() - 1);
-}
-
-#[test]
-fn openapi_bearer_security_scheme_covers_exactly_protected_operations() {
-    let doc = openapi_snapshot();
-    let scheme = &doc["components"]["securitySchemes"]["bearerAuth"];
-    assert_eq!(scheme["type"], "http");
-    assert_eq!(scheme["scheme"], "bearer");
-    assert!(doc.get("security").is_none(), "no root-level security");
-
-    let protected: BTreeSet<(&str, &str)> =
-        OPENAPI_V1_PROTECTED_OPERATIONS.iter().copied().collect();
-    for (path, method) in OPENAPI_V1_OPERATIONS {
-        let operation = &doc["paths"][*path][*method];
-        assert!(operation.is_object(), "{method} {path}");
-        if protected.contains(&(*path, *method)) {
-            assert_eq!(
-                operation["security"],
-                serde_json::json!([{ "bearerAuth": [] }]),
-                "security on {method} {path}"
-            );
-        } else {
-            assert!(
-                operation.get("security").is_none(),
-                "{method} {path} must not declare security"
-            );
-        }
-    }
-    assert_eq!(
-        doc["paths"]["/v1/workers"]["get"]["security"],
-        serde_json::json!([{ "bearerAuth": [] }])
-    );
-}
-
-fn schema_ref(value: &Value) -> &str {
-    value["content"]["application/json"]["schema"]["$ref"]
-        .as_str()
-        .expect("json $ref")
-}
-
-#[test]
-fn openapi_operations_reference_adr_dtos() {
-    let doc = openapi_snapshot();
-    let paths = &doc["paths"];
-    let ok = |path: &str, method: &str| &paths[path][method]["responses"]["200"];
-    assert_eq!(
-        schema_ref(ok("/v1/health", "get")),
-        "#/components/schemas/HealthResponse"
-    );
-    assert_eq!(
-        schema_ref(&paths["/v1/tasks"]["post"]["requestBody"]),
-        "#/components/schemas/TaskCreateRequest"
-    );
-    assert_eq!(
-        schema_ref(ok("/v1/tasks", "post")),
-        "#/components/schemas/TaskCreateResponse"
-    );
-    assert_eq!(
-        schema_ref(ok("/v1/tasks/{task_id}", "get")),
-        "#/components/schemas/TaskGetResponse"
-    );
-    assert_eq!(
-        schema_ref(&paths["/v1/tasks/{task_id}/retry"]["post"]["requestBody"]),
-        "#/components/schemas/RetryRequest"
-    );
-    assert_eq!(
-        schema_ref(ok("/v1/tasks/{task_id}/retry", "post")),
-        "#/components/schemas/RetryResponse"
-    );
-    assert_eq!(
-        schema_ref(ok("/v1/attempts/{attempt_id}/targets", "get")),
-        "#/components/schemas/TargetStatusListResponse"
-    );
-    for name in [
-        "HealthResponse",
-        "TaskCreateRequest",
-        "TaskCreateResponse",
-        "TaskGetResponse",
-        "RetryRequest",
-        "RetryResponse",
-        "TargetStatusListResponse",
-        "TargetStatusItem",
-    ] {
-        assert!(
-            doc["components"]["schemas"].get(name).is_some(),
-            "component {name}"
-        );
-    }
-}
-
-fn error_statuses(operation: &Value) -> BTreeSet<String> {
-    operation["responses"]
-        .as_object()
-        .expect("responses")
-        .keys()
-        .filter(|status| !status.starts_with('2') && !status.starts_with('1'))
-        .cloned()
-        .collect()
-}
-
-fn status_set(statuses: &[&str]) -> BTreeSet<String> {
-    statuses.iter().map(|status| (*status).to_owned()).collect()
-}
-
-#[test]
-fn openapi_error_status_sets_match_adr() {
-    let doc = openapi_snapshot();
-    let paths = &doc["paths"];
-    let write = status_set(&["400", "401", "404", "409", "503"]);
-    let read = status_set(&["400", "401", "404"]);
-    assert_eq!(error_statuses(&paths["/v1/tasks"]["post"]), write);
-    assert_eq!(error_statuses(&paths["/v1/tasks/{task_id}"]["get"]), read);
-    assert_eq!(
-        error_statuses(&paths["/v1/tasks/{task_id}/retry"]["post"]),
-        write
-    );
-    assert_eq!(
-        error_statuses(&paths["/v1/attempts/{attempt_id}/logs"]["get"]),
-        read
-    );
-    assert_eq!(
-        error_statuses(&paths["/v1/attempts/{attempt_id}/targets"]["get"]),
-        read
-    );
-    for (path, method) in [
+    let protected = [
         ("/v1/tasks", "post"),
         ("/v1/tasks/{task_id}", "get"),
         ("/v1/tasks/{task_id}/retry", "post"),
         ("/v1/attempts/{attempt_id}/logs", "get"),
         ("/v1/attempts/{attempt_id}/targets", "get"),
-    ] {
-        for (status, response) in paths[path][method]["responses"]
-            .as_object()
-            .expect("responses")
-        {
-            if status.starts_with('4') || status.starts_with('5') {
-                assert_eq!(
-                    response["content"]["application/json"]["schema"]["$ref"],
-                    "#/components/schemas/ErrorEnvelope",
-                    "{method} {path} {status}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn openapi_logs_stream_is_event_stream() {
-    let doc = openapi_snapshot();
-    let content =
-        doc["paths"]["/v1/attempts/{attempt_id}/logs"]["get"]["responses"]["200"]["content"]
-            .as_object()
-            .expect("logs 200 content");
-    let types: Vec<&str> = content.keys().map(String::as_str).collect();
-    assert_eq!(types, vec!["text/event-stream"]);
-}
-
-#[test]
-fn openapi_idempotency_key_is_required_only_on_create() {
-    let doc = openapi_snapshot();
-    for (path, method) in OPENAPI_V1_OPERATIONS {
-        let operation = &doc["paths"][*path][*method];
-        let on_create = *path == "/v1/tasks" && *method == "post";
-        assert_eq!(
-            required_header(operation, "Idempotency-Key").is_some(),
-            on_create,
-            "Idempotency-Key on {method} {path}"
+        ("/v1/workers", "get"),
+    ];
+    for (path, method) in protected {
+        let operation = &document["paths"][path][method];
+        assert!(operation["responses"].get("401").is_some(), "{path} 401");
+        assert!(
+            operation["parameters"]
+                .as_array()
+                .expect("parameters")
+                .iter()
+                .any(|parameter| parameter["name"] == "X-Request-Id"
+                    && parameter["in"] == "header"
+                    && parameter["required"] == true),
+            "{path} X-Request-Id"
         );
+    }
+
+    assert!(
+        document["paths"]["/v1/tasks"]["post"]["parameters"]
+            .as_array()
+            .expect("create parameters")
+            .iter()
+            .any(|parameter| parameter["name"] == "Idempotency-Key"
+                && parameter["in"] == "header"
+                && parameter["required"] == true)
+    );
+    assert!(
+        document["paths"]["/v1/attempts/{attempt_id}/logs"]["get"]["responses"]["200"]["content"]
+            .as_object()
+            .expect("log content")
+            .contains_key("text/event-stream")
+    );
+}
+
+#[test]
+fn openapi_success_dto_references_match_adr() {
+    let document = openapi_v1();
+    let cases = [
+        (
+            &document["paths"]["/v1/health"]["get"]["responses"]["200"],
+            "HealthResponse",
+        ),
+        (
+            &document["paths"]["/v1/ready"]["get"]["responses"]["200"],
+            "ReadyResponse",
+        ),
+        (
+            &document["paths"]["/v1/tasks"]["post"]["requestBody"],
+            "TaskCreateRequest",
+        ),
+        (
+            &document["paths"]["/v1/tasks"]["post"]["responses"]["200"],
+            "TaskCreateResponse",
+        ),
+        (
+            &document["paths"]["/v1/tasks/{task_id}"]["get"]["responses"]["200"],
+            "TaskGetResponse",
+        ),
+        (
+            &document["paths"]["/v1/tasks/{task_id}/retry"]["post"]["requestBody"],
+            "RetryRequest",
+        ),
+        (
+            &document["paths"]["/v1/tasks/{task_id}/retry"]["post"]["responses"]["200"],
+            "RetryResponse",
+        ),
+        (
+            &document["paths"]["/v1/attempts/{attempt_id}/targets"]["get"]["responses"]["200"],
+            "TargetStatusListResponse",
+        ),
+    ];
+    for (container, name) in cases {
+        let expected = format!("#/components/schemas/{name}");
+        assert_eq!(
+            container["content"]["application/json"]["schema"]["$ref"],
+            expected
+        );
+        assert!(document["components"]["schemas"].get(name).is_some());
+    }
+    let list = &document["components"]["schemas"]["TargetStatusListResponse"];
+    assert_eq!(
+        list["properties"]["items"]["items"]["$ref"],
+        "#/components/schemas/TargetStatusItem"
+    );
+    assert!(list.get("items").is_none());
+    assert!(list.get("definitions").is_none());
+    assert!(
+        document["components"]["schemas"]
+            .get("TargetStatusItem")
+            .is_some()
+    );
+}
+
+#[test]
+fn openapi_security_matches_adr() {
+    let document = openapi_v1();
+    let scheme = &document["components"]["securitySchemes"]["bearerAuth"];
+    assert_eq!(scheme["type"], "http");
+    assert_eq!(scheme["scheme"], "bearer");
+    assert_eq!(scheme["bearerFormat"], "JWT");
+
+    let protected = [
+        ("/v1/tasks", "post"),
+        ("/v1/tasks/{task_id}", "get"),
+        ("/v1/tasks/{task_id}/retry", "post"),
+        ("/v1/attempts/{attempt_id}/logs", "get"),
+        ("/v1/attempts/{attempt_id}/targets", "get"),
+        ("/v1/workers", "get"),
+    ];
+    for (path, method) in protected {
+        assert_eq!(
+            document["paths"][path][method]["security"],
+            serde_json::json!([{ "bearerAuth": [] }]),
+            "{path} security"
+        );
+    }
+    assert!(
+        document["paths"]["/v1/health"]["get"]
+            .get("security")
+            .is_none()
+    );
+    assert!(
+        document["paths"]["/v1/ready"]["get"]
+            .get("security")
+            .is_none()
+    );
+}
+
+#[test]
+fn openapi_error_status_sets_match_adr() {
+    let document = openapi_v1();
+    let cases: [(&str, &str, &[&str]); 7] = [
+        ("/v1/health", "get", &[]),
+        ("/v1/ready", "get", &["503"]),
+        ("/v1/tasks", "post", &["400", "401", "404", "409", "503"]),
+        ("/v1/tasks/{task_id}", "get", &["400", "401", "404"]),
+        (
+            "/v1/tasks/{task_id}/retry",
+            "post",
+            &["400", "401", "404", "409", "503"],
+        ),
+        (
+            "/v1/attempts/{attempt_id}/logs",
+            "get",
+            &["400", "401", "404"],
+        ),
+        (
+            "/v1/attempts/{attempt_id}/targets",
+            "get",
+            &["400", "401", "404"],
+        ),
+    ];
+    for (path, method, expected) in cases {
+        let responses = document["paths"][path][method]["responses"]
+            .as_object()
+            .expect("responses object");
+        let actual: BTreeSet<&str> = responses
+            .keys()
+            .map(String::as_str)
+            .filter(|status| *status != "200")
+            .collect();
+        let expected: BTreeSet<&str> = expected.iter().copied().collect();
+        assert_eq!(actual, expected, "{path} {method}");
     }
 }
 

@@ -1,0 +1,19 @@
+[Unit]
+Description=Orion2 bounded external signal monitor
+After=docker.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/orion2/ops.env
+ExecStart=${ORION_OPS_ROOT}/current/scripts/deploy/monitor.sh run
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=10s
+MemoryMax=64MiB
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=${ORION_OPS_ROOT}/current
+
+[Install]
+WantedBy=multi-user.target

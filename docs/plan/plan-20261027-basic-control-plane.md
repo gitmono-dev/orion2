@@ -385,7 +385,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 新增 `orion-server` 骨架。workspace 增加 `axum`、`jsonwebtoken`，并把 tokio 的 `net` feature 打开。`encode_test_jwt` 放在 `orion-test-support`。本卡不提供业务路由。
 
@@ -451,7 +451,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 按 ADR-BCP-04 修改 `WsMessage`。FakeWorker 用现有事件表达 lease 不匹配。同时更新会被 `WsMessage` schema 嵌入的 OpenAPI 快照。
 
@@ -517,7 +517,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 冻结两个 server JWT policy，并写 OpenAPI 的路径、401、必填 header 和 SSE content type。DTO 由 PT04-33 承接。security scheme 与 DTO 引用由 PT04-42、PT04-45 承接。错误状态集合由 PT04-46 承接。
 
@@ -582,7 +582,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** submit 与 retry 在插入新 pending attempt 前，对 `environments` 行加锁并执行 cap。session fence 由 PT04-15 承接。
 
@@ -596,15 +596,15 @@
 
 **Acceptance criteria:**
 
-- [ ] 同一 environment 已有 100 个 pending attempt 时，新的 submit 返回 unavailable。
-- [ ] 该错误的 message 等于 `pending attempt queue is full`。
-- [ ] 同一 idempotency key 的第二次 submit 不增加 pending 行数。
-- [ ] 已有 100 个 pending attempt 时，retry 返回 unavailable。
-- [ ] 已有 99 个 pending attempt 时，两个并发 submit 结束后 pending 行数不超过 100。
+- [x] 同一 environment 已有 100 个 pending attempt 时，新的 submit 返回 unavailable。
+- [x] 该错误的 message 等于 `pending attempt queue is full`。
+- [x] 同一 idempotency key 的第二次 submit 不增加 pending 行数。
+- [x] 已有 100 个 pending attempt 时，retry 返回 unavailable。
+- [x] 已有 99 个 pending attempt 时，两个并发 submit 结束后 pending 行数不超过 100。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-db --test tasks -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-db --test tasks -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-1: submit_task 与 retry_task 的容量行为变化`
 
@@ -642,7 +642,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只增加 `get_latest_attempt`。活跃 lease 由 PT04-16 承接。target 列表由 PT04-17 承接。
 
@@ -656,11 +656,11 @@
 
 **Acceptance criteria:**
 
-- [ ] `get_latest_attempt` 返回 attempt_number 最大的那一行。
+- [x] `get_latest_attempt` 返回 attempt_number 最大的那一行。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-db --test tasks -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-db --test tasks -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-1: orion-db 新增公开查询`
 
@@ -698,7 +698,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只实现 `POST /v1/tasks`。health 由 PT04-18 承接。GET 由 PT04-19 承接。本卡复用 PT04-18 已注册的 `http` target。
 
@@ -708,22 +708,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| required_targets 尚无 http | `scripts/ci/check-evidence.sh` |
+| 真实 loopback create 写入 task、attempt 与 audit；http 2 passed、0 failed | 本文件 PT04-04 执行证据；`RUN_ID=pt04-04-20261029-b` |
 
 **Acceptance criteria:**
 
-- [ ] 首次 create 返回 200。
-- [ ] 响应 `status` 等于 `accepted`。
-- [ ] 响应 `task_id` 等于新插入的 task。
-- [ ] 响应 `attempt_id` 等于新插入的 attempt。
-- [ ] 响应 `namespace` 等于 `orion.v1` 的 namespace。
-- [ ] 响应 `version` 等于当前 schema version。
-- [ ] 成功 create 的 `audit_events.request_id` 等于该请求的 `X-Request-Id`。
-- [ ] 成功 create 的 `audit_events.actor` 等于 JWT `sub`。
+- [x] 首次 create 返回 200。
+- [x] 响应 `status` 等于 `accepted`。
+- [x] 响应 `task_id` 等于新插入的 task。
+- [x] 响应 `attempt_id` 等于新插入的 attempt。
+- [x] 响应 `namespace` 等于 `orion.v1` 的 namespace。
+- [x] 响应 `version` 等于当前 schema version。
+- [x] 成功 create 的 `audit_events.request_id` 等于该请求的 `X-Request-Id`。
+- [x] 成功 create 的 `audit_events.actor` 等于 JWT `sub`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -731,7 +731,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-server/src/http.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/tests/http.rs`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `crates/orion-server/Cargo.toml`、`Cargo.lock`、`crates/orion-server/src/http.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/tests/http.rs`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -761,7 +761,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 实现 retry。复用 PT04-04 已注册的 `http` target，不新增 target 名。
 
@@ -771,22 +771,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| retry 只允许 task 与最新 attempt 都是 failed | `crates/orion-db/src/tasks.rs` |
+| 成功 retry、兩種 409、audit 與拒絕不新增 attempt 均通過；http 18 passed、0 failed | 本文件 PT04-12 執行證據；`RUN_ID=pt04-12-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] retry 返回成功时，响应中的 attempt id 不同于该 task 此前的最新 attempt id。
-- [ ] task status 不是 failed 时返回 409。
-- [ ] 最新 attempt status 不是 failed 时返回 409。
-- [ ] 成功 retry 的 `audit_events.request_id` 等于该请求的 `X-Request-Id`。
-- [ ] 成功 retry 的 `audit_events.actor` 等于 JWT `sub`。
-- [ ] scope 为 `log.read` 时 retry 返回 401。
-- [ ] 缺少 `X-Request-Id` 时 retry 返回 400。
-- [ ] 缺少 `X-Request-Id` 时 attempts 行数保持不变。
+- [x] retry 返回成功时，响应中的 attempt id 不同于该 task 此前的最新 attempt id。
+- [x] task status 不是 failed 时返回 409。
+- [x] 最新 attempt status 不是 failed 时返回 409。
+- [x] 成功 retry 的 `audit_events.request_id` 等于该请求的 `X-Request-Id`。
+- [x] 成功 retry 的 `audit_events.actor` 等于 JWT `sub`。
+- [x] scope 为 `log.read` 时 retry 返回 401。
+- [x] 缺少 `X-Request-Id` 时 retry 返回 400。
+- [x] 缺少 `X-Request-Id` 时 attempts 行数保持不变。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -824,7 +824,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只实现 register 鉴权。本卡新增 ignored target `ws` 并写入 CI 脚本。dispatch 由 PT04-14 承接。
 
@@ -834,22 +834,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| 尚无 WebSocket 路由 | `Cargo.toml` |
+| runner 註冊、重複 session、首幀超時與 audit 均通過真實 WS 驗證；ws 4 passed、0 failed | 本文件 PT04-05 執行證據；`RUN_ID=pt04-05-20261029-b` |
 
 **Acceptance criteria:**
 
-- [ ] scope 不是 `runner.connect` 时升级被拒绝。
-- [ ] `sub` 不等于 `worker_id` 时 register 被拒绝。
-- [ ] JWT environment 不等于 register environment 时被拒绝。
-- [ ] 第二个 connected session 被拒绝。
-- [ ] 5 秒内没有合法 register 时不插入 connected session。
-- [ ] register 成功的 audit `request_id` 通过 `validate_id`。
-- [ ] 该 `request_id` 不等于同一 audit 行的 session target id。
-- [ ] register 成功后，session 的 `credential_id` 等于 `worker_id`。
+- [x] scope 不是 `runner.connect` 时升级被拒绝。
+- [x] `sub` 不等于 `worker_id` 时 register 被拒绝。
+- [x] JWT environment 不等于 register environment 时被拒绝。
+- [x] 第二个 connected session 被拒绝。
+- [x] 5 秒内没有合法 register 时不插入 connected session。
+- [x] register 成功的 audit `request_id` 通过 `validate_id`。
+- [x] 该 `request_id` 不等于同一 audit 行的 session target id。
+- [x] register 成功后，session 的 `credential_id` 等于 `worker_id`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target ws`
 
@@ -857,7 +857,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-server/src/ws.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/tests/ws.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/api/orion-v1.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `Cargo.toml`、`Cargo.lock`、`crates/orion-server/Cargo.toml`、`crates/orion-server/src/http.rs`、`crates/orion-server/src/ws.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/tests/ws.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/api/orion-v1.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -887,7 +887,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** claim 或重送 task 之前调用 `ensure_log_cursor`。已有活跃 lease 时不再次 claim。复用 target `ws`。
 
@@ -897,23 +897,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| 缺少游标时 append 返回 not_found | `crates/orion-logs/src/append.rs` |
-| init 重复调用返回 conflict | `crates/orion-db/src/log_cursor.rs` |
+| register、heartbeat、create、retry 均向連線 worker 分派 task；活躍 lease 重送不新增 lease；發幀前已建 cursor；ws 9 passed、0 failed | 本文件 PT04-14 執行證據；`RUN_ID=pt04-14-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] 新 claim 发出的 task 帧里的 `lease_id` 等于数据库中的 lease。
-- [ ] 已有活跃 lease 时，重送帧里的 `lease_id` 等于该 lease。
-- [ ] 上一条件发生时，`dispatch_leases` 行数保持不变。
-- [ ] 发送 task 帧之前，该 attempt 已经有一行 `build_log_cursors`。
-- [ ] worker 已连接时，随后的 create 成功会向该连接发送 task 帧。
-- [ ] 存在 pending attempt 时，heartbeat 会发送 task 帧。
-- [ ] worker 已连接时，随后的 retry 成功会发送 task 帧。
-- [ ] 空闲 worker 在存在 pending attempt 时，register 成功会发送 task 帧。
+- [x] 新 claim 发出的 task 帧里的 `lease_id` 等于数据库中的 lease。
+- [x] 已有活跃 lease 时，重送帧里的 `lease_id` 等于该 lease。
+- [x] 上一条件发生时，`dispatch_leases` 行数保持不变。
+- [x] 发送 task 帧之前，该 attempt 已经有一行 `build_log_cursors`。
+- [x] worker 已连接时，随后的 create 成功会向该连接发送 task 帧。
+- [x] 存在 pending attempt 时，heartbeat 会发送 task 帧。
+- [x] worker 已连接时，随后的 retry 成功会发送 task 帧。
+- [x] 空闲 worker 在存在 pending attempt 时，register 成功会发送 task 帧。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -921,7 +920,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-server/src/lib.rs`、`crates/orion-server/src/http.rs`、`crates/orion-server/src/ws.rs`、`crates/orion-server/src/cursor.rs`、`crates/orion-server/tests/http.rs`、`crates/orion-server/tests/ws.rs`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `crates/orion-server/Cargo.toml`、`crates/orion-server/src/lib.rs`、`crates/orion-server/src/http.rs`、`crates/orion-server/src/ws.rs`、`crates/orion-server/src/cursor.rs`、`crates/orion-server/tests/http.rs`、`crates/orion-server/tests/ws.rs`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -951,7 +950,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只处理 ack。调用前比对 ClaimResult 的四个标识。target_status 由 PT04-21 承接。本卡新增 ignored target `ws_ack`。
 
@@ -961,20 +960,19 @@
 
 | 事实 | 证据 |
 |---|---|
-| accepted ack 把 attempt 设为 running | `crates/orion-db/src/leases.rs` |
-| nack 把 lease 设为 released | `crates/orion-db/src/leases.rs` |
+| accepted 將 attempt 設為 running；nack 釋放 lease 並重回 pending；過期 ack 回覆 `stale_lease` 且狀態不變；ws_ack 3 passed、0 failed | 本文件 PT04-13 執行證據；`RUN_ID=pt04-13-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] `accepted=true` 后 attempt status 等于 `running`。
-- [ ] `accepted=false` 后 lease status 等于 `released`。
-- [ ] `expires_at` 不大于 now 时，ack 的响应 code 等于 `stale_lease`。
-- [ ] 该 ack 不把 attempt 改成 `running`。
-- [ ] 该 ack 不修改 lease status。
+- [x] `accepted=true` 后 attempt status 等于 `running`。
+- [x] `accepted=false` 后 lease status 等于 `released`。
+- [x] `expires_at` 不大于 now 时，ack 的响应 code 等于 `stale_lease`。
+- [x] 该 ack 不把 attempt 改成 `running`。
+- [x] 该 ack 不修改 lease status。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_ack -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_ack -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target ws_ack`
 
@@ -1012,7 +1010,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** output 调用 `append_chunk`。complete 先 `finalize_logs`。本卡新增 ignored target `ws_output` 并写入 CI 脚本。
 
@@ -1022,22 +1020,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| 空日志 finalize 失败 | `crates/orion-logs/src/finalize.rs` |
+| RustFS 可讀 chunk；成功／失敗 complete 先寫 manifest 再改終態；空日誌拒絕兩種 complete；過期 output 無新物件；ws_output 4 passed、0 failed | 本文件 PT04-06 執行證據；`RUN_ID=pt04-06-20261030-b` |
 
 **Acceptance criteria:**
 
-- [ ] 一条 output 之后，对象存储里能读到该 chunk。
-- [ ] `success=true` 的 complete 在 manifest 写入之后才把 attempt 标成 succeeded。
-- [ ] 已有 output 时，`success=false` 的 complete 把 attempt 标成 `failed`。
-- [ ] 没有 output 时，`success=true` 的 complete 不把 attempt 标成终态。
-- [ ] 没有 output 时，`success=false` 的 complete 不把 attempt 标成终态。
-- [ ] `expires_at` 不大于 now 的 output 响应 code 等于 `stale_lease`。
-- [ ] 该 output 不增加对象数量。
-- [ ] append 之前，该 attempt 已经有一行 `build_log_cursors`。
+- [x] 一条 output 之后，对象存储里能读到该 chunk。
+- [x] `success=true` 的 complete 在 manifest 写入之后才把 attempt 标成 succeeded。
+- [x] 已有 output 时，`success=false` 的 complete 把 attempt 标成 `failed`。
+- [x] 没有 output 时，`success=true` 的 complete 不把 attempt 标成终态。
+- [x] 没有 output 时，`success=false` 的 complete 不把 attempt 标成终态。
+- [x] `expires_at` 不大于 now 的 output 响应 code 等于 `stale_lease`。
+- [x] 该 output 不增加对象数量。
+- [x] append 之前，该 attempt 已经有一行 `build_log_cursors`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target ws_output`
 
@@ -1045,7 +1043,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-server/src/ws.rs`、`crates/orion-server/tests/ws_output.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `Cargo.lock`、`crates/orion-server/Cargo.toml`、`crates/orion-server/src/http.rs`、`crates/orion-server/src/ws.rs`、`crates/orion-server/tests/ws_output.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -1075,7 +1073,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只覆盖 output 的四个标识。每个标识分别验收响应 code 和不写对象。复用 `ws_output`。
 
@@ -1085,22 +1083,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| AppendChunk 没有 task_id | `crates/orion-logs/src/append.rs` |
+| 四個識別欄位錯配均回覆 `stale_lease`，無新 chunk，cursor 不變；ws_output 7 passed、0 failed | 本文件 PT04-24 執行證據；`RUN_ID=pt04-24-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] output 的 task_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] output 的 task_id 与 ClaimResult 不同时，对象数量保持不变。
-- [ ] output 的 attempt_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] output 的 attempt_id 与 ClaimResult 不同时，对象数量保持不变。
-- [ ] output 的 worker_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] output 的 worker_id 与 ClaimResult 不同时，对象数量保持不变。
-- [ ] output 的 lease_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] output 的 lease_id 与 ClaimResult 不同时，对象数量保持不变。
+- [x] output 的 task_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] output 的 task_id 与 ClaimResult 不同时，对象数量保持不变。
+- [x] output 的 attempt_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] output 的 attempt_id 与 ClaimResult 不同时，对象数量保持不变。
+- [x] output 的 worker_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] output 的 worker_id 与 ClaimResult 不同时，对象数量保持不变。
+- [x] output 的 lease_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] output 的 lease_id 与 ClaimResult 不同时，对象数量保持不变。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -1138,7 +1136,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只实现 logs SSE。targets GET 由 PT04-22 承接。本卡新增 ignored target `sse`。
 
@@ -1148,22 +1146,23 @@
 
 | 事实 | 证据 |
 |---|---|
-| LogHub 已有 subscribe | `crates/orion-logs/src/hub.rs` |
+| 52 筆 chunk 跨頁且各一次；live 與 complete 同號各一次；續讀無重播；跨 environment 404、游標不符 400、scope 401；sse 2 passed、0 failed | 本文件 PT04-07 執行證據；`RUN_ID=pt04-07-20261030-g` |
+| fmt、clippy、workspace 測試與 build 全數通過；lib 15 passed、0 failed；workflow validation、整合與 evidence 檢查通過；Codex review PASS，無 P0/P1 | `RUN_ID=pt04-07-20261030-h`；`evidence ok`；review `01a18ad6-3f6e-7f13-bbe3-9d535cdc3ac2` |
 
 **Acceptance criteria:**
 
-- [ ] 历史 chunk 数大于 `LOG_READ_LIMIT_DEFAULT` 时，每个 sequence 仍恰好出现一次。
-- [ ] 历史读取期间追加的 chunk 在 SSE 里出现一次。
-- [ ] 用最后的 sequence 续读时，已发送的 sequence 不再出现。
-- [ ] 其他 environment 的 attempt 返回 404。
-- [ ] `after` 与 `Last-Event-ID` 的数值不同时返回 400。
-- [ ] `log.complete` 与最后一条 chunk 共用 sequence 时，complete 仍出现一次。
-- [ ] finalize 之后才连接的客户端收到 `log.complete`。
-- [ ] scope 为 `task.read` 时 logs 返回 401。
+- [x] 历史 chunk 数大于 `LOG_READ_LIMIT_DEFAULT` 时，每个 sequence 仍恰好出现一次。
+- [x] 历史读取期间追加的 chunk 在 SSE 里出现一次。
+- [x] 用最后的 sequence 续读时，已发送的 sequence 不再出现。
+- [x] 其他 environment 的 attempt 返回 404。
+- [x] `after` 与 `Last-Event-ID` 的数值不同时返回 400。
+- [x] `log.complete` 与最后一条 chunk 共用 sequence 时，complete 仍出现一次。
+- [x] finalize 之后才连接的客户端收到 `log.complete`。
+- [x] scope 为 `task.read` 时 logs 返回 401。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test sse -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test sse -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target sse`
 
@@ -1171,7 +1170,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-server/src/sse.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/tests/sse.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/api/orion-v1.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `Cargo.lock`、`crates/orion-server/Cargo.toml`、`crates/orion-server/src/http.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/src/sse.rs`、`crates/orion-server/tests/sse.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/api/orion-v1.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -1201,7 +1200,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 游标尚未 `complete` 的过期 lease 回到可调度。本卡新增 ignored target `janitor`。单 AppState 由 PT04-23 承接。重启恢复由 PT04-26 承接。游标已 `complete` 而 `complete_attempt` 未落地由 PT04-69 承接。
 
@@ -1211,19 +1210,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| expire_leases 没有后台调用方 | `crates/orion-db/src/leases.rs` |
+| pending cursor 的 lease 到期後回到 pending 且 complete 為 stale_lease；單次 tick 到期 101 條；readiness 後停止 server，新 lease 不再到期；janitor 2 passed、0 failed | 本文件 PT04-08 執行證據；`RUN_ID=pt04-08-20261030-c` |
+| fmt、clippy、workspace 測試與 build、workflow、完整 integration 與 evidence 全數通過；Codex 複審 PASS，無 P0/P1 | `RUN_ID=pt04-08-20261030-d`；`evidence ok`；review `01a18b14-f3d8-7543-9596-a41785dd41a9` |
 
 **Acceptance criteria:**
 
-- [ ] now 超过 `expires_at` 之后，lease status 等于 `expired`。
-- [ ] log cursor 尚未 `complete` 时，同一轮之后 attempt status 等于 `pending`。
-- [ ] 对该 lease 的 complete 返回 `stale_lease`。
-- [ ] 101 条已过期 lease 在一次 janitor tick 之后 status 都等于 `expired`。
-- [ ] server 停止之后 janitor 不再把新的过期 lease 改成 expired。
+- [x] now 超过 `expires_at` 之后，lease status 等于 `expired`。
+- [x] log cursor 尚未 `complete` 时，同一轮之后 attempt status 等于 `pending`。
+- [x] 对该 lease 的 complete 返回 `stale_lease`。
+- [x] 101 条已过期 lease 在一次 janitor tick 之后 status 都等于 `expired`。
+- [x] server 停止之后 janitor 不再把新的过期 lease 改成 expired。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test janitor -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test janitor -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target janitor`
 
@@ -1261,7 +1261,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 确认 `http`、`ws`、`ws_ack`、`ws_output`、`sse`、`targets`、`janitor`、`app_state` 已在四份 CI 脚本里。代码提交不把 PT-04 写成已实现。CI 全绿后的文档提交才改 `plan-long.md`。
 
@@ -1271,21 +1271,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| 本计划新增的 ignored target 在成稿时还不在 required_targets | `scripts/ci/check-evidence.sh` |
+| 八個 server target 全部 passed 大於 0、failed 等於 0；closeout integration、隔離與 evidence 全數通過；遮罩測試通過 | 本文件 PT04-09 執行證據；`RUN_ID=pt04-closeout`；`evidence ok` |
+| 遠端 CI `completed / success`，headSha `0b8680fd834d18d5073b6df26ebe509387e3cd4d`；plan-long 已標為已實現；Codex review PASS，無 P0/P1 | `gh run view 41011364559 -R gitmono-dev/orion2`；review `01a18b5b-4be9-7cf2-a6c2-70cb24e15070` |
 
 **Acceptance criteria:**
 
-- [ ] `scripts/ci/validate-workflow.py` 的退出码是 0。
-- [ ] `scripts/ci/check-evidence.sh "artifacts/pt01/pt04-closeout"` 的退出码是 0。
-- [ ] 代码提交推送之后，本卡 Acceptance 等于 `remote-pending`。
-- [ ] CI 全绿之后的文档提交把 `plan-long.md` 的 PT-04 状态写成已实现。
+- [x] `scripts/ci/validate-workflow.py` 的退出码是 0。
+- [x] `scripts/ci/check-evidence.sh "artifacts/pt01/pt04-closeout"` 的退出码是 0。
+- [x] 代码提交推送之后，本卡 Acceptance 等于 `remote-pending`。
+- [x] CI 全绿之后的文档提交把 `plan-long.md` 的 PT-04 状态写成已实现。
 
 **Verification:**
 
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出码是 0。
-- [ ] `export RUN_ID=pt04-closeout` 之后，`scripts/ci/run-integration.sh` 退出码是 0。
-- [ ] `scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"` 退出码是 0。
-- [ ] `scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 退出码是 0。
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出码是 0。
+- [x] `export RUN_ID=pt04-closeout` 之后，`scripts/ci/run-integration.sh` 退出码是 0。
+- [x] `scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"` 退出码是 0。
+- [x] `scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 退出码是 0。
 
 **Full-suite trigger:** `T-5: 计划要求收口时核对全部 server target`
 
@@ -1323,7 +1324,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只增加 `mark_connected_sessions_disconnected`。它把 connected session 改成 disconnected。
 
@@ -1337,13 +1338,13 @@
 
 **Acceptance criteria:**
 
-- [ ] 函数把调用前 status 为 connected 的 session 改成 disconnected。
-- [ ] 函数不修改 `dispatch_leases.status`。
-- [ ] 函数不修改 `build_attempts.status`。
+- [x] 函数把调用前 status 为 connected 的 session 改成 disconnected。
+- [x] 函数不修改 `dispatch_leases.status`。
+- [x] 函数不修改 `build_attempts.status`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-db --test leases -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-db --test leases -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -1381,7 +1382,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只增加 `get_active_lease`。
 
@@ -1395,15 +1396,15 @@
 
 **Acceptance criteria:**
 
-- [ ] 存在 claimed lease 时返回该 lease。
-- [ ] 存在 acked lease 时返回该 lease。
-- [ ] 没有这两种 lease 时返回 not_found。
-- [ ] `expires_at` 不大于 now 的 claimed lease 返回 not_found。
-- [ ] `expires_at` 不大于 now 的 acked lease 返回 not_found。
+- [x] 存在 claimed lease 时返回该 lease。
+- [x] 存在 acked lease 时返回该 lease。
+- [x] 没有这两种 lease 时返回 not_found。
+- [x] `expires_at` 不大于 now 的 claimed lease 返回 not_found。
+- [x] `expires_at` 不大于 now 的 acked lease 返回 not_found。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-db --test leases -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-db --test leases -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -1441,7 +1442,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只增加 target-status 列表。顺序按 ADR-BCP-04。
 
@@ -1455,18 +1456,18 @@
 
 **Acceptance criteria:**
 
-- [ ] 省略 limit 时返回至多 50 行。
-- [ ] limit 为 0 时返回 invalid_request。
-- [ ] limit 为 101 时返回 invalid_request。
-- [ ] cursor 无法解析时返回 invalid_request。
-- [ ] 第二页的 status_id 不出现在第一页。
-- [ ] 按 cursor 翻到没有下一页之后，见到的 status_id 集合等于全量。
-- [ ] 不存在的 attempt 让列表函数返回 not_found。
-- [ ] 其他 environment 的 attempt 让列表函数返回 not_found。
+- [x] 省略 limit 时返回至多 50 行。
+- [x] limit 为 0 时返回 invalid_request。
+- [x] limit 为 101 时返回 invalid_request。
+- [x] cursor 无法解析时返回 invalid_request。
+- [x] 第二页的 status_id 不出现在第一页。
+- [x] 按 cursor 翻到没有下一页之后，见到的 status_id 集合等于全量。
+- [x] 不存在的 attempt 让列表函数返回 not_found。
+- [x] 其他 environment 的 attempt 让列表函数返回 not_found。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-db --test target_status -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-db --test target_status -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -1504,7 +1505,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只实现 `GET /v1/health`。本卡把 `http` ignored target 加入四份 CI 脚本。
 
@@ -1514,17 +1515,17 @@
 
 | 事实 | 证据 |
 |---|---|
-| required_targets 尚无 http | `scripts/ci/check-evidence.sh` |
+| 远端 CI 全绿，health 与 create 的 http 测试通过 | `gh run view 40948350193 -R gitmono-dev/orion2`；本文件 PT04-18、PT04-04 执行证据 |
 
 **Acceptance criteria:**
 
-- [ ] 无 JWT 时响应 status 等于 `ok`。
-- [ ] 响应 namespace 等于 `orion.v1`。
-- [ ] 响应 version 等于当前 schema version。
+- [x] 无 JWT 时响应 status 等于 `ok`。
+- [x] 响应 namespace 等于 `orion.v1`。
+- [x] 响应 version 等于当前 schema version。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target http`
 
@@ -1532,7 +1533,7 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `crates/orion-server/src/http.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/tests/http.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `crates/orion-server/Cargo.toml`、`crates/orion-server/src/http.rs`、`crates/orion-server/src/lib.rs`、`crates/orion-server/tests/http.rs`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`scripts/ci/validate-workflow.py`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -1562,7 +1563,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只实现 `GET /v1/tasks/{task_id}`。复用 `http` target。
 
@@ -1572,22 +1573,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| get_latest_attempt 由 PT04-11 提供 | 本文件 PT04-11 |
+| 最新 attempt、canonical targets 與 task 時間均與資料庫相符；http 16 passed、0 failed | 本文件 PT04-19 執行證據；`RUN_ID=pt04-19-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] 响应 `task_id` 等于路径中的 task。
-- [ ] 响应 `attempt_id` 等于最新 attempt。
-- [ ] 响应 status 等于最新 attempt 的 status。
-- [ ] 响应 `targets` 等于按首次出现顺序去重后的 canonical targets。
-- [ ] 响应 `namespace` 等于 `orion.v1` 的 namespace。
-- [ ] 响应 `version` 等于当前 schema version。
-- [ ] 响应 `created_at` 等于 tasks 行的 `created_at`。
-- [ ] 响应 `updated_at` 等于 tasks 行的 `updated_at`。
+- [x] 响应 `task_id` 等于路径中的 task。
+- [x] 响应 `attempt_id` 等于最新 attempt。
+- [x] 响应 status 等于最新 attempt 的 status。
+- [x] 响应 `targets` 等于按首次出现顺序去重后的 canonical targets。
+- [x] 响应 `namespace` 等于 `orion.v1` 的 namespace。
+- [x] 响应 `version` 等于当前 schema version。
+- [x] 响应 `created_at` 等于 tasks 行的 `created_at`。
+- [x] 响应 `updated_at` 等于 tasks 行的 `updated_at`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -1625,7 +1626,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只处理四个标识都匹配的 `target_status`。错帧由 PT04-28 承接。复用 `ws_ack` target。
 
@@ -1635,18 +1636,18 @@
 
 | 事实 | 证据 |
 |---|---|
-| upsert_target_status 不接收 task_id | `crates/orion-db/src/store.rs` |
+| 合法 target status 可由列表讀回；過期回覆 `stale_lease`，既有 status 與 updated_at 不變；ws_ack 5 passed、0 failed | 本文件 PT04-21 執行證據；`RUN_ID=pt04-21-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] 四个标识都匹配时，列表能读到该 status。
-- [ ] `expires_at` 不大于 now 时，响应 code 等于 `stale_lease`。
-- [ ] 该帧不修改既有行的 status。
-- [ ] 该帧不修改既有行的 `updated_at`。
+- [x] 四个标识都匹配时，列表能读到该 status。
+- [x] `expires_at` 不大于 now 时，响应 code 等于 `stale_lease`。
+- [x] 该帧不修改既有行的 status。
+- [x] 该帧不修改既有行的 `updated_at`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_ack -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_ack -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -1684,7 +1685,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只实现 `GET /v1/attempts/{attempt_id}/targets`。本卡新增 ignored target `targets` 并写入四份 CI 脚本。
 
@@ -1694,22 +1695,23 @@
 
 | 事实 | 证据 |
 |---|---|
-| 列表函数由 PT04-17 提供 | 本文件 PT04-17 |
+| task.read 可翻頁讀出兩列且不重不漏；log.read 401、缺 request id 400、跨 environment 404；targets 2 passed、0 failed | 本文件 PT04-22 執行證據；`RUN_ID=pt04-22-20261030-a` |
+| fmt、clippy、workspace 測試與 build、workflow、完整 integration 與 evidence 全數通過；Codex review PASS，無 P0/P1 | `RUN_ID=pt04-22-20261030-b`；`evidence ok`；review `01a18b01-268f-72f3-b1a0-2ad80ab41b08` |
 
 **Acceptance criteria:**
 
-- [ ] scope 为 `task.read` 时返回已写入的 status 行。
-- [ ] scope 为 `log.read` 时返回 401。
-- [ ] 缺少 `X-Request-Id` 时返回 400。
-- [ ] attempt 至少有两行 status 时，`limit=1` 的响应行数等于 1。
-- [ ] attempt 至少有两行 status 时，`limit=1` 的响应含有 `next_cursor`。
-- [ ] 用上一响应的 `next_cursor` 取到的页不包含上一页的 `status_id`。
-- [ ] 按 `next_cursor` 翻到没有下一页之后，见到的 `status_id` 集合等于该 attempt 的全部 `status_id`。
-- [ ] 其他 environment 的 attempt 返回 404。
+- [x] scope 为 `task.read` 时返回已写入的 status 行。
+- [x] scope 为 `log.read` 时返回 401。
+- [x] 缺少 `X-Request-Id` 时返回 400。
+- [x] attempt 至少有两行 status 时，`limit=1` 的响应行数等于 1。
+- [x] attempt 至少有两行 status 时，`limit=1` 的响应含有 `next_cursor`。
+- [x] 用上一响应的 `next_cursor` 取到的页不包含上一页的 `status_id`。
+- [x] 按 `next_cursor` 翻到没有下一页之后，见到的 `status_id` 集合等于该 attempt 的全部 `status_id`。
+- [x] 其他 environment 的 attempt 返回 404。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test targets -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test targets -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target targets`
 
@@ -1747,7 +1749,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 同一个 pool 不能有第二个 `AppState` 开始 listen。守卫检查发生在 fence 之前。重启后的重连由 PT04-26 承接。
 
@@ -1757,18 +1759,19 @@
 
 | 事实 | 证据 |
 |---|---|
-| 尚无进程级 AppState 守卫 | `Cargo.toml` |
+| 同 pool 第二個 AppState conflict 且不留 listener；connected session 不變，第一個服務持續健康；app_state 1 passed、0 failed | 本文件 PT04-23 執行證據；`RUN_ID=pt04-23-20261030-a` |
+| fmt、clippy、workspace 測試與 build、workflow、完整 integration 與 evidence 全數通過；Codex review PASS，無 P0/P1 | `RUN_ID=pt04-23-20261030-b`；`evidence ok`；review `01a18b3a-340a-7dc3-abed-295994d4e58c` |
 
 **Acceptance criteria:**
 
-- [ ] 第二个 `AppState` 返回 `conflict`。
-- [ ] 第二个 `AppState` 没有 bind 新端口。
-- [ ] 拒绝发生后，调用前 status 为 connected 的 session 仍是 connected。
-- [ ] 拒绝发生后，第一个 `AppState` 的监听端口仍然接受新连接。
+- [x] 第二个 `AppState` 返回 `conflict`。
+- [x] 第二个 `AppState` 没有 bind 新端口。
+- [x] 拒绝发生后，调用前 status 为 connected 的 session 仍是 connected。
+- [x] 拒绝发生后，第一个 `AppState` 的监听端口仍然接受新连接。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test app_state -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test app_state -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-4: 新增 ignored target app_state`
 
@@ -1806,7 +1809,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 第一个 server 停止并释放进程内守卫之后，新的 `AppState` 可以 listen。accept 之前的 fence 沿用 PT04-30 的调用点。未过期 lease 的重送沿用 PT04-14。本卡复用 `app_state` target，不新增 target 名。
 
@@ -1816,21 +1819,21 @@
 
 | 事实 | 证据 |
 |---|---|
-| 长期计划要求 server restart 有测试 | `docs/plan/plan-long.md` |
-| 同时存在的第二个 AppState 由 PT04-23 拒绝 | 本文件 PT04-23 |
+| 同 pool 停止後可重啟；舊 connected session 在 accept 前斷開；同 worker 可再註冊；有效 lease 同 ID 重送且行數不變；時間過期 lease 不重送；app_state 2 passed、0 failed | 本文件 PT04-26 執行證據；`RUN_ID=pt04-26-20261030-c` |
+| fmt、clippy、workspace 測試與 build 全數通過；Codex 複審 PASS，無 P0/P1 | 本文件 PT04-26 執行證據；review `01a18b47-671b-7ff0-ad17-c82535343567` |
 
 **Acceptance criteria:**
 
-- [ ] 第一个 server 停止之后，新的 `AppState` 可以 listen。
-- [ ] 新 server 在 accept 之前把重启前的 connected session 改成 disconnected。
-- [ ] 同一 worker 可以再次 register 成功。
-- [ ] 重送帧里的 `lease_id` 等于重启前那条未过期 lease 的 `lease_id`。
-- [ ] 这次重送不增加 `dispatch_leases` 行数。
-- [ ] `expires_at` 已经不大于 now 的 lease 不出现在重送帧里。
+- [x] 第一个 server 停止之后，新的 `AppState` 可以 listen。
+- [x] 新 server 在 accept 之前把重启前的 connected session 改成 disconnected。
+- [x] 同一 worker 可以再次 register 成功。
+- [x] 重送帧里的 `lease_id` 等于重启前那条未过期 lease 的 `lease_id`。
+- [x] 这次重送不增加 `dispatch_leases` 行数。
+- [x] `expires_at` 已经不大于 now 的 lease 不出现在重送帧里。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test app_state -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test app_state -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -1868,7 +1871,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只覆盖 ack 的四个标识。响应 code 与不写库分开验收。复用 `ws_ack`。
 
@@ -1878,22 +1881,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| ack_lease 不接收帧里的 task_id 作为比对参数 | `crates/orion-db/src/leases.rs` |
+| 四個識別欄位逐一錯配均回覆 `stale_lease`，attempt 保持 leased；ws_ack 4 passed、0 failed | 本文件 PT04-27 執行證據；`RUN_ID=pt04-27-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] ack 的 task_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] ack 的 task_id 与 ClaimResult 不同时，attempt status 保持不变。
-- [ ] ack 的 attempt_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] ack 的 attempt_id 与 ClaimResult 不同时，attempt status 保持不变。
-- [ ] ack 的 worker_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] ack 的 worker_id 与 ClaimResult 不同时，attempt status 保持不变。
-- [ ] ack 的 lease_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] ack 的 lease_id 与 ClaimResult 不同时，attempt status 保持不变。
+- [x] ack 的 task_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] ack 的 task_id 与 ClaimResult 不同时，attempt status 保持不变。
+- [x] ack 的 attempt_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] ack 的 attempt_id 与 ClaimResult 不同时，attempt status 保持不变。
+- [x] ack 的 worker_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] ack 的 worker_id 与 ClaimResult 不同时，attempt status 保持不变。
+- [x] ack 的 lease_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] ack 的 lease_id 与 ClaimResult 不同时，attempt status 保持不变。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_ack -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_ack -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -1931,7 +1934,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只覆盖 target_status 的 task_id 和 attempt_id。每个标识同时验收响应、既有行 status 不变和 `updated_at` 不变。worker_id 与 lease_id 由 PT04-58 承接。复用 `ws_ack`。
 
@@ -1941,20 +1944,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| upsert_target_status 不接收 task_id | `crates/orion-db/src/store.rs` |
+| task／attempt 錯配均回覆 `stale_lease`，既有 status 與 updated_at 不變；ws_ack 6 passed、0 failed | 本文件 PT04-28 執行證據；`RUN_ID=pt04-28-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] target_status 的 task_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] target_status 的 task_id 与 ClaimResult 不同时，既有行的 status 保持不变。
-- [ ] target_status 的 task_id 与 ClaimResult 不同时，既有行的 `updated_at` 保持不变。
-- [ ] target_status 的 attempt_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] target_status 的 attempt_id 与 ClaimResult 不同时，既有行的 status 保持不变。
-- [ ] target_status 的 attempt_id 与 ClaimResult 不同时，既有行的 `updated_at` 保持不变。
+- [x] target_status 的 task_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] target_status 的 task_id 与 ClaimResult 不同时，既有行的 status 保持不变。
+- [x] target_status 的 task_id 与 ClaimResult 不同时，既有行的 `updated_at` 保持不变。
+- [x] target_status 的 attempt_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] target_status 的 attempt_id 与 ClaimResult 不同时，既有行的 status 保持不变。
+- [x] target_status 的 attempt_id 与 ClaimResult 不同时，既有行的 `updated_at` 保持不变。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_ack -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_ack -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -1992,7 +1995,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只覆盖 complete 的 task_id 和 attempt_id。每个标识同时验收响应、attempt 不变和 log cursor 不变。worker_id 与 lease_id 由 PT04-47 承接。复用 `ws_output`。
 
@@ -2002,20 +2005,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| CompleteAttempt 没有 task_id，也没有 attempt_id | `crates/orion-db/src/store.rs` |
+| task／attempt 錯配均回覆 `stale_lease`，attempt 保持 leased，cursor 不變；ws_output 8 passed、0 failed | 本文件 PT04-29 執行證據；`RUN_ID=pt04-29-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] complete 的 task_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] complete 的 task_id 与 ClaimResult 不同时，attempt status 保持不变。
-- [ ] complete 的 task_id 与 ClaimResult 不同时，log cursor status 保持不变。
-- [ ] complete 的 attempt_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] complete 的 attempt_id 与 ClaimResult 不同时，attempt status 保持不变。
-- [ ] complete 的 attempt_id 与 ClaimResult 不同时，log cursor status 保持不变。
+- [x] complete 的 task_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] complete 的 task_id 与 ClaimResult 不同时，attempt status 保持不变。
+- [x] complete 的 task_id 与 ClaimResult 不同时，log cursor status 保持不变。
+- [x] complete 的 attempt_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] complete 的 attempt_id 与 ClaimResult 不同时，attempt status 保持不变。
+- [x] complete 的 attempt_id 与 ClaimResult 不同时，log cursor status 保持不变。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -2053,7 +2056,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 通过守卫的 `serve` 在 accept 之前调用 `mark_connected_sessions_disconnected`。复用 `ws`。
 
@@ -2063,15 +2066,15 @@
 
 | 事实 | 证据 |
 |---|---|
-| fence 函数由 PT04-15 提供 | 本文件 PT04-15 |
+| `serve` 在進入 `axum::serve` 前清理舊 connected session | `crates/orion-server/src/lib.rs`；本文件 PT04-30 執行證據 |
 
 **Acceptance criteria:**
 
-- [ ] `serve` 在 accept 之前调用 `mark_connected_sessions_disconnected`。
+- [x] `serve` 在 accept 之前调用 `mark_connected_sessions_disconnected`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -2109,7 +2112,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只改 `heartbeat`。已经到期的 lease 不被延长。尚未到期的 claimed lease 与 acked lease 仍被延长。
 
@@ -2123,13 +2126,13 @@
 
 **Acceptance criteria:**
 
-- [ ] `expires_at` 已经不大于 now 的 lease，在 heartbeat 之后 `expires_at` 保持不变。
-- [ ] `expires_at` 大于 now 的 claimed lease，在 heartbeat 之后 `expires_at` 变大。
-- [ ] `expires_at` 大于 now 的 acked lease，在 heartbeat 之后 `expires_at` 变大。
+- [x] `expires_at` 已经不大于 now 的 lease，在 heartbeat 之后 `expires_at` 保持不变。
+- [x] `expires_at` 大于 now 的 claimed lease，在 heartbeat 之后 `expires_at` 变大。
+- [x] `expires_at` 大于 now 的 acked lease，在 heartbeat 之后 `expires_at` 变大。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-db --test leases -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-db --test leases -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** `T-1: heartbeat 行为变化`
 
@@ -2167,7 +2170,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** WebSocket 关闭时调用已有 `disconnect`。复用 `ws_output`。
 
@@ -2177,16 +2180,16 @@
 
 | 事实 | 证据 |
 |---|---|
-| disconnect 只改 session | `crates/orion-db/src/leases.rs` |
+| 關閉後 session 為 disconnected，lease 不變；ws_output 6 passed、0 failed | 本文件 PT04-32 執行證據；`RUN_ID=pt04-32-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] WebSocket 关闭后，该 session status 等于 `disconnected`。
-- [ ] 上一关闭发生后，lease status 仍等于关闭前的值。
+- [x] WebSocket 关闭后，该 session status 等于 `disconnected`。
+- [x] 上一关闭发生后，lease status 仍等于关闭前的值。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -2224,7 +2227,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 增加 ADR-BCP-04 的 HTTP DTO，并为每个 DTO 写一份 schema 快照。不改 JWT policy。
 
@@ -2285,7 +2288,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** create 对错误签名、错误 alg、错误 iss、错误 aud 同时验收 401 和不插入 task。exp、nbf 和冒号 sub 由 PT04-35 承接。缺 Bearer、ttl 和非法 header 由 PT04-48 承接。
 
@@ -2295,23 +2298,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| JwtClaims::validate 检查 iss、aud、exp、nbf | `crates/orion-contracts/src/jwt.rs` |
-| validate_id 拒绝冒号 | `crates/orion-contracts/src/ids.rs` |
+| 錯誤簽名、HS384、錯誤 iss/aud 均返回 401 且不寫庫；http 12 passed、0 failed | 本文件 PT04-34 執行證據；`RUN_ID=pt04-34-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] 错误签名的 create 返回 401。
-- [ ] 错误签名的 create 不增加 tasks 行数。
-- [ ] alg 不是 HS256 的 create 返回 401。
-- [ ] alg 不是 HS256 的 create 不增加 tasks 行数。
-- [ ] iss 不匹配的 create 返回 401。
-- [ ] iss 不匹配的 create 不增加 tasks 行数。
-- [ ] aud 不匹配的 create 返回 401。
-- [ ] aud 不匹配的 create 不增加 tasks 行数。
+- [x] 错误签名的 create 返回 401。
+- [x] 错误签名的 create 不增加 tasks 行数。
+- [x] alg 不是 HS256 的 create 返回 401。
+- [x] alg 不是 HS256 的 create 不增加 tasks 行数。
+- [x] iss 不匹配的 create 返回 401。
+- [x] iss 不匹配的 create 不增加 tasks 行数。
+- [x] aud 不匹配的 create 返回 401。
+- [x] aud 不匹配的 create 不增加 tasks 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -2349,7 +2351,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** create 对 exp 不大于 now、nbf 大于 now、以及 sub 含冒号，同时验收 401 和不插入 task。复用 `http`。
 
@@ -2359,20 +2361,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| submit_task 会插入 task | `crates/orion-db/src/tasks.rs` |
+| 過期、未生效及含冒號 sub 的已簽章 JWT 均返回 401 且不寫庫；http 13 passed、0 failed | 本文件 PT04-35 執行證據；`RUN_ID=pt04-35-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] exp 不大于 now 的 create 返回 401。
-- [ ] exp 不大于 now 的 create 不增加 tasks 行数。
-- [ ] nbf 大于 now 的 create 返回 401。
-- [ ] nbf 大于 now 的 create 不增加 tasks 行数。
-- [ ] `sub` 含冒号的 create 返回 401。
-- [ ] `sub` 含冒号的 create 不增加 tasks 行数。
+- [x] exp 不大于 now 的 create 返回 401。
+- [x] exp 不大于 now 的 create 不增加 tasks 行数。
+- [x] nbf 大于 now 的 create 返回 401。
+- [x] nbf 大于 now 的 create 不增加 tasks 行数。
+- [x] `sub` 含冒号的 create 返回 401。
+- [x] `sub` 含冒号的 create 不增加 tasks 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -2410,7 +2412,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** create 要求合法的 `Idempotency-Key`。缺少或非法时返回 400，并且不插入 task。这两类结果分开验收。复用 `http`。
 
@@ -2420,22 +2422,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| SubmitTask 要求 idempotency_key | `crates/orion-db/src/store.rs` |
+| key 缺失／非法拒絕、重放同回應與不同 body 409 均通過；http 15 passed、0 failed | 本文件 PT04-36 執行證據；`RUN_ID=pt04-36-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] 缺少 `Idempotency-Key` 的 create 返回 400。
-- [ ] `Idempotency-Key` 不是合法 id 的 create 返回 400。
-- [ ] 缺少 `Idempotency-Key` 时 tasks 行数保持不变。
-- [ ] `Idempotency-Key` 不是合法 id 时 tasks 行数保持不变。
-- [ ] 第二次使用同一 Idempotency-Key 时，响应 JSON 等于第一次。
-- [ ] 第二次不增加 tasks 行数。
-- [ ] 同一 Idempotency-Key 配上不同 body 时 create 返回 409。
-- [ ] 该 409 不增加 tasks 行数。
+- [x] 缺少 `Idempotency-Key` 的 create 返回 400。
+- [x] `Idempotency-Key` 不是合法 id 的 create 返回 400。
+- [x] 缺少 `Idempotency-Key` 时 tasks 行数保持不变。
+- [x] `Idempotency-Key` 不是合法 id 时 tasks 行数保持不变。
+- [x] 第二次使用同一 Idempotency-Key 时，响应 JSON 等于第一次。
+- [x] 第二次不增加 tasks 行数。
+- [x] 同一 Idempotency-Key 配上不同 body 时 create 返回 409。
+- [x] 该 409 不增加 tasks 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -2473,7 +2475,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** retry 对错误签名、错误 alg、错误 iss、错误 aud 同时验收 401 和不增加 attempt。其余 JWT 失败由 PT04-38 承接。非法 header、非法 environment 和非法 jti 由 PT04-54 承接。
 
@@ -2483,22 +2485,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| 验签规则与 create 相同 | 本文件 ADR-BCP-04 |
+| 錯誤簽名、HS384、錯誤 iss/aud 均為 401 且不新增 attempt；http 20 passed、0 failed | 本文件 PT04-37 執行證據；`RUN_ID=pt04-37-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] 错误签名的 retry 返回 401。
-- [ ] 错误签名的 retry 不增加 attempts 行数。
-- [ ] alg 不是 HS256 的 retry 返回 401。
-- [ ] alg 不是 HS256 的 retry 不增加 attempts 行数。
-- [ ] iss 不匹配的 retry 返回 401。
-- [ ] iss 不匹配的 retry 不增加 attempts 行数。
-- [ ] aud 不匹配的 retry 返回 401。
-- [ ] aud 不匹配的 retry 不增加 attempts 行数。
+- [x] 错误签名的 retry 返回 401。
+- [x] 错误签名的 retry 不增加 attempts 行数。
+- [x] alg 不是 HS256 的 retry 返回 401。
+- [x] alg 不是 HS256 的 retry 不增加 attempts 行数。
+- [x] iss 不匹配的 retry 返回 401。
+- [x] iss 不匹配的 retry 不增加 attempts 行数。
+- [x] aud 不匹配的 retry 返回 401。
+- [x] aud 不匹配的 retry 不增加 attempts 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -2536,7 +2538,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** retry 对 exp、nbf 和 sub 含冒号同时验收 401 和不增加 attempt。复用 `http`。
 
@@ -2546,20 +2548,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| retry_task 会插入 attempt | `crates/orion-db/src/tasks.rs` |
+| 過期、未生效與含冒號 sub 均為 401 且不新增 attempt；http 21 passed、0 failed | 本文件 PT04-38 執行證據；`RUN_ID=pt04-38-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] exp 不大于 now 的 retry 返回 401。
-- [ ] exp 不大于 now 的 retry 不增加 attempts 行数。
-- [ ] nbf 大于 now 的 retry 返回 401。
-- [ ] nbf 大于 now 的 retry 不增加 attempts 行数。
-- [ ] `sub` 含冒号的 retry 返回 401。
-- [ ] `sub` 含冒号的 retry 不增加 attempts 行数。
+- [x] exp 不大于 now 的 retry 返回 401。
+- [x] exp 不大于 now 的 retry 不增加 attempts 行数。
+- [x] nbf 大于 now 的 retry 返回 401。
+- [x] nbf 大于 now 的 retry 不增加 attempts 行数。
+- [x] `sub` 含冒号的 retry 返回 401。
+- [x] `sub` 含冒号的 retry 不增加 attempts 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -2597,7 +2599,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** finalize 之后的 `log.complete` 发出后结束流。`Lagged` 写一条不属于 `SseEvent` 的 error 帧，然后结束流。复用 `sse`。
 
@@ -2607,20 +2609,21 @@
 
 | 事实 | 证据 |
 |---|---|
-| LogHub 可以产生 Lagged | `crates/orion-logs/src/hub.rs` |
+| live 與歷史完成態均在 complete 後 EOF；complete 等待前序 chunk 且續讀不等待舊 chunk；Lagged 回傳非 SseEvent error 後 EOF；缺或非法 request id 為 400；sse 2 passed、0 failed；lib 20 passed、0 failed | 本文件 PT04-39 執行證據；`RUN_ID=pt04-39-20261030-e` |
+| fmt、clippy、workspace 測試與 build 全數通過；Codex 複審 PASS，無 P0/P1 | 本文件 PT04-39 執行證據；review `01a18ae4-34cf-7653-8d71-9a2b2bde1b33` |
 
 **Acceptance criteria:**
 
-- [ ] finalize 之后才连接的客户端收到 `log.complete` 之后，流结束。
-- [ ] `Lagged` 向客户端写入一条 error 帧。
-- [ ] 该 error 帧不是 `SseEvent`。
-- [ ] 该 error 帧之后流结束。
-- [ ] logs 缺少 `X-Request-Id` 时返回 400。
-- [ ] logs 的 `X-Request-Id` 不是合法 id 时返回 400。
+- [x] finalize 之后才连接的客户端收到 `log.complete` 之后，流结束。
+- [x] `Lagged` 向客户端写入一条 error 帧。
+- [x] 该 error 帧不是 `SseEvent`。
+- [x] 该 error 帧之后流结束。
+- [x] logs 缺少 `X-Request-Id` 时返回 400。
+- [x] logs 的 `X-Request-Id` 不是合法 id 时返回 400。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test sse -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test sse -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -2658,7 +2661,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 解析 ADR 列出的进程环境变量。缺任一必填变量或 HMAC 短于 32 字节时不 bind。region 是否出现由 PT04-55 验收。
 
@@ -2721,7 +2724,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 为受保护 operation 声明 bearer security scheme。health 不要求 security。
 
@@ -2784,7 +2787,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 每个成功响应或请求体引用 ADR 中的 DTO。
 
@@ -2846,7 +2849,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 每个 operation 的错误状态集合等于 ADR-BCP-04 为该路径列出的集合。一条验收是一次集合相等。
 
@@ -2906,7 +2909,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 覆盖 complete 的 worker_id 和 lease_id。每个标识同时验收响应、attempt 不变和 log cursor 不变。
 
@@ -2916,20 +2919,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| finalize_logs 会改 log cursor | `crates/orion-logs/src/finalize.rs` |
+| worker／lease 錯配均回覆 `stale_lease`，attempt 保持 leased，cursor 不變；ws_output 9 passed、0 failed | 本文件 PT04-47 執行證據；`RUN_ID=pt04-47-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] complete 的 worker_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] complete 的 worker_id 与 ClaimResult 不同时，attempt status 保持不变。
-- [ ] complete 的 worker_id 与 ClaimResult 不同时，log cursor status 保持不变。
-- [ ] complete 的 lease_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] complete 的 lease_id 与 ClaimResult 不同时，attempt status 保持不变。
-- [ ] complete 的 lease_id 与 ClaimResult 不同时，log cursor status 保持不变。
+- [x] complete 的 worker_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] complete 的 worker_id 与 ClaimResult 不同时，attempt status 保持不变。
+- [x] complete 的 worker_id 与 ClaimResult 不同时，log cursor status 保持不变。
+- [x] complete 的 lease_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] complete 的 lease_id 与 ClaimResult 不同时，attempt status 保持不变。
+- [x] complete 的 lease_id 与 ClaimResult 不同时，log cursor status 保持不变。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -2967,7 +2970,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** create 的 scope、缺 header、environment 不匹配和 cap 映射。每一种同时验收状态码和不插入 task。
 
@@ -2977,22 +2980,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| cap message 已在 ADR | 本文件 ADR-BCP-04 |
+| 401、400、404、503 四類拒絕均不新增 task；http 8 passed、0 failed | 本文件 PT04-51 執行證據；`RUN_ID=pt04-51-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] scope 不是 `task.write` 时 create 返回 401。
-- [ ] scope 不是 `task.write` 的 create 不增加 tasks 行数。
-- [ ] 缺少 `X-Request-Id` 时 create 返回 400。
-- [ ] 缺少 `X-Request-Id` 的 create 不增加 tasks 行数。
-- [ ] body 的 environment_id 不等于 JWT environment 时 create 返回 404。
-- [ ] environment 不匹配的 create 不增加 tasks 行数。
-- [ ] cap 产生的 unavailable 映射为 503。
-- [ ] cap 的 503 不增加 tasks 行数。
+- [x] scope 不是 `task.write` 时 create 返回 401。
+- [x] scope 不是 `task.write` 的 create 不增加 tasks 行数。
+- [x] 缺少 `X-Request-Id` 时 create 返回 400。
+- [x] 缺少 `X-Request-Id` 的 create 不增加 tasks 行数。
+- [x] body 的 environment_id 不等于 JWT environment 时 create 返回 404。
+- [x] environment 不匹配的 create 不增加 tasks 行数。
+- [x] cap 产生的 unavailable 映射为 503。
+- [x] cap 的 503 不增加 tasks 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3030,7 +3033,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 缺少 Bearer、畸形 Bearer、ttl 大于 900、以及非法 `X-Request-Id`。每一种同时验收状态码和不插入 task。
 
@@ -3040,22 +3043,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| max_ttl_secs 是 900 | 本文件 ADR-BCP-04 |
+| 缺 Bearer、畸形 Bearer、超長 TTL、非法 request id 均拒絕且不寫庫；http 10 passed、0 failed | 本文件 PT04-48 執行證據；`RUN_ID=pt04-48-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] 缺少 Bearer 的 create 返回 401。
-- [ ] 缺少 Bearer 的 create 不增加 tasks 行数。
-- [ ] Bearer 不是 compact JWS 的 create 返回 401。
-- [ ] Bearer 不是 compact JWS 的 create 不增加 tasks 行数。
-- [ ] ttl 大于 900 的 create 返回 401。
-- [ ] ttl 大于 900 的 create 不增加 tasks 行数。
-- [ ] `X-Request-Id` 不是合法 id 的 create 返回 400。
-- [ ] `X-Request-Id` 不是合法 id 的 create 不增加 tasks 行数。
+- [x] 缺少 Bearer 的 create 返回 401。
+- [x] 缺少 Bearer 的 create 不增加 tasks 行数。
+- [x] Bearer 不是 compact JWS 的 create 返回 401。
+- [x] Bearer 不是 compact JWS 的 create 不增加 tasks 行数。
+- [x] ttl 大于 900 的 create 返回 401。
+- [x] ttl 大于 900 的 create 不增加 tasks 行数。
+- [x] `X-Request-Id` 不是合法 id 的 create 返回 400。
+- [x] `X-Request-Id` 不是合法 id 的 create 不增加 tasks 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3093,7 +3096,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** JWT 的 environment_id 或 jti 未通过 `validate_id` 时，create 返回 401 并且不插入 task。
 
@@ -3103,18 +3106,18 @@
 
 | 事实 | 证据 |
 |---|---|
-| validate_id 拒绝冒号 | `crates/orion-contracts/src/ids.rs` |
+| 非法 environment_id 與 jti 的已簽章 JWT 均返回 401 且不寫庫；http 11 passed、0 failed | 本文件 PT04-53 執行證據；`RUN_ID=pt04-53-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] environment_id 未通过 `validate_id` 的 create 返回 401。
-- [ ] environment_id 未通过 `validate_id` 的 create 不增加 tasks 行数。
-- [ ] jti 未通过 `validate_id` 的 create 返回 401。
-- [ ] jti 未通过 `validate_id` 的 create 不增加 tasks 行数。
+- [x] environment_id 未通过 `validate_id` 的 create 返回 401。
+- [x] environment_id 未通过 `validate_id` 的 create 不增加 tasks 行数。
+- [x] jti 未通过 `validate_id` 的 create 返回 401。
+- [x] jti 未通过 `validate_id` 的 create 不增加 tasks 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3152,7 +3155,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** `GET /v1/tasks/{task_id}` 的 scope、跨 environment、缺少 header 和非法 header。
 
@@ -3162,18 +3165,18 @@
 
 | 事实 | 证据 |
 |---|---|
-| 跨 environment 在库层是 not_found | 本文件 PT04-17 |
+| log.read、跨 environment、缺少或非法 request id 均按契約拒絕；http 17 passed、0 failed | 本文件 PT04-52 執行證據；`RUN_ID=pt04-52-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] scope 为 `log.read` 时返回 401。
-- [ ] task 属于其他 environment 时返回 404。
-- [ ] 缺少 `X-Request-Id` 时返回 400。
-- [ ] `X-Request-Id` 不是合法 id 时返回 400。
+- [x] scope 为 `log.read` 时返回 401。
+- [x] task 属于其他 environment 时返回 404。
+- [x] 缺少 `X-Request-Id` 时返回 400。
+- [x] `X-Request-Id` 不是合法 id 时返回 400。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3211,7 +3214,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** retry 的非法 environment_id、非法 jti 和非法 `X-Request-Id`。每一种同时验收状态码和不增加 attempt。
 
@@ -3221,20 +3224,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| retry_task 会插入 attempt | `crates/orion-db/src/tasks.rs` |
+| 非法 environment/jti 為 401、非法 request id 為 400，均不新增 attempt；http 22 passed、0 failed | 本文件 PT04-54 執行證據；`RUN_ID=pt04-54-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] environment_id 未通过 `validate_id` 的 retry 返回 401。
-- [ ] environment_id 未通过 `validate_id` 的 retry 不增加 attempts 行数。
-- [ ] jti 未通过 `validate_id` 的 retry 返回 401。
-- [ ] jti 未通过 `validate_id` 的 retry 不增加 attempts 行数。
-- [ ] `X-Request-Id` 不是合法 id 的 retry 返回 400。
-- [ ] `X-Request-Id` 不是合法 id 的 retry 不增加 attempts 行数。
+- [x] environment_id 未通过 `validate_id` 的 retry 返回 401。
+- [x] environment_id 未通过 `validate_id` 的 retry 不增加 attempts 行数。
+- [x] jti 未通过 `validate_id` 的 retry 返回 401。
+- [x] jti 未通过 `validate_id` 的 retry 不增加 attempts 行数。
+- [x] `X-Request-Id` 不是合法 id 的 retry 返回 400。
+- [x] `X-Request-Id` 不是合法 id 的 retry 不增加 attempts 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3273,7 +3276,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只验收 listen host。缺变量由 PT04-40 承接。
 
@@ -3332,7 +3335,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** retry 对缺少 Bearer、畸形 Bearer 和 ttl 大于 900 同时验收 401 和不增加 attempt。
 
@@ -3342,20 +3345,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| max_ttl_secs 是 900 | 本文件 ADR-BCP-04 |
+| 缺 Bearer、畸形 Bearer、超長 TTL 均為 401 且不新增 attempt；http 23 passed、0 failed | 本文件 PT04-56 執行證據；`RUN_ID=pt04-56-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] 缺少 Bearer 的 retry 返回 401。
-- [ ] 缺少 Bearer 的 retry 不增加 attempts 行数。
-- [ ] Bearer 不是 compact JWS 的 retry 返回 401。
-- [ ] Bearer 不是 compact JWS 的 retry 不增加 attempts 行数。
-- [ ] ttl 大于 900 的 retry 返回 401。
-- [ ] ttl 大于 900 的 retry 不增加 attempts 行数。
+- [x] 缺少 Bearer 的 retry 返回 401。
+- [x] 缺少 Bearer 的 retry 不增加 attempts 行数。
+- [x] Bearer 不是 compact JWS 的 retry 返回 401。
+- [x] Bearer 不是 compact JWS 的 retry 不增加 attempts 行数。
+- [x] ttl 大于 900 的 retry 返回 401。
+- [x] ttl 大于 900 的 retry 不增加 attempts 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3393,7 +3396,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** expires_at 不大于 now 时，complete 返回 stale_lease，不改 attempt，也不改 log cursor。
 
@@ -3403,17 +3406,17 @@
 
 | 事实 | 证据 |
 |---|---|
-| complete_attempt 当前不读 expires_at | `crates/orion-db/src/leases.rs` |
+| 到期 complete 回覆 `stale_lease`，attempt 保持 leased，cursor 保持原狀；ws_output 5 passed、0 failed | 本文件 PT04-57 執行證據；`RUN_ID=pt04-57-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] `expires_at` 不大于 now 的 complete 响应 code 等于 `stale_lease`。
-- [ ] 该 complete 不修改 attempt status。
-- [ ] 该 complete 不修改 log cursor status。
+- [x] `expires_at` 不大于 now 的 complete 响应 code 等于 `stale_lease`。
+- [x] 该 complete 不修改 attempt status。
+- [x] 该 complete 不修改 log cursor status。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_output -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3451,7 +3454,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 覆盖 worker_id 和 lease_id。每个标识同时验收响应、既有行 status 不变和 updated_at 不变。
 
@@ -3461,20 +3464,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| upsert 是 ON CONFLICT DO UPDATE | `crates/orion-db/src/target_status.rs` |
+| worker／lease 錯配均回覆 `stale_lease`，既有 status 與 updated_at 不變；ws_ack 7 passed、0 failed | 本文件 PT04-58 執行證據；`RUN_ID=pt04-58-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] target_status 的 worker_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] target_status 的 worker_id 与 ClaimResult 不同时，既有行的 status 保持不变。
-- [ ] target_status 的 worker_id 与 ClaimResult 不同时，既有行的 `updated_at` 保持不变。
-- [ ] target_status 的 lease_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
-- [ ] target_status 的 lease_id 与 ClaimResult 不同时，既有行的 status 保持不变。
-- [ ] target_status 的 lease_id 与 ClaimResult 不同时，既有行的 `updated_at` 保持不变。
+- [x] target_status 的 worker_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] target_status 的 worker_id 与 ClaimResult 不同时，既有行的 status 保持不变。
+- [x] target_status 的 worker_id 与 ClaimResult 不同时，既有行的 `updated_at` 保持不变。
+- [x] target_status 的 lease_id 与 ClaimResult 不同时，响应 code 等于 `stale_lease`。
+- [x] target_status 的 lease_id 与 ClaimResult 不同时，既有行的 status 保持不变。
+- [x] target_status 的 lease_id 与 ClaimResult 不同时，既有行的 `updated_at` 保持不变。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws_ack -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws_ack -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3512,7 +3515,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** HTTP body 超过 65536 字节时拒绝，并且不插入 task。
 
@@ -3522,16 +3525,16 @@
 
 | 事实 | 证据 |
 |---|---|
-| 上限写在 ADR-BCP-04 | 本文件 ADR-BCP-04 |
+| 带合法 JWT 的超限 JSON 返回 400，且该 idempotency key 未写入 task；http 3 passed、0 failed | 本文件 PT04-59 执行证据；`RUN_ID=pt04-59-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] body 超过 65536 字节时 create 返回 400。
-- [ ] 该请求不增加 tasks 行数。
+- [x] body 超过 65536 字节时 create 返回 400。
+- [x] 该请求不增加 tasks 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3569,7 +3572,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 错误响应使用 ADR 规定的 error.code，并且在头合法时写入 error.request_id。
 
@@ -3579,18 +3582,18 @@
 
 | 事实 | 证据 |
 |---|---|
-| ErrorEnvelope 已有 request_id | `crates/orion-contracts/src/error.rs` |
+| 缺 request id、错 scope、cap 三类 envelope 均通过真实 HTTP 验证；http 6 passed、0 failed | 本文件 PT04-60 执行证据；`RUN_ID=pt04-60-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] 缺少 `X-Request-Id` 的 create，`error.code` 等于 `invalid_request`。
-- [ ] scope 不是 `task.write` 时，`error.code` 等于 `invalid_jwt`。
-- [ ] 该 `invalid_jwt` 响应的 `error.request_id` 等于请求里的 `X-Request-Id`。
-- [ ] cap 映射为 503 时，`error.code` 等于 `unavailable`。
+- [x] 缺少 `X-Request-Id` 的 create，`error.code` 等于 `invalid_request`。
+- [x] scope 不是 `task.write` 时，`error.code` 等于 `invalid_jwt`。
+- [x] 该 `invalid_jwt` 响应的 `error.request_id` 等于请求里的 `X-Request-Id`。
+- [x] cap 映射为 503 时，`error.code` 等于 `unavailable`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3628,7 +3631,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** create 与 retry 在 handler 中调用 DTO 的 validate。错误 namespace 或 version 返回 400，并且不写库。
 
@@ -3638,22 +3641,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| TaskCreateRequest::validate 已存在 | `crates/orion-contracts/src/http.rs` |
+| create/retry 的錯誤 namespace/version 均為 400 且不寫庫；http 19 passed、0 failed | 本文件 PT04-61 執行證據；`RUN_ID=pt04-61-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] namespace 错误的 create 返回 400。
-- [ ] namespace 错误的 create 不增加 tasks 行数。
-- [ ] version 错误的 create 返回 400。
-- [ ] version 错误的 create 不增加 tasks 行数。
-- [ ] namespace 错误的 retry 返回 400。
-- [ ] namespace 错误的 retry 不增加 attempts 行数。
-- [ ] version 错误的 retry 返回 400。
-- [ ] version 错误的 retry 不增加 attempts 行数。
+- [x] namespace 错误的 create 返回 400。
+- [x] namespace 错误的 create 不增加 tasks 行数。
+- [x] version 错误的 create 返回 400。
+- [x] version 错误的 create 不增加 tasks 行数。
+- [x] namespace 错误的 retry 返回 400。
+- [x] namespace 错误的 retry 不增加 attempts 行数。
+- [x] version 错误的 retry 返回 400。
+- [x] version 错误的 retry 不增加 attempts 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3691,7 +3694,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 成功 retry 的响应字段。
 
@@ -3701,19 +3704,19 @@
 
 | 事实 | 证据 |
 |---|---|
-| RetryResponse 含 namespace、version、task_id、attempt_id、status | `crates/orion-contracts/src/http.rs` |
+| 固定回應欄位與新插入 attempt 的關聯均通過；http 18 passed、0 failed | 本文件 PT04-62 執行證據；`RUN_ID=pt04-62-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] 响应 namespace 等于 `orion.v1` 的 namespace。
-- [ ] 响应 version 等于当前 schema version。
-- [ ] 响应 task_id 等于路径中的 task。
-- [ ] 响应 attempt_id 等于本次新插入的 attempt。
-- [ ] 响应 status 等于 `accepted`。
+- [x] 响应 namespace 等于 `orion.v1` 的 namespace。
+- [x] 响应 version 等于当前 schema version。
+- [x] 响应 task_id 等于路径中的 task。
+- [x] 响应 attempt_id 等于本次新插入的 attempt。
+- [x] 响应 status 等于 `accepted`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3751,7 +3754,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** HTTP target 列表项映射数据库行。
 
@@ -3761,15 +3764,16 @@
 
 | 事实 | 证据 |
 |---|---|
-| TargetStatusItem 字段在 ADR | 本文件 ADR-BCP-04 |
+| 兩頁的每個 HTTP item 均與資料庫原始列的 15 個 ADR 欄位完全相等，包含 created_at 與 updated_at；targets 2 passed、0 failed | 本文件 PT04-63 執行證據；`RUN_ID=pt04-63-20261030-a` |
+| fmt、clippy、workspace 測試與 build 全數通過；Codex review PASS，無 P0/P1 | 本文件 PT04-63 執行證據；review `01a18b0a-f2d9-7642-922a-1767853269e6` |
 
 **Acceptance criteria:**
 
-- [ ] 响应项等于该数据库行按 ADR TargetStatusItem 映射后的值。
+- [x] 响应项等于该数据库行按 ADR TargetStatusItem 映射后的值。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test targets -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test targets -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3807,7 +3811,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** WebSocket 升级拒绝缺 Bearer、畸形 Bearer、错误签名、错误 alg，以及缺少 X-Request-Id。
 
@@ -3817,19 +3821,19 @@
 
 | 事实 | 证据 |
 |---|---|
-| 升级入口在 orion-server | `Cargo.toml` |
+| 缺 Bearer、畸形 Bearer、錯誤簽名/alg、缺 request id 均拒絕升級；ws 5 passed、0 failed | 本文件 PT04-64 執行證據；`RUN_ID=pt04-64-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] 缺少 Bearer 时升级被拒绝。
-- [ ] Bearer 不是 compact JWS 时升级被拒绝。
-- [ ] 错误签名时升级被拒绝。
-- [ ] alg 不是 HS256 时升级被拒绝。
-- [ ] 缺少 `X-Request-Id` 时升级被拒绝。
+- [x] 缺少 Bearer 时升级被拒绝。
+- [x] Bearer 不是 compact JWS 时升级被拒绝。
+- [x] 错误签名时升级被拒绝。
+- [x] alg 不是 HS256 时升级被拒绝。
+- [x] 缺少 `X-Request-Id` 时升级被拒绝。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3867,7 +3871,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** WebSocket 升级拒绝错误 iss、错误 aud、过期 exp、ttl 大于 900，以及非法 X-Request-Id。
 
@@ -3877,22 +3881,22 @@
 
 | 事实 | 证据 |
 |---|---|
-| JwtClaims::validate 检查这些声明 | `crates/orion-contracts/src/jwt.rs` |
+| 錯誤 iss/aud、過期、超長 TTL、非法 request/environment/jti、未生效均拒絕升級；ws 6 passed、0 failed | 本文件 PT04-65 執行證據；`RUN_ID=pt04-65-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] iss 不匹配时升级被拒绝。
-- [ ] aud 不匹配时升级被拒绝。
-- [ ] exp 不大于 now 时升级被拒绝。
-- [ ] ttl 大于 900 时升级被拒绝。
-- [ ] `X-Request-Id` 不是合法 id 时升级被拒绝。
-- [ ] environment_id 未通过 `validate_id` 时升级被拒绝。
-- [ ] jti 未通过 `validate_id` 时升级被拒绝。
-- [ ] nbf 大于 now 时升级被拒绝。
+- [x] iss 不匹配时升级被拒绝。
+- [x] aud 不匹配时升级被拒绝。
+- [x] exp 不大于 now 时升级被拒绝。
+- [x] ttl 大于 900 时升级被拒绝。
+- [x] `X-Request-Id` 不是合法 id 时升级被拒绝。
+- [x] environment_id 未通过 `validate_id` 时升级被拒绝。
+- [x] jti 未通过 `validate_id` 时升级被拒绝。
+- [x] nbf 大于 now 时升级被拒绝。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3930,7 +3934,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** retry 对不存在的 task、其他 environment 的 task 返回 404。pending 队列已满时返回 503。每种结果都不增加 attempt。
 
@@ -3940,20 +3944,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| OpenAPI 为 retry 列出 404 与 503 | 本文件 ADR-BCP-04 |
+| 不存在 task、跨 environment、pending 滿載均拒絕且不新增 attempt；http 24 passed、0 failed | 本文件 PT04-66 執行證據；`RUN_ID=pt04-66-20261029-a` |
 
 **Acceptance criteria:**
 
-- [ ] 不存在的 task 上 retry 返回 404。
-- [ ] 不存在的 task 上 retry 不增加 attempts 行数。
-- [ ] 其他 environment 的 task 上 retry 返回 404。
-- [ ] 其他 environment 的 task 上 retry 不增加 attempts 行数。
-- [ ] pending 队列已满时 retry 返回 503。
-- [ ] pending 队列已满时 retry 不增加 attempts 行数。
+- [x] 不存在的 task 上 retry 返回 404。
+- [x] 不存在的 task 上 retry 不增加 attempts 行数。
+- [x] 其他 environment 的 task 上 retry 返回 404。
+- [x] 其他 environment 的 task 上 retry 不增加 attempts 行数。
+- [x] pending 队列已满时 retry 返回 503。
+- [x] pending 队列已满时 retry 不增加 attempts 行数。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test http -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -3991,7 +3995,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** WebSocket heartbeat 更新已认证 session，并延长该 worker 未过期的 lease。帧内 worker_id 与 session 不同时拒绝。复用 `ws`。
 
@@ -4001,19 +4005,19 @@
 
 | 事实 | 证据 |
 |---|---|
-| heartbeat 按传入的 worker_id 更新 session 和 lease | `crates/orion-db/src/leases.rs` |
+| 合法 heartbeat 增加 session 與 lease 時間；錯誤 worker 回覆 `invalid_jwt` 且兩者不變；ws 9 passed、0 failed | 本文件 PT04-67 執行證據；`RUN_ID=pt04-67-20261030-a` |
 
 **Acceptance criteria:**
 
-- [ ] 合法 heartbeat 之后，该 session 的 `last_seen_at` 变大。
-- [ ] 合法 heartbeat 之后，该 worker 未过期 lease 的 `expires_at` 变大。
-- [ ] heartbeat 帧的 worker_id 与已认证 session 不同时，该帧被拒绝。
-- [ ] 该拒绝不修改任何 session 的 `last_seen_at`。
-- [ ] 该拒绝不修改任何 lease 的 `expires_at`。
+- [x] 合法 heartbeat 之后，该 session 的 `last_seen_at` 变大。
+- [x] 合法 heartbeat 之后，该 worker 未过期 lease 的 `expires_at` 变大。
+- [x] heartbeat 帧的 worker_id 与已认证 session 不同时，该帧被拒绝。
+- [x] 该拒绝不修改任何 session 的 `last_seen_at`。
+- [x] 该拒绝不修改任何 lease 的 `expires_at`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test ws -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4051,7 +4055,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** target status 列表按 `updated_at` 升序，相同时按 `status_id` 升序。满页的 `next_cursor` 等于下一行的 `updated_at|status_id`。
 
@@ -4065,13 +4069,13 @@
 
 **Acceptance criteria:**
 
-- [ ] 返回行的 `updated_at` 单调不降。
-- [ ] `updated_at` 相同时，`status_id` 单调不降。
-- [ ] 满页时 `next_cursor` 等于下一行的 `updated_at|status_id`。
+- [x] 返回行的 `updated_at` 单调不降。
+- [x] `updated_at` 相同时，`status_id` 单调不降。
+- [x] 满页时 `next_cursor` 等于下一行的 `updated_at|status_id`。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-db --test target_status -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-db --test target_status -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4109,7 +4113,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** `finalize_logs` 已成功而 `complete_attempt` 未落地时，`expire_leases` 在同一事务里把 lease 标成 `expired`，并把 attempt 与 task 都标成 `failed`。不出现可被 claim 的 pending 窗口。manifest 保留。判定只写在 `expire_leases`。`janitor` 只调用该函数。
 
@@ -4119,19 +4123,20 @@
 
 | 事实 | 证据 |
 |---|---|
-| complete 游标拒绝继续 append | `crates/orion-logs/src/append.rs` |
+| complete cursor 到期後 attempt/task 均 failed；第二 worker 提交前後均不可 claim；manifest 保留且有效；leases 23 passed、janitor 3 passed，均 0 failed | 本文件 PT04-69 執行證據；`RUN_ID=pt04-69-20261030-b`、`RUN_ID=pt04-69-20261030-a` |
+| fmt、clippy、workspace 測試與 build、workflow、完整 integration 與 evidence 全數通過；Codex 複審 PASS，無 P0/P1 | `RUN_ID=pt04-69-20261030-c`；`evidence ok`；review `01a18b29-0992-7ad1-a27e-5710d41e3246` |
 
 **Acceptance criteria:**
 
-- [ ] log cursor status 为 `complete` 时，同一事务结束后 attempt status 等于 `failed`。
-- [ ] 同一事务结束后 task status 等于 `failed`。
-- [ ] 该事务提交前，并发 claim 拿不到这个 attempt。
-- [ ] 该事务之后 manifest 对象仍然存在。
+- [x] log cursor status 为 `complete` 时，同一事务结束后 attempt status 等于 `failed`。
+- [x] 同一事务结束后 task status 等于 `failed`。
+- [x] 该事务提交前，并发 claim 拿不到这个 attempt。
+- [x] 该事务之后 manifest 对象仍然存在。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-db --test leases -- --ignored` 退出码是 0，摘要 passed 大于 0。
-- [ ] `cargo test -p orion-server --test janitor -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-db --test leases -- --ignored` 退出码是 0，摘要 passed 大于 0。
+- [x] `cargo test -p orion-server --test janitor -- --ignored` 退出码是 0，摘要 passed 大于 0。
 
 **Full-suite trigger:** none
 
@@ -4282,11 +4287,11 @@
 
 ## 兼容与文档收口
 
-- [ ] `docs/api/orion-v1.md` 由 PT04-02、PT04-10、PT04-05、PT04-07 分段同步。
-- [ ] `docs/operations/server.md` 由 PT04-01 同步。`docs/operations/ci.md` 由 PT04-09 同步。
-- [ ] OpenAPI 由 PT04-10 同步。WS snapshot 由 PT04-02 同步。
-- [ ] `plan-long.md` 与 `plan-status.md` 在成稿时为已排期。已实现只在 PT04-09 的 CI 全绿后的文档提交里写入。
-- [ ] 本计划不改 `.gitignore` 与 `.libraignore`。
+- [x] `docs/api/orion-v1.md` 由 PT04-02、PT04-10、PT04-05、PT04-07 分段同步。
+- [x] `docs/operations/server.md` 由 PT04-01 同步。`docs/operations/ci.md` 由 PT04-09 同步。
+- [x] OpenAPI 由 PT04-10 同步。WS snapshot 由 PT04-02 同步。
+- [x] `plan-long.md` 与 `plan-status.md` 在成稿时为已排期。已实现只在 PT04-09 的 CI 全绿后的文档提交里写入。
+- [x] 本计划不改 `.gitignore` 与 `.libraignore`。
 
 ## Codex review log
 
@@ -4330,22 +4335,76 @@
 | 2026-10-27 10:51:21 UTC | PT04-40 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 9 passed | 已推送 `d5d5ef2`。Acceptance 停在 locally-accepted |
 | 2026-10-27 10:56:25 UTC | PT04-55 | `cargo fmt --all --check`；`cargo test -p orion-server --lib`；`cargo clippy --workspace --all-targets -- -D warnings` | 退出码 0。server lib 12 passed | 已推送 `cad5560`。Acceptance 停在 locally-accepted |
 | 2026-10-27 11:02:44 UTC | PT04-02 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test -p orion-test-support --test fake_worker`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。wire_fixtures 4 passed；schema_snapshot 2 passed；rejection_cases 13 passed；fake_worker 8 passed。全量无失败 | 已推送 `cca9202`。Acceptance 停在 locally-accepted |
-| 2026-10-27 11:11:18 UTC | PT04-33 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。schema_snapshot 3 passed。全量无失败 | 已推送 `d432999`。Acceptance 停在 locally-accepted |
-| 2026-11-05 14:45:22 UTC | PT04-10 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo test --workspace --no-fail-fast`；`cargo build --workspace --tests` | 退出码 0（全量除外）。wire_fixtures 6 passed；schema_snapshot 7 passed；rejection_cases 14 passed。全量只有 `orion-test-support --test blackbox` 6 failed：本机沙箱禁止建 socket（`bind loopback: Operation not permitted`），直接运行 fixture 二进制与 `python3` 建 socket 同样 EPERM，属环境限制，与本卡无关 | 本机，未推送。Acceptance 停在 locally-accepted |
-| 2026-11-05 14:54:08 UTC | PT04-42 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace --no-fail-fast`；`cargo build --workspace --tests` | 退出码 0（全量除外）。schema_snapshot 8 passed。全量只有 `orion-test-support --test blackbox` 6 failed：本机沙箱禁止建 socket（EPERM），与本卡无关 | 本机，未推送。Acceptance 停在 locally-accepted |
-| 2026-11-05 14:55:29 UTC | PT04-45 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot` | 退出码 0。schema_snapshot 9 passed。全量触发条件为 none，未跑全量 | 本机，未推送。Acceptance 停在 locally-accepted |
-| 2026-11-05 14:57:35 UTC | PT04-46 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot` | 退出码 0。schema_snapshot 10 passed。全量触发条件为 none，未跑全量 | 本机，未推送。Acceptance 停在 locally-accepted |
+| 2026-10-27 11:11:18 UTC | PT04-33 | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test --workspace`；`cargo build --workspace --tests` | 退出码 0。schema_snapshot 3 passed。全量无失败 | 已推送 `d432999`。本地验收时为 locally-accepted |
+| 2026-10-29 15:51:21 UTC | CI 修复与 PT04-01、PT04-40、PT04-55、PT04-02、PT04-33 D 组 | `gh run view 40903424121 -R gitmono-dev/orion2`；https://github.com/gitmono-dev/orion2/actions/runs/40903424121 | `completed / success`，headSha `bdde6a4b5bc16f0c60b07ac6bb645da4918787f2`。Integration、Collect evidence、Check evidence、Upload sanitized evidence 全部成功；五卡回填 done/complete | CI 修复提交 `bdde6a4` 已推送；Codex review `01a1884c-96e7-7851-99b1-ff2eb681d180` PASS，无 P0/P1 |
+| 2026-10-29 16:02:31 UTC | PT04-10 | `cargo test -p orion-contracts --test wire_fixtures`；`cargo test -p orion-contracts --test schema_snapshot`；`cargo test -p orion-contracts --test rejection_cases`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40908849402 -R gitmono-dev/orion2` | 本地退出码 0。wire_fixtures 4 passed；schema_snapshot 4 passed；rejection_cases 14 passed。遠端 `completed / success`，headSha `4263d743e0ce7f56271dd2f943eaead8311e84ed` | 已推送 `4263d74`；Codex review `01a18866-fad3-7710-830e-20a757227f68` PASS，无 P0/P1；done/complete |
+| 2026-10-29 16:29:33 UTC | PT04-42 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40912593263 -R gitmono-dev/orion2` | 本地退出码 0。schema_snapshot 5 passed。全量无失败。遠端 `completed / success`，headSha `55ee230b9f7c345946c06502d798b61ada097265` | 已推送 `55ee230`；Codex review `01a1887f-5ba8-7d10-aecb-5796471f0335` PASS，无 P0/P1；done/complete |
+| 2026-10-29 16:56:31 UTC | PT04-45 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40916612373 -R gitmono-dev/orion2` | 本地退出码 0。schema_snapshot 6 passed；八個 DTO component 的巢狀 `$ref` 均可從文件根解析。遠端 `completed / success`，headSha `f5da1cbc652ae14465691964b2b4a0369e6be79b` | 已推送 `f5da1cb`；Codex review `01a18892-4032-78e1-9ff2-b229fbd967fa` 的 TargetStatusItem P1 已修復並於同 session 複審 PASS；done/complete |
+| 2026-10-29 17:13:42 UTC | PT04-46 | `cargo test -p orion-contracts --test schema_snapshot`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40919766067 -R gitmono-dev/orion2` | 本地退出码 0。schema_snapshot 7 passed；五個 operation 的錯誤狀態集合均與 ADR 相等。遠端 `completed / success`，headSha `7f20531f518c5b22416b90c821466898d690df49` | 已推送 `7f20531`；Codex review `01a188a8-1ff9-7f60-8893-5f9706bfc047` PASS，无 P0/P1；done/complete |
+| 2026-10-29 17:46:27 UTC | PT04-03 | `RUN_ID=pt04-03-20261029-a cargo test -p orion-db --test tasks -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40924653425 -R gitmono-dev/orion2` | 本地退出码 0。tasks 17 passed；全量无失败。遠端 `completed / success`，headSha `3a488d9ce6196ce5797d2ccfeea7b90648a18537` | 已推送 `3a488d9`；Codex review `01a188bd-447a-7ba3-b3e5-e10fabbe3263` 的两项测试 P1 已修复并於同 session 複審 PASS；done/complete |
+| 2026-10-29 18:03:52 UTC | PT04-15 | `RUN_ID=pt04-15-20261029-a cargo test -p orion-db --test leases -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40927790816 -R gitmono-dev/orion2` | 本地退出码 0。leases 17 passed。遠端 `completed / success`，headSha `5c42d23c3d45b9b5b4b9c980259530db6bebee32` | 已推送 `5c42d23`；Codex review `01a188d6-613a-7380-8844-87ffbac5f571` PASS，无 P0/P1；done/complete |
+| 2026-10-29 18:24:09 UTC | PT04-11 | `RUN_ID=pt04-11-20261029-a cargo test -p orion-db --test tasks -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40931208243 -R gitmono-dev/orion2` | 本地退出码 0。tasks 18 passed；全量无失败。遠端 `completed / success`，headSha `b7d84a216cf2f3203d963b6d77eaa5a309eef294` | 已推送 `b7d84a2`；Codex review `01a188ea-0b27-7b22-8e05-53610cc4fcff` PASS，无 P0/P1；done/complete |
+| 2026-10-29 18:46:35 UTC | PT04-16 | `RUN_ID=pt04-16-20261029-a cargo test -p orion-db --test leases -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40934521824 -R gitmono-dev/orion2` | 本地退出码 0。leases 20 passed。遠端 `completed / success`，headSha `c44593fec7537e6dffe048ce0ffe4a880f0a8737` | 已推送 `c44593f`；Codex review `01a188fd-56cb-7000-bb84-84d5d0fc434b` PASS，无 P0/P1；done/complete |
+| 2026-10-29 19:06:18 UTC | PT04-31 | `RUN_ID=pt04-31-20261029-a cargo test -p orion-db --test leases -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40937771551 -R gitmono-dev/orion2` | 本地退出码 0。leases 22 passed；全量无失败。遠端 `completed / success`，headSha `fdb3c8d264945cba702456c57a4334cecb3d6930` | 已推送 `fdb3c8d`；Codex review `01a18910-ab8f-7f12-aa84-277e77db6c96` PASS，无 P0/P1；done/complete |
+| 2026-10-29 19:29:24 UTC | PT04-17 | `RUN_ID=pt04-17-20261029-a cargo test -p orion-db --test target_status -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40941277932 -R gitmono-dev/orion2` | 本地退出码 0。target_status 10 passed。遠端 `completed / success`，headSha `db4b9b174dff508cbadeb922904fb31901598ce5` | 已推送 `db4b9b1`；Codex review `01a18925-3f75-7d92-a4f0-e7b08dcf51c4` PASS，无 P0/P1；done/complete |
+| 2026-10-29 19:49:10 UTC | PT04-68 | `RUN_ID=pt04-68-20261029-a cargo test -p orion-db --test target_status -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`gh run view 40944246436 -R gitmono-dev/orion2` | 本地退出码 0。target_status 11 passed。遠端 `completed / success`，headSha `0185db23e5637659528f9a8f833703432658f289` | 已推送 `0185db2`；Codex review `01a18936-b81e-7bf3-95fa-1f71b542cfc1` PASS，无 P0/P1；done/complete |
+| 2026-10-29 20:55:50 UTC | PT04-18 | `RUN_ID=pt04-18-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 40948350193 -R gitmono-dev/orion2` | 全部退出码 0。真实 loopback GET /v1/health 为 200，status=ok、namespace=orion.v1、version=1；integration evidence http passed=1、failed=0，evidence ok；遠端 `completed / success`，headSha `f8cd895492797c4bceb02b3f936491285423ce91`；测试资源已清理 | 已推送 `f8cd895`；Codex review `01a1894f-b7b3-7c62-9a2e-6a26957d487c` PASS，无 P0/P1；done/complete |
+| 2026-10-29 21:13:32 UTC | PT04-04 | `RUN_ID=pt04-04-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`RUN_ID=pt04-04-20261029-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 40953783705 -R gitmono-dev/orion2` | 全部退出码 0。真实 loopback POST /v1/tasks 返回 200 accepted；响应关联新 task、attempt；audit request_id 与 actor 正确；http 2 passed、0 failed；integration evidence ok；遠端 `completed / success`，headSha `5fb8122591da86582b057f5791e97c14ecabeab7`；测试资源已清理 | 已推送 `5fb8122`；Codex review `01a1896d-5459-7380-8d00-d381f23bd5ac` PASS，无 P0/P1；done/complete |
+| 2026-10-29 21:22:44 UTC | PT04-59 | `RUN_ID=pt04-59-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40955260719 -R gitmono-dev/orion2` | 全部退出码 0。带合法 JWT 的超限 JSON 返回 400，同一 idempotency key 的 task 数保持为零；http 3 passed、0 failed；全量无失败；遠端 `completed / success`，headSha `143a8143ef54e44c5e1a8064fbce4d6466835a8e`；测试资源已清理 | 已推送 `143a814`；Codex review `01a1897b-24b6-72d1-853e-1d17b4555dd0` PASS，无 P0/P1；done/complete |
+| 2026-10-29 21:31:05 UTC | PT04-60 | `RUN_ID=pt04-60-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40956607612 -R gitmono-dev/orion2` | 全部退出码 0。缺 request id 为 invalid_request；错 scope 为 invalid_jwt 且 request_id 相符；cap 503 为 unavailable；http 6 passed、0 failed；全量无失败；遠端 `completed / success`，headSha `b3c0a92be50f353f867c6f026b080b0946a528c9`；测试资源已清理 | 已推送 `b3c0a92`；Codex review `01a18982-369a-7cc0-b6c2-a98f5fc81fbd` PASS，无 P0/P1；done/complete |
+| 2026-10-29 21:37:33 UTC | PT04-51 | `RUN_ID=pt04-51-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40957941163 -R gitmono-dev/orion2` | 全部退出码 0。错 scope 401、缺 request id 400、environment 不匹配 404、cap 503，各请求均未新增 task；http 8 passed、0 failed；全量无失败；遠端 `completed / success`，headSha `df3501b9d84c26023dacb77a6255d3ebb3f7f814`；测试资源已清理 | 已推送 `df3501b`；Codex review `01a1898b-0996-7983-b2f5-87123a98b107` PASS，无 P0/P1；done/complete |
+| 2026-10-29 21:51:03 UTC | PT04-48 | `RUN_ID=pt04-48-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40959093511 -R gitmono-dev/orion2` | 全部退出码 0。缺 Bearer 與畸形 Bearer 均為 401，ttl 大於 900 為 401，非法 request id 為 400，均未新增 task；http 10 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `959bd9ab87d92a5641898f0977646bd5e69cd4bb`；測試資源已清理 | 已推送 `959bd9a`；Codex review `01a18992-b108-7170-bc65-291b8d475a1b` PASS，無 P0/P1；done/complete |
+| 2026-10-29 21:59:07 UTC | PT04-53 | `RUN_ID=pt04-53-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40960010152 -R gitmono-dev/orion2` | 全部退出碼 0。非法 environment_id 與 jti 的已簽章 JWT 均返回 401，且未新增 task；http 11 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `956a0efe10eb3e71ad05f7b5fb07a555cccd2591`；測試資源已清理 | 已推送 `956a0ef`；Codex review `01a18998-9cd4-73f3-94a6-01cf7b9a75f8` PASS，無 P0/P1；done/complete |
+| 2026-10-29 21:59:07 UTC | PT04-34 | `RUN_ID=pt04-34-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40960883799 -R gitmono-dev/orion2` | 全部退出碼 0。錯誤簽名、HS384、錯誤 iss 與 aud 均返回 401，且未新增 task；http 12 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `823a8937eb0ec611d2e8d09afeee86c8c5fa7b8f`；測試資源已清理 | 已推送 `823a893`；Codex review `01a1899f-24f9-7c01-ad55-57f826f360a5` PASS，無 P0/P1；done/complete |
+| 2026-10-29 22:08:18 UTC | PT04-35 | `RUN_ID=pt04-35-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40961833811 -R gitmono-dev/orion2` | 全部退出碼 0。過期、未生效及含冒號 sub 的已簽章 JWT 均返回 401，且未新增 task；http 13 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `72286597c9690a7818d8eda7daf4b2f536d63dcb`；測試資源已清理 | 已推送 `7228659`；Codex review `01a189a4-f887-7a83-b03e-ec0136e5b2df` PASS，無 P0/P1；done/complete |
+| 2026-10-29 22:24:37 UTC | PT04-36 | `RUN_ID=pt04-36-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40962975603 -R gitmono-dev/orion2` | 全部退出碼 0。缺少或非法 Idempotency-Key 均為 400 且不寫庫；重放回應相同且只有一個 task；不同 body 為 409 且不新增 task；http 15 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `55973c2cfd49389338311b162da69eedc90900be`；測試資源已清理 | 已推送 `55973c2`；Codex review `01a189ac-58d3-7050-a94d-142b9daa62a0` PASS，無 P0/P1；done/complete |
+| 2026-10-29 22:24:37 UTC | PT04-19 | `RUN_ID=pt04-19-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40964130319 -R gitmono-dev/orion2` | 全部退出碼 0。GET /v1/tasks/{task_id} 回傳最新 attempt、canonical targets 與 task timestamps，均與資料庫相符；http 16 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `a5840750364103a3e5f11e38d11e770c115e32b3`；測試資源已清理 | 已推送 `a584075`；Codex review `01a189b4-bf4f-7b70-9095-973742d22c22` PASS，無 P0/P1；done/complete |
+| 2026-10-29 22:33:04 UTC | PT04-52 | `RUN_ID=pt04-52-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40964984674 -R gitmono-dev/orion2` | 全部退出碼 0。log.read 為 401、跨 environment 為 404、缺少或非法 request id 為 400；http 17 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `f9060489f5707885f920cdd4b508fc184836fd12`；測試資源已清理 | 已推送 `f906048`；Codex review `01a189bb-2256-7332-9267-abc156b46b35` PASS，無 P0/P1；done/complete |
+| 2026-10-29 22:41:09 UTC | PT04-12 | `RUN_ID=pt04-12-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40966473022 -R gitmono-dev/orion2` | 全部退出碼 0。成功 retry 建立不同 attempt 並寫入正確 audit；task 或最新 attempt 未 failed 均為 409；log.read 為 401；缺 request id 為 400 且不新增 attempt；http 18 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `b4acc77de2b99b09ae3c141bb862bc3b9a34433c`；測試資源已清理 | 已推送 `b4acc77`；Codex review `01a189c3-b3e7-7c33-b555-d5157ccbae7c` PASS，無 P0/P1；done/complete |
+| 2026-10-29 22:55:35 UTC | PT04-62 | `RUN_ID=pt04-62-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40967381505 -R gitmono-dev/orion2` | 全部退出碼 0。成功 retry 回應 namespace=orion.v1、version=1、status=accepted，task_id 與新路徑相符，attempt_id 對應新插入的 pending attempt；http 18 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `39426ad59cc6eae24c5b9b4207d436c207463db9`；測試資源已清理 | 已推送 `39426ad`；Codex review `01a189cb-6fe1-7951-906f-d92614a3390f` PASS，無 P0/P1；done/complete |
+| 2026-10-29 22:55:35 UTC | PT04-61 | `RUN_ID=pt04-61-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40968336103 -R gitmono-dev/orion2` | 全部退出碼 0。create/retry 的錯誤 namespace/version 均為 400；create 不新增 task，retry 不新增 attempt；http 19 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `c86919c63abefba3483fe9199332187ecdad5c69`；測試資源已清理 | 已推送 `c86919c`；Codex review `01a189d2-d4a2-7fe1-97ae-3f78808156ae` PASS，無 P0/P1；done/complete |
+| 2026-10-29 23:10:06 UTC | PT04-37 | `RUN_ID=pt04-37-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40969241122 -R gitmono-dev/orion2` | 全部退出碼 0。錯誤簽名、HS384、錯誤 iss 與 aud 的 retry 均為 401，且不新增 attempt；http 20 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `473496be038af3dfec6761cd45240f087784806f`；測試資源已清理 | 已推送 `473496b`；Codex review `01a189da-3451-72b0-9780-5ba3338090d7` PASS，無 P0/P1；done/complete |
+| 2026-10-29 23:18:09 UTC | PT04-38 | `RUN_ID=pt04-38-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40970153517 -R gitmono-dev/orion2` | 全部退出碼 0。過期、未生效與含冒號 sub 的 retry 均為 401，且不新增 attempt；http 21 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `6f1b8f4a55f1857649787c7637befffc01c8ea2d`；測試資源已清理 | 已推送 `6f1b8f4`；Codex review `01a189e0-0e0d-74a3-93da-31c5d8035efc` PASS，無 P0/P1；done/complete |
+| 2026-10-29 23:18:09 UTC | PT04-54 | `RUN_ID=pt04-54-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40970968738 -R gitmono-dev/orion2` | 全部退出碼 0。非法 environment/jti 為 401、非法 request id 為 400，均不新增 attempt；http 22 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `193d0d393cebbc478d657767149fe5cfcd6efb2e`；測試資源已清理 | 已推送 `193d0d3`；Codex review `01a189e7-1c08-7580-9a78-568b5a3aea73` PASS，無 P0/P1；done/complete |
+| 2026-10-29 23:43:19 UTC | PT04-56 | `RUN_ID=pt04-56-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40971837614 -R gitmono-dev/orion2` | 全部退出碼 0。缺 Bearer、畸形 Bearer 與超長 TTL 的 retry 均為 401，且不新增 attempt；http 23 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `e01ceccf01bd1665db273bc05a6fdf65bbabcfe1`；測試資源已清理 | 已推送 `e01cecc`；Codex review `01a189ed-584b-7d72-82d9-0b14ceb63b12` PASS，無 P0/P1；done/complete |
+| 2026-10-29 23:49:03 UTC | PT04-66 | `RUN_ID=pt04-66-20261029-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40972878776 -R gitmono-dev/orion2` | 全部退出碼 0。不存在 task 與跨 environment task 為 404，pending 滿載為 503，均不新增 attempt；http 24 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `98f8c53f3d3ba0c125ae13f0eb7d06b0fecdc6d2`；測試資源已清理 | 已推送 `98f8c53`；Codex review `01a189f4-b8af-7301-afac-29d9c74e48ac` PASS，無 P0/P1；done/complete |
+| 2026-10-29 23:55:58 UTC | PT04-05 | `RUN_ID=pt04-05-20261029-a cargo test -p orion-server --test ws -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-05-20261029-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 40975318718 -R gitmono-dev/orion2` | 全部退出碼 0。runner.connect 升級、worker/environment 綁定、重複 session、5 秒首幀與 audit/credential 均通過；ws 4 passed、0 failed；integration evidence ok；遠端 `completed / success`，headSha `7d38ac5a75c8206fe96c4e82851aab0a49f8aac1`；測試資源已清理 | 已推送 `7d38ac5`；Codex review `01a18a06-27f3-7720-a9ac-0b3d99a5282d` PASS，無 P0/P1；done/complete |
+| 2026-10-30 00:05:37 UTC | PT04-64 | `RUN_ID=pt04-64-20261029-a cargo test -p orion-server --test ws -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40976161234 -R gitmono-dev/orion2` | 全部退出碼 0。缺 Bearer、畸形 Bearer、錯誤簽名、HS384 均拒絕升級，缺少 request id 為 400；ws 5 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `63e272f4cc8c81cf637ec826f69df5d710d62e73`；測試資源已清理 | 已推送 `63e272f`；Codex review `01a18a11-0057-71e0-837b-cb73f9338a30` PASS，無 P0/P1；done/complete |
+| 2026-10-30 00:37:26 UTC | PT04-65 | `RUN_ID=pt04-65-20261029-a cargo test -p orion-server --test ws -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40977360018 -R gitmono-dev/orion2` | 全部退出碼 0。錯誤 iss/aud、過期、超長 TTL、非法 request/environment/jti 與未生效 token 均拒絕升級；ws 6 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `e558d756809d76f0f7cb9af54581a6613f7e8129`；測試資源已清理 | 已推送 `e558d75`；Codex review `01a18a17-51ab-7341-98a9-186c868f7c8c` PASS，無 P0/P1；done/complete |
+| 2026-10-30 00:37:26 UTC | PT04-30 | `RUN_ID=pt04-30-20261030-d cargo test -p orion-server --test ws -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40979116394 -R gitmono-dev/orion2` | 全部退出碼 0。`serve` 在 accept 前完成全域 session fence；ws 7 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `f893f99bb27490592283048089f47782977e2d56`；測試資源已清理 | 已推送 `f893f99`；Codex review `01a18a28-3105-7c42-9e75-21b11050f289` PASS，無 P0/P1；done/complete |
+| 2026-10-30 01:03:08 UTC | PT04-14 | `RUN_ID=pt04-14-20261030-b cargo test -p orion-server --test ws -- --ignored`；`RUN_ID=pt04-14-20261030-a cargo test -p orion-server --test http -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40982082796 -R gitmono-dev/orion2` | 全部退出碼 0。register、heartbeat、create、retry 均分派 task；發幀前建 cursor；重送沿用 lease 且總數不變；ws 9 passed、0 failed；http 24 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `40e430bcbdaf6515eba040f634c568d1e2b75afa`；測試資源已清理 | 已推送 `40e430b`；Codex review `01a18a3d-6a8c-7bf2-bc41-25c7cef18c66` 複審 PASS，無 P0/P1；done/complete |
+| 2026-10-30 01:14:23 UTC | PT04-67 | `RUN_ID=pt04-67-20261030-a cargo test -p orion-server --test ws -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40982757681 -R gitmono-dev/orion2` | 全部退出碼 0。合法 heartbeat 增加 session 與 lease 時間；錯誤 worker 回覆 `invalid_jwt` 且不修改時間；ws 9 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `0bfc94a639774224f56270823b76603e4e72e8d2`；測試資源已清理 | 已推送 `0bfc94a`；Codex review `01a18a4a-e57e-75c3-8ce6-bcd502600366` PASS，無 P0/P1；done/complete |
+| 2026-10-30 01:25:45 UTC | PT04-13 | `RUN_ID=pt04-13-20261030-a cargo test -p orion-server --test ws_ack -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-13-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 40984121591 -R gitmono-dev/orion2` | 全部退出碼 0。accepted 將 attempt 設為 running；nack 釋放 lease 並重回 pending；過期 ack 回覆 `stale_lease` 且狀態不變；ws_ack 3 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `babbfcc9f09319d4baee50eb0b526d6ed2bad643`；測試資源已清理 | 已推送 `babbfcc`；Codex review `01a18a54-f9bd-7a80-95b9-e2828717702d` PASS，無 P0/P1；done/complete |
+| 2026-10-30 01:41:40 UTC | PT04-27 | `RUN_ID=pt04-27-20261030-a cargo test -p orion-server --test ws_ack -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40984760931 -R gitmono-dev/orion2` | 全部退出碼 0。task、attempt、worker、lease 四個識別欄位錯配均回覆 `stale_lease`，attempt 保持 leased；ws_ack 4 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `6bf0e31abcc39ee903c34020140af5f7e4adf705`；測試資源已清理 | 已推送 `6bf0e31`；Codex review `01a18a5c-cc29-7c70-a9f1-706ff0ed5e40` PASS，無 P0/P1；done/complete |
+| 2026-10-30 01:48:56 UTC | PT04-21 | `RUN_ID=pt04-21-20261030-a cargo test -p orion-server --test ws_ack -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40985504999 -R gitmono-dev/orion2` | 全部退出碼 0。合法 target status 可由列表讀回完整欄位；過期回覆 `stale_lease`，既有 status 與 updated_at 不變；ws_ack 5 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `6d8de15434748e403d67cce0600a238cd0cd18d8`；測試資源已清理 | 已推送 `6d8de15`；Codex review `01a18a64-3b92-7a12-a4b2-673cd41dbfc8` PASS，無 P0/P1；done/complete |
+| 2026-10-30 01:48:56 UTC | PT04-28 | `RUN_ID=pt04-28-20261030-a cargo test -p orion-server --test ws_ack -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40986089314 -R gitmono-dev/orion2` | 全部退出碼 0。task／attempt 錯配均回覆 `stale_lease`，既有 status 與 updated_at 不變；ws_ack 6 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `5c27ca21405cd687f0f64bbd58304f77c692254e`；測試資源已清理 | 已推送 `5c27ca2`；Codex review `01a18a68-f99f-7df3-8127-abf41d9611f9` PASS，無 P0/P1；done/complete |
+| 2026-10-30 01:56:37 UTC | PT04-58 | `RUN_ID=pt04-58-20261030-a cargo test -p orion-server --test ws_ack -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40986580215 -R gitmono-dev/orion2` | 全部退出碼 0。worker／lease 錯配均回覆 `stale_lease`，既有 status 與 updated_at 不變；ws_ack 7 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `9183f4ea5523bdd6619483c01d4c12efc3db45d5`；測試資源已清理 | 已推送 `9183f4e`；Codex review `01a18a6e-1d3e-7b40-a3c7-892145a4ca9d` PASS，無 P0/P1；done/complete |
+| 2026-10-30 02:18:07 UTC | PT04-06 | `RUN_ID=pt04-06-20261030-b cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-06-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 40987962146 -R gitmono-dev/orion2` | 全部退出碼 0。chunk 與 manifest 可從 RustFS 讀回；成功／失敗 complete 順序正確；空日誌不進終態；過期 output 無新物件；ws_output 4 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `58578a6d0b752fb61a1ab3aa888bf19b0a916f48`；測試資源已清理 | 已推送 `58578a6`；Codex review `01a18a78-400d-7821-b049-183269ce5a97` PASS，無 P0/P1；done/complete |
+| 2026-10-30 02:18:07 UTC | PT04-57 | `RUN_ID=pt04-57-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40988668592 -R gitmono-dev/orion2` | 全部退出碼 0。到期 complete 回覆 `stale_lease`，attempt 保持 leased，cursor 保持原狀；ws_output 5 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `9bbe0cce0359ad915eef0227f68a0575eda376c6`；測試資源已清理 | 已推送 `9bbe0cc`；Codex review `01a18a7f-e7c2-73b0-a9b5-dcaabbcd3df5` PASS，無 P0/P1；done/complete |
+| 2026-10-30 02:57:04 UTC | PT04-32 | `RUN_ID=pt04-32-20261030-d cargo test -p orion-server --test ws_output -- --ignored`；`RUN_ID=pt04-32-20261030-d cargo test -p orion-server --lib -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40990781473 -R gitmono-dev/orion2` | 全部退出碼 0。關閉後 session 為 disconnected，lease 不變；舊 session 清理不會斷開新 session；ws_output 6 passed、0 failed；替換測試通過；全量無失敗；遠端 `completed / success`，headSha `9d05aacf2fe49b1cb3c8247b5b0e5367236c28e2`；測試資源已清理 | 已推送 `9d05aac`；Codex review `01a18a87-097f-75d2-aeac-239f074395b0` 複審 PASS，無 P0/P1；done/complete |
+| 2026-10-30 02:57:04 UTC | PT04-24 | `RUN_ID=pt04-24-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40991402308 -R gitmono-dev/orion2` | 全部退出碼 0。四個識別欄位錯配均回覆 `stale_lease`，無新 chunk，cursor 不變；ws_output 7 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `8e83c34a38a68b39452037a6e448f4c24db75e91`；測試資源已清理 | 已推送 `8e83c34`；Codex review `01a18a9a-a83d-71f1-8d60-642ca412fdf4` PASS，無 P0/P1；done/complete |
+| 2026-10-30 02:57:04 UTC | PT04-29 | `RUN_ID=pt04-29-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40992049512 -R gitmono-dev/orion2` | 全部退出碼 0。task／attempt 錯配均回覆 `stale_lease`，attempt 保持 leased，cursor 不變；ws_output 8 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `c66a95dad1bb350c9e7f9463420f07130bb99a81`；測試資源已清理 | 已推送 `c66a95d`；Codex review `01a18aa0-8e73-7a50-816b-aa768aa55893` PASS，無 P0/P1；done/complete |
+| 2026-10-30 02:57:04 UTC | PT04-47 | `RUN_ID=pt04-47-20261030-a cargo test -p orion-server --test ws_output -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 40992634593 -R gitmono-dev/orion2` | 全部退出碼 0。worker／lease 錯配均回覆 `stale_lease`，attempt 保持 leased，cursor 不變；ws_output 9 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `86e59db6317d896e91b11d13ab6a28c336122a34`；測試資源已清理 | 已推送 `86e59db`；Codex review `01a18aa6-7689-7a43-80e6-fdc06b795999` PASS，無 P0/P1；done/complete |
+| 2026-10-30 04:02:13 UTC | PT04-07 | `RUN_ID=pt04-07-20261030-g cargo test -p orion-server --test sse -- --ignored`；`cargo test -p orion-server --lib`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-07-20261030-h scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 40998076983 -R gitmono-dev/orion2` | 全部退出碼 0。52 筆 chunk 跨頁各一次，complete 同號各一次且續讀不重播；sse 2 passed、0 failed；lib 15 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `aa2bfde6e442941e010d46e2669e4d30ec980eb2`；測試資源已清理 | 已推送 `aa2bfde`；Codex review `01a18ad6-3f6e-7f13-bbe3-9d535cdc3ac2` PASS，無 P0/P1；done/complete |
+| 2026-10-30 04:25:21 UTC | PT04-39 | `RUN_ID=pt04-39-20261030-e cargo test -p orion-server --test sse -- --ignored`；`cargo test -p orion-server --lib`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 41000829842 -R gitmono-dev/orion2` | 全部退出碼 0。live 與歷史完成態在 complete 後 EOF；complete 等待前序 chunk；Lagged 的非 SseEvent error 後 EOF；缺或非法 request id 為 400；sse 2 passed、0 failed；lib 20 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `3f2250b63f54b312263afc54ccd5f5e1f833dc47`；測試資源已清理 | 已推送 `3f2250b`；Codex review `01a18ae4-34cf-7653-8d71-9a2b2bde1b33` 複審 PASS，無 P0/P1；done/complete |
+| 2026-10-30 05:04:03 UTC | PT04-63 | `RUN_ID=pt04-63-20261030-a cargo test -p orion-server --test targets -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 41002983728 -R gitmono-dev/orion2` | 全部退出碼 0。兩頁的每個 HTTP item 與資料庫原始列的 15 個 ADR 欄位完全相等，包含 created_at 與 updated_at；targets 2 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `3e47df49b842af671e5a445154e09df9641b2440`；測試資源已清理 | 已推送 `3e47df4`；Codex review `01a18b0a-f2d9-7642-922a-1767853269e6` PASS，無 P0/P1；done/complete |
+| 2026-10-30 04:45:12 UTC | PT04-22 | `RUN_ID=pt04-22-20261030-a cargo test -p orion-server --test targets -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-22-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 41002216422 -R gitmono-dev/orion2` | 全部退出碼 0。task.read 跨頁取得完整 status_id 集合且無重複；log.read 401、缺 request id 400、跨 environment 404；targets 2 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `394fc083fd54cab3e881437bbdafbff1f2be9bd1`；測試資源已清理 | 已推送 `394fc08`；Codex review `01a18b01-268f-72f3-b1a0-2ad80ab41b08` PASS，無 P0/P1；done/complete |
+| 2026-10-30 05:04:03 UTC | PT04-08 | `RUN_ID=pt04-08-20261030-c cargo test -p orion-server --test janitor -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-08-20261030-d scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 41005055441 -R gitmono-dev/orion2` | 全部退出碼 0。pending cursor 重新排程且 complete 為 stale_lease；單次 tick 到期 101 條；readiness 後停止 server，新 lease 不再到期；janitor 2 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `1f91076e7c3d2a380321363aa19981f3ffc6413c`；測試資源已清理 | 已推送 `1f91076`；Codex review `01a18b14-f3d8-7543-9596-a41785dd41a9` 複審 PASS，無 P0/P1；done/complete |
+| 2026-10-30 05:41:00 UTC | PT04-69 | `RUN_ID=pt04-69-20261030-b cargo test -p orion-db --test leases -- --ignored`；`RUN_ID=pt04-69-20261030-a cargo test -p orion-server --test janitor -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-69-20261030-c scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 41006781720 -R gitmono-dev/orion2` | 全部退出碼 0。complete cursor 到期後 attempt/task 均 failed；第二 worker 提交前後不可 claim；manifest 保留且有效；leases 23 passed、janitor 3 passed，均 0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `0f47b1a488af189a3e3230aafb7c94a933e4bfdf`；測試資源已清理 | 已推送 `0f47b1a`；Codex review `01a18b29-0992-7ad1-a27e-5710d41e3246` 複審 PASS，無 P0/P1；done/complete |
+| 2026-10-30 05:41:00 UTC | PT04-23 | `RUN_ID=pt04-23-20261030-a cargo test -p orion-server --test app_state -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-23-20261030-b scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh`；`scripts/ci/check-evidence.sh`；`gh run view 41008053074 -R gitmono-dev/orion2` | 全部退出碼 0。同 pool 第二個 AppState conflict 且不留 listener；connected session 不變，第一個服務持續健康；app_state 1 passed、0 failed；全量無失敗；integration evidence ok；遠端 `completed / success`，headSha `61d32daacb5aeb572e456f36d988028060c3dc41`；測試資源已清理 | 已推送 `61d32da`；Codex review `01a18b3a-340a-7dc3-abed-295994d4e58c` PASS，無 P0/P1；done/complete |
+| 2026-10-30 06:04:46 UTC | PT04-26 | `RUN_ID=pt04-26-20261030-c cargo test -p orion-server --test app_state -- --ignored`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 41010332501 -R gitmono-dev/orion2` | 全部退出碼 0。同 pool 停止後可重啟；舊 connected session 在 accept 前斷開；同 worker 可再註冊；有效 lease 同 ID 重送且行數不變；時間過期 lease 不重送；app_state 2 passed、0 failed；全量無失敗；遠端 `completed / success`，headSha `6736cd1eae58812c1bbb32164df1b8ac6d406d27`；測試資源已清理 | 已推送 `6736cd1`；Codex review `01a18b47-671b-7ff0-ad17-c82535343567` 複審 PASS，無 P0/P1；done/complete |
+| 2026-10-30 06:16:46 UTC | PT04-09 | `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`；`RUN_ID=pt04-closeout scripts/ci/run-integration.sh`；`scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}"`；`scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"`；`cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace`；`cargo build --workspace --tests`；`gh run view 41011364559 -R gitmono-dev/orion2` | 全部退出碼 0。八個 server target 全部 passed 大於 0、failed 等於 0；closeout integration、隔離與 evidence 全數通過；遮罩測試通過；全量無失敗；遠端 `completed / success`，headSha `0b8680fd834d18d5073b6df26ebe509387e3cd4d`；測試資源已清理 | 已推送程式提交 `0b8680f` 並完成文件收口；Codex review `01a18b5b-4be9-7cf2-a6c2-70cb24e15070` PASS，無 P0/P1；done/complete |
 
 ## 完成判据
 
-- [ ] 所有任务卡满足 `G-*`，粒度审计表已填。
-- [ ] 实施顺序里的六十二张卡均为 `Lifecycle=done` 且 `Acceptance=complete`。
-- [ ] 每张卡的 Verification 已运行，结果写在上表。
-- [ ] 收口全量已跑：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`。
-- [ ] `http`、`ws`、`ws_ack`、`ws_output`、`sse`、`targets`、`janitor`、`app_state` 的 ignored 测试在 CI 中 passed 大于 0，failed 等于 0。
-- [ ] 全量或集成暴露的失败已修复，或已用基线复现登记。
-- [ ] `docs/api/orion-v1.md`、`docs/operations/server.md`、`docs/operations/ci.md` 和 snapshot 已更新。
-- [ ] 每张卡的 revert 路径可用；测试对象已由 RUN_ID teardown 删除。
-- [ ] review 最终为 `PASS`，P0/P1 已关闭。
-- [ ] 本计划未新建证据目录或证据文件。
-- [ ] `plan-long.md` 的 PT-04 在 D 组成功后为已实现，并只链接本文件。
+- [x] 所有任务卡满足 `G-*`，粒度审计表已填。
+- [x] 实施顺序里的六十二张卡均为 `Lifecycle=done` 且 `Acceptance=complete`。
+- [x] 每张卡的 Verification 已运行，结果写在上表。
+- [x] 收口全量已跑：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`。
+- [x] `http`、`ws`、`ws_ack`、`ws_output`、`sse`、`targets`、`janitor`、`app_state` 的 ignored 测试在 CI 中 passed 大于 0，failed 等于 0。
+- [x] 全量或集成暴露的失败已修复，或已用基线复现登记。
+- [x] `docs/api/orion-v1.md`、`docs/operations/server.md`、`docs/operations/ci.md` 和 snapshot 已更新。
+- [x] 每张卡的 revert 路径可用；测试对象已由 RUN_ID teardown 删除。
+- [x] review 最终为 `PASS`，P0/P1 已关闭。
+- [x] 本计划未新建证据目录或证据文件。
+- [x] `plan-long.md` 的 PT-04 在 D 组成功后为已实现，并只链接本文件。

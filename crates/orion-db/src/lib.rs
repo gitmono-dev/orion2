@@ -18,16 +18,21 @@ pub mod target_status;
 pub mod tasks;
 
 pub use clock::{Clock, FrozenClock, SystemClock};
-pub use connect::connect;
+pub use connect::{
+    AdvisoryLock, AdvisoryLockError, acquire_advisory_lock, advisory_lock_key, connect,
+    connect_with_max_connections,
+};
 pub use constants::{
     EXPIRE_LEASES_LIMIT_DEFAULT, EXPIRE_LEASES_LIMIT_MAX, EXPIRE_LEASES_LIMIT_MIN, ID_PREFIXES,
-    LEASE_TTL_SECS, MAX_ACTIVE_LEASES_PER_WORKER, MAX_TARGETS_PER_TASK,
+    LEASE_TTL_SECS, MAX_ACTIVE_LEASES_PER_WORKER, MAX_PENDING_ATTEMPTS_PER_ENVIRONMENT,
+    MAX_TARGETS_PER_TASK,
 };
 pub use ids::{IdGenerator, RandomIdGenerator, SeqIdGenerator};
 pub use migrate::migrate;
 pub use store::{
-    ClaimResult, CompleteAttempt, ExpireLeasesQuery, ExpireLeasesResult, FinalizeLogCursor,
-    ImageListQuery, ImageListResult, ImageRecord, LogCursorRecord, OrionDb, RegisterImage,
-    RegisterImageResult, RegisterSession, RetryTask, RetryTaskResult, SubmitTask, SubmitTaskResult,
+    AttemptRecord, ClaimResult, CompleteAttempt, ExpireLeasesQuery, ExpireLeasesResult,
+    FinalizeLogCursor, ImageListQuery, ImageListResult, ImageRecord, LeaseRecord, LogCursorRecord,
+    OrionDb, RegisterImage, RegisterImageResult, RegisterSession, RetryTask, RetryTaskResult,
+    SubmitTask, SubmitTaskResult, TargetStatusListQuery, TargetStatusListResult,
     TargetStatusRecord, TaskRecord, UpsertTargetStatus,
 };

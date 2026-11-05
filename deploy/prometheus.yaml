@@ -1,0 +1,34 @@
+global:
+  scrape_interval: 5s
+  scrape_timeout: 3s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["127.0.0.1:9093"]
+
+rule_files:
+  - /etc/prometheus/alerts.yaml
+
+scrape_configs:
+  - job_name: blackbox
+    metrics_path: /probe
+    params:
+      module: [http_loopback_ready]
+      target: ["http://127.0.0.1:8080/v1/ready"]
+    static_configs:
+      - targets: ["127.0.0.1:9115"]
+  - job_name: node-exporter
+    metric_relabel_configs:
+      - source_labels: [dependency_kind]
+        regex: database
+        target_label: dependency_kind
+        replacement: db
+        action: replace
+      - source_labels: [dependency_kind]
+        regex: object_store
+        target_label: dependency_kind
+        replacement: s3
+        action: replace
+    static_configs:
+      - targets: ["127.0.0.1:9100"]

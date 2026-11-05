@@ -39,6 +39,21 @@ ORION_LOGS_TARGETS = (
     "rustfs",
 )
 
+ORION_SERVER_TARGETS = (
+    "http",
+    "ws",
+    "ws_ack",
+    "ws_output",
+    "sse",
+    "targets",
+    "janitor",
+    "app_state",
+    "production_bootstrap",
+    "production_healthcheck",
+)
+
+ORION_TEST_SUPPORT_TARGETS = ("staging_worker",)
+
 PINNED_ACTION = re.compile(
     r"uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}\b"
 )
@@ -136,6 +151,10 @@ def main() -> int:
         fail("run-integration.sh must mkdir the logs directory before orion-db tests")
     if "sanitize.py" not in integration_text:
         fail("run-integration.sh must sanitize orion-db logs")
+    if '"${SCRIPTS}/with-run.sh"' not in integration_text:
+        fail("run-integration.sh must exercise with-run.sh lifecycle cleanup")
+    if "success=2 failure=1 cleanup=3" not in integration_text:
+        fail("run-integration.sh must cover consecutive success and failure cleanup")
     for name in ORION_DB_TARGETS:
         needle = f"cargo test -p orion-db --test {name}"
         helper = f"run_orion_db_test {name}"
@@ -146,6 +165,18 @@ def main() -> int:
         helper = f"run_orion_logs_test {name}"
         if needle not in integration_text and helper not in integration_text:
             fail(f"run-integration.sh must run cargo test -p orion-logs --test {name}")
+    for name in ORION_SERVER_TARGETS:
+        needle = f"cargo test -p orion-server --test {name}"
+        helper = f"run_orion_server_test {name}"
+        if needle not in integration_text and helper not in integration_text:
+            fail(f"run-integration.sh must run cargo test -p orion-server --test {name}")
+    for name in ORION_TEST_SUPPORT_TARGETS:
+        needle = f"cargo test -p orion-test-support --test {name}"
+        helper = f"run_orion_support_test {name}"
+        if needle not in integration_text and helper not in integration_text:
+            fail(f"run-integration.sh must run cargo test -p orion-test-support --test {name}")
+    if 'ORION_SERVER_BIN="${ROOT}/target/debug/orion-server"' not in integration_text:
+        fail("staging_worker must use an explicit server binary")
     print("workflow ok")
     return 0
 

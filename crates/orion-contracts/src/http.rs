@@ -136,6 +136,45 @@ impl HealthResponse {
     }
 }
 
+/// `GET /v1/ready` response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadyResponse {
+    pub namespace: String,
+    pub version: u32,
+    pub status: String,
+}
+
+impl ReadyResponse {
+    pub fn ready() -> Self {
+        Self::with_status("ready")
+    }
+
+    pub fn unavailable() -> Self {
+        Self::with_status("unavailable")
+    }
+
+    fn with_status(status: &str) -> Self {
+        let version = schema_version();
+        Self {
+            namespace: version.namespace,
+            version: version.version,
+            status: status.to_owned(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        require_schema(&self.namespace, self.version)?;
+        if self.status != "ready" && self.status != "unavailable" {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "readiness status must be 'ready' or 'unavailable'",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// `GET /v1/tasks/{task_id}` response body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

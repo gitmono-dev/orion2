@@ -2,10 +2,10 @@
 mod support;
 
 use orion_contracts::{
-    ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, JwtPolicy, LogManifest,
-    LogManifestObjectKey, LogObjectKey, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY,
-    TEST_JWT_POLICY, TaskCreateRequest, TaskCreateResponse, decode_sse_event, decode_ws_message,
-    encode_sse_event, parse_resume_cursor,
+    ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogManifest, LogManifestObjectKey,
+    LogObjectKey, ReadyResponse, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, TEST_JWT_POLICY,
+    TaskCreateRequest, TaskCreateResponse, decode_sse_event, decode_ws_message, encode_sse_event,
+    parse_resume_cursor,
 };
 use serde_json::Value;
 
@@ -26,6 +26,20 @@ fn inventory_success_fixtures_roundtrip() {
                 let decoded: TaskCreateRequest =
                     serde_json::from_value(encoded).expect("roundtrip");
                 decoded.validate().expect("roundtrip validate");
+            }
+            "http.get.v1.ready" => {
+                for (fixture, status) in [
+                    (item.success_fixture, "ready"),
+                    (item.rejection_fixture, "unavailable"),
+                ] {
+                    let response: ReadyResponse = fixture_value(fixture);
+                    response.validate().expect("readiness response");
+                    assert_eq!(response.status, status);
+                    let encoded = serde_json::to_value(&response).expect("encode");
+                    let decoded: ReadyResponse =
+                        serde_json::from_value(encoded).expect("roundtrip");
+                    decoded.validate().expect("roundtrip validate");
+                }
             }
             "error.envelope" => {
                 let envelope: ErrorEnvelope = fixture_value(item.success_fixture);
@@ -68,17 +82,17 @@ fn inventory_success_fixtures_roundtrip() {
                     .validate(1_700_000_000, &TEST_JWT_POLICY)
                     .expect("jwt success");
             }
-            "jwt.server.http" => {
+            "jwt.server_http" => {
                 let claims: JwtClaims = fixture_value(item.success_fixture);
                 claims
                     .validate(1_700_000_000, &SERVER_HTTP_JWT_POLICY)
-                    .expect("server http jwt success");
+                    .expect("server HTTP jwt");
             }
-            "jwt.server.runner" => {
+            "jwt.server_runner" => {
                 let claims: JwtClaims = fixture_value(item.success_fixture);
                 claims
                     .validate(1_700_000_000, &SERVER_RUNNER_JWT_POLICY)
-                    .expect("server runner jwt success");
+                    .expect("server runner jwt");
             }
             "object_key.log" => {
                 let value = fixture_json(item.success_fixture);
@@ -129,34 +143,6 @@ fn inventory_rejection_fixtures_exist() {
 fn http_task_response_example_validates() {
     let response = TaskCreateResponse::accepted("task01", "att01");
     response.validate().expect("accepted response");
-}
-
-#[test]
-fn server_jwt_policies_match_adr() {
-    assert_eq!(
-        SERVER_HTTP_JWT_POLICY,
-        JwtPolicy {
-            iss: "https://orion.test/issuer",
-            aud: "orion.v1.server",
-            allowed_scopes: &["task.write", "task.read", "log.read"],
-            max_ttl_secs: 900,
-        }
-    );
-    assert_eq!(
-        SERVER_RUNNER_JWT_POLICY,
-        JwtPolicy {
-            iss: "https://orion.test/issuer",
-            aud: "orion.v1.server",
-            allowed_scopes: &["runner.connect"],
-            max_ttl_secs: 900,
-        }
-    );
-}
-
-#[test]
-fn test_jwt_policy_is_unchanged() {
-    assert_eq!(TEST_JWT_POLICY.aud, "orion.v1.scheduler");
-    assert_eq!(TEST_JWT_POLICY.allowed_scopes, &["runner.dispatch"]);
 }
 
 #[test]

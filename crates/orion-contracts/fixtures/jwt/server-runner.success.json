@@ -1,7 +1,7 @@
 {
   "iss": "https://orion.test/issuer",
   "aud": ["orion.v1.server"],
-  "sub": "runner:worker01",
+  "sub": "worker01",
   "environment_id": "env01",
   "scope": "runner.connect",
   "exp": 1700000060,

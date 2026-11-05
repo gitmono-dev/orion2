@@ -72,6 +72,22 @@ pub struct RetryTaskResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttemptRecord {
+    pub attempt_id: String,
+    pub task_id: String,
+    pub environment_id: String,
+    pub attempt_number: i32,
+    pub status: String,
+    pub worker_id: Option<String>,
+    pub lease_id: Option<String>,
+    pub exit_code: Option<i32>,
+    pub created_at: DateTime<Utc>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRecord {
     pub task_id: String,
     pub environment_id: String,
@@ -116,6 +132,19 @@ pub struct ClaimResult {
     pub task_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaseRecord {
+    pub lease_id: String,
+    pub attempt_id: String,
+    pub environment_id: String,
+    pub worker_id: String,
+    pub generation: i32,
+    pub status: String,
+    pub claimed_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub acked_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExpireLeasesResult {
     pub expired: u64,
@@ -154,6 +183,18 @@ pub struct TargetStatusRecord {
     pub status: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TargetStatusListQuery {
+    pub limit: Option<u32>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetStatusListResult {
+    pub items: Vec<TargetStatusRecord>,
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -245,4 +286,8 @@ pub(crate) fn stale_lease(message: impl Into<String>) -> orion_contracts::ErrorE
 
 pub(crate) fn invalid_request(message: impl Into<String>) -> orion_contracts::ErrorEnvelope {
     orion_contracts::ErrorEnvelope::new(orion_contracts::ErrorEnvelope::INVALID_REQUEST, message)
+}
+
+pub(crate) fn unavailable(message: impl Into<String>) -> orion_contracts::ErrorEnvelope {
+    orion_contracts::ErrorEnvelope::new(orion_contracts::ErrorEnvelope::UNAVAILABLE, message)
 }

@@ -1,0 +1,8 @@
+modules:
+  http_loopback_ready:
+    prober: http
+    timeout: 2s
+    http:
+      valid_status_codes: [200]
+      method: GET
+      no_follow_redirects: true

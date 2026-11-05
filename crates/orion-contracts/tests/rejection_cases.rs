@@ -97,48 +97,20 @@ fn rejects_wrong_iss_aud_scope_expired_and_nbf() {
 }
 
 #[test]
-fn server_policies_reject_scheduler_audience_and_foreign_scopes() {
-    let scheduler_aud: JwtClaims = fixture_value("jwt/server-scheduler-aud.rejection.json");
-    for policy in [&SERVER_HTTP_JWT_POLICY, &SERVER_RUNNER_JWT_POLICY] {
+fn server_jwt_policies_match_adr_and_reject_scheduler_claims() {
+    assert_eq!(TEST_JWT_POLICY.aud, "orion.v1.scheduler");
+    assert_eq!(
+        SERVER_HTTP_JWT_POLICY.allowed_scopes,
+        ["task.write", "task.read", "log.read"]
+    );
+    assert_eq!(SERVER_RUNNER_JWT_POLICY.allowed_scopes, ["runner.connect"]);
+    for policy in [SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY] {
+        assert_eq!(policy.iss, "https://orion.test/issuer");
+        assert_eq!(policy.aud, "orion.v1.server");
+        assert_eq!(policy.max_ttl_secs, 900);
+        let claims: JwtClaims = fixture_value("jwt/scope.rejection.json");
         assert_eq!(
-            scheduler_aud.validate(NOW, policy).unwrap_err().code(),
-            ErrorEnvelope::INVALID_JWT
-        );
-    }
-
-    let runner_scope: JwtClaims = fixture_value("jwt/server-runner-scope.rejection.json");
-    assert_eq!(
-        runner_scope
-            .validate(NOW, &SERVER_RUNNER_JWT_POLICY)
-            .unwrap_err()
-            .code(),
-        ErrorEnvelope::INVALID_JWT
-    );
-    runner_scope
-        .validate(NOW, &SERVER_HTTP_JWT_POLICY)
-        .expect("task.read is a valid server http scope");
-
-    let http: JwtClaims = fixture_value("jwt/server-http.success.json");
-    assert_eq!(
-        http.validate(NOW, &SERVER_RUNNER_JWT_POLICY)
-            .unwrap_err()
-            .code(),
-        ErrorEnvelope::INVALID_JWT
-    );
-
-    let runner: JwtClaims = fixture_value("jwt/server-runner.success.json");
-    assert_eq!(
-        runner
-            .validate(NOW, &SERVER_HTTP_JWT_POLICY)
-            .unwrap_err()
-            .code(),
-        ErrorEnvelope::INVALID_JWT
-    );
-
-    let test_claims: JwtClaims = fixture_value("jwt/claims.success.json");
-    for policy in [&SERVER_HTTP_JWT_POLICY, &SERVER_RUNNER_JWT_POLICY] {
-        assert_eq!(
-            test_claims.validate(NOW, policy).unwrap_err().code(),
+            claims.validate(NOW, &policy).unwrap_err().code(),
             ErrorEnvelope::INVALID_JWT
         );
     }

@@ -67,6 +67,17 @@ required_targets = [
     "hub",
     "resume",
     "rustfs",
+    "http",
+    "ws",
+    "ws_ack",
+    "ws_output",
+    "sse",
+    "targets",
+    "janitor",
+    "app_state",
+    "production_bootstrap",
+    "production_healthcheck",
+    "staging_worker",
 ]
 counts = {}
 counts_path = directory / "case_counts.json"
