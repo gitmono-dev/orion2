@@ -97,14 +97,22 @@ fake `stat` results or enable non-root production roots.
 `release-root.sh --check-root <root> --expected-head <sha>` adds the generic
 checkout gate used by release, resolver and installed-tool verifiers. Before a
 verifier runs, the root must pass the same path and permission checks, be clean
-and detached, and have exactly the expected HEAD. Production defaults to owner
-UID 0. Fixtures may append `--expected-owner <uid>` with their real UID; this is
-an explicit test boundary, not an ambient production override.
+and detached, and have exactly the expected HEAD. The input must be a canonical
+absolute path: aliases, symlink components and trailing slashes are rejected.
+Failed status or HEAD queries also reject the checkout. Production defaults to
+owner UID 0. Fixtures may append `--expected-owner <uid>` with their real UID;
+the root itself must have that exact owner, and its ancestors must be owned by
+root or that UID. This is a test boundary, not an ambient production override.
 
-Run `check-release-pins.sh --generic-root-fixtures` for one valid real clone and
-six rejection cases: wrong HEAD, dirty checkout, attached HEAD, symlink root,
-wrong owner and writable ancestors. The canary verifier runs only for the valid
-checkout.
+The path check does not recursively inspect checkout contents. The host must
+prevent untrusted users from writing files and directories inside the checkout,
+including ignored files, for the entire time it is used.
+
+Run `check-release-pins.sh --generic-root-fixtures` for a valid real clone and
+rejection cases including path aliases, dirty or attached checkouts, unexpected
+owners, writable ancestors and failing Libra queries. The checkout fixtures also
+exercise the authorization wrapper and assert that failed queries prevent its
+GH read.
 
 The authorization entrypoint also calls `--check-root` with the protected
 `ORION_EXPECTED_PIN_TOOL_SHA` before any gh-as or token access. A dirty or
@@ -114,10 +122,11 @@ the production Environment and require the registered value to equal the same
 out-of-band SHA. A missing or mismatched Environment pin still fails closed.
 
 Run `check-release-pins.sh --pin-root-checkout-fixtures` for one valid checkout
-and seven result cases. The first five failures use a canary to prove no fake
-read occurs; the final two use a fake read only after local validation. Real
-fixture commits and explicit fixture UIDs keep these tests independent of real
-credentials and the production Environment.
+and nine rejection cases. The five local validation failures and two failed
+Libra queries prove that no fake read occurs; the two Environment failures use
+a fake read only after local validation. Real fixture commits and explicit
+fixture UIDs keep these tests independent of real credentials and the production
+Environment.
 
 Before the Environment read, the entrypoint also compares `gh-as.sh`,
 `pread-token.py`, `check-ci-green.sh`, `check-release-pins.sh`,

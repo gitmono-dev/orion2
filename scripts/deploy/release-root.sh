@@ -10,19 +10,26 @@ fail() {
 }
 
 check_permissions() {
-  local root="$1" expected_owner="$2" q owner
+  local root="$1" expected_owner="$2" canonical q owner writable
   [[ "${expected_owner}" =~ ^[0-9]+$ ]] || fail
   [[ "${root}" == /* && "${root}" != "/" && -d "${root}" && ! -L "${root}" ]] || fail
+  canonical="$(realpath -e -- "${root}")" || fail
+  [[ "${root}" == "${canonical}" ]] || fail
   q="${root}"
   while :; do
     [[ "${q:0:1}" == "/" && -d "${q}" && ! -L "${q}" ]] || fail
-    owner="$(stat -c '%u' "${q}")"
-    [[ "${owner}" == "0" || "${owner}" == "${expected_owner}" ]] || fail
-    [[ -z "$(find "${q}" -maxdepth 0 -perm /022)" ]] || fail
+    owner="$(stat -c '%u' -- "${q}")" || fail
+    if [[ "${q}" == "${root}" ]]; then
+      [[ "${owner}" == "${expected_owner}" ]] || fail
+    else
+      [[ "${owner}" == "0" || "${owner}" == "${expected_owner}" ]] || fail
+    fi
+    writable="$(find "${q}" -maxdepth 0 -perm /022)" || fail
+    [[ -z "${writable}" ]] || fail
     if [[ "${q}" == "/" ]]; then
       break
     fi
-    q="$(dirname "${q}")"
+    q="$(dirname -- "${q}")" || fail
   done
 }
 
@@ -49,8 +56,14 @@ case "${1:-}" in
     fi
     [[ "${EXPECTED_HEAD}" =~ ${SHA_PATTERN} ]] || fail
     check_permissions "${ROOT}" "${EXPECTED_OWNER}"
-    [[ -z "$(cd "${ROOT}" && libra status --short)" ]] || fail
-    ! (cd "${ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) || fail
+    STATUS="$(cd "${ROOT}" && libra status --short)" || fail
+    [[ -z "${STATUS}" ]] || fail
+    if (cd "${ROOT}" || exit 2; libra symbolic-ref -q HEAD >/dev/null 2>&1); then
+      fail
+    else
+      # Quiet symbolic-ref returns 1 for a detached HEAD; other failures are errors.
+      [[ "$?" == 1 ]] || fail
+    fi
     ACTUAL_HEAD="$(cd "${ROOT}" && libra rev-parse HEAD)" || fail
     [[ "${ACTUAL_HEAD}" == "${EXPECTED_HEAD}" ]] || fail
     ;;

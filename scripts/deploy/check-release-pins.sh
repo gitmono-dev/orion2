@@ -10,6 +10,20 @@ fail() {
   exit 2
 }
 
+write_libra_failure_fixture() {
+  local bin="$1"
+  mkdir -p "${bin}"
+  cat > "${bin}/libra" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${FIXTURE_LIBRA_FAILURE:-}" == "${1:-}" ]]; then
+  exit 128
+fi
+exec "${FIXTURE_REAL_LIBRA}" "$@"
+SH
+  chmod 0755 "${bin}/libra"
+}
+
 validate_sha() {
   [[ "$1" =~ ${SHA_PATTERN} ]] || fail
 }
@@ -38,11 +52,18 @@ assert_blob() {
 }
 
 assert_root() {
-  local root="$1" expected_sha="$2" actual_sha
+  local root="$1" expected_sha="$2" canonical status actual_sha
   validate_sha "${expected_sha}"
   [[ "${root}" == /* && -d "${root}" && ! -L "${root}" ]] || fail
-  [[ -z "$(cd "${root}" && libra status --short)" ]] || fail
-  ! (cd "${root}" && libra symbolic-ref HEAD >/dev/null 2>&1) || fail
+  canonical="$(realpath -e -- "${root}")" || fail
+  [[ "${root}" == "${canonical}" ]] || fail
+  status="$(cd "${root}" && libra status --short)" || fail
+  [[ -z "${status}" ]] || fail
+  if (cd "${root}" || exit 2; libra symbolic-ref -q HEAD >/dev/null 2>&1); then
+    fail
+  else
+    [[ "$?" == 1 ]] || fail
+  fi
   actual_sha="$(cd "${root}" && libra rev-parse HEAD)" || fail
   [[ "${actual_sha}" == "${expected_sha}" ]] || fail
 }
@@ -235,7 +256,19 @@ SH
   [[ -e "${work}/reads" ]] || fail
   run_wrapper 2 "${expected}" "${other_sha}" 0
   [[ -e "${work}/reads" ]] || fail
-  printf 'pin root checkout fixtures ok: 8\n'
+
+  # Exercise the real wrapper with failing Libra queries before its fake GH read.
+  export FIXTURE_REAL_LIBRA
+  FIXTURE_REAL_LIBRA="$(command -v libra)"
+  write_libra_failure_fixture "${work}/bin"
+  export PATH="${work}/bin:${PATH}"
+  export FIXTURE_LIBRA_FAILURE=status
+  run_wrapper 2 "${expected}" "${expected}" 0
+  [[ ! -e "${work}/reads" ]] || fail
+  FIXTURE_LIBRA_FAILURE=symbolic-ref
+  run_wrapper 2 "${expected}" "${expected}" 0
+  [[ ! -e "${work}/reads" ]] || fail
+  printf 'pin root checkout fixtures ok: 10\n'
 }
 
 pin_impersonation_fixtures() {
@@ -345,7 +378,7 @@ SH
 }
 
 generic_root_fixtures() {
-  local root work checker owner wrong_owner expected other_sha
+  local root work checker owner wrong_owner expected other_sha rc
   root="$(cd "${SCRIPT_DIR}/../.." && pwd)"
   work="$(mktemp -d "${root}/target/tmp/prd103-generic-root.XXXXXX")"
   work="$(cd "${work}" && pwd)"
@@ -371,27 +404,77 @@ SH
   [[ -e "${FIXTURE_CANARY}" ]] || fail
 
   reject_generic_root() {
+    local result=0
     rm -f -- "${FIXTURE_CANARY}"
-    if "${checker}" --check-root "$1" --expected-head "$2" --expected-owner "$3" && "${work}/verifier.sh"; then
-      fail
+    "${checker}" --check-root "$1" --expected-head "$2" --expected-owner "$3" >/dev/null 2>&1 || result=$?
+    if [[ "${result}" == 0 ]]; then
+      "${work}/verifier.sh"
     fi
-    [[ ! -e "${FIXTURE_CANARY}" ]] || fail
+    [[ "${result}" == 2 && ! -e "${FIXTURE_CANARY}" ]] || fail
   }
 
+  reject_registered_root() {
+    local result=0
+    (assert_root "$1" "$2") >/dev/null 2>&1 || result=$?
+    [[ "${result}" == 2 ]] || fail
+  }
+
+  (assert_root "${work}/valid" "${expected}")
   reject_generic_root "${work}/valid" "${other_sha}" "${owner}"
+  reject_registered_root "${work}/valid" "${other_sha}"
   printf 'dirty\n' > "${work}/valid/untracked"
   reject_generic_root "${work}/valid" "${expected}" "${owner}"
+  reject_registered_root "${work}/valid" "${expected}"
   rm -f -- "${work}/valid/untracked"
-  (cd "${work}/valid" && libra switch main)
+  cp "${work}/valid/scripts/deploy/release-root.sh" "${work}/original-root.sh"
+  printf 'dirty\n' >> "${work}/valid/scripts/deploy/release-root.sh"
   reject_generic_root "${work}/valid" "${expected}" "${owner}"
+  mv "${work}/original-root.sh" "${work}/valid/scripts/deploy/release-root.sh"
+  (cd "${work}/valid" && libra switch main && [[ "$(libra rev-parse HEAD)" == "${expected}" ]])
+  reject_generic_root "${work}/valid" "${expected}" "${owner}"
+  reject_registered_root "${work}/valid" "${expected}"
   (cd "${work}/valid" && libra switch --detach "${expected}")
   ln -s "${work}/valid" "${work}/linked"
   reject_generic_root "${work}/linked" "${expected}" "${owner}"
+  reject_generic_root "${work}/linked/" "${expected}" "${owner}"
+  reject_registered_root "${work}/linked/" "${expected}"
+  ln -s "${work}" "${work}/linked-ancestor"
+  reject_generic_root "${work}/linked-ancestor/valid" "${expected}" "${owner}"
   reject_generic_root "${work}/valid" "${expected}" "${wrong_owner}"
   chmod 0777 "${work}/valid"
   reject_generic_root "${work}/valid" "${expected}" "${owner}"
   chmod 0755 "${work}/valid"
-  printf 'generic root fixtures ok: 7\n'
+  mkdir "${work}/writable"
+  mv "${work}/valid" "${work}/writable/valid"
+  chmod 0777 "${work}/writable"
+  reject_generic_root "${work}/writable/valid" "${expected}" "${owner}"
+  ln -s "${work}/writable/valid" "${work}/linked-writable"
+  reject_generic_root "${work}/linked-writable/" "${expected}" "${owner}"
+  chmod 0755 "${work}/writable"
+  mv "${work}/writable/valid" "${work}/valid"
+  reject_generic_root "${work}/valid/" "${expected}" "${owner}"
+
+  export FIXTURE_REAL_LIBRA
+  FIXTURE_REAL_LIBRA="$(command -v libra)"
+  write_libra_failure_fixture "${work}/bin"
+  export PATH="${work}/bin:${PATH}"
+  export FIXTURE_LIBRA_FAILURE=status
+  reject_generic_root "${work}/valid" "${expected}" "${owner}"
+  reject_registered_root "${work}/valid" "${expected}"
+  FIXTURE_LIBRA_FAILURE=symbolic-ref
+  reject_generic_root "${work}/valid" "${expected}" "${owner}"
+  reject_registered_root "${work}/valid" "${expected}"
+  unset FIXTURE_LIBRA_FAILURE
+  printf 'registered root fixtures ok: 7\n'
+
+  if [[ "${owner}" == 0 ]]; then
+    "${checker}" --check-root "${work}/valid" --expected-head "${expected}"
+  else
+    rc=0
+    "${checker}" --check-root "${work}/valid" --expected-head "${expected}" >/dev/null 2>&1 || rc=$?
+    [[ "${rc}" == 2 ]] || fail
+  fi
+  printf 'generic root fixtures ok: 16\n'
 }
 
 command_contract() {
