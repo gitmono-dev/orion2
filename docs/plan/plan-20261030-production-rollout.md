@@ -6270,7 +6270,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** remote-pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在任何 GH/token 读取前，以 out-of-band `ORION_EXPECTED_PIN_TOOL_SHA` 校验 root checkout；Environment 仅用于之后的交叉核对。
 
@@ -6282,17 +6282,17 @@
 |---|---|
 | 原版真实 fixture commit 的合法 checkout 与七类拒绝通过 | 2026-11-04 `scripts/deploy/check-release-pins.sh --pin-root-checkout-fixtures` 输出 `pin root checkout fixtures ok: 8` |
 | 原版 `bash -n`、既有 wrapper/root/pin fixtures、fmt、Clippy、workspace test/build、完整整合、隔离与证据检查通过 | 2026-11-04 PRD-92 focused gate；RUN_ID `p92-int-20261104t081337z`；`evidence ok` |
-| 检查器执行前的守门、配置回归与后续验证 | 见下方「实施证据汇总」中的 PRD-92 记录；本次修复的复审与精确提交 CI 尚待完成 |
+| 检查器执行前的守门、配置回归、复审与精确提交 CI | 见下方「实施证据汇总」中的 PRD-92 记录 |
 
 **Acceptance criteria:**
 
-- [ ] dirty root 在任何 GH/token 读取前拒绝。
-- [ ] attached HEAD 在任何 GH/token 读取前拒绝。
-- [ ] 缺少 out-of-band expected SHA 在任何 GH/token 读取前拒绝。
-- [ ] 非完整 40 位十六进制 expected SHA 在任何 GH/token 读取前拒绝。
-- [ ] root HEAD 与 out-of-band expected SHA 不符在任何 GH/token 读取前拒绝。
-- [ ] 本地验证后，Environment pin 缺失时在任何发布/写入前拒绝。
-- [ ] 本地验证后，Environment pin 与 out-of-band expected SHA 不符时在任何发布/写入前拒绝。
+- [x] dirty root 在任何 GH/token 读取前拒绝。
+- [x] attached HEAD 在任何 GH/token 读取前拒绝。
+- [x] 缺少 out-of-band expected SHA 在任何 GH/token 读取前拒绝。
+- [x] 非完整 40 位十六进制 expected SHA 在任何 GH/token 读取前拒绝。
+- [x] root HEAD 与 out-of-band expected SHA 不符在任何 GH/token 读取前拒绝。
+- [x] 本地验证后，Environment pin 缺失时在任何发布/写入前拒绝。
+- [x] 本地验证后，Environment pin 与 out-of-band expected SHA 不符时在任何发布/写入前拒绝。
 
 **Verification:**
 
@@ -7586,7 +7586,8 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-11-06 05:53:51 UTC | PRD-92 查询时限修订 | Codex `01a1af5d-22c6-7ab3-a097-ef0beb47bac4`；`bash -n`、checkout 与 wrapper fixtures | Codex PASS 并指出非 status Libra 查询与共享 checker 在异常时可能无界等待的 P2；修订后 checkout 22、wrapper fixture 通过 | wrapper 对各 Libra 查询设 30 秒、对每个 checker 调用设 45 秒，TERM 后 5 秒强杀；短时限 fixture 验证五种预检查询及两个 checker 超时均无 fake GH 读取。共享 checker 独立运行时仍须由 host 限定整个授权调用；完整回归、复审及精确提交 CI 待完成 |
 | 2026-11-06 05:57:03 UTC | PRD-92 时限修订回归 | wrapper、rotation、pin、path、checkout、impersonation、generic root 与 command contract fixtures；隔离全局 status 配置 | 均退出 0：checkout 22、path 8、impersonation 8、generic 22、registered root 13、command contract 37；隔离全局隐藏未跟踪文件与显示分支头后 checkout 22、wrapper 及 generic/registered root 再次通过 | 使用独立临时全局配置，未修改用户配置；该阶段完整工作区、integration、修订后 Codex 审查及精确提交 CI 尚待完成，后续结果见下 |
 | 2026-11-06 06:04:22 UTC | PRD-92 修订后审查及工作区验证 | Codex `01a1af6f-2909-7ed1-8d9f-85dfc8e4cb17`；fmt、Clippy、workspace build/test、black-box wrapper | Codex PASS，无实质 P0/P1/P2；各工作区命令退出 0，日志无测试或编译失败标记 | 工作区命令串行运行，设置 `CARGO_BUILD_JOBS=2`、`RUST_TEST_THREADS=2`；审查覆盖时限修订，最终证据及文档变更尚待复审 |
-| 2026-11-06 06:16:12 UTC | PRD-92 最终工作树集成 | 完整 integration、collect/check evidence、资源清理 | 各阶段退出 0，`evidence ok`；checkout 22、path 8、impersonation 8、generic 22、registered root 13、command contract 37；生命周期与隔离检查通过 | RUN_ID `p92-final-20261106t0604z`；本机未提交工作树及 Libra 0.30.155，测试容器、volume、network 与临时产物已清理；最终 diff 复审和固定 Libra 的精确 main push CI 尚待完成，保持 remote-pending |
+| 2026-11-06 06:16:12 UTC | PRD-92 最终工作树集成 | 完整 integration、collect/check evidence、资源清理 | 各阶段退出 0，`evidence ok`；checkout 22、path 8、impersonation 8、generic 22、registered root 13、command contract 37；生命周期与隔离检查通过 | RUN_ID `p92-final-20261106t0604z`；本机当时的未提交工作树及 Libra 0.30.155，测试容器、volume、network 与临时产物已清理；当时最终复审与精确 CI 尚待完成，后续结果见下一行 |
+| 2026-11-06 06:49:33 UTC | PRD-92 最终复审与精确 CI | Codex `01a1af81-7474-7202-9281-ad08a125d8d3`；[CI run 42174100672](https://github.com/gitmono-dev/orion2/actions/runs/42174100672) | Codex PASS，无实质 P0/P1/P2；唯一 `orion2 CI` main push run completed/success，`pt01` 全部步骤成功；远端 checkout 22、path 8、impersonation 8、generic 22、registered root 13、command contract 37，`evidence ok` | 精确实现提交 `110d5adb9ffc491583effd9f38988c2f34664020` 与审查快照一致；固定 Libra 0.30.108、workspace、integration、collect/check 和 upload 均通过，生命周期与隔离检查通过。此为离线及 CI 验证，不代表生产发布或 Environment 轮换 |
 
 ## 完成判据
 
