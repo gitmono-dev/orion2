@@ -4584,13 +4584,13 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** PRD-48 的执行期隔离故障注入发现断连后的数据库清理失败会使旧 session 阻挡重连。该服务端修复超出 PRD-48 的 staging 客户端行为轴，按 ER-10 增设本卡；原有自发重连失败的原因仍未知。
 
 **Out of scope:** 不改变 lease 协议或确认先前自发失败的根因；不执行发布、部署或环境操作。
 
-**Current evidence:** 本地故障注入、延迟提交竞态、容量与兼容性验证见下方「实施证据汇总」；本卡最终 Codex 审查、推送与精确提交 CI 尚待完成。
+**Current evidence:** 本地故障注入、延迟提交竞态、容量与兼容性验证见下方「实施证据汇总」；实现提交 `480d68aa32fb1e06f5b0480cb5a084bab0ea9ed5` 的最终完整差异经 Codex 审查 PASS，其精确提交 CI 全部成功。该修复不能证明此前自发重连失败的根因。
 
 **Acceptance criteria:**
 
@@ -4651,7 +4651,7 @@
 
 **Description:** 让长任务每 20 秒以业务 `WsMessage::Heartbeat` 续租，并在有界重连后恢复，不把协议 Ping/Pong 当续租。
 
-**执行阻断:** 先前完整整合中 `prd48_` 曾达到重连上限，真实根因未知；隔离故障注入另证实数据库清理失败可使旧 session 阻挡重连。服务端清理修复由 FIX-01 独立验收，原有失败仍须作出有证据的处置；租约唯一性部分检查点已完成复审与精确提交 CI，但不能替代本卡验收。下游已完成卡保留历史实现与 CI 记录，当前依赖及 M1 门槛未满足。
+**执行阻断:** 先前完整整合中 `prd48_` 曾达到重连上限，真实根因未知；隔离故障注入另证实数据库清理失败可使旧 session 阻挡重连。FIX-01 的服务端清理修复已独立验收并通过精确提交 CI，原有失败仍须作出有证据的处置；租约唯一性部分检查点已完成复审与精确提交 CI，但不能替代本卡验收。下游已完成卡保留历史实现与 CI 记录，当前依赖及 M1 门槛未满足。
 
 **Out of scope:** 基础 WS 协议闭环由 PRD-58 承接；真实 runner 由 PT-05 承接。
 
@@ -7698,6 +7698,7 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-11-06 11:35:22 UTC | FIX-01 工作区与隔离回归 | RUN_ID `p56-final-fault-20261106t111142z`；`fix01-cap-20261106t113156z`、`fix01-race-20261106t113221z`、`fix01-old-20261106t113250z`、`fix01-heart-20261106t113315z` | 容量故障/恢复与活跃项保护重复通过；专属命令分别通过 1、2、1、1 项；原有 WS 单元测试 5 项通过。fmt、workspace Clippy、build/test、black-box target、ignore sync 与 workflow validation 均通过，资源和临时目录清理通过 | 本机未提交工作树；延迟提交测试在提交仍阻塞时重试，并在放行后确认旧提交可见。上述隔离故障不能解释原先自发失败 |
 | 2026-11-06 11:35:22 UTC | FIX-01 完整整合与 staging 重连 | RUN_ID `p56-int-20261106t111644z`、`p48-session-test-20261106t112843z`、`p48-session-direct-20261106t112955z` | black-box、整合、收集和检查结果均成功；33 组计数非零且无失败，`production_bootstrap` 42/42、`staging_worker` 3/3，CI 新接入的容量回归 1/1，lifecycle、isolation 和 `evidence ok` 均通过。后续隔离重连与直接 smoke 通过，原 lease 唯一性检查通过；六个整合命名空间和两次直接验证均清理 | 本机未提交工作树；已检查并移除本轮临时产物，不代表精确提交 CI 或生产环境证据，也不证明先前自发失败的根因 |
 | 2026-11-06 11:41:45 UTC | FIX-01 完整差异审查与 CI 计数修订 | Codex `01a1b0a6-d514-76d2-aaba-e7508df92a26`；RUN_ID `fix01-ci-count-20261106t114114z` | Codex 返回 PASS，无实质 P0/P1/P2，审查快照与当时完整差异一致。根据其非阻断意见，CI 改为明确要求恰好 1 项通过；真实隔离数据库下实际 CI 函数通过，模拟 0 项、2 项及超时均按预期拒绝且临时日志清理 | 计数修订和本证据行位于该审查之后，须对最终完整差异复审；上述完整整合是在计数修订前运行，修订后已单独验证 CI 函数，精确提交 CI 尚未运行 |
+| 2026-11-06 12:14:07 UTC | FIX-01 最终审查与精确提交 CI | Codex `01a1b0ab-749d-7c73-9b5e-b0cc23d9e18a`；[CI run 42212925839](https://github.com/gitmono-dev/orion2/actions/runs/42212925839) | 最终完整差异 PASS，无实质 P0/P1/P2；实现提交 `480d68aa32fb1e06f5b0480cb5a084bab0ea9ed5` 与审查快照一致。该 SHA 唯一 `orion2 CI` main push run、唯一 `pt01` job 及全部 21 个步骤均 completed/success | 该 CI 验证实现提交，不替代本次结案文件差异的独立审查及其精确提交 CI；隔离故障与修复不能解释 PRD-48 先前自发失败的根因 |
 
 ## 完成判据
 
