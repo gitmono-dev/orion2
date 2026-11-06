@@ -6335,9 +6335,11 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** remote-pending / 空
+**Lifecycle / Acceptance:** blocked / 空
 
 **Description:** 验证 hostile CWD、说谎 gh-as、自接受 checker 与说谎 wrapper 均不能绕过外部固定根，并将最终 pin 轮换到本卡。
+
+**执行阻断:** PRD-86 历史记录的旧 pin 所含轮换 helper 与角色 FD 契约不兼容；原登记命令还缺少可靠的 checkout、工具内容和失败恢复校验。旧命令已撤下，不得执行；须先交付并审查兼容旧固定根的安全轮换与失败处置方案，再取得本次授权和所需现场前提。历史 pin 记录不等于当前主机或 Environment 状态，后者尚未核验。
 
 **Out of scope:** 路径与 checkout/pin 由 PRD-91/92 承接；resolver 由后续卡承接。
 
@@ -6345,9 +6347,10 @@
 
 | 事实 | 证据 |
 |---|---|
-| 正確外部路徑、hostile CWD、說謊 gh-as/checker/wrapper、自登記、dirty 與可寫舊 root 共八個場景通過；失敗時無不當 GH/token 調用 | `scripts/deploy/check-release-pins.sh --pin-impersonation-fixtures` 輸出 `pin impersonation fixtures ok: 8` |
-| 以 `shlex.split` 實際解析 37 個授權命令，五-token wrapper、解碼後 `bash -n`、operator gate 與 `cat-file -p` 全通過；巢狀引號、非五 token 與缺 `-p` 負例均拒絕 | `scripts/deploy/check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 輸出 `command contract ok: 37` |
-| 既有 wrapper/root/pin fixtures 與 `bash -n` 全通過；rotation 的 CI、variable、read 呼叫均隔離另外兩個角色 FD，空 HOME fixture identity 亦通過；fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查全通過 | 2026-11-04 PRD-93 focused gate；RUN_ID `p93-fix-20261104t085655z`；`evidence ok`；實作 CI 與最終輪換待完成，本卡維持 remote-pending |
+| 正確外部路徑、hostile CWD、說謊 gh-as/checker/wrapper、自登記、dirty 與可寫 pin root 共八個場景通過；失敗時無不當 GH/token 調用 | `scripts/deploy/check-release-pins.sh --pin-impersonation-fixtures` 輸出 `pin impersonation fixtures ok: 8`；不證明歷史舊 root 的輪換流程 |
+| 撤下舊輪換命令前，以 `shlex.split` 實際解析 37 個授權命令；五-token wrapper、解碼後 `bash -n`、operator gate 與 `cat-file -p` 通過，三類語法負例被拒絕 | 歷史 `--command-contract` 輸出 `command contract ok: 37`；此檢查不證明輪換語義 |
+| 當時既有 wrapper/root/pin fixtures、`bash -n`、fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查通過 | 2026-11-04 PRD-93 focused gate；RUN_ID `p93-fix-20261104t085655z`；`evidence ok`。rotation fixture 使用當時較新的 helper，僅檢查其他角色的 FD 環境變數被移除，未證明底層描述符已關閉，亦不能證明歷史 pin 所含 helper 兼容 |
+| 舊 pin 的 helper 與角色契約、原命令守門及失敗恢復存在阻斷 | 見下方「實施證據匯總」的 PRD-93 離線分析與隔離重現；現場 root 與 pin 均未核驗 |
 
 **Acceptance criteria:**
 
@@ -6362,9 +6365,10 @@
 
 **Verification:**
 
-- [x] `scripts/deploy/check-release-pins.sh --pin-impersonation-fixtures` 退出码 0，分别证明 hostile CWD、说谎 gh-as、自接受 checker、说谎 wrapper 与正确外部路径；dirty/writable old root 在任何 token 读取前拒绝。
-- [x] `scripts/deploy/check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 退出码 0；该模式必须用 Python3 `shlex.split` 实际解析所有卡的 `bash -euo pipefail -c`，断言每个授权包装恰好为 `bash`、`-euo`、`pipefail`、`-c`、解码后 script 五个 shell tokens，并对该 script 运行 `bash -n` 而非执行命令。只允许 PRD-83/86/93/97 的外部锚定登记例外，验证生产命令的 operator gate，并以负例拒绝嵌套引号错误、非五 token 包装及不带 `-p` 的 `libra cat-file`；不得只用正则截取 inner script。
-- [ ] 本卡 CI 成功后执行 `bash -euo pipefail -c 'test -n "${PRD86_TOOL_ROOT}" && test -n "${PIN_TOOL_ROOT}" && test -n "${ORION_PREVIOUS_PIN_TOOL_SHA}" && test -n "${ORION_EXPECTED_PIN_TOOL_SHA}" && export PRD86_TOOL_ROOT PIN_TOOL_ROOT ORION_PREVIOUS_PIN_TOOL_SHA ORION_EXPECTED_PIN_TOOL_SHA && check_root() { q="$1"; while :; do test "${q:0:1}" = "/" && test -d "${q}" && ! test -L "${q}" && test "$(stat -c "%u" "${q}")" -eq 0 && test -z "$(find "${q}" -maxdepth 0 -perm /022)" || return 1; if test "${q}" = "/"; then return 0; fi; q="$(dirname "${q}")"; done; }; test "${PRD86_TOOL_ROOT:0:1}" = "/" && test "${PIN_TOOL_ROOT:0:1}" = "/" && test "${PRD86_TOOL_ROOT}" != "${PIN_TOOL_ROOT}" && check_root "${PRD86_TOOL_ROOT}" && check_root "${PIN_TOOL_ROOT}" && test -z "$(cd "${PRD86_TOOL_ROOT}" && libra status --short)" && test -z "$(cd "${PIN_TOOL_ROOT}" && libra status --short)" && ! (cd "${PRD86_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && ! (cd "${PIN_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && test "$(cd "${PRD86_TOOL_ROOT}" && libra rev-parse HEAD)" = "${ORION_PREVIOUS_PIN_TOOL_SHA}" && test "$(cd "${PIN_TOOL_ROOT}" && libra rev-parse HEAD)" = "${ORION_EXPECTED_PIN_TOOL_SHA}" && EXPECTED_HELPER_BLOB="$(cd "${PRD86_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_PREVIOUS_PIN_TOOL_SHA}" scripts/deploy/rotate-release-pin.sh)" && test "$(cd "${PRD86_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/rotate-release-pin.sh)" = "${EXPECTED_HELPER_BLOB}" && test "$(cd "${PRD86_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PRD86_TOOL_ROOT}/scripts/deploy/rotate-release-pin.sh" | cut -d\  -f1)" && (cd "${PRD86_TOOL_ROOT}" && scripts/deploy/rotate-release-pin.sh --new-root "${PIN_TOOL_ROOT}" --expected-new-sha "${ORION_EXPECTED_PIN_TOOL_SHA}" --pin-name ORION_PIN_TOOL_SHA) && "${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh"'`，旧 root helper 登记后正常运行新 wrapper。
+- [x] `scripts/deploy/check-release-pins.sh --pin-impersonation-fixtures` 退出码 0，分别验证 hostile CWD、说谎 gh-as、自接受 checker、说谎 wrapper 与正确外部路径，并验证 wrapper 对 dirty/writable pin root 的拒绝；此 fixture 不证明历史旧 root 的轮换流程。
+- [x] `scripts/deploy/rotate-release-pin.sh --offline-fixtures` 与 `bash -n scripts/deploy/rotate-release-pin.sh` 通过；当前 helper 的两个合法场景与十项拒绝覆盖具名角色 FD 的子进程关闭、无 dispatch、重复或非法 FD 及真实缩短超时，不证明历史 pin 已修复。
+- [x] `scripts/deploy/check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 退出码 0；撤下旧轮换命令后当前解析 36 个命令。该模式必须用 Python3 `shlex.split` 实际解析所有卡的 `bash -euo pipefail -c`，断言每个授权包装恰好为 `bash`、`-euo`、`pipefail`、`-c`、解码后 script 五个 shell tokens，并对该 script 运行 `bash -n` 而非执行命令。只允许 PRD-83/86/93/97 的外部锚定登记例外，验证生产命令的 operator gate，并以负例拒绝嵌套引号错误、非五 token 包装及不带 `-p` 的 `libra cat-file`；不得只用正则截取 inner script。
+- [ ] 修复并验证与旧固定根兼容的角色隔离、两个 checkout 的 fail-closed 校验、执行前工具 blob/内容验证、有界超时与失败处置；本卡精确 CI 成功并获得本次授权后，才可执行经审查的轮换、回读及新 wrapper 验证。原命令因上述阻断撤下，未执行轮换。
 
 **Full-suite trigger:** T-2：冒名工具拒绝与 pin 轮换。
 
@@ -6372,17 +6376,17 @@
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/with-release-pins.sh`、`scripts/deploy/check-release-pins.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/with-release-pins.sh`、`scripts/deploy/check-release-pins.sh`、`scripts/deploy/rotate-release-pin.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总。增加 rotation helper 以修复其角色描述符继承；不能借此修改历史已固定提交。
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 最终 pin root 更新到 PRD-93，固定旧 root 的轮换例外不授予其他命令。
+**Docs and compatibility impact:** 最终 pin root 更新到 PRD-93，固定旧 root 的轮换例外不授予其他命令；较新 helper 在每个子进程关闭其他具名角色 FD，要求 read/variable FD 数字规范且互不相同，host 仍须禁止未列出的凭证 FD 继承。
 
 **Rollback mode:** revert
 
-**Migration and rollback:** 轮换失败保留旧 pin，不执行新 root 工具或发布。
+**Migration and rollback:** 轮换失败须保留旧 pin，不执行新 root 工具或发布。历史 helper 在写入后回读失败时没有恢复路径；写入超时也可能使远端状态未知，当前实现不能证明该要求。修复和验证前保持阻断，不能把失败退出码当作旧 pin 已保留的证据。
 
 **Security and privacy:** 只允许非秘密 SHA 进入登记与证据。
 
@@ -7588,6 +7592,18 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-11-06 06:04:22 UTC | PRD-92 修订后审查及工作区验证 | Codex `01a1af6f-2909-7ed1-8d9f-85dfc8e4cb17`；fmt、Clippy、workspace build/test、black-box wrapper | Codex PASS，无实质 P0/P1/P2；各工作区命令退出 0，日志无测试或编译失败标记 | 工作区命令串行运行，设置 `CARGO_BUILD_JOBS=2`、`RUST_TEST_THREADS=2`；审查覆盖时限修订，最终证据及文档变更尚待复审 |
 | 2026-11-06 06:16:12 UTC | PRD-92 最终工作树集成 | 完整 integration、collect/check evidence、资源清理 | 各阶段退出 0，`evidence ok`；checkout 22、path 8、impersonation 8、generic 22、registered root 13、command contract 37；生命周期与隔离检查通过 | RUN_ID `p92-final-20261106t0604z`；本机当时的未提交工作树及 Libra 0.30.155，测试容器、volume、network 与临时产物已清理；当时最终复审与精确 CI 尚待完成，后续结果见下一行 |
 | 2026-11-06 06:49:33 UTC | PRD-92 最终复审与精确 CI | Codex `01a1af81-7474-7202-9281-ad08a125d8d3`；[CI run 42174100672](https://github.com/gitmono-dev/orion2/actions/runs/42174100672) | Codex PASS，无实质 P0/P1/P2；唯一 `orion2 CI` main push run completed/success，`pt01` 全部步骤成功；远端 checkout 22、path 8、impersonation 8、generic 22、registered root 13、command contract 37，`evidence ok` | 精确实现提交 `110d5adb9ffc491583effd9f38988c2f34664020` 与审查快照一致；固定 Libra 0.30.108、workspace、integration、collect/check 和 upload 均通过，生命周期与隔离检查通过。此为离线及 CI 验证，不代表生产发布或 Environment 轮换 |
+| 2026-11-06 06:59:08 UTC | PRD-93 历史 helper 与轮换阻断 | `libra show` 比对历史 PRD-86 提交 `a49bc485b0e6bc162cc7d9f35b3107eb4700540f` 与后续 `68ffd457eeab6dc609f631835995257d006c9c10`；隔离角色 fixture | 旧 helper 未分离角色变量；两个角色、仅 variable、均未设置的三种配置均在 fake GH 前拒绝。仅 read 场景以 fake CI 模拟成功后，variable 调用仍在 fake GH 前拒绝。四例使用已关闭的虚拟 FD、fake GH 调用为零，临时目录已清理 | 记录中的旧 helper blob `66cecd6b53bd5657917ac7db226d36eaed0fe133`；后续 `68ffd457` 的 helper 清除其他角色的 FD 环境变量，但未关闭底层描述符。原命令还掩盖部分 checkout 查询失败、未独立核对候选 wrapper 与全部旧依赖，且写入后回读失败或超时不能证明旧 pin 保留。撤下原命令，卡片保持 blocked；本次未读取实际 root、Environment 或凭证，未执行轮换 |
+| 2026-11-06 07:02:15 UTC | PRD-93 阻断后的计划校验 | `--command-contract`；计划与状态索引交叉检查 | 撤下原命令后 `command contract ok: 36`；107 张卡与状态索引无不一致 | 仅检查剩余命令的包装、语法与声明的静态约束，不证明其运行期安全；当时阻断文档待 Codex 审查和精确提交 CI |
+| 2026-11-06 07:15:05 UTC | PRD-93 角色描述符修订 | Codex `01a1afab-c3a0-77d0-9e04-3e05675d3712`；`bash -n` 与 rotation offline fixtures | Codex 对整卡给出 FAIL：最终 pin 登记及回读尚未完成，未提出其他实质问题；当前 helper 修订后 `release pin rotation offline fixtures ok: 12` | 新 helper 验证角色 FD 数字与互异性，在子进程关闭其他具名角色 FD，并对每次调用设 30 秒及 TERM 后 5 秒强杀；fixture 使用非凭证文件和 fake GH，覆盖实际子进程 FD、可选 dispatch、重复/非法 FD 与缩短超时。旧 pin 的 helper 未改变，轮换和回滚仍阻断；完整回归、代码复审及精确提交 CI 待完成 |
+| 2026-11-06 07:24:13 UTC | PRD-92 收口审查与 CI | Codex `01a1af9f-a177-7340-bfba-3006a9990d67`；[CI run 42177687421](https://github.com/gitmono-dev/orion2/actions/runs/42177687421) | Codex PASS，无实质 P0/P1/P2；唯一 `orion2 CI` main push run completed/success，`pt01` 全部步骤成功 | 收口提交 `96253c6c6c0ca50f855a28d308ac8f16726d986c` 与审查快照一致；此为精确收口提交 CI，不代表生产发布或 Environment 轮换 |
+| 2026-11-06 07:24:13 UTC | PRD-93 角色隔离与共享根回归 | `bash -n`；rotation、wrapper、pin、path、checkout、impersonation、generic root 与 command contract fixtures | 均退出 0：rotation 12、pin 10、path 8、checkout 22、impersonation 8、registered root 13、generic root 22、command contract 36；wrapper fixture 通过 | 使用本地 fixture 和非凭证文件；旧固定根与实际 Environment 未核验，完整工作区、integration、修订后代码审查及精确提交 CI 仍待完成 |
+| 2026-11-06 07:26:06 UTC | PRD-93 工作区检查 | fmt、Clippy、workspace build/test、black-box target 与 wrapper | 日志无测试或编译失败标记，六项均输出完成标记 | 工作区命令串行运行，`CARGO_BUILD_JOBS=2`、`RUST_TEST_THREADS=2`；当前命令执行器的外层 `set -e` 未生效，完成标记本身不能证明退出码，后续须以显式状态检查重验 |
+| 2026-11-06 07:34:41 UTC | PRD-93 本地 integration 失败 | RUN_ID `p93-offline-20261106t0726z`；fixture、integration 与 evidence 检查日志 | rotation 12、checkout 22、path 8、impersonation 8、registered root 13、generic 22、command contract 36 通过；`staging_worker` 的 reconnect 案例达到重连上限，随后另一案例因 mutex poison 失败，1 passed/2 failed；evidence checker 报 `staging_worker status is not ok` | lifecycle 与 isolation 未完成，不可计为通过；外层 `set -e` 未生效，日志中的 `INTEGRATION_PASSED` 与 `CHECK_EVIDENCE_PASSED` 均为假成功标记。六个测试命名空间的清理检查均通过，临时产物已移除；重跑须显式检查每一命令的退出码，并保留本失败记录 |
+| 2026-11-06 07:39:01 UTC | PRD-93 显式状态重验与失败路径修订 | shell 语法、fmt、Clippy、workspace build/test、black-box target 与 wrapper；隔离 integration 失败路径 | 各工作区命令的退出码均显式核对为 0；注入 cargo 退出码 37 时，integration 保留 37，继续执行隔离清理检查，且不读取未创建的 lifecycle 日志；修订后 shell 语法通过 | integration 曾在前置测试失败后尝试清理不存在的 lifecycle 日志，掩盖原始退出码；现仅在日志存在时清理，成功路径缺失日志仍报错。该负例使用临时 fake 工具，不连接环境；完整 integration 重跑仍待完成 |
+| 2026-11-06 07:41:45 UTC | PRD-93 写入后回读失败负例 | 当前 helper 的隔离 fake GH 与本地状态文件 | fake 写入成功后 fake 回读失败；helper 退出 2，但本地模拟状态仍为新 SHA | 使用隔离临时 root、非凭证 FD 和合成 SHA；不涉及实际 Environment。该结果证明当前 helper 的失败退出不能保证保留旧值，不能替代真实环境证据或解决历史固定 helper 不兼容；真实写入超时及补偿操作亦可能结果未定 |
+| 2026-11-06 07:49:54 UTC | PRD-93 本地 integration 重跑 | RUN_ID `p93-retry-20261106t0739z`；black-box、integration、collect/check evidence 与清理检查 | 各命令退出码显式核对为 0；`evidence ok`，33 组计数均非零且无失败，`staging_worker` 3/3；rotation 12、checkout 22、path 8、impersonation 8、registered root 13、generic 22、command contract 36；lifecycle 与 isolation 通过 | 本机未提交工作树及 Libra 0.30.155；六个测试命名空间通过清理检查，检查过的临时产物已移除。前次 reconnect 失败仍保留，根因尚未确认；代码复审与精确提交 CI 当时尚待完成 |
+| 2026-11-06 07:52:39 UTC | PRD-93 重连失败隔离复查 | RUN_ID `p93-baseline-20261106t0750z`；未修改的 staging worker、smoke 与 test-infra 来源，`with-run.sh` 单独执行 `prd48_` | `prd48_business_heartbeat_and_bounded_reconnect` 1 passed、0 failed；命令及清理检查退出码均为 0 | 单独复查未重现先前达到重连上限的失败，不能据此断言根因或将失败标为已修复；PRD-93 仅更改文档、pin helper 与 integration 调度，不更改这些 staging 来源 |
+| 2026-11-06 07:59:40 UTC | PRD-93 部分安全修订审查 | Codex `01a1afd8-fdb9-7c32-ba7a-0e6506787bdb`；审查快照与工作树完整 diff 比较 | 对角色 FD、时限、integration 失败处理及阻断文档的限定范围审查 PASS，无实质 P0/P1/P2；独立复现 fake 写入后回读失败，确认 helper 返回 2 且模拟值仍为新值 | 此 PASS 不代表 PRD-93 整卡验收：旧/新固定根校验、兼容旧 root 的轮换与失败恢复、远端登记回读和新 wrapper 验证均未完成；先前 staging 重连失败根因未明，精确提交 CI 及当次授权仍待完成。完整 integration 的显式退出码重跑与 33 组计数见上两行 |
 
 ## 完成判据
 

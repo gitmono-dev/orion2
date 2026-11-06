@@ -154,9 +154,21 @@ Before the Environment read, the entrypoint also compares `gh-as.sh`,
 `pread-token.py`, `check-ci-green.sh`, `check-release-pins.sh`,
 `release-root.sh` and its own blob and on-disk SHA-256 with the expected pin
 tree. Hostile working-directory tools, a lying gh-as or checker, and a modified
-wrapper cannot substitute self-attestation for this external root. Dirty or
-writable old roots fail before credentials. Rotation still uses only the old
-root's helper, so a candidate wrapper cannot register itself.
+wrapper cannot substitute self-attestation for this external root. The wrapper
+fixtures reject a dirty or writable pin root before credential access; they do
+not establish the safety of the old-root rotation procedure.
+
+PRD-93 rotation is blocked. The PRD-86 helper at the historically recorded pin
+cannot satisfy the read and variable role environment requirements in one
+invocation. The withdrawn rotation command also lacked sufficient independent
+checkout and tool verification and could not establish the pin's state after a
+failed write or readback. A timed-out write may already have taken effect, and
+an attempted restoration can also fail or race with a delayed write. Until an
+authoritative outcome is established, the pin state is indeterminate and no
+old-pin preservation can be claimed. Do not use that command. A reviewed,
+bounded recovery and rotation procedure must be established before any
+authorized attempt. The current host root and Environment pin have not been
+verified by this analysis.
 
 Run `check-release-pins.sh --pin-impersonation-fixtures` for the positive path
 and seven impersonation/rotation cases. Run
@@ -166,16 +178,22 @@ five-token `bash -euo pipefail -c` wrapper, run `bash -n` on the decoded script,
 and enforce the operator gate and `libra cat-file -p`. Negative fixtures cover
 unbalanced quotes, non-five-token wrappers and missing `-p`.
 
-`rotate-release-pin.sh` runs only from the previous fixed root. The new root is
-an input to validate, never a source of executable registration tools. Both the
-CI-gated registration and its readback use the old root's gh-as. The CI, variable
-and read invocations each clear the other two role descriptors. A candidate
-helper cannot register its own root.
+The current checkout's `rotate-release-pin.sh` uses the previous root's gh-as
+for registration and readback, and treats the new root as input. It requires
+distinct, canonical read and variable descriptor numbers, validates an optional
+dispatch descriptor, and closes the other named role descriptors in each child
+before clearing their environment variables. Each CI or gh-as call has a
+30-second deadline and a five-second forced-kill grace period; the host must
+bound the whole invocation and prevent unlisted credential descriptors from
+being inherited. This helper and its fixtures do not fix or validate the helper
+in the historically pinned PRD-86 commit.
 
 Run `with-release-pins.sh --offline-fixtures` and
 `rotate-release-pin.sh --offline-fixtures` to verify fixed-path execution,
 unchanged working directories, old-root-only registration and candidate
-rejection without credentials or Environment access.
+rejection without credentials or Environment access. The rotation fixtures also
+check actual child descriptor closure, optional dispatch, invalid or reused
+FDs, and a shortened timeout against a process that ignores TERM.
 
 ## Credential boundary
 

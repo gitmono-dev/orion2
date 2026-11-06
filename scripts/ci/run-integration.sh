@@ -153,6 +153,7 @@ run_step roundtrip "${SCRIPTS}/object-roundtrip.sh"
 run_step pin-root-path-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --pin-root-path-fixtures
 run_step pin-root-checkout-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --pin-root-checkout-fixtures
 run_step pin-impersonation-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --pin-impersonation-fixtures
+run_step release-pin-rotation-fixtures "${ROOT}/scripts/deploy/rotate-release-pin.sh" --offline-fixtures
 run_step release-command-contract "${ROOT}/scripts/deploy/check-release-pins.sh" --command-contract "${ROOT}/docs/plan/plan-20261030-production-rollout.md"
 run_step generic-root-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --generic-root-fixtures
 
@@ -237,7 +238,12 @@ if (( ORIG == 0 )); then
   set +o pipefail
   set -e
 fi
-python3 "${ROOT}/scripts/ci/sanitize.py" --root "${ROOT}" "${WRAPPER_LOG}"
+if [[ -f "${WRAPPER_LOG}" ]]; then
+  python3 "${ROOT}/scripts/ci/sanitize.py" --root "${ROOT}" "${WRAPPER_LOG}"
+elif (( ORIG == 0 )); then
+  echo "missing with-run lifecycle log" >&2
+  ORIG=1
+fi
 
 set +e
 "${SCRIPTS}/isolation-test.sh"
