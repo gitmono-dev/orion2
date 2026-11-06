@@ -437,13 +437,6 @@ if [[ "${MODE}" == "reconnect" ]]; then
     tail -40 "${WORK}/reconnect.log" >&2 || true
     fail "staging worker did not reconnect and complete within the configured limit"
   fi
-  LEASE_COUNT="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
-    psql -U orion2 -d "${STAGING_DB}" -tAc \
-    "SELECT count(*) FROM dispatch_leases WHERE attempt_id = '${ATTEMPT_ID}' AND lease_id = '${LEASE_ID}'")"
-  SESSION_COUNT="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
-    psql -U orion2 -d "${STAGING_DB}" -tAc \
-    "SELECT count(*) FROM worker_sessions WHERE environment_id = 'env01' AND worker_id = '${WORKER_ID}'")"
-  [[ "${LEASE_COUNT}" == "1" && "${SESSION_COUNT}" -gt 1 ]] || fail "reconnect duplicated the lease or did not create a replacement session"
   verified=""
   for _ in $(seq 1 60); do
     state="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
@@ -456,6 +449,13 @@ if [[ "${MODE}" == "reconnect" ]]; then
     sleep 0.25
   done
   [[ "${verified}" == "1" ]] || fail "reconnected task did not complete with one lease and bounded output"
+  LEASE_COUNTS="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+    psql -U orion2 -d "${STAGING_DB}" -tAc \
+    "SELECT count(*) || '|' || count(*) FILTER (WHERE lease_id = '${LEASE_ID}') FROM dispatch_leases WHERE attempt_id = '${ATTEMPT_ID}'")"
+  SESSION_COUNT="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+    psql -U orion2 -d "${STAGING_DB}" -tAc \
+    "SELECT count(*) FROM worker_sessions WHERE environment_id = 'env01' AND worker_id = '${WORKER_ID}'")"
+  [[ "${LEASE_COUNTS}" == "1|1" && "${SESSION_COUNT}" -gt 1 ]] || fail "reconnect duplicated the lease or did not create a replacement session"
   check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
   printf 'staging worker reconnect lease=unique\n'
   printf 'staging worker reconnect smoke ok\n'
