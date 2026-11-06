@@ -6965,7 +6965,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** done / complete
+**Lifecycle / Acceptance:** remote-pending / 空
 
 **Description:** 为 `release-root.sh --check-root <root> --expected-head <sha>` 交付通用实现与独立 fixture，覆盖 release、resolver 与 installed 工具根。
 
@@ -6978,12 +6978,13 @@
 | 原版真實 clone 與六類拒絕通過；顯式 fixture owner 使用真實 UID | 2026-11-04 `scripts/deploy/check-release-pins.sh --generic-root-fixtures` 輸出 `generic root fixtures ok: 7` |
 | 原版 `bash -n`、既有 pin-root path fixtures、介面調用快照與 `run-integration.sh` 離線門通過；fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查全通過 | 2026-11-04 PRD-103 focused gate；RUN_ID `p103-int-20261104t074851z`；`evidence ok` |
 | 守门修复、历史 CI 与精确提交 CI 的结果 | 见下方「实施证据汇总」中的 PRD-103 记录 |
+| 后续发现 status 配置可隐藏未跟踪文件或让干净 checkout 输出分支头，守门已重开 | 见下方「实施证据汇总」中的 PRD-103 回归记录；本次修复的精确提交 CI 尚待完成 |
 
 **Acceptance criteria:**
 
-- [x] 合法 absolute non-symlink、root-owned、clean detached 且 HEAD 相等的 root 通过。
+- [ ] 合法 absolute non-symlink、root-owned、clean detached 且 HEAD 相等的 root 通过。
 - [x] HEAD 与 `--expected-head` 不符在工具执行前拒绝。
-- [x] dirty root 在工具执行前拒绝。
+- [ ] dirty root 在工具执行前拒绝。
 - [x] attached HEAD 在工具执行前拒绝。
 - [x] symlink root 在工具执行前拒绝。
 - [x] 非授权 owner 的 root 在工具执行前拒绝。
@@ -6991,7 +6992,7 @@
 
 **Verification:**
 
-- [x] `scripts/deploy/check-release-pins.sh --generic-root-fixtures` 退出码 0，执行合法根、六类拒绝及路径别名与查询失败回归；checkout fixture 检查真实 wrapper 的 GH 读取前拒绝，支持 host root-owned 与显式 fixture owner 两种真实模式。
+- [x] `scripts/deploy/check-release-pins.sh --generic-root-fixtures` 退出码 0，执行合法根、六类拒绝及路径别名、查询失败与超时、隐藏未跟踪文件和显示分支头的配置回归；顶层、已跟踪目录内及仅含嵌套仓库元数据的未跟踪目录均被拒绝；checkout fixture 检查真实 wrapper 的 GH 读取前拒绝，支持 host root-owned 与显式 fixture owner 两种真实模式。
 - [x] `bash -n scripts/deploy/release-root.sh scripts/deploy/check-release-pins.sh` 通过，`scripts/ci/run-integration.sh` 包含该离线门，接口快照与所有 `--check-root` 调用一致。
 
 **Full-suite trigger:** T-2：通用 root checkout 守门。
@@ -7014,7 +7015,7 @@
 
 **Security and privacy:** root 与全部祖先必须满足授权 owner/权限，禁止用 caller HEAD 代替 expected SHA。
 
-**Performance budget:** 只检查固定 root 的有限祖先，不递归工作树。
+**Performance budget:** root/祖先的权限检查只访问有限祖先，不递归检查权限。验证 checkout 是否干净需要 Libra status 扫描工作树，`--untracked-files=all` 可能递归枚举未跟踪内容；状态检查只用静默退出码，限时 30 秒并在 5 秒后强杀。Libra 内部仍会按 checkout 规模使用资源，host 必须限制 checkout 规模并为授权调用设置超时。此处明确修正原先「不递归工作树」的预算，原因见实施证据汇总。
 
 **Estimated scope:** S
 
@@ -7565,7 +7566,17 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-10-31 13:21:33 UTC | PRD-06 | `python3 scripts/deploy/check-config.py`；`with-run.sh cargo test -p orion-server --test production_bootstrap -- --ignored --test-threads=1 prd06_` | `config ok`；prd06_* 1 passed、0 failed | RUN_ID `prd-06-20261031t132014z`；正式进程仅以四个 secret 文件启动，pool 默认 10、合法 2–50，明文 env、缺失与多行文件均拒绝且诊断脱敏；`connect` 保持默认兼容，锁不占普通 pool，secret 文件清理完成。Acceptance 为 remote-pending |
 | 2026-11-06 02:36:59 UTC | PRD-103 守门修复 | `bash -n`；generic/root checkout/path/impersonation fixtures；fmt、clippy、workspace test/build；black-box、完整 integration、collect/check evidence | 全部退出码 0；先前版本完整 integration `evidence ok`，更新后的 focused fixtures 為 generic 16、registered root 7、checkout 10、path 8、impersonation 8 | RUN_ID `p103fix-20261106t0222z`；Codex 首轮发现两项 P1，第二轮 PASS 并列出重复 gate 与文档 P2，随后已修复并重跑 focused fixtures；该次完整 integration 在最后一轮小修复前执行 |
 | 2026-11-06 03:13:43 UTC | PRD-103 CI 历史 | [41796545927](https://github.com/gitmono-dev/orion2/actions/runs/41796545927)、[41798902777](https://github.com/gitmono-dev/orion2/actions/runs/41798902777)、[41799723130](https://github.com/gitmono-dev/orion2/actions/runs/41799723130)、[41800952489](https://github.com/gitmono-dev/orion2/actions/runs/41800952489)、[41804970186](https://github.com/gitmono-dev/orion2/actions/runs/41804970186) | 前四次依次因缺少 Libra、Git checkout 来源以及两次 fixture 身份问题失败；最后一次 completed/success，原版 generic fixture 为 7 | 成功提交 `68ffd457eeab6dc609f631835995257d006c9c10` 包含 PRD-93 实作及 fixture 身份修复；不以旧版成功替代本次修复 CI |
-| 2026-11-06 03:13:43 UTC | PRD-103 最终验证与 D 组 | 完整 integration、collect/check evidence；[CI run 42152770294](https://github.com/gitmono-dev/orion2/actions/runs/42152770294) | 本机最终版本 `evidence ok`；远端唯一 main push run completed/success，`pt01` 的 integration、collect、check 与 upload 全成功；远端 generic 16、registered root 7、checkout 10、path 8、impersonation 8 | 实现提交 `554b98e41e449530ddc9c7a429581c91b020a07f`；本机 RUN_ID `p103fix2-20261106t0238z`，测试资源及临时产物已清理；真实不可读目录使 `libra status` 返回 128、guard 返回 2；Codex review `01a1aeb8-812d-7162-b697-01225cdaf166` PASS；done/complete |
+| 2026-11-06 03:13:43 UTC | PRD-103 前次修复验证与 D 组 | 完整 integration、collect/check evidence；[CI run 42152770294](https://github.com/gitmono-dev/orion2/actions/runs/42152770294) | 本机当时的修复版本 `evidence ok`；远端唯一 main push run completed/success，`pt01` 的 integration、collect、check 与 upload 全成功；远端 generic 16、registered root 7、checkout 10、path 8、impersonation 8 | 实现提交 `554b98e41e449530ddc9c7a429581c91b020a07f`；本机 RUN_ID `p103fix2-20261106t0238z`，测试资源及临时产物已清理；真实不可读目录使 `libra status` 返回 128、guard 返回 2；Codex review `01a1aeb8-812d-7162-b697-01225cdaf166` PASS；当时标记 done/complete，后续回归见下一行 |
+| 2026-11-06 03:53:00 UTC | PRD-103 未跟踪文件回归 | 隔离 checkout 设置 `status.showUntrackedFiles=no`；generic、registered root 与既有 pin fixtures；`bash -n` | 修复前 status 隐藏未跟踪文件且新增 generic fixture 失败；显式 `--untracked-files=all` 后 generic 17、registered root 8、checkout 10、path 8、impersonation 8 与 command contract 37 通过 | Codex 在 PRD-92 审查 `01a1aef1-68e5-7f51-9b91-b1d600447092` 提出 P1；该阶段修复获 Codex `01a1aefe-5044-7b50-9087-b219a7509c3d` PASS；完整 integration、collect/check evidence `evidence ok`，RUN_ID `p103-untracked-20261106t0350z`，资源及临时产物已清理；之后另发现分支头配置问题 |
+| 2026-11-06 04:03:50 UTC | PRD-103 status 分支头回归 | 隔离 checkout 设置 `status.branch=true`；generic、registered root 与既有 pin fixtures；`bash -n` | 修复前干净 detached checkout 因分支头被拒绝，新增正向 fixture 失败；显式 `--no-branch` 后 generic 18、registered root 9、checkout 10、path 8、impersonation 8 与 command contract 37 通过 | 双配置修复获 Codex `01a1af08-00b6-7380-acd0-2a4b8627b0fd` PASS；随后加强 fixture 以同时设置两项配置，并在隔离全局配置下重新通过 generic 18、registered root 9；最终 diff 与精确提交 CI 尚待验证，保持 remote-pending |
+| 2026-11-06 04:07:39 UTC | PRD-103 原收口 CI | [CI run 42156070519](https://github.com/gitmono-dev/orion2/actions/runs/42156070519) | `orion2 CI` 的 main push completed/success，headSha `7c5424eef0e4d899da693a0fce7204bc9ffe9953` | 原收口文档提交；后续发现状态配置回归，本卡已重开，不以该 run 替代新修复的 CI |
+| 2026-11-06 04:16:24 UTC | PRD-103 普通未跟踪模式尝试 | 隔离 checkout 同时设置两项 status 配置；顶层与已跟踪目录内的嵌套未跟踪目录；隔离全局配置；`bash -n` | `--untracked-files=normal --no-branch` 的普通文件场景 generic 20、registered root 11 通过；Codex `01a1af13-3a39-7c83-bb94-75cf4710365e` PASS，但之后发现漏检，见下一行 | 前一 `all` 版本 RUN_ID `p103-status-20261106t0403z` 及 normal 版本 RUN_ID `p103-normal-20261106t0415z` 的完整 integration、collect/check evidence 均为 `evidence ok`，资源及临时产物已清理；均不代表之后的修复 |
+| 2026-11-06 04:24:18 UTC | PRD-103 嵌套仓库元数据回归与预算修正 | 隔离 checkout 中仅创建未跟踪的 `nested/.libra/marker`；generic、registered root、pin 与 command contract fixtures | normal 模式 status 为空且 guard 错误放行，新增 fixture 先失败；恢复 `--untracked-files=all --no-branch` 后 generic 21、registered root 12、checkout 10、path 8、impersonation 8 与 command contract 37 通过；隔离全局配置亦通过 | 为准确拒绝未跟踪嵌套 checkout，Libra 必须扫描工作树，可能递归枚举内容；原预算的完全不递归与该验收冲突，已明确将有界祖先权限检查与 checkout 状态扫描区分；后续静默及超时修复见下一行 |
+| 2026-11-06 04:30:31 UTC | PRD-103 静默状态与超时 | 隔离 clean/dirty status；generic、registered root、pin 与 command contract fixtures；缩短计时的 timeout fixture | 静默 status 对 clean 返回 0、对仅含嵌套元数据的 dirty root 返回 1；generic 22、registered root 13、checkout 10、path 8、impersonation 8 与 command contract 37 通过；两处 guard 的超时均拒绝 | 两处固定 `timeout` 30 秒、TERM 后 5 秒强杀，不将状态清单读入 shell；fixture 验证生产 timeout 参数并用真实短超时触发拒绝。Libra 内部扫描资源仍随 checkout 规模变化，host 必须限制规模；最终实现待 review、完整集成及精确提交 CI |
+| 2026-11-06 04:34:46 UTC | PRD-103 工作区测试失败 | fmt、clippy、workspace build/test，与另一 integration 并发 | fmt、clippy、build 通过；`orion-logs` 的 workspace build 测试中链接器被 signal 9 终止，workspace test 失败 | 后台 shell 错误输出了成功标记，不能作为通过证据；待集成结束后串行重跑，并独立核对测试结果 |
+| 2026-11-06 04:40:23 UTC | PRD-103 守门与预算复审 | Codex 独立审查 `01a1af21-8be7-79a1-a134-207e7f7c5cd0`；完整 integration、collect/check evidence | Codex PASS；先前版本 integration 为 `evidence ok`，清理检查通过 | RUN_ID `p103-full-20261106t0426z` 的 fixture 在最终静默状态与超时修改前执行，不能作为最终实现的完整集成证据；临时产物已清理，最终 diff 与精确提交 CI 仍待验证 |
+| 2026-11-06 04:41:55 UTC | PRD-103 串行工作区重验 | fmt、clippy、workspace build/test | 四项均退出 0；检查日志无 `test result: FAILED`、`error: test failed` 或编译错误 | 设置 `CARGO_BUILD_JOBS=2`、`RUST_TEST_THREADS=2` 并在其他耗资源任务完成后依次运行；保留前次 signal 9 失败记录，最终 integration 与精确提交 CI 待完成 |
+| 2026-11-06 04:52:09 UTC | PRD-103 最终工作树集成 | black-box wrapper、完整 integration、collect/check evidence、资源清理；shell 语法、ignore 同步与 workflow 校验 | 各阶段退出 0，`evidence ok`；generic 22、registered root 13、checkout 10、path 8、impersonation 8、command contract 37；生命周期与隔离检查通过 | RUN_ID `p103-final-20261106t0442z`，使用当前未提交工作树及本机 Libra 0.30.155；测试容器与临时产物已清理。最终 diff 复审和固定 Libra 版本的精确 main push CI 尚待完成，本卡保持 remote-pending |
 
 ## 完成判据
 

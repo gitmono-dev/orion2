@@ -56,8 +56,7 @@ case "${1:-}" in
     fi
     [[ "${EXPECTED_HEAD}" =~ ${SHA_PATTERN} ]] || fail
     check_permissions "${ROOT}" "${EXPECTED_OWNER}"
-    STATUS="$(cd "${ROOT}" && libra status --short)" || fail
-    [[ -z "${STATUS}" ]] || fail
+    (cd "${ROOT}" && timeout --signal=TERM --kill-after=5s 30s libra status --quiet --exit-code --no-branch --untracked-files=all) || fail
     if (cd "${ROOT}" || exit 2; libra symbolic-ref -q HEAD >/dev/null 2>&1); then
       fail
     else

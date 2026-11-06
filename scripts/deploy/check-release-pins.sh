@@ -16,6 +16,9 @@ write_libra_failure_fixture() {
   cat > "${bin}/libra" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${FIXTURE_LIBRA_FAILURE:-}" == status-slow && "${1:-}" == status ]]; then
+  exec sleep 60
+fi
 if [[ "${FIXTURE_LIBRA_FAILURE:-}" == "${1:-}" ]]; then
   exit 128
 fi
@@ -52,13 +55,12 @@ assert_blob() {
 }
 
 assert_root() {
-  local root="$1" expected_sha="$2" canonical status actual_sha
+  local root="$1" expected_sha="$2" canonical actual_sha
   validate_sha "${expected_sha}"
   [[ "${root}" == /* && -d "${root}" && ! -L "${root}" ]] || fail
   canonical="$(realpath -e -- "${root}")" || fail
   [[ "${root}" == "${canonical}" ]] || fail
-  status="$(cd "${root}" && libra status --short)" || fail
-  [[ -z "${status}" ]] || fail
+  (cd "${root}" && timeout --signal=TERM --kill-after=5s 30s libra status --quiet --exit-code --no-branch --untracked-files=all) || fail
   if (cd "${root}" || exit 2; libra symbolic-ref -q HEAD >/dev/null 2>&1); then
     fail
   else
@@ -420,12 +422,46 @@ SH
   }
 
   (assert_root "${work}/valid" "${expected}")
+  # A configured branch header must not make a clean checkout appear dirty.
+  (cd "${work}/valid" && libra config status.branch true)
+  [[ -n "$(cd "${work}/valid" && libra status --short --untracked-files=normal)" ]] || fail
+  [[ -z "$(cd "${work}/valid" && libra status --short --no-branch --untracked-files=normal)" ]] || fail
+  "${checker}" --check-root "${work}/valid" --expected-head "${expected}" --expected-owner "${owner}"
+  (assert_root "${work}/valid" "${expected}")
+  (cd "${work}/valid" && libra config unset status.branch)
   reject_generic_root "${work}/valid" "${other_sha}" "${owner}"
   reject_registered_root "${work}/valid" "${other_sha}"
   printf 'dirty\n' > "${work}/valid/untracked"
   reject_generic_root "${work}/valid" "${expected}" "${owner}"
   reject_registered_root "${work}/valid" "${expected}"
+  # The guard must override both status settings when untracked files are hidden.
+  (cd "${work}/valid" && libra config status.branch true && libra config status.showUntrackedFiles no)
+  [[ -z "$(cd "${work}/valid" && libra status --short --no-branch)" ]] || fail
+  [[ -n "$(cd "${work}/valid" && libra status --short --no-branch --untracked-files=normal)" ]] || fail
+  reject_generic_root "${work}/valid" "${expected}" "${owner}"
+  reject_registered_root "${work}/valid" "${expected}"
   rm -f -- "${work}/valid/untracked"
+  mkdir -p "${work}/valid/untracked-dir/nested"
+  printf 'dirty\n' > "${work}/valid/untracked-dir/nested/file"
+  [[ -n "$(cd "${work}/valid" && libra status --short --no-branch --untracked-files=normal)" ]] || fail
+  reject_generic_root "${work}/valid" "${expected}" "${owner}"
+  reject_registered_root "${work}/valid" "${expected}"
+  rm -rf -- "${work}/valid/untracked-dir"
+  mkdir -p "${work}/valid/scripts/deploy/untracked-dir/nested"
+  printf 'dirty\n' > "${work}/valid/scripts/deploy/untracked-dir/nested/file"
+  [[ -n "$(cd "${work}/valid" && libra status --short --no-branch --untracked-files=normal)" ]] || fail
+  reject_generic_root "${work}/valid" "${expected}" "${owner}"
+  reject_registered_root "${work}/valid" "${expected}"
+  rm -rf -- "${work}/valid/scripts/deploy/untracked-dir"
+  # Libra normal mode can hide an untracked metadata-only nested repository.
+  mkdir -p "${work}/valid/nested-metadata/.libra"
+  printf 'fixture\n' > "${work}/valid/nested-metadata/.libra/marker"
+  [[ -z "$(cd "${work}/valid" && libra status --short --no-branch --untracked-files=normal)" ]] || fail
+  [[ -n "$(cd "${work}/valid" && libra status --short --no-branch --untracked-files=all)" ]] || fail
+  reject_generic_root "${work}/valid" "${expected}" "${owner}"
+  reject_registered_root "${work}/valid" "${expected}"
+  rm -rf -- "${work}/valid/nested-metadata"
+  (cd "${work}/valid" && libra config unset status.showUntrackedFiles && libra config unset status.branch)
   cp "${work}/valid/scripts/deploy/release-root.sh" "${work}/original-root.sh"
   printf 'dirty\n' >> "${work}/valid/scripts/deploy/release-root.sh"
   reject_generic_root "${work}/valid" "${expected}" "${owner}"
@@ -454,8 +490,9 @@ SH
   mv "${work}/writable/valid" "${work}/valid"
   reject_generic_root "${work}/valid/" "${expected}" "${owner}"
 
-  export FIXTURE_REAL_LIBRA
+  export FIXTURE_REAL_LIBRA FIXTURE_REAL_TIMEOUT
   FIXTURE_REAL_LIBRA="$(command -v libra)"
+  FIXTURE_REAL_TIMEOUT="$(command -v timeout)"
   write_libra_failure_fixture "${work}/bin"
   export PATH="${work}/bin:${PATH}"
   export FIXTURE_LIBRA_FAILURE=status
@@ -464,8 +501,24 @@ SH
   FIXTURE_LIBRA_FAILURE=symbolic-ref
   reject_generic_root "${work}/valid" "${expected}" "${owner}"
   reject_registered_root "${work}/valid" "${expected}"
+  # Keep the production timeout contract, but shorten its duration in fixtures.
+  cat > "${work}/bin/timeout" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "${1:-}" == --signal=TERM && "${2:-}" == --kill-after=5s && "${3:-}" == 30s ]] || exit 97
+printf 'timeout\n' >> "${FIXTURE_TIMEOUT_CALLS}"
+shift 3
+exec "${FIXTURE_REAL_TIMEOUT}" --signal=TERM --kill-after=1s 0.1s "$@"
+SH
+  chmod 0755 "${work}/bin/timeout"
+  export FIXTURE_TIMEOUT_CALLS="${work}/timeout-calls"
+  FIXTURE_LIBRA_FAILURE=status-slow
+  reject_generic_root "${work}/valid" "${expected}" "${owner}"
+  reject_registered_root "${work}/valid" "${expected}"
+  [[ "$(wc -l < "${FIXTURE_TIMEOUT_CALLS}")" == 2 ]] || fail
+  rm -f -- "${work}/bin/timeout"
   unset FIXTURE_LIBRA_FAILURE
-  printf 'registered root fixtures ok: 7\n'
+  printf 'registered root fixtures ok: 13\n'
 
   if [[ "${owner}" == 0 ]]; then
     "${checker}" --check-root "${work}/valid" --expected-head "${expected}"
@@ -474,7 +527,7 @@ SH
     "${checker}" --check-root "${work}/valid" --expected-head "${expected}" >/dev/null 2>&1 || rc=$?
     [[ "${rc}" == 2 ]] || fail
   fi
-  printf 'generic root fixtures ok: 16\n'
+  printf 'generic root fixtures ok: 22\n'
 }
 
 command_contract() {

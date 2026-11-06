@@ -99,8 +99,16 @@ checkout gate used by release, resolver and installed-tool verifiers. Before a
 verifier runs, the root must pass the same path and permission checks, be clean
 and detached, and have exactly the expected HEAD. The input must be a canonical
 absolute path: aliases, symlink components and trailing slashes are rejected.
-Failed status or HEAD queries also reject the checkout. Production defaults to
-owner UID 0. Fixtures may append `--expected-owner <uid>` with their real UID;
+Failed status or HEAD queries also reject the checkout. The generic and
+registered-root gates explicitly request all untracked files and suppress the
+branch header, overriding Libra's `status.showUntrackedFiles` and `status.branch`
+settings. Full reporting is necessary because normal mode can hide a nested
+metadata-only checkout. The gates use a quiet status exit code, with a 30-second
+deadline and a five-second forced-kill grace period. Status may recursively scan
+untracked contents and use memory proportional to the checkout, so the host must
+bound the checkout size and the authorized invocation. Production defaults to
+owner UID 0.
+Fixtures may append `--expected-owner <uid>` with their real UID;
 the root itself must have that exact owner, and its ancestors must be owned by
 root or that UID. This is a test boundary, not an ambient production override.
 
