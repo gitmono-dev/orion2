@@ -168,7 +168,6 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 if [[ "${healthy}" != "1" ]]; then
-  tail -40 "${WORK}/server.log" >&2 || true
   fail "staging server did not become ready"
 fi
 
@@ -268,6 +267,26 @@ if "Bearer " in text:
     raise SystemExit("staging worker log contains an authorization header")
 if "orion2 staging protocol output" in text:
     raise SystemExit("staging worker log contains a payload")
+PY
+}
+
+print_reconnect_diagnostics() {
+  python3 - "$1" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+try:
+    lines = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
+except OSError:
+    raise SystemExit("staging reconnect diagnostics unavailable")
+pattern = re.compile(
+    r"staging reconnect attempt=([1-5]) stage="
+    r"(connect_or_upgrade|register_send|assignment|assignment_mismatch|attempt_timeout)"
+)
+matches = [match for line in lines if (match := pattern.fullmatch(line))]
+for match in matches[-5:]:
+    print(f"staging reconnect attempt={match.group(1)} stage={match.group(2)}")
 PY
 }
 
@@ -383,10 +402,10 @@ fi
 if [[ "${MODE}" == "reconnect" ]]; then
   create_task
   ATTEMPT_ID="$(cat "${WORK}/attempt-id")"
-  export ORION_STAGING_RECONNECT_MAX=5 ORION_STAGING_RECONNECT_DELAY_MS=100
+  export ORION_STAGING_RECONNECT_MAX=5 ORION_STAGING_RECONNECT_DELAY_MS=2000
   ORION_STAGING_CA_FILE="${WORK}/ca/ca.crt" ORION_STAGING_JWT_FD=3 \
     timeout 120 "${WORKER_BIN}" reconnect 3<"${WORK}/secrets/valid.token" \
-    >"${WORK}/reconnect.log" 2>&1 &
+    >>"${WORK}/reconnect.log" 2>&1 &
   CLIENT_PID=$!
   running=""
   for _ in $(seq 1 80); do
@@ -433,8 +452,8 @@ if [[ "${MODE}" == "reconnect" ]]; then
   set -e
   CLIENT_PID=""
   check_log "${WORK}/secrets/valid.token" "${WORK}/reconnect.log"
+  print_reconnect_diagnostics "${WORK}/reconnect.log"
   if [[ "${CLIENT_RC}" != "0" ]]; then
-    tail -40 "${WORK}/reconnect.log" >&2 || true
     fail "staging worker did not reconnect and complete within the configured limit"
   fi
   verified=""
@@ -536,7 +555,6 @@ if [[ "${MODE}" == "recovery" ]]; then
     sleep 1
   done
   if [[ "${healthy}" != "1" ]]; then
-    tail -40 "${WORK}/server.log" >&2 || true
     fail "TTL-stop server did not become ready after restart"
   fi
   run_client "${WORK}/secrets/valid.token" "${WORK}/ca/ca.crt" "${WORK}/ttl-recovery.log" 3 secure

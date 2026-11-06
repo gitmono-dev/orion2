@@ -109,13 +109,33 @@ protocol Ping/Pong frames do not trigger that business message. The smoke reads
 the lease before the first business heartbeat to prove Ping/Pong leaves its
 expiry unchanged, then verifies the 20-second heartbeat extends it.
 
-After the first renewal, the smoke restarts the TLS proxy. The worker makes at
-most five reconnect attempts with a 100 ms delay and a 10-second bound per
-attempt. A replacement connection must register and receive the same task,
-attempt and lease identifiers; a different assignment is rejected. The worker
-resumes with a business heartbeat and finishes with one output, target success
-and complete. The smoke checks a replacement session, exactly one lease row and
-the same bounded buffers used by the protocol mode.
+After the first renewal, the smoke restarts the TLS proxy. The worker defaults to
+at most five reconnect attempts, with a two-second delay before each attempt and
+a 10-second bound per attempt. `ORION_STAGING_RECONNECT_DELAY_MS` can set the
+delay to 10–2000 ms; the reconnect smoke explicitly uses 2000 ms. The worker
+bounds its reconnect protocol to 120 seconds, and the smoke separately applies a
+120-second timeout to the worker process. When invoked through `with-run.sh`,
+the outer command has a separate timeout, defaulting to 1800 seconds and
+configurable up to 3600 seconds. These are upper bounds, not a guarantee that a
+proxy will recover within a particular time. The separate TTL recovery smoke
+retains its explicit 100 ms retry delay.
+
+Each completed failed reconnect attempt reports only its bounded attempt number
+and a fixed stage: connection or upgrade, local Register send, assignment wait
+or decoding, assignment mismatch, or attempt timeout. An overall timeout can
+cancel an attempt before its outcome is logged. A successful local Register send
+is not a server acknowledgement. The reconnect diagnostic output contains at
+most five allowlisted lines and excludes raw worker errors and frames. Server
+startup failures report fixed reasons without forwarding the server log, both
+on initial startup and after the TTL recovery restart. A replacement connection
+must receive the same task, attempt and lease identifiers; a different assignment
+is rejected. The worker resumes with a business heartbeat and finishes with one
+output, target success and complete. The smoke checks a replacement session,
+exactly one lease row and the same bounded buffers used by the protocol mode.
+The ignored integration test stops its run-scoped proxy, observes a failed
+attempt, holds the proxy stopped for at least two seconds, then adds a three-second
+startup delay before restarting it. This is an isolated test, not production
+evidence.
 
 ```bash
 export RUN_ID="prd-48-$(date -u +%Y%m%dt%H%M%Sz)"

@@ -103,11 +103,11 @@ impl Config {
             return Err(fail("staging reconnect limit must be 1..5"));
         }
         let reconnect_delay_ms = std::env::var("ORION_STAGING_RECONNECT_DELAY_MS")
-            .unwrap_or_else(|_| "100".to_owned())
+            .unwrap_or_else(|_| "2000".to_owned())
             .parse::<u64>()
             .map_err(|_| fail("staging reconnect delay is invalid"))?;
-        if !(10..=1000).contains(&reconnect_delay_ms) {
-            return Err(fail("staging reconnect delay must be 10..1000ms"));
+        if !(10..=2000).contains(&reconnect_delay_ms) {
+            return Err(fail("staging reconnect delay must be 10..2000ms"));
         }
         Ok(Self {
             connect_addr,
@@ -472,17 +472,44 @@ async fn heartbeat(config: &Config, socket: &mut ClientSocket) -> io::Result<()>
     .await
 }
 
+#[derive(Clone, Copy)]
+enum ReconnectFailure {
+    ConnectOrUpgrade,
+    RegisterSend,
+    Assignment,
+    AssignmentMismatch,
+    AttemptTimeout,
+}
+
+impl ReconnectFailure {
+    fn label(self) -> &'static str {
+        match self {
+            Self::ConnectOrUpgrade => "connect_or_upgrade",
+            Self::RegisterSend => "register_send",
+            Self::Assignment => "assignment",
+            Self::AssignmentMismatch => "assignment_mismatch",
+            Self::AttemptTimeout => "attempt_timeout",
+        }
+    }
+}
+
 async fn reconnect_once(
     config: &Config,
     tls: Arc<ClientConfig>,
     token: &str,
     expected: &(String, String, String, String),
-) -> io::Result<ClientSocket> {
-    let mut socket = websocket_connect(config, tls, token).await?;
-    register(config, &mut socket).await?;
-    let assignment = next_task(config, &mut socket).await?;
+) -> Result<ClientSocket, ReconnectFailure> {
+    let mut socket = websocket_connect(config, tls, token)
+        .await
+        .map_err(|_| ReconnectFailure::ConnectOrUpgrade)?;
+    register(config, &mut socket)
+        .await
+        .map_err(|_| ReconnectFailure::RegisterSend)?;
+    let assignment = next_task(config, &mut socket)
+        .await
+        .map_err(|_| ReconnectFailure::Assignment)?;
     if &assignment != expected {
-        return Err(fail("staging reconnect changed the task or lease"));
+        return Err(ReconnectFailure::AssignmentMismatch);
     }
     Ok(socket)
 }
@@ -495,16 +522,21 @@ async fn reconnect_with_limit(
 ) -> io::Result<ClientSocket> {
     for attempt in 0..config.reconnect_max {
         tokio::time::sleep(config.reconnect_delay).await;
-        match tokio::time::timeout(
+        let failure = match tokio::time::timeout(
             TIMEOUT,
             reconnect_once(config, tls.clone(), token, expected),
         )
         .await
         {
             Ok(Ok(socket)) => return Ok(socket),
-            Ok(Err(_)) | Err(_) if attempt + 1 < config.reconnect_max => continue,
-            Ok(Err(_)) | Err(_) => break,
-        }
+            Ok(Err(failure)) => failure,
+            Err(_) => ReconnectFailure::AttemptTimeout,
+        };
+        eprintln!(
+            "staging reconnect attempt={} stage={}",
+            attempt + 1,
+            failure.label()
+        );
     }
     Err(fail("staging reconnect limit exceeded"))
 }
