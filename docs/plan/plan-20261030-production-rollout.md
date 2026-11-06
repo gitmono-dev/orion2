@@ -4651,7 +4651,7 @@
 
 **Description:** 让长任务每 20 秒以业务 `WsMessage::Heartbeat` 续租，并在有界重连后恢复，不把协议 Ping/Pong 当续租。
 
-**执行阻断:** 先前完整整合中 `prd48_` 曾达到重连上限，真实根因未知；隔离故障注入另证实数据库清理失败可使旧 session 阻挡重连。FIX-01 的服务端清理修复已独立验收并通过精确提交 CI；受控停机另证实旧重试窗口可过早耗尽，当前修订正在验证，但不能断言该情况造成历史失败。原有失败仍须作出有证据的处置；租约唯一性部分检查点已完成复审与精确提交 CI，但不能替代本卡验收。下游已完成卡保留历史实现与 CI 记录，当前依赖及 M1 门槛未满足。
+**执行阻断:** 先前完整整合中 `prd48_` 曾达到重连上限，真实根因未知；隔离故障注入另证实数据库清理失败可使旧 session 阻挡重连。FIX-01 的服务端清理修复已独立验收并通过精确提交 CI；受控停机另证实旧重试窗口可过早耗尽，两秒延迟与诊断修订的部分检查点已完成复审并通过精确提交 CI，但不能断言该情况造成历史失败。原有失败仍须作出有证据的处置；租约唯一性部分检查点亦已完成复审与精确提交 CI，但不能替代本卡验收。下游已完成卡保留历史实现与 CI 记录，当前依赖及 M1 门槛未满足。
 
 **Out of scope:** 基础 WS 协议闭环由 PRD-58 承接；真实 runner 由 PT-05 承接。
 
@@ -4664,7 +4664,7 @@
 | 計數移至任務完成狀態驗證之後，隔離正例通過；注入額外 lease 的負例在原 lease 和替換 session 均存在時被拒絕，修訂後完整整合通過 | RUN_ID `p48-postcheck-20261106t0944z`、`p48-post-dupe-20261106t0945z`、`p48-post-int-20261106t0949z`；租約斷言部分檢查點的最終審查和精確提交 CI 見實施證據匯總，不代表本卡完成 |
 | 一次真實整合中的重連上限失敗仍未找到根因；靜態檢查另發現 session 清理失敗可能阻擋重連 | RUN_ID `p93-offline-20261106t0726z`；詳見下方實施證據匯總；未證明兩者有因果關係 |
 | 受控代理停機至少兩秒，舊的五次 100ms 設定耗盡；一秒延遲的中間修訂恢復原任務與唯一 lease，非白名單診斷未輸出 | RUN_ID `p48-before2-20261106t130510z`、`p48-final-20261106t130838z`；隨後根據 Codex 預審修訂為兩秒延遲，不能推斷先前自發失敗的原因 |
-| 兩秒延遲修訂在代理停止至少兩秒並額外延遲啟動三秒後恢復原 assignment，租約唯一性與診斷過濾檢查通過；直接 smoke 的伺服器啟動失敗不再轉印原始日誌 | RUN_ID `p48-slowstart-20261106t133239z`、`p48-privacy2-20261106t140418z-c19b`、`p48-directfinal-20261106t140531z-65e8`；本機未提交修訂，最終完整整合、復審與精確提交 CI 尚待完成，不代表本卡完成 |
+| 兩秒延遲修訂在代理停止至少兩秒並額外延遲啟動三秒後恢復原 assignment，租約唯一性與診斷過濾檢查通過；直接 smoke 的伺服器啟動失敗不再轉印原始日誌 | RUN_ID `p48-slowstart-20261106t133239z`、`p48-privacy2-20261106t140418z-c19b`、`p48-directfinal-20261106t140531z-65e8`；這些測試執行時為本機未提交修訂，後續完整整合與複審見實施證據匯總，不代表本卡完成 |
 | 重連上限為 5 次、100ms 間隔、每次 10 秒有界等待；WS buffer 有界，相同 active task 的冪等重送未報錯，三模式測試 3/3 通過 | RUN_ID `prd-48-modes-20261102t070140z`；歷史 reconnect 查詢未排除其他 lease 行 |
 | fmt、Clippy、workspace、black-box、整合、隔離、證據、workflow、proxy、signals、textfile、publish、node、stack、alerts、notify 與 logs 檢查通過；`production_bootstrap` 39/39、`production_healthcheck` 1/1、`staging_worker` 3/3 | RUN_ID `p48-int-20261102t070321z` |
 | 實作提交 `a687fd6affd4efe8cdb588fe2645dc640fa28bcb` 的遠端 orion2 CI 為 completed/success | [CI run 41405038194](https://github.com/gitmono-dev/orion2/actions/runs/41405038194) |
@@ -4673,7 +4673,7 @@
 
 - [x] 长任务每 20 秒发送业务 heartbeat 续租。
 - [x] 协议 Ping/Pong 不延长业务 lease。
-- [ ] WS 重连在配置上限内完成；既有整合失败的根因与 session 清理风险待处置。
+- [ ] WS 重连在配置上限内完成；FIX-01 已处置独立复现的 session 清理缺陷，既有自发整合失败仍待有证据的处置。
 - [ ] 重连后的续租不产生重复 lease 行；修订的离线验证、限定范围复审及精确提交 CI 已通过，本卡整体验收仍待完成。
 - [x] 重连后的 WS 队列保持有界。
 
@@ -7715,8 +7715,11 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-11-06 14:12:42 UTC | PRD-48 TTL 重启失败日志负例 | RUN_ID `p48-ttlprivacy-20261106t140951z-d3ed`；本机隔离 recovery smoke 与临时测试服务器包装 | 真实测试服务器先正常启动，按 TTL 流程停止后等待至少 61 秒，再注入重启失败；smoke 按预期退出 1，固定原因可见、非可信测试标记未输出，命名空间与临时目录清理通过 | 此负例未执行后续租约状态查询，仅证明本机受控日志路径，不是生产恢复或环境证据 |
 | 2026-11-06 14:22:21 UTC | PRD-48 日志修订后的隔离整合 | RUN_ID `p48-lastint-20261106t141232z-9250`；black-box wrapper、完整 integration、collect/check | 四阶段均退出 0；33 组结果非零且无失败，`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4，容量、lifecycle、isolation 与 evidence 检查通过；六个隔离命名空间和本次临时产物清理通过 | 验证对象为本机 `1959d0d8a174918b2eb2675f55216e74aebd8e49` 加当时未提交代码修订，并非该 SHA 的远端 CI。操作文档的超时说明在整合期间校正；此后按 Codex 意见继续修订，PRD-48 仍 blocked |
 | 2026-11-06 14:29:40 UTC | PRD-48 完整差异 Codex 复审 | Codex `01a1b13e-e891-73c2-bf66-bc31a70c48fb`；完整 569 行差异与复审后快照一致 | FAIL：P2 指出 Rust 测试包装的固定错误白名单遗漏三种任务创建和两种监听地址错误，可能使早期失败仅显示空原因；原日志转印修复和受控停机验证被认可 | 已将五个固定原因加入白名单并增加精确匹配负例；修订后须重新运行受影响测试、完整整合和 Codex 复审，不能将本次 FAIL 当作通过 |
-| 2026-11-06 14:32:51 UTC | PRD-48 Codex 意见修订的工作区检查 | 五项新增固定原因、精确匹配与非可信后缀负例；ignore sync、fmt、Clippy、build、workspace、black-box、workflow、命令契约和脚本语法 | 白名单单元测试 2/2；逐项盘点 reconnect 可达的 24 个固定 `fail`/`SystemExit` 原因均已覆盖。所有工作区命令退出 0；workspace 51 组、136 passed、0 failed；black-box 6/6，命令契约 36 个通过 | 不转印动态或原始错误；当时本机隔离完整整合、最终 Codex 复审及精确提交 CI 尚待完成 |
-| 2026-11-06 14:44:28 UTC | PRD-48 Codex 意见修订后的隔离整合 | RUN_ID `p48-reviewint-20261106t143432z-fe5d`；black-box wrapper、完整 integration、collect/check | 四阶段均退出 0；33 组结果非零且无失败，`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4，容量、lifecycle、isolation 与 evidence 检查通过；六个隔离命名空间和本次临时产物清理通过 | 验证对象为本机 `1959d0d8a174918b2eb2675f55216e74aebd8e49` 加未提交代码修订，并非该 SHA 的远端 CI；最终 Codex 复审和精确提交 CI 尚待完成，PRD-48 仍 blocked |
+| 2026-11-06 14:32:51 UTC | PRD-48 Codex 意见修订的工作区检查 | 五项新增固定原因、精确匹配与非可信后缀负例；ignore sync、fmt、Clippy、build、workspace、black-box、workflow、命令契约和脚本语法 | 白名单单元测试 2/2；逐项盘点 smoke 脚本自身在 reconnect 模式可达的 24 个固定 `fail`/`SystemExit` 原因均已覆盖。所有工作区命令退出 0；workspace 51 组、136 passed、0 failed；black-box 6/6，命令契约 36 个通过 | 不转印动态或原始错误；当时本机隔离完整整合、最终 Codex 复审及精确提交 CI 尚待完成 |
+| 2026-11-06 14:44:28 UTC | PRD-48 Codex 意见修订后的隔离整合 | RUN_ID `p48-reviewint-20261106t143432z-fe5d`；black-box wrapper、完整 integration、collect/check | 四阶段均退出 0；33 组结果非零且无失败，`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4，容量、lifecycle、isolation 与 evidence 检查通过；六个隔离命名空间和本次临时产物清理通过 | 验证对象为本机 `1959d0d8a174918b2eb2675f55216e74aebd8e49` 加未提交代码修订，并非该 SHA 的远端 CI；当时最终 Codex 复审和精确提交 CI 尚待完成，PRD-48 仍 blocked |
+| 2026-11-06 15:13:15 UTC | PRD-48 历史失败处置只读分析 | Codex `01a1b162-26e4-7492-8f8e-e65d7bc2e0c8`；原失败、基线复查及独立修复的既有记录 | 分析指出，现有证据不能证明原始自发失败已修复；三次基线复查未复现，受控停机和 FIX-01 不能证明原失败原因。计划要求对原失败作有证据的处置，并要求全量或集成暴露的失败修复，或用基线复现登记为既有失败 | 此为只读分析，不是整卡最终审查或风险豁免；不得以不明根因、受控负例或后续绿灯单独宣称原失败已修复，PRD-48 仍 blocked |
+| 2026-11-06 15:25:15 UTC | PRD-48 重连修订检查点复审与精确提交 CI | Codex `01a1b157-a6fa-7303-a5a9-02bb0a0c70e9`；[CI run 42238766763](https://github.com/gitmono-dev/orion2/actions/runs/42238766763) | 完整 599 行差异的限定范围审查 PASS，无实质 P0/P1/P2；签名提交 `afb8a6e46d4d1bfe2d57e8948ca5198caee9ba3f` 与审查快照一致。该 SHA 唯一 `orion2 CI` main push run、唯一 `pt01` job 及全部 21 个步骤均 completed/success | 此为离线修订的部分检查点，不代表 PRD-48 或 PRD-93 整卡验收，也不证明自发失败原因或生产、Environment 状态；本次证据补记另行审查 |
+| 2026-11-06 15:29:19 UTC | PRD-48 证据补记预审 | Codex `01a1b177-e377-7da3-8e84-b83536fc8cb0`；当时两文件完整差异 | 限定范围 PASS，无实质 P0/P1/P2；两项非阻断文字意见指出阻断说明未反映部分检查点已完成、验收条目未区分已修复的独立 session 缺陷与仍未处置的自发失败 | 已澄清两处文字，卡状态与未勾选验收保持不变；这些修订及本行在该次审查之后，最终完整差异须重新审查 |
 
 ## 完成判据
 
