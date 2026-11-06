@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -23,6 +25,11 @@ static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 const WORKER_OUTBOUND_CAPACITY: usize = 256;
 const WS_PROTOCOL_PING_INTERVAL: Duration = Duration::from_secs(5);
 const WS_PROTOCOL_PONG_TIMEOUT: Duration = Duration::from_secs(10);
+const SESSION_LOCK_COUNT: usize = 256;
+// Bound new in-flight or unresolved registrations without limiting live workers.
+// Existing live workers may still become pending when they disconnect.
+const SESSION_PENDING_LIMIT: usize = 4096;
+const SESSION_OPERATION_TIMEOUT: Duration = Duration::from_secs(2);
 
 type DispatchLock = Arc<Mutex<()>>;
 
@@ -51,13 +58,139 @@ struct WorkerReceiver {
     closed: tokio::sync::watch::Receiver<()>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
+enum WorkerEntry {
+    Active(WorkerConnection),
+    // A session may have committed even if the client or commit future was cancelled.
+    Pending(Option<String>),
+}
+
+#[derive(Default)]
+struct WorkerEntries {
+    entries: HashMap<(String, String), WorkerEntry>,
+    pending: usize,
+}
+
+#[derive(Clone)]
 pub(crate) struct WorkerRegistry {
-    connections: Arc<Mutex<HashMap<(String, String), WorkerConnection>>>,
+    connections: Arc<Mutex<WorkerEntries>>,
     dispatch_locks: Arc<Mutex<HashMap<(String, String), DispatchLock>>>,
+    session_locks: Arc<[tokio::sync::Mutex<()>; SESSION_LOCK_COUNT]>,
+    session_hash: RandomState,
+    reclaim_cursor: Arc<AtomicU64>,
+}
+
+impl Default for WorkerRegistry {
+    fn default() -> Self {
+        Self {
+            connections: Arc::default(),
+            dispatch_locks: Arc::default(),
+            session_locks: Arc::new(std::array::from_fn(|_| tokio::sync::Mutex::new(()))),
+            session_hash: RandomState::new(),
+            reclaim_cursor: Arc::default(),
+        }
+    }
 }
 
 impl WorkerRegistry {
+    fn session_lock(&self, environment_id: &str, worker_id: &str) -> &tokio::sync::Mutex<()> {
+        let hash = self.session_hash.hash_one((environment_id, worker_id));
+        &self.session_locks[hash as usize % SESSION_LOCK_COUNT]
+    }
+
+    async fn reserve(
+        &self,
+        environment_id: &str,
+        worker_id: &str,
+    ) -> orion_contracts::Result<Option<String>> {
+        let key = (environment_id.to_owned(), worker_id.to_owned());
+        let mut connections = self.connections.lock().await;
+        match connections.entries.get(&key) {
+            Some(WorkerEntry::Active(_)) => Err(ErrorEnvelope::new(
+                ErrorEnvelope::CONFLICT,
+                "worker already has a connected session in this environment",
+            )),
+            Some(WorkerEntry::Pending(session_id)) => Ok(session_id.clone()),
+            None if connections.pending >= SESSION_PENDING_LIMIT => Err(session_unavailable()),
+            None => {
+                connections.entries.insert(key, WorkerEntry::Pending(None));
+                connections.pending += 1;
+                Ok(None)
+            }
+        }
+    }
+
+    async fn set_pending(&self, environment_id: &str, worker_id: &str, session_id: String) {
+        let mut connections = self.connections.lock().await;
+        let entry = connections
+            .entries
+            .get_mut(&(environment_id.to_owned(), worker_id.to_owned()))
+            .expect("reserved worker session");
+        debug_assert!(matches!(entry, WorkerEntry::Pending(_)));
+        *entry = WorkerEntry::Pending(Some(session_id));
+    }
+
+    async fn clear_empty_reservation(&self, environment_id: &str, worker_id: &str) {
+        let key = (environment_id.to_owned(), worker_id.to_owned());
+        let mut connections = self.connections.lock().await;
+        if matches!(
+            connections.entries.get(&key),
+            Some(WorkerEntry::Pending(None))
+        ) {
+            connections.entries.remove(&key);
+            connections.pending -= 1;
+        }
+    }
+
+    async fn full_pending_candidate(&self) -> Option<(String, String, Option<String>)> {
+        let connections = self.connections.lock().await;
+        if connections.pending < SESSION_PENDING_LIMIT {
+            return None;
+        }
+        let index =
+            self.reclaim_cursor.fetch_add(1, Ordering::Relaxed) as usize % connections.pending;
+        connections
+            .entries
+            .iter()
+            .filter(|(_, entry)| matches!(entry, WorkerEntry::Pending(_)))
+            .nth(index)
+            .and_then(|((environment, worker), entry)| match entry {
+                WorkerEntry::Pending(session_id) => {
+                    Some((environment.clone(), worker.clone(), session_id.clone()))
+                }
+                WorkerEntry::Active(_) => None,
+            })
+    }
+
+    async fn is_pending(
+        &self,
+        environment_id: &str,
+        worker_id: &str,
+        expected: &Option<String>,
+    ) -> bool {
+        matches!(
+            self.connections.lock().await.entries.get(&(environment_id.to_owned(), worker_id.to_owned())),
+            Some(WorkerEntry::Pending(session_id)) if session_id == expected
+        )
+    }
+
+    async fn mark_pending(&self, environment_id: &str, worker_id: &str, session_id: &str) -> bool {
+        let mut connections = self.connections.lock().await;
+        let Some(entry) = connections
+            .entries
+            .get_mut(&(environment_id.to_owned(), worker_id.to_owned()))
+        else {
+            return false;
+        };
+        if matches!(entry, WorkerEntry::Active(connection) if connection.session_id == session_id) {
+            *entry = WorkerEntry::Pending(Some(session_id.to_owned()));
+            connections.pending += 1;
+            true
+        } else {
+            false
+        }
+    }
+
     async fn connect(
         &self,
         environment_id: String,
@@ -80,36 +213,62 @@ impl WorkerRegistry {
             close,
             dispatch,
         };
-        self.connections.lock().await.insert(key, connection);
+        let mut connections = self.connections.lock().await;
+        if matches!(
+            connections
+                .entries
+                .insert(key, WorkerEntry::Active(connection)),
+            Some(WorkerEntry::Pending(_))
+        ) {
+            connections.pending -= 1;
+        }
         WorkerReceiver { messages, closed }
     }
 
     async fn get(&self, environment_id: &str, worker_id: &str) -> Option<WorkerConnection> {
-        self.connections
+        match self
+            .connections
             .lock()
             .await
+            .entries
             .get(&(environment_id.to_owned(), worker_id.to_owned()))
-            .cloned()
+        {
+            Some(WorkerEntry::Active(connection)) => Some(connection.clone()),
+            _ => None,
+        }
     }
 
     async fn worker_ids(&self, environment_id: &str) -> Vec<String> {
         self.connections
             .lock()
             .await
-            .keys()
-            .filter(|(environment, _)| environment == environment_id)
-            .map(|(_, worker_id)| worker_id.clone())
+            .entries
+            .iter()
+            .filter(|((environment, _), entry)| {
+                environment == environment_id && matches!(entry, WorkerEntry::Active(_))
+            })
+            .map(|((_, worker_id), _)| worker_id.clone())
             .collect()
     }
 
     async fn remove(&self, session_id: &str) -> bool {
         let mut connections = self.connections.lock().await;
         let key = connections
+            .entries
             .iter()
-            .find(|(_, connection)| connection.session_id == session_id)
+            .find(|(_, entry)| match entry {
+                WorkerEntry::Active(connection) => connection.session_id == session_id,
+                WorkerEntry::Pending(Some(pending)) => pending == session_id,
+                WorkerEntry::Pending(None) => false,
+            })
             .map(|(key, _)| key.clone());
         if let Some(key) = key {
-            connections.remove(&key);
+            if matches!(
+                connections.entries.remove(&key),
+                Some(WorkerEntry::Pending(_))
+            ) {
+                connections.pending -= 1;
+            }
             true
         } else {
             false
@@ -166,19 +325,20 @@ async fn run_session_inner(state: AppState, claims: JwtClaims, mut socket: WebSo
     if validate_id("request_id", &request_id).is_err() {
         return;
     }
-    let session_id = match state
-        .db()
-        .register_session(RegisterSession {
+    let (session_id, mut tasks) = match register_worker(
+        &state,
+        RegisterSession {
             environment_id: environment_id.clone(),
             worker_id: worker_id.clone(),
             hostname,
             credential_id: worker_id.clone(),
             request_id,
             actor: claims.sub,
-        })
-        .await
+        },
+    )
+    .await
     {
-        Ok(session_id) => session_id,
+        Ok(session) => session,
         Err(err) => {
             let _ = socket
                 .send(Message::Text(err.code().to_owned().into()))
@@ -187,18 +347,142 @@ async fn run_session_inner(state: AppState, claims: JwtClaims, mut socket: WebSo
         }
     };
 
-    let mut tasks = state
-        .workers()
-        .connect(
-            environment_id.clone(),
-            worker_id.clone(),
-            session_id.clone(),
-        )
-        .await;
     run_connection(&state, &environment_id, &worker_id, socket, &mut tasks).await;
-    if state.workers().remove(&session_id).await {
-        let _ = disconnect_session(&state, &environment_id, &worker_id, &session_id).await;
+    drop(tasks);
+    if state
+        .workers()
+        .mark_pending(&environment_id, &worker_id, &session_id)
+        .await
+    {
+        let lock = state.workers().session_lock(&environment_id, &worker_id);
+        if let Ok(_guard) = tokio::time::timeout(SESSION_OPERATION_TIMEOUT, lock.lock()).await
+            && matches!(
+                tokio::time::timeout(
+                    SESSION_OPERATION_TIMEOUT,
+                    disconnect_session(&state, &environment_id, &worker_id, &session_id),
+                )
+                .await,
+                Ok(Ok(()))
+            )
+        {
+            state.workers().remove(&session_id).await;
+        }
     }
+}
+
+fn session_unavailable() -> ErrorEnvelope {
+    ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "worker session unavailable")
+}
+
+async fn register_worker(
+    state: &AppState,
+    request: RegisterSession,
+) -> orion_contracts::Result<(String, WorkerReceiver)> {
+    let environment_id = request.environment_id.clone();
+    let worker_id = request.worker_id.clone();
+    reclaim_one_pending(state).await;
+    let lock = state.workers().session_lock(&environment_id, &worker_id);
+    let _guard = tokio::time::timeout(SESSION_OPERATION_TIMEOUT, lock.lock())
+        .await
+        .map_err(|_| session_unavailable())?;
+    let pending = state.workers().reserve(&environment_id, &worker_id).await?;
+    if let Some(previous) = pending {
+        match tokio::time::timeout(
+            SESSION_OPERATION_TIMEOUT,
+            disconnect_session(state, &environment_id, &worker_id, &previous),
+        )
+        .await
+        {
+            Ok(Ok(())) => {}
+            _ => return Err(session_unavailable()),
+        }
+        // Keep the old marker until replacement registration has a new ID.
+    }
+    let result = tokio::time::timeout(SESSION_OPERATION_TIMEOUT, async {
+        let mut txn = state.db().begin().await?;
+        lock_session_transaction(&mut txn, &environment_id, &worker_id).await?;
+        let session_id = state
+            .db()
+            .register_session_in_txn(&mut txn, request)
+            .await?;
+        state
+            .workers()
+            .set_pending(&environment_id, &worker_id, session_id.clone())
+            .await;
+        txn.commit().await.map_err(|_| session_unavailable())?;
+        let receiver = state
+            .workers()
+            .connect(
+                environment_id.clone(),
+                worker_id.clone(),
+                session_id.clone(),
+            )
+            .await;
+        Ok((session_id, receiver))
+    })
+    .await
+    .unwrap_or_else(|_| Err(session_unavailable()));
+    if result.is_err() {
+        state
+            .workers()
+            .clear_empty_reservation(&environment_id, &worker_id)
+            .await;
+    }
+    result
+}
+
+async fn reclaim_one_pending(state: &AppState) {
+    let Some((environment_id, worker_id, pending)) = state.workers().full_pending_candidate().await
+    else {
+        return;
+    };
+    let Ok(_guard) = state
+        .workers()
+        .session_lock(&environment_id, &worker_id)
+        .try_lock()
+    else {
+        return;
+    };
+    if !state
+        .workers()
+        .is_pending(&environment_id, &worker_id, &pending)
+        .await
+    {
+        return;
+    }
+    if let Some(session_id) = pending {
+        if matches!(
+            tokio::time::timeout(
+                SESSION_OPERATION_TIMEOUT,
+                disconnect_session(state, &environment_id, &worker_id, &session_id),
+            )
+            .await,
+            Ok(Ok(()))
+        ) {
+            state.workers().remove(&session_id).await;
+        }
+    } else {
+        state
+            .workers()
+            .clear_empty_reservation(&environment_id, &worker_id)
+            .await;
+    }
+}
+
+async fn lock_session_transaction(
+    txn: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    environment_id: &str,
+    worker_id: &str,
+) -> orion_contracts::Result<()> {
+    // The lock outlives a timed-out client future until its database transaction
+    // actually commits or rolls back. Hash collisions only serialize operations.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))")
+        .bind(environment_id)
+        .bind(worker_id)
+        .execute(&mut **txn)
+        .await
+        .map_err(|_| session_unavailable())?;
+    Ok(())
 }
 
 async fn disconnect_session(
@@ -208,6 +492,7 @@ async fn disconnect_session(
     session_id: &str,
 ) -> orion_contracts::Result<()> {
     let mut txn = state.db().begin().await?;
+    lock_session_transaction(&mut txn, environment_id, worker_id).await?;
     let existing: Option<String> = sqlx::query_scalar(
         "SELECT session_id FROM worker_sessions
          WHERE environment_id = $1 AND worker_id = $2 AND session_id = $3
@@ -742,7 +1027,227 @@ mod tests {
 
     use orion_contracts::{ErrorEnvelope, WsMessage};
 
-    use super::{WORKER_OUTBOUND_CAPACITY, WorkerRegistry, disconnect_session};
+    use super::{
+        SESSION_PENDING_LIMIT, WORKER_OUTBOUND_CAPACITY, WorkerRegistry, disconnect_session,
+        register_worker,
+    };
+
+    #[tokio::test]
+    async fn pending_sessions_are_bounded_and_not_dispatchable() {
+        let registry = WorkerRegistry::default();
+        let clone = registry.clone();
+        assert!(std::ptr::eq(
+            registry.session_lock("env01", "worker01"),
+            clone.session_lock("env01", "worker01"),
+        ));
+        assert_eq!(registry.reserve("env01", "worker01").await.unwrap(), None);
+        registry
+            .set_pending("env01", "worker01", "sess01".to_owned())
+            .await;
+        let _first = registry
+            .connect(
+                "env01".to_owned(),
+                "worker01".to_owned(),
+                "sess01".to_owned(),
+            )
+            .await;
+        assert_eq!(
+            registry
+                .reserve("env01", "worker01")
+                .await
+                .unwrap_err()
+                .code(),
+            ErrorEnvelope::CONFLICT
+        );
+        assert!(registry.mark_pending("env01", "worker01", "sess01").await);
+        assert!(registry.get("env01", "worker01").await.is_none());
+        assert!(registry.worker_ids("env01").await.is_empty());
+        assert_eq!(
+            registry
+                .reserve("env01", "worker01")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("sess01")
+        );
+        let _replacement = registry
+            .connect(
+                "env01".to_owned(),
+                "worker01".to_owned(),
+                "sess02".to_owned(),
+            )
+            .await;
+        assert!(!registry.mark_pending("env01", "worker01", "sess01").await);
+        assert!(!registry.remove("sess01").await);
+        assert!(registry.get("env01", "worker01").await.is_some());
+
+        let limited = WorkerRegistry::default();
+        let _live = limited
+            .connect(
+                "env01".to_owned(),
+                "live".to_owned(),
+                "sess-live".to_owned(),
+            )
+            .await;
+        for index in 0..SESSION_PENDING_LIMIT {
+            assert_eq!(
+                limited
+                    .reserve("env01", &format!("worker-{index}"))
+                    .await
+                    .unwrap(),
+                None
+            );
+        }
+        assert_eq!(
+            limited.connections.lock().await.pending,
+            SESSION_PENDING_LIMIT
+        );
+        assert!(limited.mark_pending("env01", "live", "sess-live").await);
+        assert_eq!(
+            limited.connections.lock().await.pending,
+            SESSION_PENDING_LIMIT + 1
+        );
+        assert_eq!(
+            limited
+                .reserve("env01", "worker-extra")
+                .await
+                .unwrap_err()
+                .code(),
+            ErrorEnvelope::UNAVAILABLE
+        );
+        assert_eq!(limited.reserve("env01", "worker-0").await.unwrap(), None);
+        assert_eq!(
+            limited.reserve("env01", "live").await.unwrap().as_deref(),
+            Some("sess-live")
+        );
+        limited.clear_empty_reservation("env01", "worker-0").await;
+        assert!(limited.remove("sess-live").await);
+        assert_eq!(
+            limited.connections.lock().await.pending,
+            SESSION_PENDING_LIMIT - 1
+        );
+        assert_eq!(
+            limited.reserve("env01", "worker-extra").await.unwrap(),
+            None
+        );
+        assert_eq!(
+            limited.connections.lock().await.pending,
+            SESSION_PENDING_LIMIT
+        );
+    }
+
+    #[tokio::test]
+    async fn live_sessions_do_not_consume_pending_admission() {
+        let registry = WorkerRegistry::default();
+        for index in 0..=SESSION_PENDING_LIMIT {
+            let worker = format!("worker-{index}");
+            registry.reserve("env01", &worker).await.unwrap();
+            registry
+                .set_pending("env01", &worker, format!("sess-{index}"))
+                .await;
+            let _receiver = registry
+                .connect("env01".to_owned(), worker, format!("sess-{index}"))
+                .await;
+        }
+        assert_eq!(registry.connections.lock().await.pending, 0);
+        assert_eq!(
+            registry.worker_ids("env01").await.len(),
+            SESSION_PENDING_LIMIT + 1
+        );
+        assert_eq!(
+            registry.reserve("env01", "worker-extra").await.unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires test infrastructure"]
+    async fn prd56_pending_capacity_recovers_after_database_cleanup_failure() {
+        let session = orion_test_support::InfraSession::from_env().expect("test infra");
+        let url = session
+            .postgres_connect_url()
+            .expect("postgres url")
+            .as_url();
+        let state = crate::AppState::connect(&url, session.jwt_hmac_secret())
+            .await
+            .expect("app state");
+        orion_db::migrate(state.db().pool()).await.expect("migrate");
+        let suffix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("unix time")
+            .as_nanos();
+        let environment_id = format!("env-prd56-capacity-{suffix}");
+        let trigger = format!("fail_cap_{suffix}");
+        let test_state = state.clone();
+        let test_environment = environment_id.clone();
+        let test_trigger = trigger.clone();
+        // Keep cleanup outside the task so a panic cannot leave a shared trigger behind.
+        let result = tokio::spawn(async move {
+            let pool = test_state.db().pool();
+            sqlx::query("INSERT INTO environments (environment_id, created_at) VALUES ($1, now())")
+                .bind(&test_environment).execute(pool).await.expect("fixture environment");
+            let session_prefix = format!("sess-cap-{suffix}-");
+            sqlx::query(
+                "INSERT INTO worker_sessions
+                 (session_id, environment_id, worker_id, hostname, credential_id, status, last_seen_at, connected_at)
+                 SELECT $3 || n, $1, 'worker-' || n, 'host01', 'cred01', 'connected', now(), now()
+                 FROM generate_series(0, $2::integer) n",
+            ).bind(&test_environment).bind(SESSION_PENDING_LIMIT as i32).bind(&session_prefix)
+                .execute(pool).await.expect("fixture sessions");
+            let _live = test_state.workers().connect(test_environment.clone(), "worker-0".to_owned(), format!("{session_prefix}0")).await;
+            for index in 1..=SESSION_PENDING_LIMIT {
+                let worker = format!("worker-{index}");
+                test_state.workers().reserve(&test_environment, &worker).await.expect("reserve fixture");
+                test_state.workers().set_pending(&test_environment, &worker, format!("{session_prefix}{index}")).await;
+            }
+            let install = format!(
+                "CREATE FUNCTION {test_trigger}() RETURNS trigger LANGUAGE plpgsql AS $$
+                 BEGIN RAISE EXCEPTION 'injected cleanup failure'; END $$;
+                 CREATE TRIGGER {test_trigger} BEFORE UPDATE OF status ON worker_sessions
+                 FOR EACH ROW WHEN (OLD.environment_id = '{test_environment}' AND OLD.status = 'connected' AND NEW.status = 'disconnected')
+                 EXECUTE FUNCTION {test_trigger}();"
+            );
+            sqlx::raw_sql(&install).execute(pool).await.expect("install cleanup fault");
+            let request = || orion_db::RegisterSession {
+                environment_id: test_environment.clone(),
+                worker_id: "worker-extra".to_owned(),
+                hostname: "host01".to_owned(),
+                credential_id: "cred01".to_owned(),
+                request_id: "req-capacity".to_owned(),
+                actor: "worker-extra".to_owned(),
+            };
+            assert!(matches!(register_worker(&test_state, request()).await, Err(err) if err.code() == ErrorEnvelope::UNAVAILABLE));
+            let drop_fault = format!("DROP TRIGGER {test_trigger} ON worker_sessions; DROP FUNCTION {test_trigger}();");
+            sqlx::raw_sql(&drop_fault).execute(pool).await.expect("remove cleanup fault");
+            let (_session_id, _receiver) = register_worker(&test_state, request()).await.expect("reclaim and register");
+            let counts: (i64, i64) = sqlx::query_as(
+                "SELECT count(*) FILTER (WHERE status = 'connected'), count(*) FILTER (WHERE status = 'disconnected')
+                 FROM worker_sessions WHERE environment_id = $1",
+            ).bind(&test_environment).fetch_one(pool).await.expect("fixture session counts");
+            assert_eq!(counts, (SESSION_PENDING_LIMIT as i64 + 1, 1));
+            assert!(test_state.workers().get(&test_environment, "worker-extra").await.is_some());
+            assert!(test_state.workers().get(&test_environment, "worker-0").await.is_some());
+            let live_status: String = sqlx::query_scalar("SELECT status FROM worker_sessions WHERE session_id = $1")
+                .bind(format!("{session_prefix}0")).fetch_one(pool).await.expect("live session status");
+            assert_eq!(live_status, "connected");
+        }).await;
+        let cleanup_trigger = format!(
+            "DROP TRIGGER IF EXISTS {trigger} ON worker_sessions; DROP FUNCTION IF EXISTS {trigger}();"
+        );
+        sqlx::raw_sql(&cleanup_trigger)
+            .execute(state.db().pool())
+            .await
+            .expect("cleanup test trigger");
+        for table in ["audit_events", "worker_sessions", "environments"] {
+            sqlx::query(&format!("DELETE FROM {table} WHERE environment_id = $1"))
+                .bind(&environment_id)
+                .execute(state.db().pool())
+                .await
+                .expect("cleanup fixture rows");
+        }
+        state.db().pool().close().await;
+        result.expect("capacity regression task");
+    }
 
     #[tokio::test]
     async fn prd22_slow_client_saturation_is_bounded_and_closes() {

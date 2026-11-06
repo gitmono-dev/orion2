@@ -26,6 +26,7 @@ ARTIFACT="${ROOT}/artifacts/pt01/${RUN_ID}"
 mkdir -p "${ARTIFACT}"
 ORIG=0
 CLEAN=0
+SESSION_TEST_LOG=""
 
 run_step() {
   local name="$1"
@@ -52,6 +53,9 @@ main_cleanup() {
   local cleaned=$?
   if [[ -d "${ROOT}/.tmp/test-infra/${RUN_ID}/secrets" ]]; then
     rm -rf -- "${ROOT}/.tmp/test-infra/${RUN_ID}/secrets" || CLEAN=1
+  fi
+  if [[ -n "${SESSION_TEST_LOG}" ]]; then
+    rm -f -- "${SESSION_TEST_LOG}" || CLEAN=1
   fi
   set -e
   if (( tear != 0 || cleaned != 0 )); then
@@ -121,6 +125,41 @@ run_orion_server_test() {
   if (( rc != 0 )); then
     ORIG="${rc}"
     echo "orion-server ${name} failed with ${ORIG}" >&2
+  fi
+}
+
+run_session_capacity_test() {
+  local rc=0
+  if (( ORIG != 0 )); then
+    return 0
+  fi
+  if ! SESSION_TEST_LOG="$(mktemp)"; then
+    ORIG=1
+    echo "session capacity test could not create its temporary output" >&2
+    return 0
+  fi
+  if timeout --kill-after=5s 240s cargo test -p orion-server --lib -- \
+    --ignored --exact ws::tests::prd56_pending_capacity_recovers_after_database_cleanup_failure \
+    >"${SESSION_TEST_LOG}" 2>&1; then
+    local summary
+    if ! summary="$(python3 "${ROOT}/scripts/ci/parse_cargo_counts.py" --json "${SESSION_TEST_LOG}")"; then
+      rc=1
+    elif ! python3 -c 'import json,sys; c=json.load(sys.stdin); sys.exit(0 if c["status"] == "ok" and c["passed"] == 1 and c["failed"] == 0 and c["running_max"] == 1 else 1)' <<<"${summary}"; then
+      rc=1
+    fi
+  else
+    rc=$?
+  fi
+  if ! rm -f -- "${SESSION_TEST_LOG}"; then
+    CLEAN=1
+  else
+    SESSION_TEST_LOG=""
+  fi
+  if (( rc != 0 )); then
+    ORIG="${rc}"
+    echo "session capacity regression failed with ${ORIG}" >&2
+  else
+    echo "session capacity regression passed: 1 test"
   fi
 }
 
@@ -199,6 +238,7 @@ run_orion_server_test targets
 run_orion_server_test janitor
 run_orion_server_test app_state
 run_orion_server_test production_bootstrap
+run_session_capacity_test
 run_orion_server_test production_healthcheck
 run_step staging-server-build cargo build -p orion-server --bin orion-server
 export ORION_SERVER_BIN="${ROOT}/target/debug/orion-server"

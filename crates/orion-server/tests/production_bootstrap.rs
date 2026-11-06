@@ -1652,6 +1652,384 @@ async fn wait_lease(
 
 #[tokio::test]
 #[ignore = "requires test infrastructure"]
+async fn prd56_reconnect_after_session_cleanup_database_failure() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
+    let state = AppState::from_config(&loaded).await.expect("app state");
+    state
+        .migrate(Duration::from_secs(60))
+        .await
+        .expect("migrate");
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("fixture pool");
+    let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
+    let environment_id = unique_id("env-prd56-cleanup");
+    let task = db
+        .submit_task(SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: unique_id("idem-prd56-cleanup"),
+            targets: vec!["//app:cleanup".to_owned()],
+            request_id: unique_id("req-prd56-cleanup"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("task");
+    let address = available_address();
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .expect("listener");
+    let shutdown = state.shutdown().clone();
+    let server = tokio::spawn(orion_server::serve(listener, state.clone()));
+    let (mut worker, task_id, attempt_id, lease_id) =
+        open_worker(&session, address, &environment_id).await;
+    assert_eq!(task_id, task.task_id);
+    assert_eq!(attempt_id, task.attempt_id);
+    let original_session: String = sqlx::query_scalar(
+        "SELECT session_id FROM worker_sessions
+         WHERE environment_id = $1 AND worker_id = 'worker01' AND status = 'connected'",
+    )
+    .bind(&environment_id)
+    .fetch_one(&pool)
+    .await
+    .expect("original session");
+
+    let mut duplicate =
+        connect_worker_with_id(&session, address, &environment_id, "worker01").await;
+    let rejection = tokio::time::timeout(Duration::from_secs(5), duplicate.next())
+        .await
+        .expect("duplicate registration timeout")
+        .expect("duplicate connection closed")
+        .expect("duplicate registration response");
+    assert!(matches!(rejection, Message::Text(code) if code == ErrorEnvelope::CONFLICT));
+    drop(duplicate);
+
+    sqlx::raw_sql(
+        "CREATE SEQUENCE cleanup_failure_attempts;
+         CREATE FUNCTION fail_session_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             PERFORM nextval('cleanup_failure_attempts');
+             RAISE EXCEPTION 'injected session cleanup failure';
+         END $$;
+         CREATE TRIGGER fail_session_cleanup BEFORE UPDATE OF status ON worker_sessions
+         FOR EACH ROW WHEN (OLD.status = 'connected' AND NEW.status = 'disconnected')
+         EXECUTE FUNCTION fail_session_cleanup();",
+    )
+    .execute(&pool)
+    .await
+    .expect("install isolated cleanup fault");
+    worker.close(None).await.expect("close original worker");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let attempted: bool =
+                sqlx::query_scalar("SELECT is_called FROM cleanup_failure_attempts")
+                    .fetch_one(&pool)
+                    .await
+                    .expect("cleanup fault marker");
+            if attempted {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("disconnect cleanup was not attempted");
+    let stale_status: String =
+        sqlx::query_scalar("SELECT status FROM worker_sessions WHERE session_id = $1")
+            .bind(&original_session)
+            .fetch_one(&pool)
+            .await
+            .expect("old session after injected fault");
+    assert_eq!(stale_status, "connected");
+
+    let mut during_fault =
+        connect_worker_with_id(&session, address, &environment_id, "worker01").await;
+    let rejection = tokio::time::timeout(Duration::from_secs(5), during_fault.next())
+        .await
+        .expect("registration during fault timeout")
+        .expect("registration during fault closed")
+        .expect("registration during fault response");
+    assert!(
+        matches!(rejection, Message::Text(code) if code == ErrorEnvelope::CONFLICT || code == ErrorEnvelope::UNAVAILABLE)
+    );
+    drop(during_fault);
+    sqlx::raw_sql(
+        "DROP TRIGGER fail_session_cleanup ON worker_sessions;
+         DROP FUNCTION fail_session_cleanup();
+         DROP SEQUENCE cleanup_failure_attempts;",
+    )
+    .execute(&pool)
+    .await
+    .expect("remove isolated cleanup fault");
+
+    let mut recovered =
+        connect_worker_with_id(&session, address, &environment_id, "worker01").await;
+    let frame = tokio::time::timeout(Duration::from_secs(5), recovered.next())
+        .await
+        .expect("reconnect after recovery timeout")
+        .expect("reconnect after recovery closed")
+        .expect("reconnect after recovery response");
+    let Message::Text(text) = frame else {
+        panic!("reconnect after recovery did not return a task");
+    };
+    assert_ne!(
+        text,
+        ErrorEnvelope::CONFLICT,
+        "stale session blocked reconnect after database recovery"
+    );
+    let value = serde_json::from_str(&text).expect("recovered assignment JSON");
+    let Ok(WsMessage::Task {
+        task_id: recovered_task,
+        attempt_id: recovered_attempt,
+        lease_id: recovered_lease,
+        ..
+    }) = orion_contracts::decode_ws_message(&value)
+    else {
+        panic!("reconnect after recovery did not return an assignment");
+    };
+    assert_eq!(
+        (recovered_task, recovered_attempt, recovered_lease),
+        (task_id, attempt_id.clone(), lease_id.clone())
+    );
+    let old_status: String =
+        sqlx::query_scalar("SELECT status FROM worker_sessions WHERE session_id = $1")
+            .bind(&original_session)
+            .fetch_one(&pool)
+            .await
+            .expect("old session after recovery");
+    assert_eq!(old_status, "disconnected");
+    let lease_counts: (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE lease_id = $2)
+         FROM dispatch_leases WHERE attempt_id = $1",
+    )
+    .bind(&attempt_id)
+    .bind(&lease_id)
+    .fetch_one(&pool)
+    .await
+    .expect("lease counts after reconnect");
+    assert_eq!(lease_counts, (1, 1));
+    recovered.close(None).await.expect("close recovered worker");
+    wait_worker_connection(&pool, &environment_id, 0).await;
+
+    let (mut left, mut right) = tokio::join!(
+        connect_worker_with_id(&session, address, &environment_id, "worker01"),
+        connect_worker_with_id(&session, address, &environment_id, "worker01"),
+    );
+    let (left_frame, right_frame) = tokio::join!(
+        tokio::time::timeout(Duration::from_secs(5), left.next()),
+        tokio::time::timeout(Duration::from_secs(5), right.next()),
+    );
+    let mut assignments = 0;
+    let mut conflicts = 0;
+    for frame in [left_frame, right_frame] {
+        let frame = frame
+            .expect("concurrent registration timeout")
+            .expect("concurrent registration closed")
+            .expect("concurrent registration frame");
+        let Message::Text(text) = frame else {
+            panic!("unexpected concurrent registration frame");
+        };
+        if text == ErrorEnvelope::CONFLICT {
+            conflicts += 1;
+            continue;
+        }
+        let value = serde_json::from_str(&text).expect("concurrent assignment JSON");
+        let Ok(WsMessage::Task {
+            attempt_id: concurrent_attempt,
+            lease_id: concurrent_lease,
+            ..
+        }) = orion_contracts::decode_ws_message(&value)
+        else {
+            panic!("concurrent registration did not return a task or conflict");
+        };
+        assert_eq!(
+            (concurrent_attempt, concurrent_lease),
+            (attempt_id.clone(), lease_id.clone())
+        );
+        assignments += 1;
+    }
+    assert_eq!((assignments, conflicts), (1, 1));
+    wait_worker_connection(&pool, &environment_id, 1).await;
+    let _ = left.close(None).await;
+    let _ = right.close(None).await;
+    wait_worker_connection(&pool, &environment_id, 0).await;
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("serve did not stop")
+        .expect("serve task")
+        .expect("serve result");
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn prd56_reconnect_after_timed_out_registration_commit() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("config");
+    let state = AppState::from_config(&loaded).await.expect("app state");
+    state
+        .migrate(Duration::from_secs(60))
+        .await
+        .expect("migrate");
+    let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
+        .await
+        .expect("fixture pool");
+    let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
+    let environment_id = unique_id("env-prd56-commit");
+    let task = db
+        .submit_task(SubmitTask {
+            environment_id: environment_id.clone(),
+            idempotency_key: unique_id("idem-prd56-commit"),
+            targets: vec!["//app:commit".to_owned()],
+            request_id: unique_id("req-prd56-commit"),
+            actor: "service01".to_owned(),
+        })
+        .await
+        .expect("task");
+    let address = available_address();
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .expect("listener");
+    let shutdown = state.shutdown().clone();
+    let server = tokio::spawn(orion_server::serve(listener, state.clone()));
+
+    let mut gate = pool.acquire().await.expect("commit gate connection");
+    sqlx::query("SELECT pg_advisory_lock(68422001)")
+        .execute(&mut *gate)
+        .await
+        .expect("lock commit gate");
+    sqlx::raw_sql(
+        "CREATE SEQUENCE delayed_commit_attempts;
+         CREATE FUNCTION delay_session_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             PERFORM nextval('delayed_commit_attempts');
+             PERFORM pg_advisory_xact_lock(68422001);
+             RETURN NEW;
+         END $$;
+         CREATE CONSTRAINT TRIGGER delay_session_commit AFTER INSERT ON worker_sessions
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION delay_session_commit();",
+    )
+    .execute(&pool)
+    .await
+    .expect("install delayed commit fixture");
+    let mut timed_out =
+        connect_worker_with_id(&session, address, &environment_id, "worker01").await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let attempted: bool =
+                sqlx::query_scalar("SELECT is_called FROM delayed_commit_attempts")
+                    .fetch_one(&pool)
+                    .await
+                    .expect("commit gate marker");
+            if attempted {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("registration did not reach commit");
+    let response = tokio::time::timeout(Duration::from_secs(5), timed_out.next())
+        .await
+        .expect("registration timeout response deadline")
+        .expect("timed-out registration closed")
+        .expect("timed-out registration response");
+    assert!(matches!(response, Message::Text(code) if code == ErrorEnvelope::UNAVAILABLE));
+    drop(timed_out);
+
+    // A retry while the original COMMIT is still blocked must not forget its ID.
+    let mut before_commit =
+        connect_worker_with_id(&session, address, &environment_id, "worker01").await;
+    let response = tokio::time::timeout(Duration::from_secs(5), before_commit.next())
+        .await
+        .expect("retry while commit is blocked timed out")
+        .expect("retry while commit is blocked closed")
+        .expect("retry while commit is blocked response");
+    assert!(matches!(response, Message::Text(code) if code == ErrorEnvelope::UNAVAILABLE));
+    drop(before_commit);
+    sqlx::query("SELECT pg_advisory_unlock(68422001)")
+        .execute(&mut *gate)
+        .await
+        .expect("release commit gate");
+    drop(gate);
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        sqlx::raw_sql(
+            "DROP TRIGGER delay_session_commit ON worker_sessions;
+         DROP FUNCTION delay_session_commit();
+         DROP SEQUENCE delayed_commit_attempts;",
+        )
+        .execute(&pool),
+    )
+    .await
+    .expect("delayed commit fixture cleanup timeout")
+    .expect("remove delayed commit fixture");
+    let old_status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM worker_sessions WHERE environment_id = $1 AND worker_id = 'worker01'",
+    )
+    .bind(&environment_id)
+    .fetch_optional(&pool)
+    .await
+    .expect("timed-out session status");
+    assert_eq!(
+        old_status.as_deref(),
+        Some("connected"),
+        "the delayed commit must become visible after the client timeout"
+    );
+
+    let mut recovered =
+        connect_worker_with_id(&session, address, &environment_id, "worker01").await;
+    let frame = tokio::time::timeout(Duration::from_secs(5), recovered.next())
+        .await
+        .expect("recovery after commit timeout")
+        .expect("recovery connection closed")
+        .expect("recovery frame");
+    let Message::Text(text) = frame else {
+        panic!("recovery did not return a task");
+    };
+    let value = serde_json::from_str(&text).expect("recovery assignment JSON");
+    let Ok(WsMessage::Task {
+        task_id,
+        attempt_id,
+        lease_id,
+        ..
+    }) = orion_contracts::decode_ws_message(&value)
+    else {
+        panic!("recovery did not return an assignment");
+    };
+    assert_eq!(
+        (task_id, attempt_id.clone()),
+        (task.task_id, task.attempt_id)
+    );
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE lease_id = $2) FROM dispatch_leases WHERE attempt_id = $1",
+    ).bind(&attempt_id).bind(&lease_id).fetch_one(&pool).await.expect("recovery lease counts");
+    assert_eq!(counts, (1, 1));
+    let statuses: (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE status = 'connected'), count(*) FILTER (WHERE status = 'disconnected')
+         FROM worker_sessions WHERE environment_id = $1 AND worker_id = 'worker01'",
+    ).bind(&environment_id).fetch_one(&pool).await.expect("recovery session counts");
+    assert_eq!(statuses, (1, 1));
+    recovered.close(None).await.expect("close recovered worker");
+    wait_worker_connection(&pool, &environment_id, 0).await;
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("serve did not stop")
+        .expect("serve task")
+        .expect("serve result");
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
 async fn prd56_protocol_heartbeat_and_timeout() {
     let session = InfraSession::from_env().expect("test infra");
     let _lock = PROCESS_DB_LOCK.lock().await;

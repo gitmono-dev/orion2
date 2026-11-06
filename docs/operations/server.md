@@ -186,6 +186,27 @@ heartbeat and timeout periods.
 covers Pong keepalive without a business heartbeat, unchanged lease state and
 expiry across disconnect and Pong timeout, and bounded upstream cleanup.
 
+A closed worker connection is removed from dispatch before its database session
+is marked disconnected. If that update fails, its session ID remains pending;
+a later registration for the same worker retries cleanup before registration.
+A live connection continues to reject duplicate registrations. Session cleanup
+never changes the worker's lease. A transaction-scoped PostgreSQL advisory lock
+serializes registration and cleanup for the same worker even when a client-side
+commit timeout leaves the database outcome pending. Hash collisions can cause
+unrelated workers to contend; each lock wait and database operation is bounded
+to two seconds, so contention or a database failure can return `unavailable`.
+
+The in-process registry admits new registrations while fewer than 4,096 entries
+are in flight or awaiting cleanup; it does not impose a limit on live workers.
+Existing live workers can become pending even above that threshold, so their
+cleanup state is retained. At the threshold, each registration attempts to
+reclaim at most one pending entry before reserving a slot. A busy entry or a
+database failure can prevent reclamation, and registrations can retry. Active
+entries are never reclaimed.
+This recovery relies on the production server's existing single-instance lock
+and startup session fencing; it does not treat an unknown database session as a
+failed local connection.
+
 ## Built-in health check
 
 `orion-server health-check` reads only the non-secret `ORION_LISTEN` value and
