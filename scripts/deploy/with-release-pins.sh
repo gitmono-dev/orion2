@@ -10,6 +10,53 @@ fail() {
   exit 2
 }
 
+bounded_libra() {
+  timeout --signal=TERM --kill-after=5s 30s libra "$@"
+}
+
+# Authenticate the checker without executing anything from the selected root.
+precheck_pin_root() {
+  local root="$1" expected_owner="$2" caller_root="$3" expected_sha="$4"
+  local canonical q owner writable actual_sha blob expected_hash actual_hash checker
+  [[ "${expected_owner}" =~ ^[0-9]+$ && "${expected_sha}" =~ ${SHA_PATTERN} ]] || fail
+  [[ "${root}" == /* && "${root}" != "/" && -d "${root}" && ! -L "${root}" ]] || fail
+  canonical="$(realpath -e -- "${root}")" || fail
+  [[ "${root}" == "${canonical}" && "${root}" != "${caller_root}" ]] || fail
+  q="${root}"
+  while :; do
+    [[ -d "${q}" && ! -L "${q}" ]] || fail
+    owner="$(stat -c '%u' -- "${q}")" || fail
+    if [[ "${q}" == "${root}" ]]; then
+      [[ "${owner}" == "${expected_owner}" ]] || fail
+    else
+      [[ "${owner}" == 0 || "${owner}" == "${expected_owner}" ]] || fail
+    fi
+    writable="$(find "${q}" -maxdepth 0 -perm /022)" || fail
+    [[ -z "${writable}" ]] || fail
+    [[ "${q}" != "/" ]] || break
+    q="$(dirname -- "${q}")" || fail
+  done
+
+  (cd "${root}" && bounded_libra status --quiet --exit-code --no-branch --untracked-files=all) || fail
+  if (cd "${root}" || exit 2; bounded_libra symbolic-ref -q HEAD >/dev/null 2>&1); then
+    fail
+  else
+    [[ "$?" == 1 ]] || fail
+  fi
+  actual_sha="$(cd "${root}" && bounded_libra rev-parse HEAD)" || fail
+  [[ "${actual_sha}" == "${expected_sha}" ]] || fail
+
+  checker="${root}/scripts/deploy/release-root.sh"
+  [[ -f "${checker}" && ! -L "${checker}" && -x "${checker}" ]] || fail
+  blob="$(cd "${root}" && bounded_libra ls-tree --format '%(objectname)' "${expected_sha}" scripts/deploy/release-root.sh)" || fail
+  [[ "${blob}" =~ ${SHA_PATTERN} ]] || fail
+  expected_hash="$(cd "${root}" && bounded_libra cat-file -p "${blob}" | sha256sum)" || fail
+  expected_hash="${expected_hash%% *}"
+  actual_hash="$(sha256sum "${checker}")" || fail
+  actual_hash="${actual_hash%% *}"
+  [[ "${expected_hash}" =~ ^[0-9a-f]{64}$ && "${actual_hash}" == "${expected_hash}" ]] || fail
+}
+
 offline_fixtures() {
   local work caller expected before
   work="$(mktemp -d "${SCRIPT_DIR}/../../target/tmp/prd86-wrapper.XXXXXX")"
@@ -25,10 +72,13 @@ import sys
 path = Path(sys.argv[1])
 content = path.read_text(encoding="utf-8")
 lines = content.splitlines()
-matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-pin-path')]
+matches = [index for index, line in enumerate(lines) if line.startswith('precheck_pin_root "${PIN_TOOL_ROOT}" 0 ')]
+assert len(matches) == 1
+lines[matches[0]] = lines[matches[0]].replace(' 0 ', f' {sys.argv[2]} ', 1)
+matches = [index for index, line in enumerate(lines) if line.startswith('timeout --signal=TERM --kill-after=5s 45s "${ROOT_CHECKER}" --check-pin-path')]
 assert len(matches) == 1
 lines[matches[0]] = lines[matches[0]].replace("--expected-owner 0", f"--expected-owner {sys.argv[2]}")
-matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-root')]
+matches = [index for index, line in enumerate(lines) if line.startswith('timeout --signal=TERM --kill-after=5s 45s "${ROOT_CHECKER}" --check-root')]
 assert len(matches) == 1
 lines[matches[0]] = lines[matches[0]].replace(" || fail", f" --expected-owner {sys.argv[2]} || fail")
 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -91,23 +141,24 @@ fi
 [[ "${SCRIPT_DIR}" == "${PIN_TOOL_ROOT}/scripts/deploy" ]] || fail
 [[ "${ORION_EXPECTED_PIN_TOOL_SHA:-}" =~ ${SHA_PATTERN} ]] || fail
 
+CALLER_ROOT="$(pwd -P)"
+precheck_pin_root "${PIN_TOOL_ROOT}" 0 "${CALLER_ROOT}" "${ORION_EXPECTED_PIN_TOOL_SHA}"
 ROOT_CHECKER="${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh"
 [[ -x "${ROOT_CHECKER}" ]] || fail
-CALLER_ROOT="$(pwd -P)"
-"${ROOT_CHECKER}" --check-pin-path "${PIN_TOOL_ROOT}" --expected-owner 0 --caller-root "${CALLER_ROOT}" || fail
-"${ROOT_CHECKER}" --check-root "${PIN_TOOL_ROOT}" --expected-head "${ORION_EXPECTED_PIN_TOOL_SHA}" || fail
+timeout --signal=TERM --kill-after=5s 45s "${ROOT_CHECKER}" --check-pin-path "${PIN_TOOL_ROOT}" --expected-owner 0 --caller-root "${CALLER_ROOT}" || fail
+timeout --signal=TERM --kill-after=5s 45s "${ROOT_CHECKER}" --check-root "${PIN_TOOL_ROOT}" --expected-head "${ORION_EXPECTED_PIN_TOOL_SHA}" || fail
 
 for TOOL_NAME in gh-as.sh pread-token.py check-ci-green.sh check-release-pins.sh release-root.sh with-release-pins.sh; do
   TOOL_PATH="scripts/deploy/${TOOL_NAME}"
   TOOL_FILE="${PIN_TOOL_ROOT}/${TOOL_PATH}"
   [[ -f "${TOOL_FILE}" && ! -L "${TOOL_FILE}" ]] || fail
-  EXPECTED_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format '%(objectname)' "${ORION_EXPECTED_PIN_TOOL_SHA}" "${TOOL_PATH}")" || fail
+  EXPECTED_BLOB="$(cd "${PIN_TOOL_ROOT}" && bounded_libra ls-tree --format '%(objectname)' "${ORION_EXPECTED_PIN_TOOL_SHA}" "${TOOL_PATH}")" || fail
   [[ "${EXPECTED_BLOB}" =~ ${SHA_PATTERN} ]] || fail
-  ACTUAL_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format '%(objectname)' HEAD "${TOOL_PATH}")" || fail
+  ACTUAL_BLOB="$(cd "${PIN_TOOL_ROOT}" && bounded_libra ls-tree --format '%(objectname)' HEAD "${TOOL_PATH}")" || fail
   [[ "${ACTUAL_BLOB}" == "${EXPECTED_BLOB}" ]] || fail
-  EXPECTED_HASH="$(cd "${PIN_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_BLOB}" | sha256sum)"
+  EXPECTED_HASH="$(cd "${PIN_TOOL_ROOT}" && bounded_libra cat-file -p "${EXPECTED_BLOB}" | sha256sum)" || fail
   EXPECTED_HASH="${EXPECTED_HASH%% *}"
-  ACTUAL_HASH="$(sha256sum "${TOOL_FILE}")"
+  ACTUAL_HASH="$(sha256sum "${TOOL_FILE}")" || fail
   ACTUAL_HASH="${ACTUAL_HASH%% *}"
   [[ -n "${EXPECTED_HASH}" && "${ACTUAL_HASH}" == "${EXPECTED_HASH}" ]] || fail
 done
@@ -116,5 +167,5 @@ GH_AS="${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh"
 CI_GREEN="${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh"
 PIN_CHECKER="${PIN_TOOL_ROOT}/scripts/deploy/check-release-pins.sh"
 [[ -x "${GH_AS}" && -x "${CI_GREEN}" && -x "${PIN_CHECKER}" ]] || fail
-REGISTERED_SHA="$(timeout 30 "${GH_AS}" read -- variable get ORION_PIN_TOOL_SHA --env production)" || fail
+REGISTERED_SHA="$(timeout --signal=TERM --kill-after=5s 30s "${GH_AS}" read -- variable get ORION_PIN_TOOL_SHA --env production)" || fail
 [[ "${REGISTERED_SHA}" == "${ORION_EXPECTED_PIN_TOOL_SHA}" ]] || fail

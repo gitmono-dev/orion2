@@ -82,12 +82,23 @@ assertions run in their respective authorized steps, not against a new pin root
 with an old checkout SHA. The entrypoint does not change the working directory,
 bootstrap a root or register Environment variables.
 
-Before reading credentials or calling GitHub, the entrypoint runs
-`release-root.sh --check-pin-path` from the selected root. The root must be an
-absolute, non-symlink directory distinct from the caller. The root and every
+The configured entrypoint must itself be protected and authenticated out of
+band: a substituted wrapper can execute before its own checks. The host must
+also provide a trusted shell and execution environment, including a trusted
+PATH, Libra and system utilities that untrusted users cannot replace or
+influence. Before executing the selected root's checker, the trusted wrapper
+independently checks the canonical root and its ancestors, the clean detached
+checkout and expected HEAD,
+and the checker's on-disk SHA-256 against its blob in the expected commit. It
+then runs `release-root.sh --check-pin-path` and `--check-root`. The root must be
+an absolute, non-symlink directory distinct from the caller. The root and every
 ancestor must be root-owned in production and must not be group- or
-world-writable. Relative paths, symlinks, caller-owned roots, unexpected owners
-and writable ancestors are rejected before gh-as or token access.
+world-writable. Relative paths, symlinks, caller-owned roots, unexpected owners,
+writable ancestors and modified checkers are rejected before gh-as or token
+access. The wrapper bounds each Libra query to 30 seconds, each checker call to
+45 seconds, and the GH read to 30 seconds, with TERM followed by a five-second
+forced-kill grace period. These per-call limits do not bound the entire workflow
+or filesystem operations; the host must also bound the authorized invocation.
 
 Run `check-release-pins.sh --pin-root-path-fixtures` for eight path, ownership,
 permission and wrapper-canary checks. Non-root fixtures pass their real UID
@@ -129,12 +140,15 @@ rejected locally. Only after these checks does it read `ORION_PIN_TOOL_SHA` from
 the production Environment and require the registered value to equal the same
 out-of-band SHA. A missing or mismatched Environment pin still fails closed.
 
-Run `check-release-pins.sh --pin-root-checkout-fixtures` for one valid checkout
-and nine rejection cases. The five local validation failures and two failed
-Libra queries prove that no fake read occurs; the two Environment failures use
-a fake read only after local validation. Real fixture commits and explicit
-fixture UIDs keep these tests independent of real credentials and the production
-Environment.
+Run `check-release-pins.sh --pin-root-checkout-fixtures` for two valid checkout
+cases and twenty rejections. The fixtures cover a modified checker even when
+status falsely says clean, configured branch headers and hidden untracked files,
+a metadata-only nested checkout, failed queries and timeouts for each precheck
+Libra query type and both checker calls. Canaries prove precheck failures occur before the
+checker or fake read, and that checker timeouts occur before a fake read. The two
+Environment failures use a fake read only after local validation. Real fixture
+commits and explicit fixture UIDs keep these tests independent of real
+credentials and the production Environment.
 
 Before the Environment read, the entrypoint also compares `gh-as.sh`,
 `pread-token.py`, `check-ci-green.sh`, `check-release-pins.sh`,

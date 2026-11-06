@@ -16,7 +16,10 @@ write_libra_failure_fixture() {
   cat > "${bin}/libra" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "${FIXTURE_LIBRA_FAILURE:-}" == status-slow && "${1:-}" == status ]]; then
+if [[ "${FIXTURE_LIBRA_FAILURE:-}" == status-clean && "${1:-}" == status ]]; then
+  exit 0
+fi
+if [[ "${FIXTURE_LIBRA_FAILURE:-}" == "${1:-}-slow" ]]; then
   exec sleep 60
 fi
 if [[ "${FIXTURE_LIBRA_FAILURE:-}" == "${1:-}" ]]; then
@@ -182,7 +185,8 @@ SH
 }
 
 pin_root_checkout_fixtures() {
-  local root work expected other_sha
+  local root work expected other_sha query
+  local -a timeout_calls
   root="$(cd "${SCRIPT_DIR}/../.." && pwd)"
   work="$(mktemp -d "${root}/target/tmp/prd92-pin-checkout.XXXXXX")"
   work="$(cd "${work}" && pwd)"
@@ -191,15 +195,29 @@ pin_root_checkout_fixtures() {
   mkdir -p "${work}/pin/scripts/deploy" "${work}/caller"
   cp "${root}/scripts/deploy/with-release-pins.sh" "${work}/pin/scripts/deploy/with-release-pins.sh"
   cp "${root}/scripts/deploy/release-root.sh" "${work}/pin/scripts/deploy/release-root.sh"
+  # Commit the checker canary into the fixture so its blob remains authentic.
+  python3 - "${work}/pin/scripts/deploy/release-root.sh" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+content = path.read_text(encoding="utf-8")
+marker = 'set -euo pipefail\n'
+assert content.count(marker) == 1
+content = content.replace(marker, marker + 'if [[ -n "${FIXTURE_CHECKER_CALLS:-}" ]]; then printf "checker\\n" >> "${FIXTURE_CHECKER_CALLS}"; fi\n' + 'if [[ -n "${FIXTURE_CHECKER_SLOW:-}" && "${FIXTURE_CHECKER_SLOW}" == "${1:-}" ]]; then exec sleep 60; fi\n', 1)
+path.write_text(content, encoding="utf-8")
+PY
   python3 - "${work}/pin/scripts/deploy/with-release-pins.sh" "$(id -u)" <<'PY'
 from pathlib import Path
 import sys
 path = Path(sys.argv[1])
 lines = path.read_text(encoding="utf-8").splitlines()
-matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-pin-path')]
+matches = [index for index, line in enumerate(lines) if line.startswith('precheck_pin_root "${PIN_TOOL_ROOT}" 0 ')]
+assert len(matches) == 1
+lines[matches[0]] = lines[matches[0]].replace(' 0 ', f' {sys.argv[2]} ', 1)
+matches = [index for index, line in enumerate(lines) if line.startswith('timeout --signal=TERM --kill-after=5s 45s "${ROOT_CHECKER}" --check-pin-path')]
 assert len(matches) == 1
 lines[matches[0]] = lines[matches[0]].replace("--expected-owner 0", f"--expected-owner {sys.argv[2]}")
-matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-root')]
+matches = [index for index, line in enumerate(lines) if line.startswith('timeout --signal=TERM --kill-after=5s 45s "${ROOT_CHECKER}" --check-root')]
 assert len(matches) == 1
 lines[matches[0]] = lines[matches[0]].replace(" || fail", f" --expected-owner {sys.argv[2]} || fail")
 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -227,10 +245,11 @@ SH
   expected="$(cd "${work}/pin" && libra rev-parse HEAD)"
   other_sha=0123456789abcdef0123456789abcdef01234567
   [[ "${other_sha}" != "${expected}" ]] || other_sha=fedcba9876543210fedcba9876543210fedcba98
+  export FIXTURE_CHECKER_CALLS="${work}/checker-calls"
 
   run_wrapper() {
     local expected_rc="$1" expected_sha="$2" fake_sha="$3" fake_rc="$4" rc
-    rm -f -- "${work}/reads"
+    rm -f -- "${work}/reads" "${FIXTURE_CHECKER_CALLS}"
     set +e
     (cd "${work}/caller" && PIN_TOOL_ROOT="${work}/pin" ORION_EXPECTED_PIN_TOOL_SHA="${expected_sha}" FAKE_READS="${work}/reads" FAKE_PIN="${fake_sha}" FAKE_READ_RC="${fake_rc}" "${work}/pin/scripts/deploy/with-release-pins.sh") >/dev/null 2>&1
     rc=$?
@@ -239,38 +258,120 @@ SH
   }
 
   run_wrapper 0 "${expected}" "${expected}" 0
-  [[ -e "${work}/reads" ]] || fail
-  printf 'dirty\n' > "${work}/pin/untracked"
-  run_wrapper 2 "${expected}" "${expected}" 0
-  [[ ! -e "${work}/reads" ]] || fail
-  rm -f -- "${work}/pin/untracked"
-  (cd "${work}/pin" && libra switch main)
-  run_wrapper 2 "${expected}" "${expected}" 0
-  [[ ! -e "${work}/reads" ]] || fail
-  (cd "${work}/pin" && libra switch --detach "${expected}")
-  run_wrapper 2 '' "${expected}" 0
-  [[ ! -e "${work}/reads" ]] || fail
-  run_wrapper 2 abc "${expected}" 0
-  [[ ! -e "${work}/reads" ]] || fail
-  run_wrapper 2 "${other_sha}" "${expected}" 0
-  [[ ! -e "${work}/reads" ]] || fail
-  run_wrapper 2 "${expected}" "${expected}" 1
-  [[ -e "${work}/reads" ]] || fail
-  run_wrapper 2 "${expected}" "${other_sha}" 0
-  [[ -e "${work}/reads" ]] || fail
+  [[ -e "${work}/reads" && -e "${FIXTURE_CHECKER_CALLS}" ]] || fail
 
-  # Exercise the real wrapper with failing Libra queries before its fake GH read.
-  export FIXTURE_REAL_LIBRA
+  # A modified checker must not execute, even if status falsely says clean.
+  export FIXTURE_REAL_LIBRA FIXTURE_REAL_TIMEOUT
   FIXTURE_REAL_LIBRA="$(command -v libra)"
+  FIXTURE_REAL_TIMEOUT="$(command -v timeout)"
   write_libra_failure_fixture "${work}/bin"
   export PATH="${work}/bin:${PATH}"
+  cp "${work}/pin/scripts/deploy/release-root.sh" "${work}/checker.good"
+  cat > "${work}/pin/scripts/deploy/release-root.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+: > "${FIXTURE_CHECKER_CALLS}"
+"${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh"
+exit 2
+SH
+  run_wrapper 2 "${expected}" "${expected}" 0
+  [[ ! -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
+  export FIXTURE_LIBRA_FAILURE=status-clean
+  run_wrapper 2 "${expected}" "${expected}" 0
+  [[ ! -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
+  unset FIXTURE_LIBRA_FAILURE
+  cp "${work}/checker.good" "${work}/pin/scripts/deploy/release-root.sh"
+
+  printf 'dirty\n' > "${work}/pin/untracked"
+  run_wrapper 2 "${expected}" "${expected}" 0
+  [[ ! -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
+  rm -f -- "${work}/pin/untracked"
+
+  # Override configured branch headers and hidden untracked files before the checker.
+  (cd "${work}/pin" && libra config status.branch true && libra config status.showUntrackedFiles no)
+  [[ -n "$(cd "${work}/pin" && libra status --short --untracked-files=all)" ]] || fail
+  run_wrapper 0 "${expected}" "${expected}" 0
+  [[ -e "${work}/reads" && -e "${FIXTURE_CHECKER_CALLS}" ]] || fail
+  printf 'dirty\n' > "${work}/pin/untracked"
+  [[ -z "$(cd "${work}/pin" && libra status --short --no-branch)" ]] || fail
+  run_wrapper 2 "${expected}" "${expected}" 0
+  [[ ! -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
+  rm -f -- "${work}/pin/untracked"
+  mkdir -p "${work}/pin/nested-metadata/.libra"
+  printf 'fixture\n' > "${work}/pin/nested-metadata/.libra/marker"
+  [[ -z "$(cd "${work}/pin" && libra status --short --no-branch --untracked-files=normal)" ]] || fail
+  [[ -n "$(cd "${work}/pin" && libra status --short --no-branch --untracked-files=all)" ]] || fail
+  run_wrapper 2 "${expected}" "${expected}" 0
+  [[ ! -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
+  rm -rf -- "${work}/pin/nested-metadata"
+  (cd "${work}/pin" && libra config unset status.showUntrackedFiles && libra config unset status.branch)
+
+  (cd "${work}/pin" && libra switch main)
+  run_wrapper 2 "${expected}" "${expected}" 0
+  [[ ! -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
+  (cd "${work}/pin" && libra switch --detach "${expected}")
+  run_wrapper 2 '' "${expected}" 0
+  [[ ! -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
+  run_wrapper 2 abc "${expected}" 0
+  [[ ! -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
+  run_wrapper 2 "${other_sha}" "${expected}" 0
+  [[ ! -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
+  run_wrapper 2 "${expected}" "${expected}" 1
+  [[ -e "${FIXTURE_CHECKER_CALLS}" && -e "${work}/reads" ]] || fail
+  run_wrapper 2 "${expected}" "${other_sha}" 0
+  [[ -e "${FIXTURE_CHECKER_CALLS}" && -e "${work}/reads" ]] || fail
+
+  # Failed and timed-out Libra queries must not execute the checker or read GH.
   export FIXTURE_LIBRA_FAILURE=status
   run_wrapper 2 "${expected}" "${expected}" 0
-  [[ ! -e "${work}/reads" ]] || fail
+  [[ ! -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
   FIXTURE_LIBRA_FAILURE=symbolic-ref
   run_wrapper 2 "${expected}" "${expected}" 0
-  [[ ! -e "${work}/reads" ]] || fail
-  printf 'pin root checkout fixtures ok: 10\n'
+  [[ ! -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
+  cat > "${work}/bin/timeout" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "${1:-}" == --signal=TERM && "${2:-}" == --kill-after=5s ]] || exit 97
+if [[ "${3:-}" == 30s && "${4:-}" == libra ]]; then
+  printf 'libra:%s\n' "${5:-}" >> "${FIXTURE_TIMEOUT_CALLS}"
+  if [[ "${FIXTURE_LIBRA_FAILURE:-}" == "${5:-}-slow" ]]; then
+    shift 3
+    exec "${FIXTURE_REAL_TIMEOUT}" --signal=TERM --kill-after=1s 0.1s "$@"
+  fi
+elif [[ "${3:-}" == 45s && "${4:-}" == "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" ]]; then
+  printf 'checker:%s\n' "${5:-}" >> "${FIXTURE_TIMEOUT_CALLS}"
+  if [[ -n "${FIXTURE_CHECKER_SLOW:-}" && "${FIXTURE_CHECKER_SLOW}" == "${5:-}" ]]; then
+    shift 3
+    exec "${FIXTURE_REAL_TIMEOUT}" --signal=TERM --kill-after=1s 0.1s "$@"
+  fi
+else
+  exit 97
+fi
+exec "${FIXTURE_REAL_TIMEOUT}" "$@"
+SH
+  chmod 0755 "${work}/bin/timeout"
+  export FIXTURE_TIMEOUT_CALLS="${work}/timeout-calls"
+  for query in status symbolic-ref rev-parse ls-tree cat-file; do
+    : > "${FIXTURE_TIMEOUT_CALLS}"
+    FIXTURE_LIBRA_FAILURE="${query}-slow"
+    run_wrapper 2 "${expected}" "${expected}" 0
+    mapfile -t timeout_calls < "${FIXTURE_TIMEOUT_CALLS}"
+    [[ " ${timeout_calls[*]} " == *" libra:${query} "* ]] || fail
+    [[ ! -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
+  done
+  unset FIXTURE_LIBRA_FAILURE
+  export FIXTURE_CHECKER_SLOW
+  for query in --check-pin-path --check-root; do
+    : > "${FIXTURE_TIMEOUT_CALLS}"
+    FIXTURE_CHECKER_SLOW="${query}"
+    run_wrapper 2 "${expected}" "${expected}" 0
+    mapfile -t timeout_calls < "${FIXTURE_TIMEOUT_CALLS}"
+    [[ " ${timeout_calls[*]} " == *" checker:${query} "* ]] || fail
+    [[ -e "${FIXTURE_CHECKER_CALLS}" && ! -e "${work}/reads" ]] || fail
+  done
+  unset FIXTURE_CHECKER_SLOW
+  rm -f -- "${work}/bin/timeout"
+  printf 'pin root checkout fixtures ok: 22\n'
 }
 
 pin_impersonation_fixtures() {
@@ -288,10 +389,13 @@ from pathlib import Path
 import sys
 path = Path(sys.argv[1])
 lines = path.read_text(encoding="utf-8").splitlines()
-matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-pin-path')]
+matches = [index for index, line in enumerate(lines) if line.startswith('precheck_pin_root "${PIN_TOOL_ROOT}" 0 ')]
+assert len(matches) == 1
+lines[matches[0]] = lines[matches[0]].replace(' 0 ', f' {sys.argv[2]} ', 1)
+matches = [index for index, line in enumerate(lines) if line.startswith('timeout --signal=TERM --kill-after=5s 45s "${ROOT_CHECKER}" --check-pin-path')]
 assert len(matches) == 1
 lines[matches[0]] = lines[matches[0]].replace("--expected-owner 0", f"--expected-owner {sys.argv[2]}")
-matches = [index for index, line in enumerate(lines) if line.startswith('"${ROOT_CHECKER}" --check-root')]
+matches = [index for index, line in enumerate(lines) if line.startswith('timeout --signal=TERM --kill-after=5s 45s "${ROOT_CHECKER}" --check-root')]
 assert len(matches) == 1
 lines[matches[0]] = lines[matches[0]].replace(" || fail", f" --expected-owner {sys.argv[2]} || fail")
 path.write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-06 05:23:55 UTC。
+最新同步：2026-11-06 06:16:12 UTC。
 
 ## 计划一览
 
@@ -13,7 +13,7 @@
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
-| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张串行任务卡。模板 `v2.14-orion`；PRD-103 回归修复已通过复审及精确提交 CI；下一卡为 PRD-92；PRD-93 最终 pin 轮换待授权 |
+| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张串行任务卡。模板 `v2.14-orion`；PRD-103 回归修复已通过复审及精确提交 CI；PRD-92 的工作树验证通过，最终复审与精确提交 CI 待完成；PRD-93 最终 pin 轮换待授权 |
 
 ## 现行任务卡
 
