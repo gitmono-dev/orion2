@@ -6965,7 +6965,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** remote-pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 为 `release-root.sh --check-root <root> --expected-head <sha>` 交付通用实现与独立 fixture，覆盖 release、resolver 与 installed 工具根。
 
@@ -6978,13 +6978,13 @@
 | 原版真實 clone 與六類拒絕通過；顯式 fixture owner 使用真實 UID | 2026-11-04 `scripts/deploy/check-release-pins.sh --generic-root-fixtures` 輸出 `generic root fixtures ok: 7` |
 | 原版 `bash -n`、既有 pin-root path fixtures、介面調用快照與 `run-integration.sh` 離線門通過；fmt、Clippy、workspace test/build、完整整合、隔離與證據檢查全通過 | 2026-11-04 PRD-103 focused gate；RUN_ID `p103-int-20261104t074851z`；`evidence ok` |
 | 守门修复、历史 CI 与精确提交 CI 的结果 | 见下方「实施证据汇总」中的 PRD-103 记录 |
-| 后续发现 status 配置可隐藏未跟踪文件或让干净 checkout 输出分支头，守门已重开 | 见下方「实施证据汇总」中的 PRD-103 回归记录；本次修复的精确提交 CI 尚待完成 |
+| 后续发现 status 配置可隐藏未跟踪文件或让干净 checkout 输出分支头，修复后已重新验收 | 见下方「实施证据汇总」中的 PRD-103 回归、复审及精确提交 CI 记录 |
 
 **Acceptance criteria:**
 
-- [ ] 合法 absolute non-symlink、root-owned、clean detached 且 HEAD 相等的 root 通过。
+- [x] 合法 absolute non-symlink、root-owned、clean detached 且 HEAD 相等的 root 通过。
 - [x] HEAD 与 `--expected-head` 不符在工具执行前拒绝。
-- [ ] dirty root 在工具执行前拒绝。
+- [x] dirty root 在工具执行前拒绝。
 - [x] attached HEAD 在工具执行前拒绝。
 - [x] symlink root 在工具执行前拒绝。
 - [x] 非授权 owner 的 root 在工具执行前拒绝。
@@ -7576,7 +7576,8 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-11-06 04:34:46 UTC | PRD-103 工作区测试失败 | fmt、clippy、workspace build/test，与另一 integration 并发 | fmt、clippy、build 通过；`orion-logs` 的 workspace build 测试中链接器被 signal 9 终止，workspace test 失败 | 后台 shell 错误输出了成功标记，不能作为通过证据；待集成结束后串行重跑，并独立核对测试结果 |
 | 2026-11-06 04:40:23 UTC | PRD-103 守门与预算复审 | Codex 独立审查 `01a1af21-8be7-79a1-a134-207e7f7c5cd0`；完整 integration、collect/check evidence | Codex PASS；先前版本 integration 为 `evidence ok`，清理检查通过 | RUN_ID `p103-full-20261106t0426z` 的 fixture 在最终静默状态与超时修改前执行，不能作为最终实现的完整集成证据；临时产物已清理，最终 diff 与精确提交 CI 仍待验证 |
 | 2026-11-06 04:41:55 UTC | PRD-103 串行工作区重验 | fmt、clippy、workspace build/test | 四项均退出 0；检查日志无 `test result: FAILED`、`error: test failed` 或编译错误 | 设置 `CARGO_BUILD_JOBS=2`、`RUST_TEST_THREADS=2` 并在其他耗资源任务完成后依次运行；保留前次 signal 9 失败记录，最终 integration 与精确提交 CI 待完成 |
-| 2026-11-06 04:52:09 UTC | PRD-103 最终工作树集成 | black-box wrapper、完整 integration、collect/check evidence、资源清理；shell 语法、ignore 同步与 workflow 校验 | 各阶段退出 0，`evidence ok`；generic 22、registered root 13、checkout 10、path 8、impersonation 8、command contract 37；生命周期与隔离检查通过 | RUN_ID `p103-final-20261106t0442z`，使用当前未提交工作树及本机 Libra 0.30.155；测试容器与临时产物已清理。最终 diff 复审和固定 Libra 版本的精确 main push CI 尚待完成，本卡保持 remote-pending |
+| 2026-11-06 04:52:09 UTC | PRD-103 最终工作树集成 | black-box wrapper、完整 integration、collect/check evidence、资源清理；shell 语法、ignore 同步与 workflow 校验 | 各阶段退出 0，`evidence ok`；generic 22、registered root 13、checkout 10、path 8、impersonation 8、command contract 37；生命周期与隔离检查通过 | RUN_ID `p103-final-20261106t0442z`，使用当时未提交工作树及本机 Libra 0.30.155；测试容器与临时产物已清理。当时最终 diff 复审和固定 Libra 版本的精确 main push CI 尚待完成，后续结果见下一行 |
+| 2026-11-06 05:23:55 UTC | PRD-103 回归修复复审与精确 CI | Codex `01a1af33-d9d4-7590-b5f7-dcefec7e4d27`；[CI run 42165471594](https://github.com/gitmono-dev/orion2/actions/runs/42165471594) | Codex PASS；唯一 `orion2 CI` main push run completed/success，`pt01` 全部步骤成功；远端 generic 22、registered root 13、checkout 10、path 8、impersonation 8、command contract 37，`evidence ok` | 精确实现提交 `9c4b46b2151b15b4bbd681f9903d5464d2d76907`；固定 Libra、workspace、integration、collect/check 和 upload 均通过，生命周期与隔离检查通过。此为离线及 CI 验证，不代表生产发布或环境轮换 |
 
 ## 完成判据
 
