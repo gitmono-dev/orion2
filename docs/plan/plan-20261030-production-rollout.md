@@ -4647,11 +4647,11 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / locally-accepted
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 让长任务每 20 秒以业务 `WsMessage::Heartbeat` 续租，并在有界重连后恢复，不把协议 Ping/Pong 当续租。
 
-**阻断处置:** 先前完整整合中 `prd48_` 曾达到重连上限。保留输出与当前时序比对显示，失败时间与故意重启代理、worker 断线后的重连窗口相符，与重启前已退出的情形不符。该窗口内有两种机制可产生同一主要错误：旧 5 次、100ms 预算被约 0.5 秒以上的代理不可用耗尽，已在未修改的基线来源复现该错误，现由两秒延迟修订处理；断连清理失败使旧 session 拒绝重连，已在基线服务端复现，现由 FIX-01 修复。据此登记为基线可复现机制均已修复的既有间歇失败；不宣称原单次失败的确切根因，也不排除未知机制，修订后每次失败尝试输出固定阶段诊断。依据、量测与限制见实施证据汇总。下游已完成卡保留历史实现与 CI 记录；本卡最终审查、推送与精确提交 CI 完成前，M1 仍未达成。
+**阻断处置:** 先前完整整合中 `prd48_` 曾达到重连上限。保留输出与当前时序比对显示，失败时间与故意重启代理、worker 断线后的重连窗口相符，与 worker 连接在重启前已断开的情形不符。该窗口内有两种机制可产生同一主要错误：旧 5 次、100ms 预算被约 0.5 秒以上的代理不可用耗尽，已在未修改的基线来源复现该错误，现由两秒延迟修订处理；断连清理失败使旧 session 保持 connected、重连收到 conflict，已在基线服务端复现，旧客户端代码会把每次拒绝计为失败尝试直至达到上限（此步由代码确认，未端到端复现），现由 FIX-01 修复。据此登记为基线可复现机制均已修复的既有间歇失败；不宣称原单次失败的确切根因，也不排除未知机制，修订后每次失败尝试输出固定阶段诊断。依据、量测与限制见实施证据汇总。下游已完成卡保留历史实现与 CI 记录；处置提交的最终完整差异审查与精确提交 CI 已通过，M1 所列卡均已完成。
 
 **Out of scope:** 基础 WS 协议闭环由 PRD-58 承接；真实 runner 由 PT-05 承接。
 
@@ -4670,7 +4670,8 @@
 | 實作提交 `a687fd6affd4efe8cdb588fe2645dc640fa28bcb` 的遠端 orion2 CI 為 completed/success | [CI run 41405038194](https://github.com/gitmono-dev/orion2/actions/runs/41405038194) |
 | 原失敗輸出顯示 secure 測試先通過、`prd48_` 達到重連上限、`prd58_` 因 mutex poison 失敗，三項共 41.88 秒；secure 單獨約 2.5 秒，故 `prd48_` 約 39.4 秒。當前直接 smoke 的續租標記約在 24.6–24.8 秒，重啟前固定等待 3 秒，代理收到 SIGQUIT 後約 10.07 秒經 SIGKILL 才退出，推斷 nginx 期間保留 WebSocket；按 worker 重啟時仍連線、舊設定約 0.5 秒耗盡推算約 38.2–38.4 秒（未計失敗後清理），與觀察相差約 1 秒；若重啟前已退出，按 nginx 無連線時收到 SIGQUIT 即退出推算約 28 秒，相差約 11 秒，同一映像無連線時 128.1–154.2 毫秒即退出 | RUN_ID 前綴 `p48-t20-`、`p48-tl-`（2026-11-06 23:32–23:37 UTC）及 `p48-quit-20261107t001912z`；原輸出只以固定行讀取，量測原始日誌提取後已刪除；只定位失敗窗口，不能區分代理恢復延遲與伺服器拒絕，也不是根因證明 |
 | 五次直接 reconnect smoke 的代理重啟均先發 SIGQUIT，約 10.06–10.08 秒後經 SIGKILL 退出；容器退出至埠重新監聽 92.0–97.4 毫秒，在舊 5 次、100ms 約 0.5 秒預算內；現行首次重試在兩秒後，五次約涵蓋 10 秒 | RUN_ID `p48-window-20261106t232557z-1` 至 `p48-window-20261106t233048z-5`；本機正常負載，5/5 通過且無殘留；不代表原整合當時的負載 |
-| 提交 `b4fd904` 的乾淨工作樹上 `prd48_` 連續 10 次均 2 passed、0 failed；兩條 Verification、工作區檢查與完整整合通過，`staging_worker` 4/4 | RUN_ID `p48-repeat-20261106t230106z-1` 至 `p48-repeat-20261106t231200z-10`、`prd-48-20261106t234100z`、`prd-48-worker-20261106t234212z`、`p48-gate-20261106t234425z`；後續綠燈本身不證明原失敗已修復，處置依據見實施證據匯總；本卡最終 Codex 審查、推送與精確提交 CI 尚待完成 |
+| 提交 `b4fd904` 的乾淨工作樹上 `prd48_` 連續 10 次均 2 passed、0 failed；兩條 Verification、工作區檢查與完整整合通過，`staging_worker` 4/4 | RUN_ID `p48-repeat-20261106t230106z-1` 至 `p48-repeat-20261106t231200z-10`、`prd-48-20261106t234100z`、`prd-48-worker-20261106t234212z`、`p48-gate-20261106t234425z`；後續綠燈本身不證明原失敗已修復，處置依據見實施證據匯總 |
+| 處置提交 `4645fac352e8235835427a7aa61923b876b9c256` 的最終完整差異經 Codex 審查 PASS，無實質 P0/P1/P2，提交與審查快照一致；該提交的遠端 orion2 CI 為 completed/success | Codex `01a1b364-5f8d-7610-8171-fb73443eac97`；[CI run 42318444698](https://github.com/gitmono-dev/orion2/actions/runs/42318444698)；不證明原單次失敗的確切根因 |
 
 **Acceptance criteria:**
 
@@ -7498,7 +7499,7 @@
 | 里程碑 | 完成条件 | 发布/证据 | 回滚或前滚 |
 |---|---|---|---|
 | M0 | 共享取消、依赖就绪、单实例且有界停止 | PRD-01、PRD-02、PRD-21、PRD-03、PRD-04、PRD-47、PRD-45、PRD-05、PRD-46 | revert，失败不监听 |
-| M1 | signer、私网、SSE/WS、readiness、日志、信号、安全发布、采集、告警、真实 WS staging 客户端与 TTL 停止恢复完成；当前因 PRD-48 重开而未达成 | PRD-06、PRD-51、PRD-19、PRD-52、PRD-44、PRD-07、PRD-53、PRD-54、PRD-25、PRD-08、PRD-55、PRD-22、PRD-56、PRD-09、PRD-57、PRD-10、PRD-26、PRD-33、PRD-42、PRD-29、PRD-34、PRD-27、PRD-43、PRD-35、PRD-41、PRD-30、PRD-20、PRD-58、FIX-01、PRD-48、PRD-74 | revert，未构建镜像 |
+| M1 | signer、私网、SSE/WS、readiness、日志、信号、安全发布、采集、告警、真实 WS staging 客户端与 TTL 停止恢复完成 | PRD-06、PRD-51、PRD-19、PRD-52、PRD-44、PRD-07、PRD-53、PRD-54、PRD-25、PRD-08、PRD-55、PRD-22、PRD-56、PRD-09、PRD-57、PRD-10、PRD-26、PRD-33、PRD-42、PRD-29、PRD-34、PRD-27、PRD-43、PRD-35、PRD-41、PRD-30、PRD-20、PRD-58、FIX-01、PRD-48、PRD-74 | revert，未构建镜像 |
 | M2 | 发布角色、真实 pread、外部信任根、通用 root 守门、最终镜像 resolver 与不可变镜像/部署完成 | PRD-69、PRD-70、PRD-84、PRD-87、PRD-71、PRD-78、PRD-83、PRD-86、PRD-91、PRD-103、PRD-92、PRD-93、PRD-72、PRD-81、PRD-76、PRD-89、PRD-101、PRD-95、PRD-11 至 PRD-13 | 保留原调用路径，失败不读取凭证、不发布、不切换 |
 | M3 | repository、正文备份、最终 operations resolver、bundle、完整 fault guard、staging provenance、安装/恢复与 staging 通过 | PRD-59、PRD-32、PRD-36、PRD-60、PRD-14、PRD-61、PRD-62、PRD-23、PRD-63、PRD-73、PRD-82、PRD-77、PRD-90、PRD-102、PRD-96、PRD-28、PRD-37 至 PRD-40、PRD-31、PRD-79、PRD-75、PRD-85、PRD-88、PRD-94、PRD-80、PRD-49、PRD-107、PRD-15、PRD-64、PRD-65、PRD-16、PRD-67、PRD-66 | 仅清理 RUN_ID 新资源，生产路径不变 |
 | M4 | online 实现/回滚/恢复/隔离冻结、固定 operator 工具、维护 client 回滚、正式切换后持续服务与证据齐全 | PRD-68、PRD-98、PRD-104、PRD-99、PRD-105、PRD-100、PRD-106、PRD-97、PRD-24、PRD-17、PRD-50、PRD-18 | A→B→A 后重新部署同一候选并 ready，后续仅回退 schema 兼容的已登记 digest |
@@ -7733,6 +7734,7 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 | 2026-11-07 00:05:22 UTC | PRD-48 历史重连失败处置 | 汇总 `p93-offline-20261106t0726z` 原失败、`p93-baseline-*` 三次未复现、`p93-delay-20261106t0817z`、`p48-before2-20261106t130510z`、`p56-cleanup-baseline-20261106t1022z`、FIX-01、`afb8a6e` 与 `b4fd904` 的审查和 CI，以及上述时序、窗口、重复与门槛 | 时序比对把失败定位于故意重启代理、worker 断线后的重连窗口。窗口内两种机制可产生同一主要错误：旧 5 次、100ms 预算被约 0.5 秒以上的代理不可用耗尽，已在未修改的基线来源复现该错误；断连清理失败使旧 session 保持 connected、重连收到 conflict，已在基线服务端复现，旧客户端把每次拒绝计为失败尝试。前者由两秒延迟修订扩至约 10 秒预算，并经代理停止至少两秒再延迟启动三秒的回归验证；后者由 FIX-01 修复；修订后每次失败尝试输出固定阶段诊断 | 据此按 ER-13 与完成判据登记为基线可复现机制均已修复的既有间歇失败。基线复现为受控注入，并非原条件下自发重现；不宣称原单次失败的确切根因，也不排除其他机制，例如负载下清理变慢而非失败、使 conflict 持续超过 0.5 秒（新的约 10 秒预算可容纳不超过该时长的此类延迟）；再次出现须按新诊断另行处置。PRD-48 改为 in-progress/locally-accepted，不是 done；本卡最终审查、推送与精确提交 CI 尚待完成 |
 | 2026-11-07 00:18:10 UTC | PRD-48 处置差异预审 | Codex `01a1b356-2228-7231-a964-8d84a4b5bf16`、`01a1b35a-ec1a-7f52-98e8-2b63844edf9b`；当时两文件完整差异 78、79 行 | 两次均 PASS，无实质 P0/P1/P2，认可处置符合登记路径及状态迁移。首轮 P3：推算含未列明的约 0.15 秒、WebSocket 存续写成量测、未列负载下清理变慢、清理附注晚于行时间，均已修订；次轮 P3：约 28 秒推算依赖 nginx 无连接时收到 SIGQUIT 即退出的前提，部分 RUN_ID 与耗时无法由保留文件复核 | 已标明该前提并补充下一行量测；无法复核的数值已注明原始日志提取后删除。这些修订及本行在两次审查之后，最终完整差异须重新审查 |
 | 2026-11-07 00:19:20 UTC | PRD-48 无连接时代理停止量测 | RUN_ID `p48-quit-20261107t001912z`；与 smoke 相同摘要的 nginx 镜像，默认配置、不发布端口、无任何连接，`docker restart` 3 次并读取 Docker 事件 | 每次只发 SIGQUIT，容器在 128.1–154.2 毫秒内退出，未出现 SIGKILL；每次 restart 共 237–268 毫秒；容器已删除，无带标签残留 | 使用默认配置而非 smoke 的 TLS 与代理配置；仅证实 23:37:19 行约 28 秒推算的前提，即无连接时 nginx 不等待 10 秒停止期；不改变 00:05:22 的处置，也不是根因证明 |
+| 2026-11-07 00:52:08 UTC | PRD-48 处置最终审查与精确提交 CI | Codex `01a1b364-5f8d-7610-8171-fb73443eac97`；[CI run 42318444698](https://github.com/gitmono-dev/orion2/actions/runs/42318444698) | 最终完整差异 PASS，无实质 P0/P1/P2；签名提交 `4645fac352e8235835427a7aa61923b876b9c256` 与审查快照一致。该 SHA 唯一 `orion2 CI` main push run、唯一 `pt01` job 及全部 21 个步骤均 completed/success；PRD-48 据此改为 done / complete，M1 所列 31 张卡均已完成 | 该 CI 验证处置提交，不替代本次结案文件差异的独立审查及其精确提交 CI；不证明原单次失败的确切根因，再次出现须按新诊断另行处置。审查的两项 P3 已在结案修订中处理：阻断处置段写明重启前断开的是 worker 连接，并写明清理机制中由拒绝到达到重连上限一步来自旧客户端代码而非端到端复现 |
 
 ## 完成判据
 
