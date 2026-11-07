@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-06 15:29:19 UTC。
+最新同步：2026-11-07 00:19:20 UTC。
 
 ## 计划一览
 
@@ -13,7 +13,7 @@
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
-| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。模板 `v2.14-orion`；FIX-01 已完成 session 清理缺陷的服务端修复，PRD-48 因未解释的重连失败仍阻断，M1 及下游当前依赖门槛未满足；PRD-93 因历史 helper 不兼容与轮换守门缺陷阻断，最终轮换亦待当次授权。其余已完成卡保留历史实现与 CI 记录 |
+| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。模板 `v2.14-orion`；FIX-01 已完成 session 清理缺陷的服务端修复；PRD-48 的历史重连失败已按证据登记处置并解除阻断，本卡最终审查、推送与精确提交 CI 完成前 M1 及下游当前依赖门槛仍未满足；PRD-93 因历史 helper 不兼容与轮换守门缺陷阻断，最终轮换亦待当次授权。其余已完成卡保留历史实现与 CI 记录 |
 
 ## 现行任务卡
 
@@ -128,7 +128,7 @@
 | PRD-20 | plan-20261030-production-rollout | done | complete | PRD-30、DEP-02、DEP-PRD-01 |
 | PRD-58 | plan-20261030-production-rollout | done | complete | PRD-20、DEP-02、DEP-PRD-01 |
 | FIX-01 | plan-20261030-production-rollout | done | complete | PRD-58、DEP-02 |
-| PRD-48 | plan-20261030-production-rollout | blocked | 空 | PRD-58、FIX-01、DEP-02、DEP-PRD-01 |
+| PRD-48 | plan-20261030-production-rollout | in-progress | locally-accepted | PRD-58、FIX-01、DEP-02、DEP-PRD-01 |
 | PRD-74 | plan-20261030-production-rollout | done | complete | PRD-46、PRD-48、DEP-02、DEP-PRD-01 |
 | PRD-69 | plan-20261030-production-rollout | done | complete | PRD-74、DEP-02、DEP-PRD-03、DEP-PRD-04 |
 | PRD-70 | plan-20261030-production-rollout | done | complete | PRD-69、DEP-02、DEP-PRD-04 |
