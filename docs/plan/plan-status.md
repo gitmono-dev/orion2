@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-07 03:49:27 UTC。
+最新同步：2026-11-07 04:33:31 UTC。
 
 ## 计划一览
 
@@ -13,7 +13,7 @@
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
-| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。模板 `v2.14-orion`；FIX-01 已完成 session 清理缺陷的服务端修复；PRD-48 的历史重连失败已按证据登记处置，本卡已完成，M1 所列卡均已完成；PRD-93 已改为登记兼容旧固定根的内联轮换与只读判定命令并通过离线 fixture，仍 blocked：最终轮换待本卡最终提交的精确 CI、当次授权与现场前提，后续卡均依赖本卡。其余已完成卡保留历史实现与 CI 记录 |
+| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。模板 `v2.14-orion`；FIX-01 已完成 session 清理缺陷的服务端修复；PRD-48 的历史重连失败已按证据登记处置，本卡已完成，M1 所列卡均已完成；PRD-93 已改为登记兼容旧固定根的内联轮换与只读判定命令并通过离线 fixture，仍 blocked：本卡当前实现提交 `7391d5f` 的精确 CI 已成功，最终轮换待当次授权与现场前提，后续卡均依赖本卡。其余已完成卡保留历史实现与 CI 记录 |
 
 ## 现行任务卡
 
