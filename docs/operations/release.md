@@ -57,6 +57,171 @@ completed/success run returns its ID. Run
 fixtures, `--self-test verdict` for eight verdict fixtures, or `--self-test`
 for all 24. These tests are offline and do not read credentials.
 
+## Image run selection
+
+`resolve-image-release.sh` returns the ID of the image release run that one
+dispatch of `release.yml` created. It has one mode:
+
+```text
+scripts/deploy/resolve-image-release.sh --wait-created --candidate <sha>
+  --release-head <sha> --environment production
+```
+
+Both SHAs are full 40-character lowercase hexadecimal values. Each option is
+given once, in any order, with its value as the next argument. The
+`--option=value` form, unknown or repeated options, missing values, positional
+arguments and modes other than `--wait-created`, including any installed-record
+mode, are rejected before any GitHub call. Release cards run the file directly,
+so it stays executable. Its `#!/usr/bin/env -S bash -p` line starts the first
+`bash` on the caller's `PATH` in privileged mode and needs an `env` with `-S`
+(GNU coreutils 8.30 or later). Because that lookup comes before the `PATH`
+check below, the caller's `PATH` must list only trusted absolute directories.
+On success it exits 0 with only the positive run ID and a newline on stdout
+and nothing on stderr. A rejection exits 2 and prints exactly one line,
+`image release resolution rejected: <reason>`, on stderr; the `shell` check
+below names the two cases in which bash itself may print first. Output from
+gh-as.sh, gh and the other commands it runs is discarded.
+
+The image release workflow that PRD-12 adds must be the only workflow named
+`orion2 image release`, take the single input `candidate_sha`, and set its run
+name to exactly
+
+```text
+orion2 image release candidate=<candidate> head=<release head>
+```
+
+where the candidate is the `candidate_sha` input and the release head is the
+full commit SHA the run was dispatched on (`github.sha`). Under the run-name
+rule for release dispatches, the title prefix is the mode and, for the image
+release, the source is the candidate. A run matches only when its display
+title is exactly this text, its workflow is `orion2 image release`, its branch
+is `main` and its event is `workflow_dispatch`. Push, schedule and other
+events, other branches, other workflows, and titles with another candidate or
+head are never selected.
+
+Checks run in this order, and a rejection names the first that fails:
+
+1. `shell`: bash is not in privileged mode, which the interpreter line turns
+   on (for example, the file was run as `bash resolve-image-release.sh`); or
+   the environment holds an exported shell function (`BASH_FUNC_*`), an
+   exported `SHELLOPTS` or `BASHOPTS`, any of `BASH_ENV`, `ENV`,
+   `BASH_XTRACEFD`, `FUNCNEST`, `TMOUT`, `EXECIGNORE`, `BASH_COMPAT`,
+   `POSIXLY_CORRECT`, `BASH_SOURCE`, `PYTHON*` or `LD_*`, or a `PATH` with
+   an empty or relative element. Even in privileged mode, bash takes
+   `FUNCNEST`, `TMOUT`, `BASH_COMPAT` and `POSIXLY_CORRECT` from the
+   environment; they set a function nesting limit, a `read` timeout, the
+   compatibility level and POSIX mode. An inherited `EXECIGNORE` hides no
+   command until a shell assigns it again; it is refused all the same. Bash
+   also takes `BASH_SOURCE`, through which this command finds gh-as.sh and
+   gh-as.sh finds `pread-token.py`. In privileged mode, bash neither imports
+   inherited functions nor applies inherited options or startup files, so
+   the reason line is all it prints, unless `BASH_COMPAT` is out of range:
+   bash then warns about it before the first line. Started without
+   privileged mode, bash has done both before the first line, so this
+   rejection is a report, not a protection: what bash imported or applied
+   may already have run or printed to stderr, and an imported function can
+   replace any builtin, even the `printf` and `exit` that reject. The
+   function and `BASH_SOURCE` checks read the environment from `/proc`, so
+   where `/proc` is missing every run is rejected here. These checks catch
+   state left in the caller's environment; they are not a sandbox, since
+   `LD_*` variables, for example, act on `env` and bash before the first
+   line. The command itself reads no token before these checks.
+2. `usage`, then `environment` for any Environment but `production`.
+3. `role`: the descriptor rules below.
+4. `tmp`: `TMPDIR` (default `/tmp`) is not an absolute, canonical directory
+   that, with every parent, is owned by root or the caller and is not group-
+   or other-writable unless sticky; or the private directory created under
+   it is not the caller's mode 700 directory.
+5. `variable`: reading `ORION_CANDIDATE_SHA` from the `production`
+   Environment failed or timed out. `candidate`: the value is not a full
+   lowercase SHA equal to `--candidate`. No run is listed after either.
+6. Up to 24 `read -- run list` calls, five seconds apart. `list`: a call
+   failed or timed out, or a wait failed; neither is retried. Each listing
+   must have exactly 20 lines (`window`). Its first bad line rejects it:
+   `malformed` for a line without exactly nine tab-separated fields or with a
+   run ID seen earlier in the listing, `run-id` for an ID that is not a
+   positive integer of at most 19 digits. Then `multiple`: two or more runs
+   match, whatever their status. Then `completed`: the only match has
+   completed and cannot be told from an earlier run. A unique match in any
+   other status, including queued, in_progress, waiting, requested and
+   pending, is returned at once; the ID does not mean that the run will
+   succeed.
+7. After 24 listings without a match: `empty` if the last listing had no
+   `orion2 image release` run, otherwise `timeout`.
+
+The caller's locale changes none of these checks. The patterns list their
+characters, because in a locale such as `en_US.UTF-8` a range such as `1-9`
+also matches other characters. `awk`, gh-as.sh and the `stat` call that
+reads a descriptor's file type run with `LC_ALL=C`: `stat` otherwise names
+file types in the caller's language, and gh-as.sh compares them with English
+text. The other `stat` calls print only numbers. Run on its own, gh-as.sh
+does not set `LC_ALL=C` yet: it follows the caller's locale, and where `stat`
+names file types in another language it rejects every descriptor.
+
+Only `ORION_RELEASE_READ_TOKEN_FD` is used. It must be a decimal number of at
+least 3 without a leading zero that names an open regular file owned by the
+caller with mode 400 or 600. `GITHUB_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` and
+every `GH_*` variable must be unset, even when empty. A caller may also hold
+the dispatch or variable descriptor. A non-empty
+`ORION_RELEASE_DISPATCH_TOKEN_FD` or `ORION_RELEASE_VARIABLE_TOKEN_FD` must
+name a descriptor of at least 3 that is not the read descriptor, not the other
+variable's descriptor and not another descriptor of the read token file. The
+command unsets both variables and closes those descriptors right after these
+checks, before it creates the private directory or runs gh-as.sh.
+
+Each gh-as call runs under `timeout --signal=TERM --kill-after=5s 30s` with
+`TMPDIR` set to the private directory, where gh-as.sh creates its
+configuration directory. The private directory is removed on exit; a failed
+removal does not change the exit status. A resolution makes at most 25 calls
+and 23 waits, about 990 seconds in the worst case. HUP, INT and TERM take
+effect after the current call or wait, within 35 seconds, with exit status
+129, 130 and 143; the private directory is removed after that call finishes.
+
+Limits:
+
+- `run list` shows the 20 newest runs of all workflows. A dispatched run is
+  missed once 20 newer runs exist, and the command then times out. A check
+  made after the release completes, such as PRD-76's `--completed-success`,
+  is more exposed to this.
+- The window check assumes that the repository has at least 20 runs, as
+  orion2 does. With fewer runs every listing is rejected (`window`) unless a
+  title with line feeds pads it to 20 lines. In a full window such a title
+  always changes the line count and is rejected.
+- A line that cannot be parsed, for example from a title with a tab, rejects
+  every listing (`malformed`) until that run leaves the window. This denies
+  selection; it never selects another run. Another gh output limit or format
+  is rejected the same way (`window` or `malformed`).
+- A listing cannot tell a run dispatched on a tag named `main` from one on the
+  `main` branch. Before PRD-12 dispatches, the repository needs a tag ruleset
+  that forbids `refs/tags/main` and a `production` deployment policy limited
+  to the `main` branch.
+- A second dispatch for the same candidate and head may become visible only
+  after the command returns. Do not dispatch twice. When the run has
+  completed, select it again with PRD-76's `--completed-success` and require
+  the same ID. A retry with the same candidate and head is rejected
+  (`completed` or `multiple`) until the earlier run has left the window.
+- A dispatched run that has already completed when a listing first shows it
+  is rejected (`completed`) too, and the release command stops; the retry
+  rule above then applies.
+
+The pinned gh-as.sh does not fit PRD-12 yet. It accepts `workflow dispatch`,
+which gh 2.103.3 does not have (it has `workflow run`), requires `--name` for
+`run download`, and rejects a call while another role's descriptor variable is
+set. PRD-12 needs a gh-as.sh change and an authorized pin rotation first.
+
+`scripts/deploy/check-release-resolvers.sh --image-selection` runs 164 offline
+fixtures in a private directory under `TMPDIR`, so it also runs from a
+read-only checkout. They execute the real resolver and gh-as.sh with stand-in
+`gh`, `timeout`, `sleep` and `rm` commands, fake token files and recorded
+waits; they never contact GitHub, never read a credential and write nothing
+under the checkout. Five of them run the resolver in the `en_US.UTF-8`
+locale, two also with `LANGUAGE=de`: one sets the locale with `LANG`, the
+other with `LC_ALL`, which a `LANG=C` prefix in the resolver would not undo.
+So that they cannot pass vacuously, the checker fails before them unless that
+locale widens bracket ranges and `LANGUAGE=de` makes `stat` name file types
+in a language other than English, also when `LC_ALL` sets the locale and
+`LANG` is `C`. CI does not run this checker yet.
+
 ## Release tool pins
 
 `check-release-pins.sh --assert-gh-as` and `--assert-ci-green` read the
