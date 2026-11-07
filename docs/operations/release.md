@@ -158,17 +158,95 @@ wrapper cannot substitute self-attestation for this external root. The wrapper
 fixtures reject a dirty or writable pin root before credential access; they do
 not establish the safety of the old-root rotation procedure.
 
-PRD-93 rotation is blocked. The PRD-86 helper at the historically recorded pin
-cannot satisfy the read and variable role environment requirements in one
-invocation. The withdrawn rotation command also lacked sufficient independent
-checkout and tool verification and could not establish the pin's state after a
-failed write or readback. A timed-out write may already have taken effect, and
-an attempted restoration can also fail or race with a delayed write. Until an
-authoritative outcome is established, the pin state is indeterminate and no
-old-pin preservation can be claimed. Do not use that command. A reviewed,
-bounded recovery and rotation procedure must be established before any
-authorized attempt. The current host root and Environment pin have not been
-verified by this analysis.
+PRD-93 does not run the PRD-86 rotation helper. The helper at the historically
+recorded pin cannot satisfy the read and variable role environment requirements
+in one invocation. Its withdrawn command also lacked independent checkout and
+tool verification, and had no recovery after a failed write or readback; do
+not use it. The PRD-93 task card instead registers two inline commands: a
+rotation command and a read-only resolution command. Take them from the card
+text at the commit being pinned. Run them only after that commit's exact CI
+succeeds, with authorization for that run, and with the prerequisites below.
+The current host roots and Environment pin have not been verified offline.
+
+The trust anchor is the reviewed card text plus the old root's tools at the
+PRD-86 commit, replacing the historical helper. Before any GitHub or token
+access, both commands refuse imported shell functions, exported shell options,
+`BASH_ENV`, `GITHUB_TOKEN`, any `GH_*`, `PYTHON*` or `LD_*` variable and a
+dispatch descriptor. These checks catch accidental inheritance only and cannot
+defend against a hostile environment: bash reads `BASH_ENV` before the command
+starts, and an exported function can shadow the builtins the checks use, so
+`env -i` with a trusted `PATH` is required. Both commands then authenticate the
+old root `PRD86_TOOL_ROOT` at `ORION_PREVIOUS_PIN_TOOL_SHA` and, in forward
+mode, the new root
+`PIN_TOOL_ROOT` at `ORION_EXPECTED_PIN_TOOL_SHA`. Each root must be a canonical
+absolute directory other than the working directory. It and its ancestors must
+be owned by UID 0, with no group or other write bit along the path. It must be a
+clean, detached checkout at the expected SHA, and every tool the command can
+execute must match that commit's blob by SHA-256.
+
+In forward mode, the rotation command checks the target's CI with the old
+root's checker and reads the current pin. That value must equal the source. It
+then prints `release pin write attempted: <sha>`, writes the target with the
+variable role, reads it back with the read role and runs the target root's
+wrapper. New-root tools run only after the readback matches. Reverse mode swaps
+source and target, never reads the new root and verifies with the old root's
+wrapper. Each gh-as, CI checker and wrapper child keeps only its own role
+descriptor and variable, uses a private `TMPDIR` that is removed on exit, and
+has its stderr discarded. A failed removal does not change the exit status.
+Libra and system tools still inherit both
+descriptors, so `PATH` must contain only trusted tools. Each Libra or gh-as call
+has a 30-second limit, the CI check 45 seconds and the wrapper 300 seconds,
+each with a five-second kill grace. The write must start within 900 seconds of
+the local checks completing.
+
+Rotation exit statuses:
+
+- 0: the target is registered, read back and verified by the wrapper.
+- 2: refused before this invocation attempted a write, so this invocation did
+  not change the pin. A current value other than the source is printed only
+  when it is a full 40-character lowercase hexadecimal SHA.
+- 3: a write was attempted and the registered value is unknown. Handle any other
+  non-zero status, including termination by a signal, the same way.
+- 4: the target is registered and read back, but wrapper verification failed.
+  Do not release. After a forward rotation, run the rotation command in
+  `reverse` mode to restore the source. If reverse mode itself exits 4,
+  escalate.
+
+After status 3, wait until the rotation command has exited. Then run the
+resolution command with the same mode, SHAs and roots, passing only the read
+descriptor; a result taken while the rotation command still runs is not
+meaningful. It waits 120 seconds, then reads the pin three times, 10 seconds
+apart.
+
+Resolution exit statuses:
+
+- 0: all three reads equal the target and the mode's wrapper verifies it.
+- 5: all three reads equal the source, so no write was observed. The rotation
+  may be retried with fresh authorization, and the retry writes only after it
+  reads the source again.
+- 4: the target is registered but verification fails; handle it as rotation
+  status 4.
+- 3: a read failed, the reads disagreed or a third value was seen. Do not
+  release, and escalate. Handle any other non-zero status the same way.
+- 2: its own checks refused before any Environment read.
+
+A write that lands after the waiting period can only set that attempt's target.
+Release entrypoints still compare the registered pin with an out-of-band
+expected SHA and fail closed.
+
+Prerequisites for either command:
+
+- one operator and no concurrent rotation;
+- the PRD-86 root unchanged, and the new root built at the commit being pinned;
+- read-only Libra queries in both roots must succeed for the invoker, or the
+  command refuses before any GitHub call;
+- a read token file and, for the rotation command only, a distinct variable
+  token file, each owned by the invoker with mode 0400 or 0600 and passed as a
+  descriptor of at least 3; the resolution command refuses to run when
+  `ORION_RELEASE_VARIABLE_TOKEN_FD` is set;
+- a trusted `PATH`, `env -i` with only the documented variables, and no other
+  inherited credential descriptors;
+- a host-level bound on the whole invocation.
 
 Run `check-release-pins.sh --pin-impersonation-fixtures` for the positive path
 and seven impersonation/rotation cases. Run
@@ -178,22 +256,55 @@ five-token `bash -euo pipefail -c` wrapper, run `bash -n` on the decoded script,
 and enforce the operator gate and `libra cat-file -p`. Negative fixtures cover
 unbalanced quotes, non-five-token wrappers and missing `-p`.
 
-The current checkout's `rotate-release-pin.sh` uses the previous root's gh-as
-for registration and readback, and treats the new root as input. It requires
+The current checkout's `rotate-release-pin.sh` serves later rotations from the
+PRD-93 root; the PRD-93 commands do not call it. It uses the previous root's
+gh-as for registration and readback, and treats the new root as input. It requires
 distinct, canonical read and variable descriptor numbers, validates an optional
 dispatch descriptor, and closes the other named role descriptors in each child
 before clearing their environment variables. Each CI or gh-as call has a
 30-second deadline and a five-second forced-kill grace period; the host must
 bound the whole invocation and prevent unlisted credential descriptors from
-being inherited. This helper and its fixtures do not fix or validate the helper
-in the historically pinned PRD-86 commit.
+being inherited. Once it has attempted the write, a failed write, readback or
+comparison exits 3 with `release pin state indeterminate` instead of the
+refusal status 2, because the registered value is then unknown. Establish it
+read-only before any retry or release. This helper and its fixtures do not fix
+or validate the helper in the historically pinned PRD-86 commit.
 
 Run `with-release-pins.sh --offline-fixtures` and
 `rotate-release-pin.sh --offline-fixtures` to verify fixed-path execution,
 unchanged working directories, old-root-only registration and candidate
 rejection without credentials or Environment access. The rotation fixtures also
 check actual child descriptor closure, optional dispatch, invalid or reused
-FDs, and a shortened timeout against a process that ignores TERM.
+FDs, a shortened timeout against a process that ignores TERM, and status 3
+after a failed write, readback or comparison.
+
+Run `check-release-pins.sh --legacy-rotation-fixtures docs/plan/plan-20261030-production-rollout.md`
+to execute the PRD-93 card's two commands. It extracts them from the plan and
+requires their root checks to be identical. It changes only the owner literal
+to the fixture UID, so ancestors may then be owned by root or that UID, and for
+selected cases it also lowers the deadline literal. It then runs the commands
+under `env -i` against real Libra fixture roots, a fake `gh` and synthetic
+SHAs. A fake `sleep` records the resolution command's waits in the tool trace
+instead of waiting. The 94 cases cover:
+
+- four successful rotations: forward, reverse, forward with a failed removal of
+  the private directory, and a reverse rollback after failed verification that
+  keeps the forward environment, so `PIN_TOOL_ROOT` still names the new root,
+  which is now dirty and group-writable;
+- 53 refusals before any GitHub call;
+- 11 refusals at run time before the write;
+- 7 indeterminate outcomes and one verification failure;
+- 18 resolution outcomes.
+
+They check exit statuses, GitHub calls, the bounded tool trace including the
+order of the resolution waits, that canaries are never executed, cleanup, that a
+failed removal keeps the exit status, that the reverse rollback and a reverse
+resolution with the new root still named run no tool or Libra query in it, and
+that non-SHA values are not disclosed. The old
+root uses this checkout's gh-as, CI checker and token helper, and the fixture
+fails unless their blobs equal the PRD-86 commit's. CI uses a shallow clone, so
+the old wrapper is emulated verbatim from that commit's command path. No token
+or Environment is used.
 
 ## Credential boundary
 

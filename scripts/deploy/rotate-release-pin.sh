@@ -11,6 +11,12 @@ fail() {
   exit 2
 }
 
+# After a write attempt, a failure cannot show which value is registered.
+indeterminate() {
+  printf 'release pin state indeterminate\n' >&2
+  exit 3
+}
+
 validate_role_fds() {
   local read_fd="${ORION_RELEASE_READ_TOKEN_FD:-}"
   local variable_fd="${ORION_RELEASE_VARIABLE_TOKEN_FD:-}"
@@ -44,7 +50,7 @@ run_role() (
 )
 
 offline_fixtures() {
-  local work expected before fixture_read_fd fixture_variable_fd fixture_dispatch_fd fixture_real_timeout
+  local work expected before fixture_read_fd fixture_variable_fd fixture_dispatch_fd fixture_real_timeout rc
   local -a timeout_calls
   work="$(mktemp -d "${SCRIPT_DIR}/../../target/tmp/prd86-rotate.XXXXXX")"
   work="$(cd "${work}" && pwd)"
@@ -92,11 +98,17 @@ case "${1:-}" in
   read)
     [[ -z "${ORION_RELEASE_VARIABLE_TOKEN_FD:-}" && -z "${ORION_RELEASE_DISPATCH_TOKEN_FD:-}" ]] || exit 81
     [[ -e "/proc/self/fd/${FIXTURE_READ_FD}" && ! -e "/proc/self/fd/${FIXTURE_VARIABLE_FD}" && ! -e "/proc/self/fd/${FIXTURE_DISPATCH_FD}" ]] || exit 84
+    if [[ -n "${FIXTURE_READ_RC:-}" ]]; then
+      exit "${FIXTURE_READ_RC}"
+    fi
     printf '%s\n' "${FIXTURE_EXPECTED_SHA}"
     ;;
   variable)
     [[ -z "${ORION_RELEASE_READ_TOKEN_FD:-}" && -z "${ORION_RELEASE_DISPATCH_TOKEN_FD:-}" ]] || exit 82
     [[ -e "/proc/self/fd/${FIXTURE_VARIABLE_FD}" && ! -e "/proc/self/fd/${FIXTURE_READ_FD}" && ! -e "/proc/self/fd/${FIXTURE_DISPATCH_FD}" ]] || exit 85
+    if [[ -n "${FIXTURE_WRITE_RC:-}" ]]; then
+      exit "${FIXTURE_WRITE_RC}"
+    fi
     ;;
 esac
 SH
@@ -188,10 +200,31 @@ SH
   mapfile -t timeout_calls < "${FIXTURE_TIMEOUT_CALLS}"
   (( ${#calls[@]} == 1 && ${#timeout_calls[@]} == 1 )) || fail
   [[ "${calls[0]}" == "${FIXTURE_CI_GREEN}|${expected}" && "${timeout_calls[0]}" == "${FIXTURE_CI_GREEN}" && ! -e "${FIXTURE_CANARY}" ]] || fail
+  # After the write attempt, a failure is indeterminate rather than a preserved old pin.
+  : > "${work}/calls"
+  rc=0
+  FIXTURE_WRITE_RC=1 "${work}/old/scripts/deploy/rotate-release-pin.sh" --new-root "${work}/new" --expected-new-sha "${expected}" --pin-name ORION_PIN_TOOL_SHA >/dev/null 2>"${work}/stderr" || rc=$?
+  mapfile -t calls < "${work}/calls"
+  [[ "${rc}" == 3 && "$(<"${work}/stderr")" == "release pin state indeterminate" ]] || fail
+  (( ${#calls[@]} == 2 )) || fail
+  [[ "${calls[1]}" == "${work}/old/scripts/deploy/gh-as.sh|variable -- variable set ORION_PIN_TOOL_SHA --env production --body ${expected}" ]] || fail
+  : > "${work}/calls"
+  rc=0
+  FIXTURE_READ_RC=1 "${work}/old/scripts/deploy/rotate-release-pin.sh" --new-root "${work}/new" --expected-new-sha "${expected}" --pin-name ORION_PIN_TOOL_SHA >/dev/null 2>"${work}/stderr" || rc=$?
+  mapfile -t calls < "${work}/calls"
+  [[ "${rc}" == 3 && "$(<"${work}/stderr")" == "release pin state indeterminate" ]] || fail
+  (( ${#calls[@]} == 3 )) || fail
+  : > "${work}/calls"
+  rc=0
+  FIXTURE_EXPECTED_SHA=fedcba9876543210fedcba9876543210fedcba98 "${work}/old/scripts/deploy/rotate-release-pin.sh" --new-root "${work}/new" --expected-new-sha "${expected}" --pin-name ORION_PIN_TOOL_SHA >/dev/null 2>"${work}/stderr" || rc=$?
+  mapfile -t calls < "${work}/calls"
+  [[ "${rc}" == 3 && "$(<"${work}/stderr")" == "release pin state indeterminate" ]] || fail
+  (( ${#calls[@]} == 3 )) || fail
+  [[ "${calls[2]}" == "${work}/old/scripts/deploy/gh-as.sh|read -- variable get ORION_PIN_TOOL_SHA --env production" && ! -e "${FIXTURE_CANARY}" ]] || fail
   exec {fixture_read_fd}<&-
   exec {fixture_variable_fd}<&-
   exec {fixture_dispatch_fd}<&-
-  printf 'release pin rotation offline fixtures ok: 12\n'
+  printf 'release pin rotation offline fixtures ok: 15\n'
 }
 
 if [[ "${1:-}" == "--offline-fixtures" ]]; then
@@ -213,6 +246,6 @@ CI_GREEN="${OLD_ROOT}/scripts/deploy/check-ci-green.sh"
 [[ -x "${GH_AS}" && -x "${CI_GREEN}" ]] || fail
 validate_role_fds
 run_role read "${CI_GREEN}" "${EXPECTED_NEW_SHA}" >/dev/null || fail
-run_role variable "${GH_AS}" variable -- variable set "${PIN_NAME}" --env production --body "${EXPECTED_NEW_SHA}" || fail
-REGISTERED_SHA="$(run_role read "${GH_AS}" read -- variable get "${PIN_NAME}" --env production)" || fail
-[[ "${REGISTERED_SHA}" == "${EXPECTED_NEW_SHA}" ]] || fail
+run_role variable "${GH_AS}" variable -- variable set "${PIN_NAME}" --env production --body "${EXPECTED_NEW_SHA}" || indeterminate
+REGISTERED_SHA="$(run_role read "${GH_AS}" read -- variable get "${PIN_NAME}" --env production)" || indeterminate
+[[ "${REGISTERED_SHA}" == "${EXPECTED_NEW_SHA}" ]] || indeterminate
