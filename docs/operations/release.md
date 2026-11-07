@@ -166,7 +166,12 @@ not use it. The PRD-93 task card instead registers two inline commands: a
 rotation command and a read-only resolution command. Take them from the card
 text at the commit being pinned. Run them only after that commit's exact CI
 succeeds, with authorization for that run, and with the prerequisites below.
-The current host roots and Environment pin have not been verified offline.
+The rotation command has since run once, with authorization, using the card
+text at PRD-93's implementation commit
+`7391d5fcc1d5ff495e1b64ef8b421f5273e34852` after that commit's exact CI
+succeeded. It exited 0. On 2026-11-07 the read role read `ORION_PIN_TOOL_SHA`
+back as that SHA, and the new root's wrapper verified it. The PRD-93 task card
+records the host checks and the run.
 
 The trust anchor is the reviewed card text plus the old root's tools at the
 PRD-86 commit, replacing the historical helper. Before any GitHub or token
