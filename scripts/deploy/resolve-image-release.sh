@@ -1,7 +1,8 @@
 #!/usr/bin/env -S bash -p
 # Select the image release run that one workflow_dispatch of release.yml
-# created, by candidate and release head. There is no record-file mode.
-# stdout carries only the run ID; a rejection prints one reason line on stderr.
+# created, or revalidate its completed/success state by candidate and release
+# head. There is no record-file mode. stdout carries only the run ID; a
+# rejection prints one reason line on stderr.
 
 # The interpreter line starts bash in privileged mode, so it imports no shell
 # functions and ignores an inherited SHELLOPTS, BASHOPTS or BASH_ENV. Started
@@ -113,13 +114,11 @@ read_role() {
   } 2> /dev/null
 }
 
-# Classify one saved `run list` response read from stdin. Prints "window",
-# "malformed", "run-id", "multiple", "completed", "status" (the only match has
-# a conclusion although it has not completed, or a status other than the five
-# that gh prints for a run that has not completed), "one <id>", "none" (image
-# release runs, none matching) or "no-image" (no image release run).
+# Classify one saved `run list` response read from stdin. Prints shared listing
+# errors, mode-specific state errors, "one <id>", "none" (image release runs,
+# none matching) or "no-image" (no image release run).
 select_run() {
-  RESOLVER_TITLE="${TITLE}" RESOLVER_WORKFLOW="${WORKFLOW_NAME}" RESOLVER_WINDOW="${LIST_WINDOW}" \
+  RESOLVER_TITLE="${TITLE}" RESOLVER_WORKFLOW="${WORKFLOW_NAME}" RESOLVER_WINDOW="${LIST_WINDOW}" RESOLVER_MODE="${MODE}" \
     LC_ALL=C awk -F '\t' '
     bad == "" && NF != 9 { bad = "malformed" }
     bad == "" && ($7 !~ /^[1-9][0-9]*$/ || length($7) > 19) { bad = "run-id" }
@@ -138,6 +137,9 @@ select_run() {
       if (NR != ENVIRON["RESOLVER_WINDOW"] + 0) print "window"
       else if (bad != "") print bad
       else if (matches > 1) print "multiple"
+      else if (matches == 1 && ENVIRON["RESOLVER_MODE"] == "completed-success" && state != "completed") print "status"
+      else if (matches == 1 && ENVIRON["RESOLVER_MODE"] == "completed-success" && conclusion != "success") print "conclusion"
+      else if (matches == 1 && ENVIRON["RESOLVER_MODE"] == "completed-success") print "one " id
       else if (matches == 1 && state == "completed") print "completed"
       else if (matches == 1 && conclusion != "") print "status"
       else if (matches == 1 && state !~ /^(queued|in_progress|waiting|requested|pending)$/) print "status"
@@ -159,6 +161,11 @@ while (( $# > 0 )); do
     --wait-created)
       [[ -z "${MODE}" ]] || fail usage
       MODE=wait-created
+      shift
+      ;;
+    --completed-success)
+      [[ -z "${MODE}" ]] || fail usage
+      MODE=completed-success
       shift
       ;;
     --candidate)
@@ -184,7 +191,7 @@ while (( $# > 0 )); do
       ;;
   esac
 done
-[[ "${MODE}" == wait-created ]] || fail usage
+[[ "${MODE}" == wait-created || "${MODE}" == completed-success ]] || fail usage
 [[ "${CANDIDATE}" =~ ${SHA_PATTERN} && "${RELEASE_HEAD}" =~ ${SHA_PATTERN} ]] || fail usage
 (( seen_environment == 1 )) || fail usage
 [[ "${ENVIRONMENT}" == production ]] || fail environment
@@ -239,6 +246,28 @@ fi
 [[ "${ENV_CANDIDATE}" =~ ${SHA_PATTERN} && "${ENV_CANDIDATE}" == "${CANDIDATE}" ]] || fail candidate
 
 LISTING="${WORK_DIR}/run-list"
+if [[ "${MODE}" == completed-success ]]; then
+  read_role run list > "${LISTING}" || fail list
+  VERDICT="$(select_run < "${LISTING}")" || fail malformed
+  case "${VERDICT}" in
+    'one '*)
+      RUN_ID="${VERDICT#one }"
+      [[ "${RUN_ID}" =~ ${RUN_ID_PATTERN} ]] || fail run-id
+      printf '%s\n' "${RUN_ID}"
+      exit 0
+      ;;
+    none|no-image)
+      fail not-found
+      ;;
+    window|malformed|run-id|multiple|status|conclusion)
+      fail "${VERDICT}"
+      ;;
+    *)
+      fail malformed
+      ;;
+  esac
+fi
+
 attempt=1
 while :; do
   read_role run list > "${LISTING}" || fail list
@@ -251,7 +280,7 @@ while :; do
       exit 0
       ;;
     none|no-image) ;;
-    window|malformed|run-id|multiple|completed|status)
+    window|malformed|run-id|multiple|completed|status|conclusion)
       fail "${VERDICT}"
       ;;
     *)

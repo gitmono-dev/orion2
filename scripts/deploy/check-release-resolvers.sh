@@ -3,6 +3,8 @@
 #   --image-selection  unique image release run selection (resolve-image-release.sh)
 #   --image-wait       bounded waits for that run: queued and in_progress, counted
 #                      apart, and the other statuses
+#   --image-state      completed/success revalidation of that run
+#   --image            all image resolver fixture sets
 # The fixtures execute the real resolver and the real gh-as.sh with stub gh,
 # sleep, timeout and rm commands, fake token files and recorded (not elapsed)
 # waits, inside a private directory under TMPDIR. They never contact GitHub,
@@ -23,7 +25,7 @@ HIDDEN_STATUS_PATTERN='^[[:space:]]*(export|local|declare|readonly|typeset)([[:s
 EXPORT_PATTERN='^[[:space:]]*(export|(declare|typeset|local)[[:space:]]+-[[:alpha:]]*x)([[:space:]]|$)'
 
 usage() {
-  printf 'usage: check-release-resolvers.sh --image-selection | --image-wait\n' >&2
+  printf 'usage: check-release-resolvers.sh --image-selection | --image-wait | --image-state | --image\n' >&2
   exit 2
 }
 
@@ -249,17 +251,18 @@ SH
   chmod 0755 "${bin}/gh" "${bin}/sleep" "${bin}/timeout" "${bin}/rm"
 }
 
-# image_fixtures <selection|wait>: the shared setup, helpers and stubs, then
+# image_fixtures <selection|wait|state>: the shared setup, helpers and stubs, then
 # that set's cases. The case functions run inside it and use its variables;
 # each declares its own counters.
 image_fixtures() {
   local mode="$1" work_name work resolver bash_bin real_timeout real_sleep real_rm fixture_path tool
   local rfd dfd vfd sfd ofd mfd nfd closed_fd fd
   local C H O WF TITLE case_dir case_seq=0 name line i
-  local -a LINES=() FILLER=() A=() bad_args=() fixture_fds=() token_fds=()
+  local -a LINES=() FILLER=() A=() A_STATE=() bad_args=() fixture_fds=() token_fds=()
   case "${mode}" in
     selection) work_name=prd72-image-selection ;;
     wait) work_name=prd81-image-wait ;;
+    state) work_name=prd76-image-state ;;
     *) fixture_failed "unknown fixture set ${mode}" ;;
   esac
   resolver="${SCRIPT_DIR}/resolve-image-release.sh"
@@ -530,8 +533,90 @@ image_fixtures() {
   }
 
   A=(--wait-created --candidate "${C}" --release-head "${H}" --environment production)
+  A_STATE=(--completed-success --candidate "${C}" --release-head "${H}" --environment production)
   "image_${mode}_cases"
   exec {rfd}<&- {dfd}<&- {vfd}<&- {sfd}<&- {ofd}<&- {mfd}<&- {nfd}<&-
+}
+
+# image_state_cases: completed/success revalidation uses one listing and the
+# same exact candidate/head identity as dispatch-time selection.
+image_state_cases() {
+  local count=0 positive=0 name
+  local -A categories=([success]=0 [status]=0 [conclusion]=0 [candidate]=0 [head]=0 [multiple]=0 [extra]=0)
+
+  new_case
+  add_match 42360000001 completed success
+  emit default
+  run_case success exact-completed-success 0 42360000001 '' 1 1 -- "${A_STATE[@]}"
+
+  new_case
+  add_match 42360000001 in_progress
+  emit default
+  run_case status in-progress 2 '' status 1 1 -- "${A_STATE[@]}"
+
+  for name in failure cancelled; do
+    new_case
+    add_match 42360000001 completed "${name}"
+    emit default
+    run_case conclusion "completed-${name}" 2 '' conclusion 1 1 -- "${A_STATE[@]}"
+  done
+
+  # The Environment candidate is read before any run listing and must be a
+  # single full SHA equal to the explicit candidate.
+  new_case
+  : > "${case_dir}/env"
+  run_case candidate environment-candidate-missing 2 '' candidate 1 0 -- "${A_STATE[@]}"
+  new_case
+  printf '1\n' > "${case_dir}/env.rc"
+  run_case candidate environment-candidate-read-fails 2 '' variable 1 0 -- "${A_STATE[@]}"
+
+  # The release head is an explicit request input, not an Environment value.
+  new_case
+  run_case extra missing-release-head 2 '' usage 0 0 -- --completed-success --candidate "${C}" --environment production
+
+  # A title with another candidate or release head is not the requested run.
+  new_case
+  add_image 42360000001 "${WF} candidate=${O} head=${H}"
+  emit default
+  run_case candidate metadata-candidate-differs 2 '' not-found 1 1 -- "${A_STATE[@]}"
+  new_case
+  add_image 42360000001 "${WF} candidate=${C} head=${O}"
+  emit default
+  run_case head metadata-release-head-differs 2 '' not-found 1 1 -- "${A_STATE[@]}"
+
+  # Ambiguous exact matches are rejected even if both have successful state.
+  new_case
+  add_match 42360000001 completed success
+  add_match 42360000002 completed success
+  emit default
+  run_case multiple two-completed-success-matches 2 '' multiple 1 1 -- "${A_STATE[@]}"
+
+  # Empty, failed, malformed and hanging lists fail closed without a retry.
+  new_case
+  emit default
+  run_case extra no-exact-run 2 '' not-found 1 1 -- "${A_STATE[@]}"
+  new_case
+  add_raw 'malformed run row'
+  emit default
+  run_case extra malformed-list-row 2 '' malformed 1 1 -- "${A_STATE[@]}"
+  new_case
+  printf '1\n' > "${case_dir}/list.1.rc"
+  run_case extra list-fails 2 '' list 1 1 -- "${A_STATE[@]}"
+  new_case
+  : > "${case_dir}/list.1.hang"
+  run_case extra list-hangs 2 '' list 1 1 FIXTURE_CALL_LIMIT=3s -- "${A_STATE[@]}"
+  new_case
+  add_match 0 completed success
+  emit default
+  run_case extra invalid-run-id 2 '' run-id 1 1 -- "${A_STATE[@]}"
+
+  (( ${categories[success]} == 1 && ${categories[status]} == 1 && ${categories[conclusion]} == 2 &&
+    ${categories[candidate]} == 3 && ${categories[head]} == 1 && ${categories[multiple]} == 1 &&
+    ${categories[extra]} == 6 )) || fixture_failed "image state categories"
+  (( count == 15 && positive == 1 )) || fixture_failed "image state fixture count ${count}"
+  printf 'image state fixtures ok: %d (success=%d status=%d conclusion=%d candidate=%d head=%d multiple=%d extra=%d; positive=%d)\n' \
+    "${count}" "${categories[success]}" "${categories[status]}" "${categories[conclusion]}" \
+    "${categories[candidate]}" "${categories[head]}" "${categories[multiple]}" "${categories[extra]}" "${positive}"
 }
 
 # image_selection_cases: unique run selection.
@@ -766,16 +851,16 @@ image_selection_cases() {
     run_case head "release-head-[${name}]" 2 '' usage 0 0 -- --wait-created --candidate "${C}" --release-head "${name}" --environment production
   done
 
-  # Interface: anything but the one mode and its four options is refused
-  # before any GitHub call, including a record-file mode.
-  for name in none unknown positional installed installed-equals completed repeated missing twice no-environment no-candidate no-head equals short-candidate upper-candidate empty-candidate; do
+  # Interface: invalid or repeated modes and options are refused before any
+  # GitHub call, including a record-file mode.
+  for name in none unknown positional installed installed-equals repeated-mode repeated missing twice no-environment no-candidate no-head equals short-candidate upper-candidate empty-candidate; do
     case "${name}" in
       none) bad_args=() ;;
       unknown) bad_args=("${A[@]}" --verbose) ;;
       positional) bad_args=("${A[@]}" extra) ;;
       installed) bad_args=("${A[@]}" --installed-record /etc/orion2/operations-release.json) ;;
       installed-equals) bad_args=("${A[@]}" --installed-record=/etc/orion2/operations-release.json) ;;
-      completed) bad_args=(--completed-success --candidate "${C}" --release-head "${H}" --environment production) ;;
+      repeated-mode) bad_args=(--wait-created --completed-success --candidate "${C}" --release-head "${H}" --environment production) ;;
       repeated) bad_args=("${A[@]}" --candidate "${C}") ;;
       missing) bad_args=(--wait-created --candidate "${C}" --release-head "${H}" --environment) ;;
       twice) bad_args=(--wait-created "${A[@]}") ;;
@@ -1295,6 +1380,16 @@ case "${1:-}" in
   --image-wait)
     (( $# == 1 )) || usage
     image_fixtures wait
+    ;;
+  --image-state)
+    (( $# == 1 )) || usage
+    image_fixtures state
+    ;;
+  --image)
+    (( $# == 1 )) || usage
+    "${SCRIPT_DIR}/check-release-resolvers.sh" --image-selection
+    "${SCRIPT_DIR}/check-release-resolvers.sh" --image-wait
+    "${SCRIPT_DIR}/check-release-resolvers.sh" --image-state
     ;;
   *)
     usage

@@ -60,7 +60,8 @@ for all 24. These tests are offline and do not read credentials.
 ## Image run selection
 
 `resolve-image-release.sh` returns the ID of the image release run that one
-dispatch of `release.yml` created. It has one mode:
+dispatch of `release.yml` created, then can revalidate that run after it has
+finished. It has two modes:
 
 ```text
 scripts/deploy/resolve-image-release.sh --wait-created --candidate <sha>
@@ -70,9 +71,18 @@ scripts/deploy/resolve-image-release.sh --wait-created --candidate <sha>
 Both SHAs are full 40-character lowercase hexadecimal values. Each option is
 given once, in any order, with its value as the next argument. The
 `--option=value` form, unknown or repeated options, missing values, positional
-arguments and modes other than `--wait-created`, including any installed-record
-mode, are rejected before any GitHub call. Release cards run the file directly,
-so it stays executable. Its `#!/usr/bin/env -S bash -p` line starts the first
+arguments and modes other than `--wait-created` and `--completed-success`,
+including any installed-record mode, are rejected before any GitHub call.
+The completed-success form uses the same required arguments but replaces the
+mode:
+
+```text
+scripts/deploy/resolve-image-release.sh --completed-success --candidate <sha>
+  --release-head <sha> --environment production
+```
+
+Release cards run the file directly, so it stays executable. Its
+`#!/usr/bin/env -S bash -p` line starts the first
 `bash` on the caller's `PATH` in privileged mode and needs an `env` with `-S`
 (GNU coreutils 8.30 or later). Because that lookup comes before the `PATH`
 check below, the caller's `PATH` must list only trusted absolute directories.
@@ -135,7 +145,8 @@ Checks run in this order, and a rejection names the first that fails:
 5. `variable`: reading `ORION_CANDIDATE_SHA` from the `production`
    Environment failed or timed out. `candidate`: the value is not a full
    lowercase SHA equal to `--candidate`. No run is listed after either.
-6. Up to 24 `read -- run list` calls, five seconds apart. `list`: a call
+6. In `--wait-created` mode, up to 24 `read -- run list` calls, five seconds
+   apart. `list`: a call
    failed or timed out, or a wait failed; neither is retried. Each listing
    must have exactly 20 lines (`window`). Its first bad line rejects it:
    `malformed` for a line without exactly nine tab-separated fields or with a
@@ -150,13 +161,13 @@ Checks run in this order, and a rejection names the first that fails:
    refused. Only the match's status and conclusion are checked, not those of
    other runs. Otherwise the match is returned at once, from the first
    listing that shows it, and no later listing is read.
-7. After 24 listings without a match: `empty` if the last listing had no
-   `orion2 image release` run, otherwise `timeout`.
+7. In `--wait-created` mode, after 24 listings without a match: `empty` if
+   the last listing had no `orion2 image release` run, otherwise `timeout`.
 
-A returned ID means only that the matching run exists and had not
-completed when it was listed. It is not a completed/success result, and
-exit status 0 is not a success verdict. Each accepted status means only
-this:
+In `--wait-created` mode, a returned ID means only that the matching run
+exists and had not completed when it was listed. It is not a
+completed/success result, and exit status 0 is not a success verdict. Each
+accepted status means only this:
 
 - `queued`: the run has been created and has not started. It may still
   wait for a runner, fail or be cancelled.
@@ -174,6 +185,19 @@ shows is never returned. Success is established only after the caller has
 watched the run until it completes, as PRD-12 does with
 `run watch --exit-status` under `timeout 20m`, and PRD-76's
 `--completed-success` has then returned the same ID.
+
+`--completed-success` performs one `run list` after the same production
+Environment candidate check. It requires the explicitly supplied
+`--release-head`; that head need not be stored in the Environment. It returns
+the original positive run ID only when exactly one row has the exact display
+title, workflow, main branch and `workflow_dispatch` event, with state
+`completed` and conclusion `success`. A missing match, a different candidate
+or head, multiple matches, malformed listing or invalid run ID fails closed;
+an exact match in any state other than `completed` is rejected as `status`,
+and a completed run whose conclusion is not `success` is rejected as
+`conclusion`. It never waits or retries. PRD-12 calls it after `run watch
+--exit-status` and requires the returned ID to equal the dispatched run ID
+before downloading the artifact.
 
 The caller's locale changes none of these checks. The patterns list their
 characters, because in a locale such as `en_US.UTF-8` a range such as `1-9`
@@ -296,8 +320,16 @@ listing or later, no listing before that shows the match, the deciding and
 the next listing hold exactly the runs given (besides the runs that pad
 each listing to 20), a returned match has its set's status (any of the five
 in `other`), and the next listing would return a refused match but not a
-returned one. Run both modes; neither replaces the other. CI runs neither
-mode yet.
+returned one.
+
+`--image-state` runs the one-listing completed-success fixtures, including
+success, in_progress, failure, cancelled, missing or unreadable Environment
+candidate, omitted release head, candidate/head metadata mismatch, multiple
+matches, absent run, malformed listing, invalid run ID, failed listing and
+timed-out listing.
+`--image` runs selection, wait and state fixtures in sequence. Run all three
+modes; the aggregate provides that combined check. CI runs none of these modes
+yet.
 
 ## Release tool pins
 

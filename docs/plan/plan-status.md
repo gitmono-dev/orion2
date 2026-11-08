@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-08 16:27:39 UTC。
+最新同步：2026-11-08 17:17:05 UTC。
 
 ## 计划一览
 
@@ -16,6 +16,8 @@
 | [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。模板 `v2.14-orion`；FIX-01 已完成 session 清理缺陷的服务端修复；PRD-48 的历史重连失败已按证据登记处置，本卡已完成，M1 所列卡均已完成；PRD-93 已在当次授权下以兼容旧固定根的内联轮换命令把 `ORION_PIN_TOOL_SHA` 轮换到本卡实现提交 `7391d5f` 并回读确认，本卡已完成，收口提交 `6f3dbf9` 的精确 CI 已补记；PRD-72 已交付 dispatch 后唯一镜像 run 的选择及其离线 fixture，实现提交 `c9a705b` 的精确 CI 成功，本卡已完成，收口提交 `6898ffb` 的精确 CI 已补记；PRD-81 已为镜像 resolver 的 `--wait-created` 增加唯一匹配的状态允许清单与拒绝原因 `status`，以 53 个离线 fixture 分别验证 queued 与 in_progress 的有界等待，并覆盖 waiting、requested 与 pending，实现提交 `1d21214` 的精确 CI 成功，本卡已完成，收口提交的精确 CI 待下一张卡补记；PRD-12 派发前须先修改 gh-as.sh 并经授权轮换 pin。其余已完成卡保留历史实现与 CI 记录 |
 
 用户于 2026-11-09 取消本计划后续 Codex/Claude review；历史记录保留，卡片验收与 CI 门继续适用。
+
+当前推进 PRD-76：`--completed-success` 与 15 个 state fixture 已实现并通过；53 个 wait 与 164 个 selection fixture 及 aggregate 同步通过。卡片仍为 `in-progress / 空`，待精确实现提交及 CI 成功后执行生产 Environment pin 写入与回读。
 
 ## 现行任务卡
 
@@ -146,7 +148,7 @@
 | PRD-93 | plan-20261030-production-rollout | done | complete | PRD-92、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
 | PRD-72 | plan-20261030-production-rollout | done | complete | PRD-93、DEP-02、DEP-PRD-04 |
 | PRD-81 | plan-20261030-production-rollout | done | complete | PRD-72、DEP-02、DEP-PRD-04 |
-| PRD-76 | plan-20261030-production-rollout | pending | 空 | PRD-81、DEP-02、DEP-PRD-03、DEP-PRD-04 |
+| PRD-76 | plan-20261030-production-rollout | in-progress | 空 | PRD-81、DEP-02、DEP-PRD-03、DEP-PRD-04 |
 | PRD-89 | plan-20261030-production-rollout | pending | 空 | PRD-76、DEP-02、DEP-PRD-01、DEP-PRD-04 |
 | PRD-101 | plan-20261030-production-rollout | pending | 空 | PRD-89、DEP-02、DEP-PRD-04 |
 | PRD-95 | plan-20261030-production-rollout | pending | 空 | PRD-101、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
