@@ -128,6 +128,18 @@
 | 2026-10-30 23:26:46 UTC | Codex 与 Claude R22 均 FAIL，执行 R23 修订 | 修正 cat-file/quoting 并以 shlex 与 bash -n 守门；PRD-95/96 改由受信 pin root 做 pre-pin 验证；PRD-49 与六张 staging 卡固定绝对工具路径并校验磁盘内容；拆分 G-03 谓词；隔离顺序改为 PRD-105 → PRD-100 → PRD-106 → PRD-97，最终 blob 重跑 isolation；补齐 PRD-103 ownership 与 PRD-16 writeset | PRD-95/96/49/107/104/24/17/100/106/97/16 修订，仍为一百零七卡，无 EX | 发布契约、实施顺序、全部依赖、粒度审计、矩阵、里程碑、状态视图与 review log |
 | 2026-10-30 23:50:57 UTC | Codex R23 FAIL、Claude R23 PASS，执行 R24 修订 | PRD-12/31/37-40 在每次 verifier/checker 调用前校验固定 blob、HEAD 与磁盘 SHA-256；resolver/install/staging root 绑定 out-of-band expected SHA；consumer 与 closeout 改由受信 pin root 验 fixed root 并核对内容；PRD-80 登记前比对 installer 内容；PRD-95/96 以守卫分组避免函数未定义；PRD-107 拆分混合 AC | PRD-12/31/37-40/49/95/96/107/80/18 修订，仍为一百零七卡，无 EX | 发布契约、授权命令、粒度审计、状态依赖、review log |
 
+## 执行期指令（2026-11-09）
+
+- 用户取消本计划后续 Codex 与 Claude review。此前的计划和任务 review 记录是历史事实，保留原样；不再启动或等待新的 Codex/Claude review。
+- 此指令仅取消本计划的正式 Codex/Claude review 门，不取消任务卡 A/B/C/D 验收、源码与差异核查、测试、CI、精确提交、推送或远端结果核对。
+- 不得以 review 已取消为由把未通过其它适用门的卡标为完成；ER-05 的 review 阻断仅对本计划后续正式 Codex/Claude review 不适用。
+
+### 修订记录补充
+
+| 时间 | 触发 | 变更内容 | 原卡 → 新卡 | 受影响的引用 |
+|---|---|---|---|---|
+| 2026-11-08 16:27:39 UTC | 用户取消后续 Codex/Claude review | 保留既有评审历史；后续任务卡与计划收口不再要求或启动 Codex/Claude review；其它验收与 CI 门不变 | 执行期指令，无任务卡行为范围变更 | ER-05 执行说明、完成判据、plan-status |
+
 ## 已决议设计决策
 
 ### ADR-PRD-01: 依赖就绪和单实例先于监听
@@ -7595,9 +7607,9 @@
 - [ ] `plan-long.md` 与 `plan-status.md` 已同步，或写 `N/A`。
 - [ ] `.gitignore` 与 `.libraignore` 无新增差异，或已同批更新；`.dockerignore` 另按 PRD-11 验证。
 
-## Codex 与 Claude review log
+## 历史 Codex 与 Claude plan review log
 
-Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提交本计划。
+下表记录本计划成稿阶段已完成的评审历史，不构成后续任务卡或计划收口门。自 2026-11-09 起，依执行期指令不再启动 Codex/Claude review。
 
 | Round | Scope | Result | P0/P1 | P2 处置 | Evidence |
 |---|---|---|---|---|---|
@@ -7815,7 +7827,7 @@ Result 只允许 `PASS` 或 `FAIL`。Codex 与 Claude 都 PASS 后才允许提�
 - [ ] 全量或集成暴露的失败已修复，或已用基线复现登记为既有失败。
 - [ ] 必要的 API、运维文档和 snapshot 已更新。
 - [ ] 每张卡的 `Rollback mode` 已验证，或写明为何不能在本环境验证。
-- [ ] Codex 与 Claude review 最终均为 `PASS`，P0/P1 已关闭。
+- [x] 后续 Codex/Claude review 已取消（2026-11-09 执行期指令）；本项不作为完成门。
 - [ ] 本计划未新建证据目录或证据文件。
 - [ ] `plan-long.md` 与 `plan-status.md` 已同步。
 - [ ] 新 DB/object namespace 的回滚与恢复证据针对该 namespace，而不是只证明空库能启动。
