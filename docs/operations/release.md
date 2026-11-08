@@ -142,12 +142,38 @@ Checks run in this order, and a rejection names the first that fails:
    run ID seen earlier in the listing, `run-id` for an ID that is not a
    positive integer of at most 19 digits. Then `multiple`: two or more runs
    match, whatever their status. Then `completed`: the only match has
-   completed and cannot be told from an earlier run. A unique match in any
-   other status, including queued, in_progress, waiting, requested and
-   pending, is returned at once; the ID does not mean that the run will
-   succeed.
+   completed, whatever its conclusion, and cannot be told from an earlier
+   run. Then `status`: the only match has a conclusion although it has not
+   completed, or its status is not exactly `queued`, `in_progress`,
+   `waiting`, `requested` or `pending`, the statuses gh prints for a run
+   that has not completed; an empty, unknown or differently spelt status is
+   refused. Only the match's status and conclusion are checked, not those of
+   other runs. Otherwise the match is returned at once, from the first
+   listing that shows it, and no later listing is read.
 7. After 24 listings without a match: `empty` if the last listing had no
    `orion2 image release` run, otherwise `timeout`.
+
+A returned ID means only that the matching run exists and had not
+completed when it was listed. It is not a completed/success result, and
+exit status 0 is not a success verdict. Each accepted status means only
+this:
+
+- `queued`: the run has been created and has not started. It may still
+  wait for a runner, fail or be cancelled.
+- `in_progress`: the run has started and has not completed. It may still
+  fail or be cancelled.
+- `waiting`, `requested` and `pending` are returned the same way. A run is
+  `waiting` while a job awaits approval for an Environment, as PRD-12's
+  push job will. GitHub's documentation says that a workflow queued while
+  another one in the same concurrency group is in progress will be pending;
+  it does not say which status gh then prints.
+
+The wait is bounded the same way for each of them: the run is returned from
+the first of the 24 listings that shows it, and a run that none of them
+shows is never returned. Success is established only after the caller has
+watched the run until it completes, as PRD-12 does with
+`run watch --exit-status` under `timeout 20m`, and PRD-76's
+`--completed-success` has then returned the same ID.
 
 The caller's locale changes none of these checks. The patterns list their
 characters, because in a locale such as `en_US.UTF-8` a range such as `1-9`
@@ -201,8 +227,21 @@ Limits:
   the same ID. A retry with the same candidate and head is rejected
   (`completed` or `multiple`) until the earlier run has left the window.
 - A dispatched run that has already completed when a listing first shows it
-  is rejected (`completed`) too, and the release command stops; the retry
-  rule above then applies.
+  is rejected (`completed`) too, and so is one whose status or conclusion
+  is refused (`status`). The release command then stops, and the retry rule
+  above applies. A status that GitHub adds later is refused until a card
+  changes this command.
+- GitHub keeps a run's ID when the run is re-run, and lists it again in a
+  status that has not completed, such as `queued`, `in_progress` or
+  `waiting`. A listing cannot tell a re-run of an earlier image release run
+  for the same candidate and head from a new dispatch, so do not re-run image
+  release runs.
+- A rejection does not stop a run that the release command has already
+  dispatched, and gh-as.sh has no command that cancels a run. A rejection
+  names no run, so refuse the `production` approval for every image release
+  run whose title has this candidate and head and that was created before
+  the next release command for them starts: no caller watches or verifies
+  those runs.
 
 The pinned gh-as.sh does not fit PRD-12 yet. It accepts `workflow dispatch`,
 which gh 2.103.3 does not have (it has `workflow run`), requires `--name` for
@@ -220,7 +259,45 @@ other with `LC_ALL`, which a `LANG=C` prefix in the resolver would not undo.
 So that they cannot pass vacuously, the checker fails before them unless that
 locale widens bracket ranges and `LANGUAGE=de` makes `stat` name file types
 in a language other than English, also when `LC_ALL` sets the locale and
-`LANG` is `C`. CI does not run this checker yet.
+`LANG` is `C`.
+
+`scripts/deploy/check-release-resolvers.sh --image-wait` runs 53 offline
+fixtures the same way, in three sets counted apart. The `queued` and
+`in_progress` sets, 6 fixtures each, show for that status that the run is
+returned from the first listing that shows it, also beside five runs in
+that status that each differ from it only in candidate, head, branch, event
+or workflow, and that no later listing is read, although the next one shows
+the run completed/success or no longer shows it; that a run first shown in
+the 24th listing is returned and one first shown only in a 25th is not
+(`timeout`, after 24 listings and 23 waits); and that a match first shown
+completed/success (`completed`), or in that status with a conclusion
+(`status`), is refused, although the next listing would return it. The 41
+`other` fixtures show for `waiting`, `requested` and `pending` that a match
+in that status is returned after a wait, also beside five runs in that
+status that each differ from it in one field, and also when first shown in
+the 24th listing; that those five alone through 24 listings end in
+`timeout`, not `empty`, although a 25th listing would show the match; and
+that a match in that status with a conclusion is refused (`status`). The
+fixtures in which a match in one of the five statuses has a conclusion use
+a different conclusion for each status, `success` only for `queued`. The
+`other` fixtures also show that a `queued` match beside two
+`action_required` runs that differ from it is returned; that an older image
+release run, which gh lists after the match, does not change the decision:
+a `queued` match is returned although that run is completed/success, and an
+`in_progress` match with a conclusion is refused (`status`) although that
+run is queued; and that a match is refused (`status`) whose status is empty
+or unknown, is one of the five or `completed` capitalised or with a space
+before or after it, is `in-progress`, or is `success` with `completed` as
+its conclusion, and so is one that has completed without a conclusion
+(`completed`); in each of these the next listing would return the match.
+The checker fails unless the sets have exactly 6, 6 and 41 fixtures and
+return 3, 3 and 11 IDs, and unless each fixture decides at its second
+listing or later, no listing before that shows the match, the deciding and
+the next listing hold exactly the runs given (besides the runs that pad
+each listing to 20), a returned match has its set's status (any of the five
+in `other`), and the next listing would return a refused match but not a
+returned one. Run both modes; neither replaces the other. CI runs neither
+mode yet.
 
 ## Release tool pins
 

@@ -114,7 +114,9 @@ read_role() {
 }
 
 # Classify one saved `run list` response read from stdin. Prints "window",
-# "malformed", "run-id", "multiple", "completed", "one <id>", "none" (image
+# "malformed", "run-id", "multiple", "completed", "status" (the only match has
+# a conclusion although it has not completed, or a status other than the five
+# that gh prints for a run that has not completed), "one <id>", "none" (image
 # release runs, none matching) or "no-image" (no image release run).
 select_run() {
   RESOLVER_TITLE="${TITLE}" RESOLVER_WORKFLOW="${WORKFLOW_NAME}" RESOLVER_WINDOW="${LIST_WINDOW}" \
@@ -130,12 +132,15 @@ select_run() {
       matches++
       id = $7
       state = $1
+      conclusion = $2
     }
     END {
       if (NR != ENVIRON["RESOLVER_WINDOW"] + 0) print "window"
       else if (bad != "") print bad
       else if (matches > 1) print "multiple"
       else if (matches == 1 && state == "completed") print "completed"
+      else if (matches == 1 && conclusion != "") print "status"
+      else if (matches == 1 && state !~ /^(queued|in_progress|waiting|requested|pending)$/) print "status"
       else if (matches == 1) print "one " id
       else if (image == 0) print "no-image"
       else print "none"
@@ -246,7 +251,7 @@ while :; do
       exit 0
       ;;
     none|no-image) ;;
-    window|malformed|run-id|multiple|completed)
+    window|malformed|run-id|multiple|completed|status)
       fail "${VERDICT}"
       ;;
     *)

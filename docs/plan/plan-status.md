@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-07 17:24:23 UTC。
+最新同步：2026-11-08 00:08:10 UTC。
 
 ## 计划一览
 
@@ -13,7 +13,7 @@
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
-| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。模板 `v2.14-orion`；FIX-01 已完成 session 清理缺陷的服务端修复；PRD-48 的历史重连失败已按证据登记处置，本卡已完成，M1 所列卡均已完成；PRD-93 已在当次授权下以兼容旧固定根的内联轮换命令把 `ORION_PIN_TOOL_SHA` 轮换到本卡实现提交 `7391d5f` 并回读确认，本卡已完成，收口提交 `6f3dbf9` 的精确 CI 已补记；PRD-72 已交付 dispatch 后唯一镜像 run 的选择及其离线 fixture，实现提交 `c9a705b` 的精确 CI 成功，本卡已完成，收口提交的精确 CI 待下一张卡补记；PRD-12 派发前须先修改 gh-as.sh 并经授权轮换 pin。其余已完成卡保留历史实现与 CI 记录 |
+| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。模板 `v2.14-orion`；FIX-01 已完成 session 清理缺陷的服务端修复；PRD-48 的历史重连失败已按证据登记处置，本卡已完成，M1 所列卡均已完成；PRD-93 已在当次授权下以兼容旧固定根的内联轮换命令把 `ORION_PIN_TOOL_SHA` 轮换到本卡实现提交 `7391d5f` 并回读确认，本卡已完成，收口提交 `6f3dbf9` 的精确 CI 已补记；PRD-72 已交付 dispatch 后唯一镜像 run 的选择及其离线 fixture，实现提交 `c9a705b` 的精确 CI 成功，本卡已完成，收口提交 `6898ffb` 的精确 CI 已补记；PRD-81 为镜像 resolver 的 `--wait-created` 增加唯一匹配的状态允许清单与拒绝原因 `status`，以 53 个离线 fixture 分别验证 queued 与 in_progress 的有界等待，并覆盖 waiting、requested 与 pending，已通过变异检查与完整本地门禁，为 in-progress / remote-pending，等待实现提交的精确 CI；PRD-12 派发前须先修改 gh-as.sh 并经授权轮换 pin。其余已完成卡保留历史实现与 CI 记录 |
 
 ## 现行任务卡
 
@@ -143,7 +143,7 @@
 | PRD-92 | plan-20261030-production-rollout | done | complete | PRD-103、DEP-02、DEP-PRD-01 |
 | PRD-93 | plan-20261030-production-rollout | done | complete | PRD-92、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
 | PRD-72 | plan-20261030-production-rollout | done | complete | PRD-93、DEP-02、DEP-PRD-04 |
-| PRD-81 | plan-20261030-production-rollout | pending | 空 | PRD-72、DEP-02、DEP-PRD-04 |
+| PRD-81 | plan-20261030-production-rollout | in-progress | remote-pending | PRD-72、DEP-02、DEP-PRD-04 |
 | PRD-76 | plan-20261030-production-rollout | pending | 空 | PRD-81、DEP-02、DEP-PRD-03、DEP-PRD-04 |
 | PRD-89 | plan-20261030-production-rollout | pending | 空 | PRD-76、DEP-02、DEP-PRD-01、DEP-PRD-04 |
 | PRD-101 | plan-20261030-production-rollout | pending | 空 | PRD-89、DEP-02、DEP-PRD-04 |

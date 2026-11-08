@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Offline fixtures for the release resolvers.
 #   --image-selection  unique image release run selection (resolve-image-release.sh)
+#   --image-wait       bounded waits for that run: queued and in_progress, counted
+#                      apart, and the other statuses
 # The fixtures execute the real resolver and the real gh-as.sh with stub gh,
 # sleep, timeout and rm commands, fake token files and recorded (not elapsed)
 # waits, inside a private directory under TMPDIR. They never contact GitHub,
@@ -21,7 +23,7 @@ HIDDEN_STATUS_PATTERN='^[[:space:]]*(export|local|declare|readonly|typeset)([[:s
 EXPORT_PATTERN='^[[:space:]]*(export|(declare|typeset|local)[[:space:]]+-[[:alpha:]]*x)([[:space:]]|$)'
 
 usage() {
-  printf 'usage: check-release-resolvers.sh --image-selection\n' >&2
+  printf 'usage: check-release-resolvers.sh --image-selection | --image-wait\n' >&2
   exit 2
 }
 
@@ -247,18 +249,25 @@ SH
   chmod 0755 "${bin}/gh" "${bin}/sleep" "${bin}/timeout" "${bin}/rm"
 }
 
-image_selection_fixtures() {
-  local work resolver bash_bin real_timeout real_sleep real_rm fixture_path tool
+# image_fixtures <selection|wait>: the shared setup, helpers and stubs, then
+# that set's cases. The case functions run inside it and use its variables;
+# each declares its own counters.
+image_fixtures() {
+  local mode="$1" work_name work resolver bash_bin real_timeout real_sleep real_rm fixture_path tool
   local rfd dfd vfd sfd ofd mfd nfd closed_fd fd
-  local C H O WF TITLE case_dir count=0 positive=0 name line i
+  local C H O WF TITLE case_dir case_seq=0 name line i
   local -a LINES=() FILLER=() A=() bad_args=() fixture_fds=() token_fds=()
-  local -A categories=([empty]=0 [multiple]=0 [title]=0 [run-id]=0 [timeout]=0 [event]=0 [candidate]=0 [head]=0 [extra]=0)
+  case "${mode}" in
+    selection) work_name=prd72-image-selection ;;
+    wait) work_name=prd81-image-wait ;;
+    *) fixture_failed "unknown fixture set ${mode}" ;;
+  esac
   resolver="${SCRIPT_DIR}/resolve-image-release.sh"
   for tool in resolve-image-release.sh gh-as.sh pread-token.py check-release-resolvers.sh; do
     [[ -f "${SCRIPT_DIR}/${tool}" && ! -L "${SCRIPT_DIR}/${tool}" ]] || fixture_failed "missing ${tool}"
   done
   release_inherited_roles
-  work="$(mktemp -d "${TMPDIR:-/tmp}/orion2-prd72-image-selection.XXXXXXXX")"
+  work="$(mktemp -d "${TMPDIR:-/tmp}/orion2-${work_name}.XXXXXXXX")"
   FIXTURE_WORK="${work}"
   trap 'rm -rf -- "${FIXTURE_WORK}"' EXIT
   work="$(cd -P -- "${work}" && pwd -P)"
@@ -368,9 +377,13 @@ image_selection_fixtures() {
   FILLER=("${LINES[@]}")
   LINES=()
 
+  # new_case: a fresh case directory, numbered across all sets of this run so
+  # that no case sees another case's listings or markers.
   new_case() {
     local item
-    case_dir="${work}/cases/$((count + 1))"
+    case_seq=$((case_seq + 1))
+    case_dir="${work}/cases/${case_seq}"
+    [[ ! -e "${case_dir}" ]] || fixture_failed "case directory ${case_seq} exists"
     mkdir -p "${case_dir}/tmp" "${case_dir}/cwd" "${case_dir}/home"
     printf '%s\n' "${C}" > "${case_dir}/env"
     for item in trace gh-calls private-dirs rejects; do
@@ -517,6 +530,14 @@ image_selection_fixtures() {
   }
 
   A=(--wait-created --candidate "${C}" --release-head "${H}" --environment production)
+  "image_${mode}_cases"
+  exec {rfd}<&- {dfd}<&- {vfd}<&- {sfd}<&- {ofd}<&- {mfd}<&- {nfd}<&-
+}
+
+# image_selection_cases: unique run selection.
+image_selection_cases() {
+  local count=0 positive=0
+  local -A categories=([empty]=0 [multiple]=0 [title]=0 [run-id]=0 [timeout]=0 [event]=0 [candidate]=0 [head]=0 [extra]=0)
 
   # 1. Empty run set. The last of 24 listings decides between `empty` (no image
   # release run) and `timeout`; an empty listing fails at once.
@@ -929,7 +950,9 @@ image_selection_fixtures() {
   run_case extra blank-line 2 '' malformed 1 1 -- "${A[@]}"
 
   # A unique match that has already completed is refused, because it cannot be
-  # told from an earlier run. A match in any other status is returned.
+  # told from an earlier run. A match in one of the five statuses that gh
+  # prints for a run that has not completed is returned; the --image-wait
+  # fixtures cover the other statuses.
   for name in success failure cancelled; do
     new_case
     add_match 42360000001 completed "${name}"
@@ -1000,7 +1023,6 @@ image_selection_fixtures() {
   emit default
   run_case extra cleanup-fails 0 42360000001 '' 1 1 FIXTURE_RM_FAIL=1 -- "${A[@]}"
 
-  exec {rfd}<&- {dfd}<&- {vfd}<&- {sfd}<&- {ofd}<&- {mfd}<&- {nfd}<&-
   for name in empty multiple title run-id timeout event candidate head; do
     (( ${categories[${name}]} > 0 )) || fixture_failed "no ${name} fixture"
   done
@@ -1011,10 +1033,268 @@ image_selection_fixtures() {
     "${categories[timeout]}" "${categories[event]}" "${categories[candidate]}" "${categories[head]}" "${categories[extra]}" "${positive}"
 }
 
+# image_wait_cases: bounded waits. In the queued and in_progress sets the exact
+# run first appears in that status after listings that do not show it; a third
+# set covers the other statuses. Each set's cases and returned IDs are counted
+# apart.
+image_wait_cases() {
+  local count=0 positive=0 S N R K T
+  local -a spellings=()
+  local -A categories=([queued]=0 [in_progress]=0 [other]=0)
+  local -A positives=([queued]=0 [in_progress]=0 [other]=0)
+
+  # near_runs <status>: five runs in that status, each one field off the exact
+  # run: candidate, head, branch, event, workflow.
+  near_runs() {
+    add "$1" '' "${WF} candidate=${O} head=${H}" "${WF}" main workflow_dispatch 42360000021
+    add "$1" '' "${WF} candidate=${C} head=${O}" "${WF}" main workflow_dispatch 42360000022
+    add "$1" '' "${TITLE}" "${WF}" release workflow_dispatch 42360000023
+    add "$1" '' "${TITLE}" "${WF}" main push 42360000024
+    add "$1" '' "${TITLE}" 'orion2 CI' main workflow_dispatch 42360000025
+  }
+  # exact_run <status> [conclusion]: the exact run as given. Unlike add, it
+  # does not check that a conclusion comes with completed and only with it,
+  # so that it can also write pairs that gh never prints.
+  exact_run() {
+    printf -v line '%s\t%s\t%s\t%s\tmain\tworkflow_dispatch\t42360000001\t0s\t2026-11-07T09:20:00Z' \
+      "$1" "${2-}" "${TITLE}" "${WF}"
+    add_raw "${line}"
+  }
+  # older_run <status> [conclusion]: an image release run of another
+  # candidate, created before the exact run (a lower ID, an earlier start)
+  # and so listed after it.
+  older_run() {
+    add "$1" "${2-}" "${WF} candidate=${O} head=${H}" "${WF}" main workflow_dispatch 42360000000 0s 2026-11-07T09:19:50Z
+  }
+  # fixture_runs <k>: this case's own runs (IDs 4236...) in the k-th listing,
+  # in order: each one's status, followed by /<conclusion> if it has one, or
+  # =<status>/<conclusion> for the exact run.
+  fixture_runs() {
+    local f="${case_dir}/list.$1"
+    [[ -e "${f}" ]] || f="${case_dir}/list.default"
+    WANT_TITLE="${TITLE}" WANT_WORKFLOW="${WF}" awk -F '\t' '($7 "") ~ /^4236/ {
+      exact = ($3 "") == ENVIRON["WANT_TITLE"] && ($4 "") == ENVIRON["WANT_WORKFLOW"] && ($5 "") == "main" && ($6 "") == "workflow_dispatch"
+      entry = $1
+      if (exact) entry = "=" $1 "/" $2
+      else if (($2 "") != "") entry = $1 "/" $2
+      printf "%s%s", sep, entry
+      sep = " "
+    }' "${f}"
+  }
+  # wait_case <category> <label> <rc> <stdout> <reason> <k> <runs at k> <runs at k+1> -- <arguments>
+  # The resolver must decide at the k-th listing, after at least one wait.
+  # Before run_case it checks that no earlier listing shows the exact run, that
+  # the case's own runs in listings k and k+1 are exactly those given, that a
+  # returned run is in a status the resolver accepts (the set's own status in
+  # the queued and in_progress sets), and that a resolver reading on would end
+  # otherwise: after a returned ID the next listing shows the run completed
+  # or not at all, after a refusal it shows a run that would be returned.
+  wait_case() {
+    # The exact run's entry starts the listing or follows a space, and ends
+    # at a space or at the end of the listing.
+    local category="$1" label="$2" k="$6" shown j entry_start='(^| )' entry_end='( |$)'
+    (( k >= 2 )) || fixture_failed "${label}: no wait"
+    for (( j = 1; j <= k + 1; j++ )); do
+      shown="$(fixture_runs "${j}")" || fixture_failed "${label}: listing ${j}"
+      if (( j < k )); then
+        [[ "${shown}" != *=* ]] || fixture_failed "${label}: run in listing ${j}"
+      elif (( j == k )); then
+        [[ "${shown}" == "$7" ]] || fixture_failed "${label}: listing ${j} holds ${shown}"
+      else
+        [[ "${shown}" == "$8" ]] || fixture_failed "${label}: listing ${j} holds ${shown}"
+      fi
+    done
+    if (( $3 == 0 )); then
+      if [[ "${category}" == other ]]; then
+        [[ "$7" =~ ${entry_start}=(queued|in_progress|waiting|requested|pending)/${entry_end} ]] || fixture_failed "${label}: returned run"
+      else
+        [[ "$7" =~ ${entry_start}=${category}/${entry_end} ]] || fixture_failed "${label}: run not ${category}"
+      fi
+      [[ "$8" != *=* || "$8" =~ ${entry_start}=completed/success${entry_end} ]] || fixture_failed "${label}: next listing"
+    else
+      [[ "$8" =~ ${entry_start}=(queued|in_progress|waiting|requested|pending)/${entry_end} ]] || fixture_failed "${label}: next listing"
+    fi
+    run_case "$1" "$2" "$3" "$4" "$5" 1 "${k}" "${@:9}"
+    if (( $3 == 0 )); then
+      positives[${category}]=$(( ${positives[${category}]} + 1 ))
+    fi
+  }
+
+  for S in queued in_progress; do
+    N="${S} ${S} ${S} ${S} ${S}"
+    # After three listings without image release runs; the next listing,
+    # never read, shows the run completed with success.
+    new_case
+    emit 1
+    emit 2
+    emit 3
+    exact_run "${S}"
+    emit 4
+    exact_run completed success
+    emit default
+    wait_case "${S}" "${S}-after-wait" 0 42360000001 '' 4 "=${S}/" =completed/success -- "${A[@]}"
+    # Identity: runs in the same status that differ in one field each are
+    # never selected, before or beside the exact run.
+    new_case
+    near_runs "${S}"
+    emit default
+    near_runs "${S}"
+    exact_run "${S}"
+    emit 3
+    wait_case "${S}" "${S}-among-near-misses" 0 42360000001 '' 3 "${N} =${S}/" "${N}" -- "${A[@]}"
+    # Bounds: first shown in the 24th listing, the last one read, the run is
+    # returned; first shown only in a 25th, it is not, and the near misses
+    # that persist through 24 listings and 23 waits end in `timeout`.
+    new_case
+    near_runs "${S}"
+    emit default
+    near_runs "${S}"
+    exact_run "${S}"
+    emit 24
+    wait_case "${S}" "${S}-at-24th" 0 42360000001 '' 24 "${N} =${S}/" "${N}" -- "${A[@]}"
+    new_case
+    near_runs "${S}"
+    emit default
+    near_runs "${S}"
+    exact_run "${S}"
+    emit 25
+    wait_case "${S}" "${S}-at-25th" 2 '' timeout 24 "${N}" "${N} =${S}/" -- "${A[@]}"
+    # First shown completed with success, the run is refused, although the
+    # next listing would show it in this status; so is a run in this status
+    # that has a conclusion: success when queued, failure when in_progress.
+    new_case
+    near_runs "${S}"
+    emit 1
+    near_runs "${S}"
+    exact_run completed success
+    emit 2
+    near_runs "${S}"
+    exact_run "${S}"
+    emit default
+    wait_case "${S}" "${S}-completed-first" 2 '' completed 2 "${N} =completed/success" "${N} =${S}/" -- "${A[@]}"
+    K=success
+    [[ "${S}" == queued ]] || K=failure
+    new_case
+    near_runs "${S}"
+    emit 1
+    near_runs "${S}"
+    exact_run "${S}" "${K}"
+    emit 2
+    near_runs "${S}"
+    exact_run "${S}"
+    emit default
+    wait_case "${S}" "${S}-with-conclusion" 2 '' status 2 "${N} =${S}/${K}" "${N} =${S}/" -- "${A[@]}"
+  done
+
+  # The other statuses that gh prints for a run that has not completed are
+  # returned after a wait the same way, also beside five runs in that status
+  # that each differ from it in one field, and also from the 24th listing.
+  # Those near misses alone through 24 listings and 23 waits end in `timeout`,
+  # not `empty`: they are image release runs. Other runs' status is not
+  # checked.
+  for S in waiting requested pending; do
+    N="${S} ${S} ${S} ${S} ${S}"
+    new_case
+    emit 1
+    exact_run "${S}"
+    emit 2
+    exact_run completed success
+    emit default
+    wait_case other "${S}-after-wait" 0 42360000001 '' 2 "=${S}/" =completed/success -- "${A[@]}"
+    new_case
+    near_runs "${S}"
+    emit default
+    near_runs "${S}"
+    exact_run "${S}"
+    emit 3
+    wait_case other "${S}-among-near-misses" 0 42360000001 '' 3 "${N} =${S}/" "${N}" -- "${A[@]}"
+    new_case
+    near_runs "${S}"
+    emit default
+    near_runs "${S}"
+    exact_run "${S}"
+    emit 24
+    wait_case other "${S}-at-24th" 0 42360000001 '' 24 "${N} =${S}/" "${N}" -- "${A[@]}"
+    new_case
+    near_runs "${S}"
+    emit default
+    near_runs "${S}"
+    exact_run "${S}"
+    emit 25
+    wait_case other "${S}-at-25th" 2 '' timeout 24 "${N}" "${N} =${S}/" -- "${A[@]}"
+  done
+  new_case
+  emit 1
+  add action_required '' "${WF} candidate=${O} head=${H}" "${WF}" main workflow_dispatch 42360000021
+  add action_required '' "${TITLE}" 'orion2 CI' main workflow_dispatch 42360000025
+  exact_run queued
+  emit 2
+  exact_run completed success
+  emit default
+  wait_case other other-runs-status-ignored 0 42360000001 '' 2 'action_required action_required =queued/' =completed/success -- "${A[@]}"
+  # The exact run alone decides, also when an older image release run is
+  # listed after it, as gh lists runs newest first: the run is returned
+  # although that run completed with success, and an in_progress run with
+  # the conclusion failure is refused although that run is queued.
+  new_case
+  older_run completed success
+  emit 1
+  exact_run queued
+  older_run completed success
+  emit 2
+  exact_run completed success
+  older_run completed success
+  emit default
+  wait_case other older-completed-run-ignored 0 42360000001 '' 2 '=queued/ completed/success' '=completed/success completed/success' -- "${A[@]}"
+  new_case
+  older_run queued
+  emit 1
+  exact_run in_progress failure
+  older_run queued
+  emit 2
+  exact_run queued
+  older_run queued
+  emit default
+  wait_case other older-queued-run-ignored 2 '' status 2 '=in_progress/failure queued' '=queued/ queued' -- "${A[@]}"
+  # A conclusion on a waiting, requested or pending run (on a queued or
+  # in_progress run above; each of the five has a different conclusion), or
+  # any status but those five, is refused (`status`), although the next
+  # listing would show the run queued. So is each of the five, and completed,
+  # capitalised or with a space before or after it. Only completed exactly is
+  # refused as completed, as here without a conclusion.
+  for T in queued in_progress waiting requested pending completed; do
+    spellings+=("${T^}:" " ${T}:" "${T} :")
+  done
+  for S in waiting:cancelled requested:skipped pending:timed_out : action_required: \
+    "${spellings[@]}" in-progress: success:completed completed:; do
+    new_case
+    emit 1
+    exact_run "${S%%:*}" "${S#*:}"
+    emit 2
+    exact_run queued
+    emit default
+    R=status
+    [[ "${S}" != completed: ]] || R=completed
+    wait_case other "status-[${S}]" 2 '' "${R}" 2 "=${S%%:*}/${S#*:}" =queued/ -- "${A[@]}"
+  done
+
+  (( ${categories[queued]} == 6 && ${positives[queued]} == 3 )) || fixture_failed "queued fixtures"
+  (( ${categories[in_progress]} == 6 && ${positives[in_progress]} == 3 )) || fixture_failed "in_progress fixtures"
+  (( ${categories[other]} == 41 && ${positives[other]} == 11 )) || fixture_failed "other fixtures"
+  (( count == 53 && positive == 17 )) || fixture_failed "fixture count ${count}"
+  printf 'image wait fixtures ok: %d (queued=%d in_progress=%d other=%d; positive=%d: queued=%d in_progress=%d other=%d)\n' \
+    "${count}" "${categories[queued]}" "${categories[in_progress]}" "${categories[other]}" "${positive}" \
+    "${positives[queued]}" "${positives[in_progress]}" "${positives[other]}"
+}
+
 case "${1:-}" in
   --image-selection)
     (( $# == 1 )) || usage
-    image_selection_fixtures
+    image_fixtures selection
+    ;;
+  --image-wait)
+    (( $# == 1 )) || usage
+    image_fixtures wait
     ;;
   *)
     usage
