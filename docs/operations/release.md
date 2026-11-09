@@ -1,5 +1,53 @@
 # Local image build record
 
+## Local build bundle
+
+The Mega2 build flow can package the verified `orion-server` binary as a
+content-addressed local artifact. This is a deterministic USTAR archive, not
+an OCI image or registry publication. Its name is
+`orion-server-<build_id>.tar`, and it contains only `manifest.json` and
+`orion-server`.
+
+Create a private output directory, then package the binary and the matching
+PRD-11 record:
+
+```bash
+mkdir -m 700 -p ".tmp/test-infra/${RUN_ID}/bundles"
+BUNDLE_ID="$(python3 scripts/deploy/package-local-build-bundle.py \
+  --candidate "${CANDIDATE_SHA}" \
+  --release-head "${RELEASE_HEAD_SHA}" \
+  --binary "$(pwd -P)/target/release/orion-server" \
+  --record "$(pwd -P)/.tmp/test-infra/${RUN_ID}/image-run.json" \
+  --output-dir "$(pwd -P)/.tmp/test-infra/${RUN_ID}/bundles")"
+BUNDLE_NAME="orion-server-${BUNDLE_ID}.tar"
+```
+
+The packager asks `resolve-image-record.py` to validate the sealed local record,
+checks that its build ID matches the binary digest, writes a fixed USTAR
+manifest and executable binary member, and verifies the staged archive before
+publishing it. Publication uses a no-overwrite hard link and mode `0400`.
+Repeated publication of an existing build ID fails and leaves that bundle
+unchanged. The manifest schema is `orion2.build-bundle.v1`; it records the
+build ID, binary SHA-256 and size, and the candidate/source SHA labels from the
+record. These local labels are not remote CI or production provenance.
+
+Verify a bundle without extracting it:
+
+```bash
+python3 scripts/deploy/verify-local-build-bundle.py \
+  --bundle "$(pwd -P)/.tmp/test-infra/${RUN_ID}/bundles/${BUNDLE_NAME}" \
+  --candidate "${CANDIDATE_SHA}" \
+  --source-sha "${RELEASE_HEAD_SHA}"
+```
+
+Success prints only the build ID. The verifier requires a regular, non-symlink
+archive owned by the current user with mode `0400`; it checks the exact two
+USTAR members, canonical manifest, source labels and streamed binary digest.
+It does not extract archive paths or access credentials/network services.
+Run `python3 scripts/deploy/test-local-build-bundle.py` for the offline
+producer/verifier fixtures; `scripts/ci/run-integration.sh` includes the same
+suite in its local aggregate.
+
 The active image verification path is local and test-only. It reads a sealed
 build record from the local test workspace; it does not call GitHub, a remote
 workflow, a registry, or a production Environment.

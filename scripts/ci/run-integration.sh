@@ -196,6 +196,7 @@ run_step release-pin-rotation-fixtures "${ROOT}/scripts/deploy/rotate-release-pi
 run_step release-command-contract "${ROOT}/scripts/deploy/check-release-pins.sh" --command-contract "${ROOT}/docs/plan/plan-20261030-production-rollout.md"
 run_step image-record-fixtures python3 "${ROOT}/scripts/deploy/test-image-run-record.py"
 run_step image-build-record-fixtures python3 "${ROOT}/scripts/deploy/test-local-image-build-record.py"
+run_step local-build-bundle-fixtures python3 "${ROOT}/scripts/deploy/test-local-build-bundle.py"
 run_step legacy-rotation-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --legacy-rotation-fixtures "${ROOT}/docs/plan/plan-20261030-production-rollout.md"
 run_step generic-root-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --generic-root-fixtures
 
