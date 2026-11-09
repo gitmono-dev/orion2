@@ -190,6 +190,8 @@
 | 2026-11-09 21:33:01 UTC | PRD-102 本地 operations fixtures aggregate 验收 | aggregate 专属 4/4；四个子 fixture 各自通过（selector 12、wait 12、record 15、root 7）；plan command-contract 32 项、Python/shell syntax、`libra diff --check`；RUN_ID `prd-102-final-20261109t2112z` 完整 integration/evidence/cleanup；workspace fmt、Clippy、`.env.test` tests、test-target build | aggregate failure propagation 与单一 integration wiring 通过；integration 33 组/284 passed/0 failed/0 ignored，`evidence ok`，主及五个派生 RUN_ID cleanup 通过；1 GiB 本地 restore RTO 31.434 秒；所有本地 gates 退出码 0 | PRD-102 三条 AC、三项 Verification 完成并设为 done/complete；只运行本机与隔离测试依赖，无 GitHub/Actions、network、registry、production 或远端操作；清理 evidence、RUN_ID、Compose 资源与 Python cache；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-09 21:40:49 UTC | PRD-96 按使用者确认的本机测试范围重基线 | 当前 checkout 没有 `resolve-operations-run.sh`，resolver checker 也没有 operations mode；移除 GitHub Environment pin 写入/回读与 production root 前提，改验本机 fixture canonical root、source bundle SHA-256 与临时本地记录读回、hostile CWD 拒绝，并接入既有 aggregate；依赖只保留 PRD-102 | PRD-96 改为本地 operations fixture fixed-root/source identity，in-progress/空 | PRD-96、任务矩阵、验证矩阵、run-integration.sh aggregate、plan-status |
 | 2026-11-09 22:07:33 UTC | PRD-96 本地 operations fixture 固定根与 SHA-256 读回验收 | 13/13 fixed-root tests、aggregate 4/4、五组 operations suite、command-contract 31 项、Python/shell syntax、`libra diff --check`；RUN_ID `prd-96-final-20261109t2147z` 完整 integration/evidence/cleanup；workspace fmt、Clippy、`.env.test` tests、test-target build | root/path/source/record 拒绝与本地 SHA read-back 全通过；integration 33 组/284 passed/0 failed/0 ignored，`evidence ok`，六个 RUN_ID cleanup 通过；1 GiB 本地 restore RTO 34.329 秒；所有本地 gates 退出码 0 | PRD-96 四条 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试依赖，无 GitHub/Actions、network、registry、production 或远端操作；生成 evidence、RUN_ID/Compose 资源与 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
+| 2026-11-09 22:11:29 UTC | PRD-28 按使用者确认的本机测试范围重基线 | checkout 没有 backup timer/service、`check-backup.py` 或 `backup-restore-smoke.sh`；移除 host timer 安装、production textfile/Alertmanager 与 `OPERATIONS_SOURCE_SHA` Environment 写入/回读，保留 schedule/RPO/success timestamp/age/failure 五个行为，用 fake clock、RUN_ID 隔离的本地 atomic record 与 redacted event fixture 验收；依赖只保留 PRD-96 | PRD-28 改为本地备份调度与告警语义 fixture，in-progress/空 | PRD-28、任务矩阵、验证矩阵、run-integration.sh、plan-status |
+| 2026-11-09 22:52:58 UTC | PRD-28 本地验收完成 | 12/12 schedule fixture 连续运行两轮；30 项 command-contract、Python syntax、`bash -n`、`libra diff --check`；最终 RUN_ID `prd-28-final2-20261109t2240z` 完整 integration/evidence/cleanup；workspace fmt、Clippy、`.env.test` tests、test-target build | 33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB 本地 restore RTO 27.064 秒；6 个 RUN_ID cleanup 通过，所有本地门退出码 0 | PRD-28 五项 AC 与三项 Verification 完成，done/complete；只使用本机及隔离测试依赖，无 GitHub/Actions、network、registry、production 或远端；本地 `main` 单卡签名提交，不推送 |
 
 ## 已决议设计决策
 
@@ -436,7 +438,7 @@
 | PRD-90 | implementation | 本地 operations record fixture 同 root helper 绑定 | revert | yes | yes | 7/7 | 3/8 | 2/0 | S | PRD-77 | local-operations-root-binding | independent | PRD-102 | N/A |
 | PRD-102 | implementation | 本地 operations fixture aggregate wiring | revert | yes | yes | 3/3 | 3/8 | 2/0 | S | PRD-90 | local-operations-aggregate | independent | PRD-96 | N/A |
 | PRD-96 | implementation | 本地 operations fixture 固定根与 SHA-256 读回 | revert | yes | yes | 4/4 | 3/8 | 2/0 | S | PRD-102 | local-operations-fixed-root | independent | PRD-102 | N/A |
-| PRD-28 | implementation | 备份调度与年龄告警 | compensating | yes | yes | 5/8 | 3/8 | 3/6 | M | PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-14 | N/A |
+| PRD-28 | implementation | 本地备份调度与年龄告警语义 fixture | revert | yes | yes | 5/5 | 3/8 | 2/0 | S | PRD-96 | local-backup-schedule | independent | PRD-96 | N/A |
 | PRD-37 | release | 核心部署 manifests 发布 | immutable-release | yes | yes | 8/12 | 3/12 | 3/4 | M | PRD-28、PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
 | PRD-38 | release | 监控与备份 manifests 发布 | immutable-release | yes | yes | 8/12 | 3/12 | 3/4 | M | PRD-37、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
 | PRD-39 | release | 控制面运行脚本发布 | immutable-release | yes | yes | 8/12 | 3/12 | 3/4 | M | PRD-38、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
@@ -3181,59 +3183,60 @@
 
 **Granularity:** `type=implementation; axis=RUN_ID 1GiB local synthetic backup restore and RTO; recovery=compensating; complete=yes; self-contained=yes; AC=7/7; VER=3/3; landing=1; prod-files=0; scope=M; deps=PRD-62; writeset=local-restore-rto-fixture; release=independent; split-from=PRD-14; exception=N/A`
 
-### Task PRD-28: 备份调度与年龄告警
+### Task PRD-28: 本地备份调度与年龄告警语义 fixture
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 在恢复实现齐备后交付备份调度与年龄告警，不包含不可变 bundle 发布。timer 每 12 小时运行，`Persistent=true`、`RandomizedDelaySec=900`，路径遵循 OPS-RELEASE-CONTRACT 的 ops.env 规则，并在 PRD-28 精确实现提交登记完整 `OPERATIONS_SOURCE_SHA`。
+**Description:** 以 fake clock 验证每 12 小时一次的本地备份调度语义、最多 900 秒的随机延迟、持久调度的过期补跑、RPO <=24 小时、成功时间戳原子读回、备份年龄 >20 小时告警与失败告警。只生成 RUN_ID 隔离的临时 record/event，不安装或启用 host timer。
 
-**Out of scope:** repository/保留由 PRD-32 承接；维护静默由 PRD-63、lease 恢复由 PRD-74 承接；不可变 bundle 由 PRD-31 承接；生产 timer 启用由 PRD-50 当次授权。
+**Out of scope:** 不创建 systemd unit 或 Alertmanager/Prometheus 生产配置，不执行真实备份，不写 production textfile，不触发 GH/Actions、Environment pin、registry、production 或外部服务。repository/保留由 PRD-32 承接；维护静默由 PRD-63、lease 恢复由 PRD-74 承接；不可变 bundle 由 PRD-31 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 备份需要可执行调度、年龄告警和恢复维护窗口，host bundle 必须另走 release | PRD-14/23 的实现与模板 ER-08 |
+| 维护静默已有纯本地 fake-clock fixture；仓库没有 backup timer/service 或 `check-backup.py` | `scripts/test-infra/local_backup_maintenance.py`；`deploy/` 与 `scripts/deploy/` 当前文件清单 |
+| 新 schedule fixture 连续两轮各通过 12/12 fake-clock、record、age 与 failure 案例；已登记进本地 integration runner | `scripts/test-infra/test_local_backup_schedule.py`；RUN_ID `prd-28-final2-20261109t2240z` 的 evidence 与清理结果 |
 
 **Acceptance criteria:**
 
-- [ ] timer/service 的完整调度与路径配置快照等于 Description。
-- [ ] 调度满足 RPO <=24 小时。
-- [ ] 成功时间戳经 PRD-33 ACL 与 PRD-42 原子发布协议写入 textfile。
-- [ ] 备份年龄 >20 小时触发告警。
-- [ ] 备份失败触发告警。
+- [x] 本地 schedule policy 固定每 12 小时一次、persistent catch-up=true、最大随机延迟 900 秒；不安装 host timer。
+- [x] fake-clock 连续调度（包含过期补跑）满足 RPO <=24 小时，配置允许的最大间隔可确定地验证。
+- [x] 成功备份时间戳写入 RUN_ID 隔离的临时 record，使用原子替换与 `0600`，并读回同一值。
+- [x] 年龄恰为 20 小时不触发；超过 20 小时触发固定 redacted age event。
+- [x] 备份 callback 失败恰发一个 fixed-reason failure event，不更新成功时间戳、不泄漏异常内容。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-backup.py schedule && scripts/ci/check-deployment-artifacts.sh` 退出码 0，校验 timer、年龄告警与失败告警。
-- [ ] `export RUN_ID="prd-28-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh schedule` 退出码 0，验证调度与告警。
-- [ ] 在本卡精确实现提交且 CI 成功后，以 DEP-PRD-03 写身份执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && DEPLOYMENT_SOURCE_SHA="$(libra rev-parse HEAD)" && export DEPLOYMENT_SOURCE_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${DEPLOYMENT_SOURCE_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set OPERATIONS_SOURCE_SHA --env production --body "${DEPLOYMENT_SOURCE_SHA}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_SOURCE_SHA --env production)" = "${DEPLOYMENT_SOURCE_SHA}"'`，全部退出码 0。
+- [x] `python3 scripts/test-infra/test_local_backup_schedule.py` 12/12 通过，覆盖 schedule/RPO/catch-up、原子成功时间戳、严格年龄边界与失败事件脱敏。
+- [x] `scripts/ci/run-integration.sh` 已登记并运行本 fixture；`bash -n scripts/ci/run-integration.sh`、Python syntax、30 项 plan command-contract 与 `libra diff --check` 通过。
+- [x] T-4 本地门通过：workspace fmt、Clippy、`.env.test` workspace tests、test-target build、完整本地 integration/evidence/cleanup；未访问网络或外部服务。
 
-**Full-suite trigger:** T-5：备份调度与年龄告警。
+**Full-suite trigger:** T-4：扩展 `scripts/test-infra` 并接入本地 integration runner。
 
-**Dependencies:** PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+**Dependencies:** PRD-96
 
 **Deliverables:** N/A
 
-**Implementation write set:** `deploy/orion-backup.service`、`deploy/orion-backup.timer`、`deploy/alerts.yaml`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/local_backup_schedule.py`、`scripts/test-infra/test_local_backup_schedule.py`、`scripts/ci/run-integration.sh`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 备份 runbook 明确调度与年龄告警；维护静默由 PRD-63、lease 恢复由 PRD-74 文档化，不宣称发布 bundle。
+**Docs and compatibility impact:** N/A：仅本地 fake-clock fixture，不改变生产部署、用户文档或运行时接口。
 
-**Rollback mode:** compensating
+**Rollback mode:** revert
 
-**Migration and rollback:** 调度失败保留原调用路径与 repository；生产 timer 未获授权不得启用。
+**Migration and rollback:** N/A：revert 移除本地 fixture 与 integration 注册，不留持久数据。
 
-**Security and privacy:** 告警与证据只含非敏感状态、计数和耗时，不含 secret 或正文。
+**Security and privacy:** 只写 RUN_ID 隔离的临时 timestamp/event；权限 `0600`，固定 reason code，不记录 callback 异常或正文。
 
-**Performance budget:** 每 12 小时调度，RPO <=24h，年龄 >20h 告警，静默最多 20 分钟。
+**Performance budget:** 所有排程由 fake clock 推进；最多 900 秒 jitter 与 24 小时 RPO 上限均有界；不真实等待 12 小时或访问外部服务。
 
-**Estimated scope:** M
+**Estimated scope:** S
 
 **Version increment:** N/A
 
@@ -3241,7 +3244,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=备份调度与年龄告警; recovery=compensating; complete=yes; self-contained=yes; AC=5/8; VER=3/8; landing=3; prod-files=6; scope=M; deps=PRD-96,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-96; release=independent; split-from=PRD-14; exception=N/A`
+**Granularity:** `type=implementation; axis=本地备份调度与年龄告警语义 fixture; recovery=revert; complete=yes; self-contained=yes; AC=5/5; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-96; writeset=local-backup-schedule; release=independent; split-from=PRD-14; exception=N/A`
 
 ### Task PRD-37: 核心部署 manifests 发布
 
@@ -7576,7 +7579,7 @@
 | PRD-36 | RUN_ID 本地来源身份权限 | `scripts/test-infra/backup-identity-smoke.sh` | `operations/backup-restore.md` | PostgreSQL/RustFS 权限 snapshot 与拒绝 smoke |
 | PRD-14 | 无本地合成正文加密与成功解冻闭环 | RUN_ID 密文 members、manifest 与 freeze state | `operations/backup-restore.md` | `test_local_encrypted_backup.py`、本地 integration aggregate |
 | PRD-23 | 无 RUN_ID 本地合成 1 GiB DB/object 恢复与 RTO | 隔离 source/target DB、RustFS prefixes、临时加密 bundle | `operations/backup-restore.md` | `restore-rto-smoke.py`、本地 integration aggregate |
-| PRD-28 | 无调度与年龄告警 | deploy units | `operations/backup-restore.md` | `check-backup.py schedule`、`backup-restore-smoke.sh schedule` |
+| PRD-28 | 本地备份调度、RPO、成功 timestamp 与 age/failure event 语义未验证 | fake-clock 12h/900s schedule policy、RUN_ID atomic record、redacted event boundary | N/A：fixture-only，不改生产文档或部署 units | `test_local_backup_schedule.py` 接入本地 integration runner |
 | PRD-37 | 核心 manifests 未独立发布验证 | core manifests/blob checksum | `operations/release.md` | operations release validator、core 授权 run |
 | PRD-38 | 监控/备份 manifests 未独立发布验证 | monitoring/backup manifests/blob checksum | `operations/release.md` | operations release validator、monitoring/backup 授权 run |
 | PRD-39 | 控制面脚本未独立发布验证 | control scripts/blob checksum | `operations/release.md` | operations release validator、control-script 授权 run |
@@ -7966,6 +7969,7 @@
 | 2026-11-09 21:07:46 UTC | PRD-90 本地 operations fixture 同 root helper 绑定验收 | 7/7 `test_local_operations_root.py`、15/15 `test_local_operations_record.py`、12/12 selector、12/12 wait、32 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-90-final-20261109t2047z` 完整 integration/evidence/cleanup；offline workspace fmt/Clippy/test/test-build | hostile CWD 同名 helper 未被加载；同 root 绝对 helper 字节读取与 SHA-256 对应；missing/non-regular/symlink helper、entrypoint symlink 与 symlink parent 均拒绝。33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB 本地 restore RTO 32.528 秒；主及五个派生 RUN_ID cleanup 通过 | PRD-90 七项 AC 与三项 Verification 完成并设为 done/complete；仅本地临时 root 与隔离测试环境，无外部服务、GitHub/Actions、production 或远端操作；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-09 21:33:01 UTC | PRD-102 本地 operations fixtures aggregate 验收 | 4/4 aggregate fixture；selector 12/12、wait 12/12、record 15/15、root 7/7；plan command-contract 32 项、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-102-final-20261109t2112z` 完整 integration、evidence、cleanup；workspace fmt/Clippy/test/test-build | 固定顺序的四个子进程各自报告结果；注入子 fixture 退出码 23 后其余子组仍运行且 aggregate 返回 1；33 组 integration 共 284 passed、0 failed、0 ignored，`evidence ok`；1 GiB 本地 restore RTO 31.434 秒；主及五个派生 RUN_ID cleanup 全通过。Cargo fmt、Clippy、`.env.test` workspace tests、test-target build 均退出 0 | PRD-102 三条 AC 与三项 Verification 完成并设为 done/complete；仅本机与隔离测试依赖，不代表生产行为；无 GitHub/Actions、network、registry、production、远端或外部服务访问；生成 evidence、RUN_ID/Compose 资源及 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-09 22:07:33 UTC | PRD-96 本地 operations fixture 固定根与 source SHA-256 读回验收 | 13/13 fixed-root、aggregate 4/4、selector 12/12、wait 12/12、record 15/15、PRD-90 root 7/7；31 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-96-final-20261109t2147z` 完整 integration/evidence/cleanup；workspace fmt/Clippy/test/test-build | 本地 root 与 source 必须 canonical、regular、non-symlink；SHA-256 record 用 exclusive create、`0600` 写入且读回一致，source 变更、symlink、malformed record 与 hostile CWD 均拒绝。33 组 integration 为 284 passed、0 failed、0 ignored，`evidence ok`；1 GiB 本地 restore RTO 34.329 秒；主与五个派生 RUN_ID cleanup 全通过。Cargo fmt、Clippy、`.env.test` workspace tests、test-target build 均退出 0 | PRD-96 四条 AC 与三项 Verification 完成并设为 done/complete；仅本机合成 source record 和隔离测试服务，不代表生产行为；无 GitHub/Actions、network、registry、production、远端或外部服务访问；临时 evidence、RUN_ID/Compose 资源及 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
+| 2026-11-09 22:52:58 UTC | PRD-28 本地备份排程、RPO、timestamp 与 age/failure event 验收 | 12/12 `test_local_backup_schedule.py` 连续两轮通过、30 项 command-contract、Python syntax、`bash -n`、`libra diff --check`；RUN_ID `prd-28-final2-20261109t2240z` 完整 integration/evidence/cleanup；offline workspace fmt/Clippy/test/test-build | fake-clock 验证 12h schedule、900s jitter 上限、persistent catch-up 与 RPO、RUN_ID 临时 timestamp 原子替换/0600/readback、20h 严格年龄边界、age/failure 固定脱敏事件；33 组 integration 共 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB local restore RTO 27.064 秒；主与五个派生 RUN_ID cleanup 全通过。Cargo fmt、Clippy、`.env.test` workspace tests、test-target build 均退出 0 | PRD-28 五条 AC 与三项 Verification 完成并设为 done/complete；未安装 host timer 或访问 GitHub/Actions、network、registry、production、远端或外部服务；RUN_ID evidence、Compose 资源与生成 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 
