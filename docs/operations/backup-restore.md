@@ -98,6 +98,22 @@ This checks ordering and snapshot bookkeeping only. It does not stop Orion2 or
 Mega2 services, connect to a database or object store, or provide a production
 backup freeze operation.
 
+## Test-only maintenance silence
+
+[`local_backup_maintenance.py`](../../scripts/test-infra/local_backup_maintenance.py)
+and [`test_local_backup_maintenance.py`](../../scripts/test-infra/test_local_backup_maintenance.py)
+use a fake clock and two named synthetic alerts to verify a RUN_ID-scoped
+silence that expires at its TTL. When the alert-service stub fails, the fixture
+atomically replaces a temporary informational counter snapshot, records only a
+fixed reason code, and still calls the synthetic backup callback. The
+`ORION_TEST_SILENCE_SECONDS` override is accepted only in local smoke mode with
+a valid RUN_ID and a value from 1 through 1200.
+
+This fixture makes no network or systemd calls and does not modify deployment
+files. It does not test Alertmanager or establish production backup behavior.
+The integration runner executes it locally. See
+[PRD-63](../plan/plan-20261030-production-rollout.md#task-prd-63-本地维护静默与告警失败继续备份).
+
 ## Test-only encrypted backup and successful unfreeze
 
 [`local_encrypted_backup.py`](../../scripts/test-infra/local_encrypted_backup.py)

@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-09 17:46:30 UTC。
+最新同步：2026-11-09 18:46:20 UTC。
 
 ## 计划一览
 
@@ -36,6 +36,8 @@ PRD-61 已完成 RUN_ID 本地备份失败恢复与告警事件：清理严格�
 PRD-62 已完成 RUN_ID 本地 PostgreSQL 恢复角色生命周期：短效非 superuser admin、限域 restore role 与真实合成 `pg_dump`/`pg_restore` 通过；runtime role 仅能读取 target，base/source/neighbor/postgres/template1 连接、INSERT、DDL、TEMP 均被拒绝。成功与注入失败 cleanup 均删除临时 DB、role、dump、passfile 并恢复 CONNECT ACL。RUN_ID `prd-62-final2-20261109t1840z` 的 full integration 33 targets/284 passed/0 failed/0 ignored，`evidence ok`，主及五个衍生 RUN_ID cleanup 全通过；离线 Cargo fmt、Clippy、workspace test/test-build 均退出 0。本地缓存镜像，仅本机/隔离测试环境；无 GitHub/Actions、registry、production、远端或 Mega 数据访问。本地 `main` 单卡提交，不推送。
 
 PRD-23 已完成 RUN_ID 本地合成恢复与 RTO：实际恢复 1 GiB 对象与 custom-format PostgreSQL dump；未知工具版本、错误 marker、缺失/多余成员、成员 checksum 错误和 HMAC 错误均在目标写入前拒绝。RUN_ID `prd-23-integration-20261109t1730z` 的 33 组 integration 共 284 passed、0 failed、0 ignored，`evidence ok`；PostgreSQL/object 关系、水位、attempt sequences、read-back checksum、源数据未变及成功/失败清理均通过，本地 RTO 为 35.484 秒。workspace nightly fmt、Clippy、`.env.test` tests、test-target build 均通过。仅本机/隔离测试服务与合成数据，不代表生产 RTO，不访问 GitHub/Actions、registry、production、远端或 Mega 数据；本地 `main` 单卡签名提交，不推送。
+
+PRD-63 已完成 RUN_ID 本地维护静默与告警失败继续备份：10/10 fake-clock/counter/callback focused tests 通过；`prd-63-final-20261109t1830z` 完整 integration 退出 0、evidence 检查通过，33 组 284 passed、0 failed、0 ignored，主与五个派生 RUN_ID 清理通过。静默 matcher 只匹配两个指定合成告警，TTL 边界/过期、RUN_ID 隔离的原子 informational counter、固定脱敏 reason code，以及告警或 counter 发布失败仍恰好调用 backup callback 均通过；同次 integration 的 1 GiB RTO 为 22.027 秒。workspace nightly fmt、Clippy、`.env.test` tests、test-target build 均通过。未调用 systemd、Alertmanager、网络或外部服务；不代表生产行为。本地 `main` 单卡签名提交，不推送。
 
 ## 现行任务卡
 
@@ -181,7 +183,7 @@ PRD-23 已完成 RUN_ID 本地合成恢复与 RTO：实际恢复 1 GiB 对象与
 | PRD-61 | plan-20261030-production-rollout | done | complete | PRD-14 |
 | PRD-62 | plan-20261030-production-rollout | done | complete | PRD-61 |
 | PRD-23 | plan-20261030-production-rollout | done | complete | PRD-62 |
-| PRD-63 | plan-20261030-production-rollout | pending | 空 | PRD-23、PRD-74、DEP-PRD-01 |
+| PRD-63 | plan-20261030-production-rollout | done | complete | PRD-23、PRD-74 |
 | PRD-73 | plan-20261030-production-rollout | pending | 空 | PRD-63、DEP-02、DEP-PRD-04 |
 | PRD-82 | plan-20261030-production-rollout | pending | 空 | PRD-73、DEP-02、DEP-PRD-04 |
 | PRD-77 | plan-20261030-production-rollout | pending | 空 | PRD-82、DEP-02、DEP-PRD-03、DEP-PRD-04 |

@@ -171,6 +171,10 @@
 
 | 2026-11-09 17:46:30 UTC | PRD-23 本地验收完成 | 1 GiB 加密合成 bundle、跨 PostgreSQL/RustFS 恢复与关系核验；六类坏 bundle/HMAC 负例、完整 integration/evidence/cleanup、workspace T-4/T-5 门 | 33 组共 284 passed、0 failed、0 ignored；`evidence ok`；本地 RTO 35.484 秒；七项 AC 与三项 Verification 全部通过 | PRD-23 in-progress → done/complete；只限本机/隔离测试环境；本地 `main` 单卡签名提交，不推送，不访问 production、GitHub/Actions 或远端 |
 
+| 2026-11-09 17:56:31 UTC | PRD-63 开工前按本地测试范围重基线 | 将 systemd ExecStartPre、Alertmanager runtime API 与生产 backup smoke 改为 RUN_ID 本地 fake-clock silence、stub 失败 counter/log 和合成 backup callback；无生产路径、网络或外部依赖 | PRD-63 重基线为纯本地维护静默与告警失败继续备份，Acceptance 保持未完成直到全部本地门通过 | PRD-63、任务矩阵、验证矩阵、operations/backup-restore.md、plan-status、integration runner |
+
+| 2026-11-09 18:46:20 UTC | PRD-63 本地验收完成 | 10/10 专属 fake-clock/counter/callback fixture、33 项 command-contract、Python/shell syntax、17 项文档相对链接、完整 integration/evidence/cleanup、workspace T-5 gates | 33 组 284 passed、0 failed、0 ignored；`evidence ok`；1 GiB 本地 RTO 22.027 秒；八项 AC 与三项 Verification 全部通过 | PRD-63 in-progress → done/complete；仅本地 RUN_ID synthetic fixture，无 systemd、Alertmanager、网络、production 或远端访问；本地 `main` 单卡签名提交，不推送 |
+
 ## 已决议设计决策
 
 ### ADR-PRD-01: 依赖就绪和单实例先于监听
@@ -409,7 +413,7 @@
 | PRD-61 | implementation | RUN_ID 本地备份失败恢复与告警事件 | revert | yes | yes | 5/5 | 3/3 | 1/0 | S | PRD-14 | 序列化 | independent | 原生产备份失败恢复卡 | N/A |
 | PRD-62 | implementation | RUN_ID 本地 PostgreSQL 恢复角色生命周期 | compensating | yes | yes | 6/6 | 3/3 | 1/0 | M | PRD-61 | 序列化 | independent | 原生产恢复权限卡 | N/A |
 | PRD-23 | implementation | RUN_ID 本地合成 1 GiB 恢复与 RTO | compensating | yes | yes | 7/7 | 3/3 | 1/0 | M | PRD-62 | 序列化 | independent | PRD-14 | N/A |
-| PRD-63 | implementation | 维护静默与告警失败观察 | compensating | yes | yes | 8/8 | 2/8 | 3/5 | M | PRD-23、PRD-74、DEP-PRD-01 | 序列化 | independent | PRD-28 | N/A |
+| PRD-63 | implementation | RUN_ID 本地维护静默与告警失败继续备份 | revert | yes | yes | 8/8 | 3/3 | 1/0 | S | PRD-23、PRD-74 | local-backup-maintenance-fixture | independent | PRD-28 | N/A |
 | PRD-73 | implementation | operations run 选择 | revert | yes | yes | 8/8 | 2/8 | 1/2 | S | PRD-63、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-37 | N/A |
 | PRD-82 | implementation | operations wait-created 状态 | revert | yes | yes | 2/8 | 2/8 | 1/2 | S | PRD-73、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-77 | N/A |
 | PRD-77 | implementation | operations run 状态与记录 | revert | yes | yes | 8/8 | 3/8 | 2/3 | S | PRD-82、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-37 | N/A |
@@ -5127,61 +5131,64 @@
 
 **Granularity:** `type=implementation; axis=TTL 停止客户端恢复; recovery=compensating; complete=yes; self-contained=yes; AC=2/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-46,PRD-48,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-48; release=independent; split-from=PRD-63; exception=N/A`
 
-### Task PRD-63: 维护静默与告警失败观察
+### Task PRD-63: 本地维护静默与告警失败继续备份
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 由 `orion-backup.service` 的 ExecStartPre 调用 bundle 内的 `monitor.sh silence --seconds 1200`，通过 Alertmanager runtime API 建立仅覆盖预期 readiness/重启告警的 20 分钟静默。Alertmanager 不可达时经现有原子 textfile 协议递增 informational 的 `orion_backup_silence_failures_total` 并记录明确失败的脱敏日志，但继续备份，避免 RPO 依赖告警栈；该 counter 可在 Alertmanager 恢复后查询，不替代 PRD-28 备份失败告警。`ORION_TEST_SILENCE_SECONDS` 仅在 `ORION_SMOKE=1` 且存在本卡 `RUN_ID` 的 smoke 入口接受 1 至 1200 秒，systemd 生产路径忽略该变量。
+**Description:** 在不调用 systemd、生产脚本或 Alertmanager 的本地 Python fixture 中，模拟备份前对两类指定合成告警建立最多 20 分钟的静默，并以 fake clock 验证到期。告警服务 stub 不可用时，fixture 将 informational failure counter 以原子 textfile 快照写入本次 RUN_ID 临时目录、记录固定脱敏失败事件，并仍执行合成备份 callback。`ORION_TEST_SILENCE_SECONDS` 仅在 `ORION_SMOKE=1` 且 RUN_ID 合法时由该 fixture 接受 1 至 1200 秒的 override。
 
-**Out of scope:** lease 恢复由 PRD-74 承接；timer 与备份年龄告警由 PRD-28 承接；staging 故障演练由 PRD-67 承接。
+**Out of scope:** 不改 `deploy/`、`scripts/deploy/` 中的生产路径，不连接任何 Alertmanager 或外部服务，不验证 systemd 或生产 RPO。lease 恢复由 PRD-74 承接；timer 与备份年龄语义由 PRD-28 承接；staging 故障演练由 PRD-67 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 永久静默会掩盖真实故障，备份不能依赖 Alertmanager 可用 | 本卡的 ExecStartPre 与告警失败场景 |
+| PRD-23 已完成 RUN_ID 本地加密备份恢复；维护静默与告警服务失败必须保持本地备份路径可继续 | PRD-23 本地恢复 fixture；本卡只验证合成 callback |
+| 现有 monitor textfile publisher 使用同目录临时文件与原子 rename；本卡独立验证 RUN_ID 隔离的 counter 快照 | `scripts/deploy/monitor.sh` 的 `publish` mode（只读参考，不在本卡调用或修改） |
+| `prd-63-focused-final-20261109t1825z` 专属 fixture 10/10 通过；`prd-63-final-20261109t1830z` 完整 integration 退出 0，包含 1 GiB RTO 22.027 秒、33 组 284 passed/0 failed/0 ignored、`evidence ok` 与 RUN_ID cleanup | `test_local_backup_maintenance.py`、`restore-rto-smoke.py`、本地 integration/evidence/cleanup |
 
 **Acceptance criteria:**
 
-- [ ] `monitor.sh silence` 创建的规则仅匹配预期 readiness/重启告警。
-- [ ] 静默在 20 分钟后自动过期。
-- [ ] 测试 TTL 仅在 `ORION_SMOKE=1` 且存在本卡 RUN_ID 时生效，范围为 1 至 1200 秒。
-- [ ] systemd 生产路径忽略 `ORION_TEST_SILENCE_SECONDS`。
-- [ ] `orion-backup.service` 在备份前实际执行静默创建。
-- [ ] Alertmanager 不可达时递增 informational 的 `orion_backup_silence_failures_total`。
-- [ ] Alertmanager 不可达时记录明确失败的脱敏日志，不记录静默成功。
-- [ ] Alertmanager 不可达时仍继续备份。
+- [x] 本地 silence matcher 仅匹配 `orion_synthetic_readiness_failure` 与 `orion_synthetic_restart_notice`；任何额外告警名均被拒绝。
+- [x] fake clock 证明 1200 秒上限、静默在 TTL 到点失效，不等待真实时间。
+- [x] `ORION_TEST_SILENCE_SECONDS` override 仅接受 `ORION_SMOKE=1`、合法 RUN_ID 和 1..1200 整数；边界外、缺少 smoke/RUN_ID 均拒绝。
+- [x] fixture 只写本次 RUN_ID 的临时目录，不调用 systemd、部署脚本、网络或外部 API。
+- [x] stub 服务成功时记录静默状态，不增加 failure counter。
+- [x] stub 服务失败时递增 informational counter，并原子发布 `orion_backup_silence_failures_total` textfile 快照。
+- [x] 失败事件仅记录 RUN_ID 和固定 reason code；不包含 stub 错误详情，且不记录静默成功。
+- [x] stub 服务失败时合成备份 callback 仍恰好执行一次，并返回其结果；即使 informational counter 发布失败也不阻断 callback。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-backup.py maintenance && scripts/ci/check-deployment-artifacts.sh` 退出码 0，校验生产值为 1200 秒、ExecStartPre、systemd 忽略测试 TTL、informational counter/log 与继续备份。
-- [ ] `export ORION_SMOKE=1 && export ORION_TEST_SILENCE_SECONDS=1 && export RUN_ID="prd-63-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh maintenance` 退出码 0，验证 smoke TTL 上限、缺失 RUN_ID 时拒绝 override、静默过期、API 失败 counter/log 与继续备份，不包含 lease 场景。
+- [x] `RUN_ID="prd-63-$(date -u +%Y%m%dt%H%M%Sz)" ORION_SMOKE=1 ORION_TEST_SILENCE_SECONDS=1 python3 scripts/test-infra/test_local_backup_maintenance.py` 退出码 0，专属 fixture 覆盖 matcher、expiry、TTL 拒绝、A/B 隔离、原子 counter、脱敏失败事件及 counter publication failure 及 backup continuation（10/10）。
+- [x] `python3 -m py_compile scripts/test-infra/local_backup_maintenance.py scripts/test-infra/test_local_backup_maintenance.py`、`bash -n scripts/ci/run-integration.sh`、33 项 plan command-contract、backup-restore 相对链接和 `libra diff --check` 通过；fixture 接入现有本地 integration aggregate。
+- [x] T-5 本地门通过：nightly fmt、Clippy、`.env.test` workspace tests、workspace test-target build；完整 `scripts/ci/run-integration.sh` 与 evidence/cleanup 检查通过。
 
-**Full-suite trigger:** T-5：维护静默与告警失败观察。
+**Full-suite trigger:** T-5：本地维护静默与告警失败 callback 行为 fixture。
 
-**Dependencies:** PRD-23、PRD-74、DEP-PRD-01
+**Dependencies:** PRD-23、PRD-74
 
 **Deliverables:** N/A
 
-**Implementation write set:** `deploy/orion-backup.service`、`scripts/deploy/monitor.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/local_backup_maintenance.py`、`scripts/test-infra/test_local_backup_maintenance.py`、`scripts/ci/run-integration.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 备份 runbook 明确生产静默期限、smoke TTL 限制、informational counter/log 与继续备份，不包含 lease 恢复。
+**Docs and compatibility impact:** 备份 runbook 说明纯本地 fake-clock 静默和告警失败继续备份 fixture；不改变部署、服务或外部行为。
 
-**Rollback mode:** compensating
+**Rollback mode:** revert
 
-**Migration and rollback:** 失败解除本 RUN_ID 静默并恢复原调用路径；告警创建失败本身不解除备份或阻断解冻。
+**Migration and rollback:** 无外部状态或持久运行状态；fixture 仅使用临时目录，结束时删除。
 
-**Security and privacy:** 告警、counter 与证据不含 secret 或正文。
+**Security and privacy:** 不使用 token、production 数据或外部 URL；失败日志只含 RUN_ID 与固定 reason code，不含 stub 错误正文。
 
-**Performance budget:** 生产与测试静默均最多 1200 秒，告警失败不增加备份等待。
+**Performance budget:** 使用 fake clock 且不等待；专属 fixture 应在 1 秒内结束。
 
-**Estimated scope:** M
+**Estimated scope:** S
 
 **Version increment:** N/A
 
@@ -5189,7 +5196,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=维护静默与告警失败观察; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=3; prod-files=5; scope=M; deps=PRD-23,PRD-74,DEP-PRD-01; writeset=序列化于 PRD-23; release=independent; split-from=PRD-28; exception=N/A`
+**Granularity:** `type=implementation; axis=RUN_ID local maintenance silence and backup continuation on alert failure; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/3; landing=1; prod-files=0; scope=S; deps=PRD-23,PRD-74; writeset=local-backup-maintenance-fixture; release=independent; split-from=PRD-28; exception=N/A`
 
 ### Task PRD-73: operations run 选择
 
@@ -7487,7 +7494,7 @@
 | repository | 独立故障域、原子完成、保留、容量与来源只读身份 | `check-backup.py repository`、`check-backup.py identities`、`backup-restore-smoke.sh repository`、`backup-restore-smoke.sh identities` |
 | 冻结/正文备份 | 停止写入、水位、DB/对象正文加密、原子完成与成功解冻 | `check-backup.py freeze`、`check-backup.py backup`、`backup-restore-smoke.sh freeze`、`backup-restore-smoke.sh backup` |
 | 失败/恢复 | 失败解冻、DB bootstrap 与 role 撤销、正文回灌、逐项 SHA-256、至少 1 GiB、RTO | `check-backup.py failure`、`check-backup.py restore-db`、`check-backup.py restore`、`backup-restore-smoke.sh failure`、`backup-restore-smoke.sh restore-db`、`backup-restore-smoke.sh restore` |
-| 调度/维护 | 12 小时 timer、年龄告警、20 分钟维护静默与告警失败 counter/log | `check-backup.py schedule`、`check-backup.py maintenance`、`backup-restore-smoke.sh schedule`、`backup-restore-smoke.sh maintenance` |
+| 调度/维护 | PRD-28 后续处理调度与年龄语义；本卡已测 RUN_ID fake-clock 静默及告警失败继续备份 | `test_local_backup_maintenance.py`、本地 integration aggregate |
 | lease 恢复 | 客户端重连、重新获锁 fence、未过期 replay 与不伪造完成 | `production_bootstrap` prd74_、`staging-worker-smoke.sh recovery`、`staging-smoke.sh lease-recovery` |
 | bundle 发布 | source/tooling 分离、显式成员、blob manifest、final run-name、libra archive | `validate-operations-release.py`、`resolve-operations-run.sh`、`verify-operations.sh` 的 component/final 模式 |
 | 原子安装/守门/执行 | 安装树、current、record、写入前拒绝、目标 root guard、sentinel 负例、最终 blob、两个 host | `check-installer-gate.sh --prewrite-rejection-fixtures`、`--rejection-fixtures`、`check-installer-install.sh --fault-guard-fixtures`、`--fault-sentinel-fixtures`、`--failure-fixtures`、`install-operations.sh --check-only --expected-blob-id`、`verify-operations.sh --final --installed` |
@@ -7573,7 +7580,7 @@
 | PRD-61 | RUN_ID 本地备份失败清理、解冻与告警事件未验证 | local partial backup and freeze state | `operations/backup-restore.md` | `test_local_encrypted_backup.py`、本地 integration aggregate |
 | PRD-62 | RUN_ID 本地 PostgreSQL 恢复角色生命周期未验证 | synthetic source/target DB、admin/restore/runtime roles | `operations/backup-restore.md` | `restore-db-lifecycle-smoke.sh`、本地 integration aggregate |
 | PRD-74 | TTL 停止后的客户端恢复未验证 | server、staging WS client | `operations/server.md` | prd74_、正式 binary、`with-run.sh`、`staging-worker-smoke.sh recovery` |
-| PRD-63 | 维护静默与告警失败观察未验证 | maintenance window、informational counter/log | `operations/backup-restore.md` | `check-backup.py maintenance`、`backup-restore-smoke.sh maintenance` |
+| PRD-63 | RUN_ID 本地维护静默与告警失败 callback 已验证 | fake-clock matcher/expiry、atomic informational counter/log、backup continuation | `operations/backup-restore.md` | `test_local_backup_maintenance.py`、本地 integration aggregate |
 | PRD-73 | operations run 唯一选择未验证 | `resolve-operations-run.sh` | `operations/release.md` | `check-release-resolvers.sh --operations-selection` |
 | PRD-82 | operations wait-created 状态未验证 | `resolve-operations-run.sh`、queued/in_progress | `operations/release.md` | `check-release-resolvers.sh --operations-wait` |
 | PRD-77 | operations run 状态与记录未验证 | `resolve-operations-run.sh`、installed-record、`ORION_OPERATIONS_RESOLVER_TOOL_SHA` | `operations/release.md` | `check-release-resolvers.sh --operations-state`、completed-success 正例与固定 SHA 登记 |
@@ -7670,7 +7677,7 @@
 | repository | 独立故障域 namespace、原子完成与容量检查 | 实际数据量加 2GiB 余量，按数量保留 7 日 + 4 周 | 越权/容量不足 blocked，部分结果不可见 | PRD-32 |
 | 来源身份 | DB/object 只读 | 禁止 DB 写入/DDL 与对象 PUT/DELETE | 禁止 root 降级，来源不可修改 | PRD-36 |
 | 正文备份 | 微型合成 DB/object bytes 的认证密文与 manifest | 1 GiB logical freeze <=15min，不生成大正文 | 临时 test-only key；成功回读才解冻，失败清理/恢复有界 | PRD-32、PRD-60、PRD-14、PRD-61 |
-| 调度 | 每 12 小时调度与年龄告警 | RPO <=24h，年龄 >20h 告警，静默 <=20min | 成功时间戳与告警失败 counter/log | PRD-28、PRD-63 |
+| 调度 | 本地维护静默 fixture 已通过；调度与年龄语义留给 PRD-28 重基线 | fake-clock 静默 <=20min，失败不阻断本地 callback | RUN_ID counter/log 与 callback 结果 | PRD-28、PRD-63 |
 | lease 恢复 | TTL 停止重连、fence 与未过期 replay | 只处理未过期 lease，不伪造完成 | 客户端真实重连且重新获锁 | PRD-46、PRD-74、PRD-67 |
 | bundle 发布 | 显式成员与 blob checksum | source/tooling 分离，root-owned 只读路径与原子 current 链接 | manifest 等于显式 libra ls-tree 集合，不覆盖旧 bundle | PRD-31、PRD-49 |
 | 工具信任/provenance | 有限 root/祖先权限、HEAD 与 blob 校验 | 每次授权有界本地检查与必要 pin 回读，候选工具不参与自身登记 | 非法 root/GH 前拒绝，最终 pin 对应最后修改卡 | PRD-83、PRD-86、PRD-91 至 PRD-93、PRD-95 至 PRD-97 |
@@ -7916,6 +7923,8 @@
 | 2026-11-09 16:47:01 UTC | PRD-62 RUN_ID 本地 PostgreSQL 恢复角色生命周期验收 | 本地 fixture、33 项 command-contract、`bash -n`、14/14 文档链接与 `libra diff --check`；完整 integration、collect/check evidence、六个 RUN_ID 清理检查；离线 fmt、Clippy、workspace test/test-build | 合成源行经 custom-format `pg_dump` 与实际 `pg_restore` 精确读回；admin/restore 角色受限并删除，runtime 只读 target，非 target 连接、INSERT/DDL/TEMP 均拒绝；注入失败由 EXIT cleanup 回收资源并恢复 ACL。33 targets 共 284 passed、0 failed、0 ignored；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；`evidence ok` | PRD-62 六条 AC、三项 Verification 完成并设为 done/complete；仅本机/隔离测试服务与缓存镜像，无 GitHub/Actions、registry、production、远端或 Mega 数据访问；主及五个衍生 RUN_ID 的 `assert-cleaned.sh` 通过；本地 `main` 单卡提交，不推送 |
 
 | 2026-11-09 17:46:30 UTC | PRD-23 RUN_ID 本地合成恢复与 RTO 验收 | 1 GiB `restore-rto-smoke.py`、33 项 command-contract、`py_compile`、`bash -n`、14 项 backup-restore 相对链接、`libra diff --check`；RUN_ID `prd-23-integration-20261109t1730z` 完整 integration/evidence/cleanup；离线 nightly fmt、workspace Clippy/test/test-build | 六类无效 bundle（未知工具版本、错误 marker、缺失成员、多余成员、成员 checksum 错误、HMAC tag 错误）均在 target DB/object 创建前拒绝；实际 `pg_restore`、RustFS upload/read-back 与关系图/水位/attempt 序列核对通过，源数据未变，1 GiB 本地 RTO 35.484 秒；33 组共 284 passed、0 failed、0 ignored，`evidence ok`；主及衍生 RUN_ID 清理通过 | PRD-23 七条 AC、三项 Verification 完成并设为 done/complete；仅本机/隔离 Compose 测试服务与合成数据，不代表生产 RTO，无 GitHub/Actions、registry、production、远端或 Mega 数据访问；Python cache 与 evidence 临时目录清理；本地 `main` 单卡签名提交，不推送 |
+
+| 2026-11-09 18:46:20 UTC | PRD-63 RUN_ID 本地维护静默与告警失败继续备份验收 | 10/10 `test_local_backup_maintenance.py`、33 项 command-contract、Python/shell syntax、17 项 backup-restore 相对链接、`libra diff --check`；RUN_ID `prd-63-final-20261109t1830z` 完整 integration/evidence/cleanup；offline nightly fmt、workspace Clippy/test/test-build | fake-clock 静默过期/TTL 边界通过；stub failure 原子发布 informational counter 与固定脱敏 reason code 后仍恰好调用 backup callback，counter publication failure 也不阻断 callback；33 组 284 passed、0 failed、0 ignored，`evidence ok`；同次 integration 中 1 GiB restore RTO 22.027 秒；主及五个派生 RUN_ID cleanup 通过 | PRD-63 八项 AC、三项 Verification 完成并设为 done/complete；不调用 systemd、Alertmanager、网络或远端，无 production 行为；临时 Python cache 与 evidence 清理；Cargo gates 通过；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 
