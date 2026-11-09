@@ -174,6 +174,8 @@
 | 2026-11-09 17:56:31 UTC | PRD-63 开工前按本地测试范围重基线 | 将 systemd ExecStartPre、Alertmanager runtime API 与生产 backup smoke 改为 RUN_ID 本地 fake-clock silence、stub 失败 counter/log 和合成 backup callback；无生产路径、网络或外部依赖 | PRD-63 重基线为纯本地维护静默与告警失败继续备份，Acceptance 保持未完成直到全部本地门通过 | PRD-63、任务矩阵、验证矩阵、operations/backup-restore.md、plan-status、integration runner |
 
 | 2026-11-09 18:46:20 UTC | PRD-63 本地验收完成 | 10/10 专属 fake-clock/counter/callback fixture、33 项 command-contract、Python/shell syntax、17 项文档相对链接、完整 integration/evidence/cleanup、workspace T-5 gates | 33 组 284 passed、0 failed、0 ignored；`evidence ok`；1 GiB 本地 RTO 22.027 秒；八项 AC 与三项 Verification 全部通过 | PRD-63 in-progress → done/complete；仅本地 RUN_ID synthetic fixture，无 systemd、Alertmanager、网络、production 或远端访问；本地 `main` 单卡签名提交，不推送 |
+| 2026-11-09 18:51:06 UTC | PRD-73 按使用者确认的构建系统边界重基线 | 将 GitHub Actions `workflow_dispatch` run selection 改为 `scripts/test-infra` 中纯内存合成记录快照的 component/final 唯一选择 fixture；依赖移除 DEP-02、DEP-PRD-04，不再修改 release/deploy 生产路径 | PRD-73 保持 in-progress/空，等待本地 fixture、integration 与 Cargo T-4 验收 | PRD-73、任务矩阵、验证矩阵、run-integration.sh、plan-status |
+| 2026-11-09 19:40:15 UTC | PRD-73 本地验收完成 | 12/12 operations selector fixture、33 项 command-contract、Python/shell syntax、完整 integration/evidence/cleanup、workspace T-4 gates | RUN_ID `prd-73-final-20261109t191927z`：33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB local restore RTO 35.636 秒；主与五个派生 RUN_ID cleanup 通过 | PRD-73 八项 AC、三项 Verification 完成并设为 done/complete；仅内存合成快照与本机隔离测试环境，不访问 GitHub/Actions、network、registry、production 或远端；本地 `main` 单卡签名提交，不推送 |
 
 ## 已决议设计决策
 
@@ -414,7 +416,7 @@
 | PRD-62 | implementation | RUN_ID 本地 PostgreSQL 恢复角色生命周期 | compensating | yes | yes | 6/6 | 3/3 | 1/0 | M | PRD-61 | 序列化 | independent | 原生产恢复权限卡 | N/A |
 | PRD-23 | implementation | RUN_ID 本地合成 1 GiB 恢复与 RTO | compensating | yes | yes | 7/7 | 3/3 | 1/0 | M | PRD-62 | 序列化 | independent | PRD-14 | N/A |
 | PRD-63 | implementation | RUN_ID 本地维护静默与告警失败继续备份 | revert | yes | yes | 8/8 | 3/3 | 1/0 | S | PRD-23、PRD-74 | local-backup-maintenance-fixture | independent | PRD-28 | N/A |
-| PRD-73 | implementation | operations run 选择 | revert | yes | yes | 8/8 | 2/8 | 1/2 | S | PRD-63、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-37 | N/A |
+| PRD-73 | implementation | 本地合成 operations 选择 fixture | revert | yes | yes | 8/8 | 3/8 | 2/0 | S | PRD-63 | local-operations-run-selection | independent | PRD-37 | N/A |
 | PRD-82 | implementation | operations wait-created 状态 | revert | yes | yes | 2/8 | 2/8 | 1/2 | S | PRD-73、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-77 | N/A |
 | PRD-77 | implementation | operations run 状态与记录 | revert | yes | yes | 8/8 | 3/8 | 2/3 | S | PRD-82、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-37 | N/A |
 | PRD-90 | implementation | operations resolver 同 root 绑定 | revert | yes | yes | 7/8 | 2/8 | 1/2 | S | PRD-77、DEP-02、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-77 | N/A |
@@ -5198,59 +5200,62 @@
 
 **Granularity:** `type=implementation; axis=RUN_ID local maintenance silence and backup continuation on alert failure; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/3; landing=1; prod-files=0; scope=S; deps=PRD-23,PRD-74; writeset=local-backup-maintenance-fixture; release=independent; split-from=PRD-28; exception=N/A`
 
-### Task PRD-73: operations run 选择
+### Task PRD-73: 本地合成 operations 記錄唯一選擇 fixture
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 交付 `resolve-operations-run.sh` 的 component/final 唯一 run 选择，精确匹配 mode、source、release head 与 `workflow_dispatch` 标题。
+**Description:** 在 `scripts/test-infra` 建立純離線 selector fixture，從明確提供的本地合成記錄快照中，按 `component`/`final`、source 與 40 位小寫 source head 精確選出唯一 operation ID（範圍為 1..=9223372036854775807）。合成記錄以 `origin=local-build` 與 `display_title="orion2-local-operation mode=<mode> source=<source> head=<sha>"` 表示；透過最多 24 份預先提供的有限快照序列模擬有界等待，不讀取網路或真實構建狀態。
 
-**Out of scope:** 维护静默由 PRD-63 承接；状态与安装记录校验由 PRD-77 承接；operations 发布由 PRD-37 至 PRD-40/31 承接。
+**Out of scope:** 不新增部署 resolver 或修改 release path；不連接 GitHub、Actions、network、registry、production 或外部服務；不讀取憑證、不派發或下載 artifact。維護靜默由 PRD-63 承接；本地等待狀態後續由 PRD-82 重基線；安裝記錄由 PRD-77 承接。
 
 **Current evidence:**
 
-| 事实 | 证据 |
+| 事實 | 證據 |
 |---|---|
-| 尚无 operations resolver，不能将 component/final dispatch 绑定唯一 run | 当前无 `resolve-operations-run.sh` |
+| 原計劃的 `resolve-operations-run.sh` 與 GitHub run selection 不屬於目前構建系統設計或執行環境 | 使用者確認 Orion2 配合 Mega2 構建、沒有 production 環境；執行範圍記錄於本文件開頭 |
+| 選擇唯一 operation record 的行為仍可在本地測試 fixture 中獨立驗證 | PRD-11/12 的本地 build record 與 bundle fixture；PRD-63 的本地 RUN_ID fixture 慣例 |
+| 12/12 專屬案例通過；RUN_ID `prd-73-final-20261109t191927z` 完整 integration、evidence 與清理通過 | `test_local_operations_run_selection.py`、33 組 integration 的 `case_counts.json`、`evidence ok`、主及五個衍生 RUN_ID cleanup |
 
 **Acceptance criteria:**
 
-- [ ] 空 run 集合 fail-closed。
-- [ ] 多个匹配 run fail-closed。
-- [ ] `displayTitle` 的 mode 与请求 component/final 不符时 fail-closed。
-- [ ] 标题中的 source/head 与输入不符时 fail-closed。
-- [ ] 非正整数 run ID fail-closed。
-- [ ] 非 `workflow_dispatch` run 不被选择。
-- [ ] 等待唯一 run 超时 fail-closed。
-- [ ] 精确 mode/source/head 的唯一 run 返回一个正整数 ID。
+- [x] 空記錄快照集合 fail-closed。
+- [x] 多個完全匹配的本地記錄 fail-closed，即使記錄 ID 相同也不得任選。
+- [x] `display_title` 的 mode 與請求 `component`/`final` 不符時不被選擇。
+- [x] `display_title` 的 source 或 source head 與請求不符時不被選擇。
+- [x] 精確匹配的記錄若 operation ID 不在 1..=9223372036854775807 內（含 bool、零、負數、字串與超出上限）則 fail-closed。
+- [x] `origin` 不是 `local-build` 的記錄永不被選擇。
+- [x] 最多 24 份有限快照全部讀完仍沒有唯一匹配時，以穩定失敗結果結束；fixture 不 sleep、不輪詢外部服務。
+- [x] 唯一精確匹配的 `local-build` 記錄回傳一個正整數 operation ID。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-resolvers.sh --operations-selection && scripts/deploy/check-release-resolvers.sh --image` 全部退出码 0，逐项覆盖本卡选择结果并重验既有镜像 fixture，防止共享 checker 回归。
-- [ ] `bash -n scripts/deploy/resolve-operations-run.sh scripts/deploy/check-release-resolvers.sh` 通过，普通赋值接收结果后才 export。
+- [x] `python3 scripts/test-infra/test_local_operations_run_selection.py` 退出碼 0，12/12 案例覆蓋空集、重複匹配、mode/source/head/id/origin 拒絕、有界耗盡及正例。
+- [x] `python3 -m py_compile scripts/test-infra/local_operations_run_selection.py scripts/test-infra/test_local_operations_run_selection.py`、`bash -n scripts/ci/run-integration.sh`、33 項 plan command-contract 與 `libra diff --check` 通過；fixture 接入本地 integration aggregate。
+- [x] T-4 本地門通過：workspace fmt、Clippy、`.env.test` workspace tests、test-target build、完整本地 integration/evidence/cleanup；不得訪問網路或外部服務。RUN_ID `prd-73-final-20261109t191927z` 的 33 組共 284 passed/0 failed/0 ignored，`production_bootstrap` 42/42、healthcheck 1/1、staging_worker 4/4，1 GiB local restore RTO 35.636 秒，`evidence ok`；主及五個衍生 RUN_ID cleanup 均通過。Cargo T-4 gates exit 0。
 
-**Full-suite trigger:** T-2：operations run 选择。
+**Full-suite trigger:** T-4：新增 `scripts/test-infra` fixture 並接入 `scripts/ci`。
 
-**Dependencies:** PRD-63、DEP-02、DEP-PRD-04
+**Dependencies:** PRD-63
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/resolve-operations-run.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/local_operations_run_selection.py`、`scripts/test-infra/test_local_operations_run_selection.py`、`scripts/ci/run-integration.sh`、`docs/plan/plan-status.md`、本文件證據匯總
 
 **Release write set:** N/A
 
-**Files likely touched:** 上列写集
+**Files likely touched:** 上列寫集
 
-**Docs and compatibility impact:** 发布说明明确 component/final 的标题、source/head 与唯一 run 选择；不处理安装记录。
+**Docs and compatibility impact:** N/A：純測試 fixture，不改公開 API、release 操作或生產/部署行為。
 
 **Rollback mode:** revert
 
-**Migration and rollback:** N/A：选择失败不发布 component 或 final。
+**Migration and rollback:** N/A：fixture 僅讀取記憶體內合成快照，不建立外部或持久狀態。
 
-**Security and privacy:** 仅通过 gh-as read 查询 run，不读取 secret 或输出私有地址。
+**Security and privacy:** 不使用 token、私有地址、production 資料或外部 URL；測試輸入完全合成。
 
-**Performance budget:** 有界轮询与精确过滤，失败不等待发布总超时。
+**Performance budget:** 純記憶體有限快照，不 sleep；測試在 1 秒內完成。
 
 **Estimated scope:** S
 
@@ -5260,7 +5265,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=operations run 选择; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-63,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-63; release=independent; split-from=PRD-37; exception=N/A`
+**Granularity:** `type=implementation; axis=本地合成 operations 記錄的唯一選擇; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-63; writeset=local-operations-run-selection; release=independent; split-from=PRD-37; exception=N/A`
 
 ### Task PRD-82: operations wait-created 状态
 
@@ -7581,7 +7586,7 @@
 | PRD-62 | RUN_ID 本地 PostgreSQL 恢复角色生命周期未验证 | synthetic source/target DB、admin/restore/runtime roles | `operations/backup-restore.md` | `restore-db-lifecycle-smoke.sh`、本地 integration aggregate |
 | PRD-74 | TTL 停止后的客户端恢复未验证 | server、staging WS client | `operations/server.md` | prd74_、正式 binary、`with-run.sh`、`staging-worker-smoke.sh recovery` |
 | PRD-63 | RUN_ID 本地维护静默与告警失败 callback 已验证 | fake-clock matcher/expiry、atomic informational counter/log、backup continuation | `operations/backup-restore.md` | `test_local_backup_maintenance.py`、本地 integration aggregate |
-| PRD-73 | operations run 唯一选择未验证 | `resolve-operations-run.sh` | `operations/release.md` | `check-release-resolvers.sh --operations-selection` |
+| PRD-73 | 本地合成 operations 记录唯一选择已验证 | 有限快照唯一选择、严格 mode/source/head/id/origin 筛选 | N/A：测试专用，不改变发布文档 | 12/12 专属案例、本地 integration aggregate |
 | PRD-82 | operations wait-created 状态未验证 | `resolve-operations-run.sh`、queued/in_progress | `operations/release.md` | `check-release-resolvers.sh --operations-wait` |
 | PRD-77 | operations run 状态与记录未验证 | `resolve-operations-run.sh`、installed-record、`ORION_OPERATIONS_RESOLVER_TOOL_SHA` | `operations/release.md` | `check-release-resolvers.sh --operations-state`、completed-success 正例与固定 SHA 登记 |
 | PRD-79 | installer 原子安装与成功记录未验证 | install-operations、current、ops.env、record | `operations/release.md` | `check-installer-install.sh`、rootful 临时 root、record schema 与成功一致性 |
@@ -7925,6 +7930,8 @@
 | 2026-11-09 17:46:30 UTC | PRD-23 RUN_ID 本地合成恢复与 RTO 验收 | 1 GiB `restore-rto-smoke.py`、33 项 command-contract、`py_compile`、`bash -n`、14 项 backup-restore 相对链接、`libra diff --check`；RUN_ID `prd-23-integration-20261109t1730z` 完整 integration/evidence/cleanup；离线 nightly fmt、workspace Clippy/test/test-build | 六类无效 bundle（未知工具版本、错误 marker、缺失成员、多余成员、成员 checksum 错误、HMAC tag 错误）均在 target DB/object 创建前拒绝；实际 `pg_restore`、RustFS upload/read-back 与关系图/水位/attempt 序列核对通过，源数据未变，1 GiB 本地 RTO 35.484 秒；33 组共 284 passed、0 failed、0 ignored，`evidence ok`；主及衍生 RUN_ID 清理通过 | PRD-23 七条 AC、三项 Verification 完成并设为 done/complete；仅本机/隔离 Compose 测试服务与合成数据，不代表生产 RTO，无 GitHub/Actions、registry、production、远端或 Mega 数据访问；Python cache 与 evidence 临时目录清理；本地 `main` 单卡签名提交，不推送 |
 
 | 2026-11-09 18:46:20 UTC | PRD-63 RUN_ID 本地维护静默与告警失败继续备份验收 | 10/10 `test_local_backup_maintenance.py`、33 项 command-contract、Python/shell syntax、17 项 backup-restore 相对链接、`libra diff --check`；RUN_ID `prd-63-final-20261109t1830z` 完整 integration/evidence/cleanup；offline nightly fmt、workspace Clippy/test/test-build | fake-clock 静默过期/TTL 边界通过；stub failure 原子发布 informational counter 与固定脱敏 reason code 后仍恰好调用 backup callback，counter publication failure 也不阻断 callback；33 组 284 passed、0 failed、0 ignored，`evidence ok`；同次 integration 中 1 GiB restore RTO 22.027 秒；主及五个派生 RUN_ID cleanup 通过 | PRD-63 八项 AC、三项 Verification 完成并设为 done/complete；不调用 systemd、Alertmanager、网络或远端，无 production 行为；临时 Python cache 与 evidence 清理；Cargo gates 通过；本地 `main` 单卡签名提交，不推送 |
+
+| 2026-11-09 19:40:15 UTC | PRD-73 本地合成 operations 唯一选择验收 | 12/12 `test_local_operations_run_selection.py`、33 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-73-final-20261109t191927z` 完整 integration/evidence/cleanup；offline workspace fmt/Clippy/test/test-build | 空集、多重完全匹配、mode/source/head 错配、非正/非法 ID、非本地 origin、有界快照耗尽均拒绝；唯一本地 component/final 记录返回正 ID；33 组 284 passed、0 failed、0 ignored，`evidence ok`；1 GiB local restore RTO 35.636 秒；主及五个派生 RUN_ID cleanup 通过 | PRD-73 八项 AC、三项 Verification 完成并设为 done/complete；纯内存合成记录，仅本机/隔离测试环境；未访问 GitHub/Actions、network、registry、production 或远端；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 
