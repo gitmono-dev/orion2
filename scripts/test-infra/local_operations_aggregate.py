@@ -15,6 +15,7 @@ FIXTURE_SCRIPTS = (
     "test_local_operations_wait.py",
     "test_local_operations_record.py",
     "test_local_operations_root.py",
+    "test_local_operations_fixed_root.py",
 )
 
 

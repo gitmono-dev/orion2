@@ -27,6 +27,7 @@ class LocalOperationsAggregateTests(unittest.TestCase):
                 "test_local_operations_wait.py",
                 "test_local_operations_record.py",
                 "test_local_operations_root.py",
+                "test_local_operations_fixed_root.py",
             ),
         )
         self.assertEqual(len(FIXTURE_SCRIPTS), len(set(FIXTURE_SCRIPTS)))
@@ -38,12 +39,13 @@ class LocalOperationsAggregateTests(unittest.TestCase):
                 subprocess.CompletedProcess([], 0),
                 subprocess.CompletedProcess([], 0),
                 subprocess.CompletedProcess([], 0),
+                subprocess.CompletedProcess([], 0),
             ]
         )
         results = run_fixture_aggregate(runner=runner)
 
         self.assertEqual(results, tuple((name, 0) for name in FIXTURE_SCRIPTS))
-        self.assertEqual(runner.call_count, 4)
+        self.assertEqual(runner.call_count, 5)
         for call, name in zip(runner.call_args_list, FIXTURE_SCRIPTS, strict=True):
             args, kwargs = call
             self.assertEqual(args[0][0], sys.executable)
@@ -57,14 +59,15 @@ class LocalOperationsAggregateTests(unittest.TestCase):
                 subprocess.CompletedProcess([], 23),
                 subprocess.CompletedProcess([], 0),
                 subprocess.CompletedProcess([], 0),
+                subprocess.CompletedProcess([], 0),
             ]
         )
         output = io.StringIO()
         result = main(runner=runner, output=output)
 
         self.assertEqual(result, 1)
-        self.assertEqual(runner.call_count, 4)
-        self.assertIn("groups=4 failed=1", output.getvalue())
+        self.assertEqual(runner.call_count, 5)
+        self.assertIn("groups=5 failed=1", output.getvalue())
         self.assertIn("test_local_operations_wait.py: exit_code=23", output.getvalue())
 
     def test_integration_registers_one_aggregate_step(self) -> None:
@@ -76,7 +79,7 @@ class LocalOperationsAggregateTests(unittest.TestCase):
             '"${ROOT}/scripts/test-infra/local_operations_aggregate.py"'
         )
         self.assertEqual(runner.count(expected), 1)
-        for suffix in ("run-selection", "wait", "record", "root"):
+        for suffix in ("run-selection", "wait", "record", "root", "fixed-root"):
             self.assertNotIn(f"run_step local-operations-{suffix}-fixtures", runner)
 
 
