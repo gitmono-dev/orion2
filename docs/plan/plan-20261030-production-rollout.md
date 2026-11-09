@@ -186,6 +186,9 @@
 
 | 2026-11-09 21:07:46 UTC | PRD-90 本地验收完成 | 7/7 operations root fixture、15/15 record fixture、PRD-73/82 selector/wait fixtures、32 项 command-contract、Python/shell syntax、完整本地 integration/evidence/cleanup、workspace T-4 gates | RUN_ID `prd-90-final-20261109t2047z`：33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB local restore RTO 32.528 秒；主与五个派生 RUN_ID cleanup 通过；Cargo fmt、Clippy、workspace tests 与 test-target build 全通过 | PRD-90 七项 AC、三项 Verification 完成并设为 done/complete；只运行本地临时 root 与合成快照，不访问 GitHub/Actions、network、registry、production 或远端；本地 `main` 单卡签名提交，不推送 |
 
+| 2026-11-09 21:10:11 UTC | PRD-102 按使用者确认的构建系统边界重基线 | 将 operations resolver selection/wait/state 命令聚合改为 PRD-73 selector、PRD-82 wait、PRD-77 record、PRD-90 root 四个独立本地 Python fixture subprocess；任一失败即 aggregate 非零；不连接 GitHub、Actions、network、registry、production 或外部服务；依赖仅保留 PRD-90 | PRD-102 重基线为本地 operations fixture aggregate，保持 in-progress/空直至本地门通过 | PRD-102、任务矩阵、验证矩阵、run-integration.sh、plan-status |
+| 2026-11-09 21:33:01 UTC | PRD-102 本地 operations fixtures aggregate 验收 | aggregate 专属 4/4；四个子 fixture 各自通过（selector 12、wait 12、record 15、root 7）；plan command-contract 32 项、Python/shell syntax、`libra diff --check`；RUN_ID `prd-102-final-20261109t2112z` 完整 integration/evidence/cleanup；workspace fmt、Clippy、`.env.test` tests、test-target build | aggregate failure propagation 与单一 integration wiring 通过；integration 33 组/284 passed/0 failed/0 ignored，`evidence ok`，主及五个派生 RUN_ID cleanup 通过；1 GiB 本地 restore RTO 31.434 秒；所有本地 gates 退出码 0 | PRD-102 三条 AC、三项 Verification 完成并设为 done/complete；只运行本机与隔离测试依赖，无 GitHub/Actions、network、registry、production 或远端操作；清理 evidence、RUN_ID、Compose 资源与 Python cache；本地 `main` 单卡签名提交，不推送 |
+
 ## 已决议设计决策
 
 ### ADR-PRD-01: 依赖就绪和单实例先于监听
@@ -429,7 +432,7 @@
 | PRD-82 | implementation | 本地合成 operations queued/running 有界等待 fixture | revert | yes | yes | 8/8 | 3/8 | 2/0 | S | PRD-73 | local-operations-wait-fixture | independent | PRD-77 | N/A |
 | PRD-77 | implementation | 本地合成 operations 完成状态与 installed-record 元数据校验 fixture | revert | yes | yes | 8/8 | 3/8 | 2/0 | S | PRD-82 | local-operations-record-validation | independent | PRD-90 | N/A |
 | PRD-90 | implementation | 本地 operations record fixture 同 root helper 绑定 | revert | yes | yes | 7/7 | 3/8 | 2/0 | S | PRD-77 | local-operations-root-binding | independent | PRD-102 | N/A |
-| PRD-102 | implementation | operations aggregate wiring | revert | yes | yes | 3/8 | 2/8 | 1/2 | S | PRD-90、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-90 | N/A |
+| PRD-102 | implementation | 本地 operations fixture aggregate wiring | revert | yes | yes | 3/3 | 3/8 | 2/0 | S | PRD-90 | local-operations-aggregate | independent | PRD-96 | N/A |
 | PRD-96 | implementation | operations resolver root 拒绝与最终登记 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-102、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-90 | N/A |
 | PRD-28 | implementation | 备份调度与年龄告警 | compensating | yes | yes | 5/8 | 3/8 | 3/6 | M | PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-14 | N/A |
 | PRD-37 | release | 核心部署 manifests 发布 | immutable-release | yes | yes | 8/12 | 3/12 | 3/4 | M | PRD-28、PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
@@ -7133,54 +7136,57 @@
 
 **Granularity:** `type=implementation; axis=本地 image-record integration aggregate; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=4/8; landing=1; prod-files=0; scope=S; deps=PRD-89,DEP-02; writeset=local integration runner; release=independent; split-from=PRD-89; exception=N/A`
 
-### Task PRD-102: operations aggregate wiring
+### Task PRD-102: 本地 operations fixture aggregate wiring
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 独立交付 operations checker 的 selection、wait、state aggregate wiring，不登记过渡 pin。
+**Description:** 新增本地 aggregate runner，在独立 Python subprocess 中执行 PRD-73 selector、PRD-82 wait、PRD-77 completed-record 与 PRD-90 root fixtures，并分别报告四个结果。`run-integration.sh` 只调用此 aggregate 一次；任一子 fixture 失败都令 aggregate 非零退出。
 
-**Out of scope:** 同 root/文件绑定由 PRD-90 承接；root 拒绝与最终 pin 由 PRD-96 承接。
+**Out of scope:** 不执行部署/release resolver，不读取 Environment/pin，不调用 GH 或授权工具；不连接 GitHub、Actions、network、registry、production 或外部服务。PRD-73/82/77/90 各自的选择、状态、记录与 root 断言保持独立。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| selection、wait、state 不可压成一个动态结果 | R20 G-03 审查 |
+| 本地 operations 的四个行为面已有独立、可直接调用的 fixtures | PRD-73、PRD-82、PRD-77、PRD-90 的 standalone test scripts |
+| aggregate 固定顺序启动四个独立子进程、逐项记录结果，并在一项失败时整体非零退出；CI runner 仅登记一个 aggregate step | 4/4 `test_local_operations_aggregate.py`；模拟 selector 退出码 23 后仍运行后续子组，aggregate 返回 1；`local_operations_aggregate.py` 的四个子 fixture 分别通过 12/12、12/12、15/15、7/7 |
+| 完整本地 integration 与 T-4 workspace gates 均通过 | RUN_ID `prd-102-final-20261109t2112z`：33 组/284 passed/0 failed/0 ignored、`evidence ok`、六个 RUN_ID cleanup 全通过；fmt、Clippy、`.env.test` workspace tests、test-target build 均退出 0 |
 
 **Acceptance criteria:**
 
-- [ ] `--operations` 的 selection 场景集合非零且包含空、多结果与唯一正例。
-- [ ] `--operations` 的 wait 场景集合非零且分别包含 queued 与 in_progress。
-- [ ] `--operations` 的 state 场景集合非零且包含 completed-success 正例与状态/记录拒绝。
+- [x] aggregate 按固定顺序且各一次调用 PRD-73 selector、PRD-82 wait、PRD-77 record 与 PRD-90 root 四组本地 fixtures。
+- [x] 每组 fixture 在独立 Python subprocess 中执行并单独记录退出状态，不合并或省略各自断言。
+- [x] 任一 fixture 非零退出都会使 aggregate 非零；`run-integration.sh` 只接入一个 aggregate step 且不重复注册各子组。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-resolvers.sh --operations` 退出码 0，分别断言 selection、wait、state 三集合非零，随后实际执行 `scripts/deploy/check-release-resolvers.sh --operations-wait` 验证独立 queued/in_progress 场景。
-- [ ] `bash -n scripts/deploy/resolve-operations-run.sh scripts/deploy/check-release-resolvers.sh` 通过，aggregate 不读取真实 Environment，不以 selection 或 wait 替代 state。
+- [x] `python3 scripts/test-infra/test_local_operations_aggregate.py` 退出码 0，覆盖四组注册顺序/唯一性、隔离子进程、aggregate 单一 integration wiring 与失败状态传播。
+- [x] `python3 scripts/test-infra/local_operations_aggregate.py` 退出码 0，并单独重跑四个子 fixtures；`py_compile`、`bash -n scripts/ci/run-integration.sh`、plan command-contract 与 `libra diff --check` 通过。
+- [x] T-4 本地门通过：workspace fmt、Clippy、`.env.test` workspace tests、test-target build、完整本地 integration/evidence/cleanup；不得访问网络或外部服务。
 
-**Full-suite trigger:** T-2：operations aggregate wiring。
+**Full-suite trigger:** T-4：扩展 `scripts/test-infra` 并接入 `scripts/ci`。
 
-**Dependencies:** PRD-90、DEP-02、DEP-PRD-04
+**Dependencies:** PRD-90
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/resolve-operations-run.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/local_operations_aggregate.py`、`scripts/test-infra/test_local_operations_aggregate.py`、`scripts/ci/run-integration.sh`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 明确 aggregate 与独立 wait 都必须实际执行，不设置 resolver pin。
+**Docs and compatibility impact:** N/A：仅本地测试 aggregate，不改变发布工具、用户文档或公开接口。
 
 **Rollback mode:** revert
 
-**Migration and rollback:** N/A：aggregate 缺场景即失败，不发布。
+**Migration and rollback:** N/A：revert 可移除 aggregate runner 与 integration 注册，无持久数据。
 
-**Security and privacy:** 只使用离线 fake read，不读取凭证。
+**Security and privacy:** 只运行本地合成 fixture 子进程，不读取凭证、Environment、pin 或 artifact。
 
-**Performance budget:** 有界 fixture 集合，不访问无界历史。
+**Performance budget:** 固定四个子 fixture，各调用一次；不访问外部服务或无界历史。
 
 **Estimated scope:** S
 
@@ -7190,7 +7196,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=operations aggregate wiring; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-90,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-90; release=independent; split-from=PRD-90; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 operations fixture aggregate wiring; recovery=revert; complete=yes; self-contained=yes; AC=3/3; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-90; writeset=local-operations-aggregate; release=independent; split-from=PRD-90; exception=N/A`
 
 ### Task PRD-103: 通用 root checkout 守门
 
@@ -7628,7 +7634,7 @@
 | PRD-99 | online cutover 实现未验证 | 同候选 redeploy、caller、404/401、单 active | `operations/cutover.md` | fake proxy/host cutover fixture，不创建业务数据，恢复由 PRD-105 验收 |
 | PRD-100 | online observe 实现未验证 | 首次备份、解冻、15 分钟/30 秒采样 | `operations/cutover.md` | 加速时钟、连续 ready 与提前结束/失败负例 |
 | PRD-101 | 本地 image-record suite 未接入统一 aggregate | image-record fixture 步骤与失败传播 | `operations/release.md` | `run-integration.sh` 实际运行 31 项本地 fixture |
-| PRD-102 | operations aggregate wiring 未验证 | selection、wait、state 独立结果集 | `operations/release.md` | `--operations`、`--operations-wait` 实际调用，不登记 pin |
+| PRD-102 | 本地 operations selector/wait/record/root fixtures 的 aggregate wiring 未验证 | PRD-73/82/77/90 四组独立本地测试 | N/A：fixture-only，不修改发布文档 | `test_local_operations_aggregate.py` 与 integration aggregate |
 | PRD-103 | 通用 root checkout 守门未验证 | clean detached、expected HEAD、owner/ancestor | `operations/release.md` | `check-release-pins.sh --generic-root-fixtures` 的正反例 |
 | PRD-104 | rehearsal 回滚终态未验证 | caller=A、candidate=stopped、namespace 保留 | `operations/cutover.md` | 回滚终态断言与 PRD-98 主流程重验 |
 | PRD-105 | cutover 失败恢复未验证 | 候选停止、原 caller 恢复、单 active | `operations/cutover.md` | 两类失败注入与正常/回滚重验 |
@@ -7957,6 +7963,7 @@
 | 2026-11-09 20:36:49 UTC | PRD-77 本地 operations completed-success 与记录一致性验收 | 15/15 `test_local_operations_record.py`、12/12 PRD-73 selector、12/12 PRD-82 wait、32 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-77-final-20261109t2015z` 完整 integration/evidence/cleanup；offline workspace fmt/Clippy/test/test-build | completed/success 唯一本地记录返回原 operation ID；queued/running、failure/cancelled、缺失 source/head、source/head 错配、重复 ID、非法 ID、非本地 origin、malformed title 与有界耗尽均拒绝。33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB 本地 restore RTO 35.139 秒；主与五个派生 RUN_ID cleanup 通过 | PRD-77 八项 AC 与三项 Verification 完成并设为 done/complete；纯内存合成记录和本机隔离测试，无外部服务、GitHub/Actions、production 或远端操作；本地 `main` 单卡签名提交，不推送 |
 
 | 2026-11-09 21:07:46 UTC | PRD-90 本地 operations fixture 同 root helper 绑定验收 | 7/7 `test_local_operations_root.py`、15/15 `test_local_operations_record.py`、12/12 selector、12/12 wait、32 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-90-final-20261109t2047z` 完整 integration/evidence/cleanup；offline workspace fmt/Clippy/test/test-build | hostile CWD 同名 helper 未被加载；同 root 绝对 helper 字节读取与 SHA-256 对应；missing/non-regular/symlink helper、entrypoint symlink 与 symlink parent 均拒绝。33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB 本地 restore RTO 32.528 秒；主及五个派生 RUN_ID cleanup 通过 | PRD-90 七项 AC 与三项 Verification 完成并设为 done/complete；仅本地临时 root 与隔离测试环境，无外部服务、GitHub/Actions、production 或远端操作；本地 `main` 单卡签名提交，不推送 |
+| 2026-11-09 21:33:01 UTC | PRD-102 本地 operations fixtures aggregate 验收 | 4/4 aggregate fixture；selector 12/12、wait 12/12、record 15/15、root 7/7；plan command-contract 32 项、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-102-final-20261109t2112z` 完整 integration、evidence、cleanup；workspace fmt/Clippy/test/test-build | 固定顺序的四个子进程各自报告结果；注入子 fixture 退出码 23 后其余子组仍运行且 aggregate 返回 1；33 组 integration 共 284 passed、0 failed、0 ignored，`evidence ok`；1 GiB 本地 restore RTO 31.434 秒；主及五个派生 RUN_ID cleanup 全通过。Cargo fmt、Clippy、`.env.test` workspace tests、test-target build 均退出 0 | PRD-102 三条 AC 与三项 Verification 完成并设为 done/complete；仅本机与隔离测试依赖，不代表生产行为；无 GitHub/Actions、network、registry、production、远端或外部服务访问；生成 evidence、RUN_ID/Compose 资源及 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 
