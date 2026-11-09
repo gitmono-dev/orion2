@@ -31,9 +31,9 @@ The capacity guard compares available bytes with total synthetic member bytes
 plus a 2 GiB reserve. Tests inject the available byte count, so they do not
 allocate large files. Temporary repositories are removed when each fixture exits.
 
-This test scope is narrower than a usable backup/restore system. Body generation,
-database consistency, source identities, and restoration are separate work; the
-plan records the current boundary and remaining cards.
+This test scope is narrower than a usable backup/restore system. Real database
+and object payload generation, production source identities, and restoration
+are separate work; the plan records the current boundary and remaining cards.
 
 ## Test-only source identities
 
@@ -60,3 +60,22 @@ allocated or written. The integration runner executes this fixture locally.
 This checks ordering and snapshot bookkeeping only. It does not stop Orion2 or
 Mega2 services, connect to a database or object store, or provide a production
 backup freeze operation.
+
+## Test-only encrypted backup and successful unfreeze
+
+[`local_encrypted_backup.py`](../../scripts/test-infra/local_encrypted_backup.py)
+and [`test_local_encrypted_backup.py`](../../scripts/test-infra/test_local_encrypted_backup.py)
+use only small synthetic database/object bytes from one matching freeze snapshot.
+The fixture creates a random test key in a mode-`0600` temporary file, passes
+only its file path to local OpenSSL, and removes the key directory when it exits.
+It encrypts with AES-256-CTR and PBKDF2, then authenticates RUN_ID, member name,
+salt, and ciphertext with an independent HMAC-SHA256 key. It publishes ciphertext
+through the local repository protocol and verifies every member checksum and
+decrypted readback before reopening the in-memory freeze fixture.
+
+Invalid authentication, missing or modified `.complete`, member checksum
+failure, or readback mismatch keeps the fixture frozen and removes the partial
+backup. The 1 GiB value remains a logical byte count; no large body is created.
+This is a test fixture, not a production encryption or backup implementation.
+The local integration aggregate executes the fixture. See
+[PRD-14](../plan/plan-20261030-production-rollout.md#task-prd-14-本地合成加密备份与成功解冻).

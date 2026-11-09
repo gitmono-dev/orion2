@@ -4,10 +4,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
+import json
 import math
 import re
+import stat
 import threading
 import time
+from pathlib import Path
 
 
 RUN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,48}$")
@@ -69,10 +73,14 @@ class LocalBackupFreeze:
     def _begin(self, kind: str, attempt_id: str | None = None) -> Operation:
         with self._condition:
             if kind == "write":
-                allowed = self._phase == "open" and self._accepting_writes and self._listener_open
+                allowed = (
+                    self._phase in {"open", "complete"}
+                    and self._accepting_writes
+                    and self._listener_open
+                )
                 if not allowed or not self._writer_pool_open:
                     raise BackupFreezeError("writes-frozen")
-            elif self._phase != "open" or not self._accepting_janitor:
+            elif self._phase not in {"open", "complete"} or not self._accepting_janitor:
                 raise BackupFreezeError("janitor-frozen")
 
             self._next_ordinal += 1
@@ -148,6 +156,72 @@ class LocalBackupFreeze:
             if self._snapshot is None:
                 raise BackupFreezeError("snapshot-not-ready")
             return self._snapshot
+
+    def validate_snapshot(self, snapshot: FreezeSnapshot) -> None:
+        with self._condition:
+            if not isinstance(snapshot, FreezeSnapshot) or snapshot.run_id != self.run_id:
+                raise BackupFreezeError("run-id-mismatch")
+            if self._snapshot is not snapshot:
+                raise BackupFreezeError("foreign-snapshot")
+            if self._phase != "frozen":
+                raise BackupFreezeError("snapshot-not-frozen")
+
+    def unfreeze_after_success(self, snapshot: FreezeSnapshot, complete_directory: Path) -> None:
+        """Reopen the fixture only when a complete marker binds this frozen cut."""
+
+        self.validate_snapshot(snapshot)
+        backup = Path(complete_directory)
+        try:
+            directory_info = backup.lstat()
+            canonical = backup.resolve(strict=True)
+            marker = backup / ".complete"
+            manifest_path = backup / "manifest.json"
+            marker_info = marker.lstat()
+            manifest_info = manifest_path.lstat()
+            if (
+                not backup.is_absolute()
+                or backup.is_symlink()
+                or not stat.S_ISDIR(directory_info.st_mode)
+                or canonical != backup
+                or backup.parent.name != "backup-repository"
+                or backup.parent.parent.name != self.run_id
+                or marker.is_symlink()
+                or manifest_path.is_symlink()
+                or not stat.S_ISREG(marker_info.st_mode)
+                or not stat.S_ISREG(manifest_info.st_mode)
+                or manifest_info.st_size > 1024 * 1024
+            ):
+                raise OSError("invalid complete backup path")
+            manifest_bytes = manifest_path.read_bytes()
+            expected_marker = hashlib.sha256(manifest_bytes).hexdigest().encode("ascii") + b"\n"
+            if marker.read_bytes() != expected_marker:
+                raise OSError("complete marker mismatch")
+            manifest = json.loads(manifest_bytes)
+            if (
+                not isinstance(manifest, dict)
+                or manifest.get("schema") != "orion2.backup-fixture.v1"
+                or manifest.get("run_id") != self.run_id
+                or manifest.get("backup_id") != backup.name
+                or manifest.get("source_watermark") != snapshot.db_watermark
+            ):
+                raise OSError("snapshot binding mismatch")
+            from local_backup_repository import list_complete_backups
+
+            verified = list_complete_backups(backup.parent, self.run_id)
+            if not any(item["path"] == backup for item in verified):
+                raise OSError("backup members are not verified")
+        except (OSError, ValueError, TypeError) as error:
+            raise BackupFreezeError("complete-backup-not-verified") from error
+
+        with self._condition:
+            if self._phase != "frozen" or self._snapshot is not snapshot:
+                raise BackupFreezeError("snapshot-not-frozen")
+            self._phase = "complete"
+            self._accepting_writes = True
+            self._accepting_janitor = True
+            self._listener_open = True
+            self._writer_pool_open = True
+            self._condition.notify_all()
 
     def freeze(self, logical_payload_bytes: int, timeout_seconds: float = 900.0) -> FreezeSnapshot:
         if (

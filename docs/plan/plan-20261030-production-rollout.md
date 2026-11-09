@@ -162,6 +162,7 @@
 | 2026-11-09 11:59:41 UTC | PRD-32 开工前按本地测试范围重基线 | 将独立生产备份 repository、加密正文与容量主机检查改为纯本地临时目录中的合成成员协议；保留 manifest/checksum、`.complete`、7 日/4 周保留、key-id 引用与容量边界 fixture；移除生产存储/密钥、DEP-PRD-01 与 Mega 数据依赖 | PRD-32 重基线为本地合成备份完成协议与保留 | PRD-32、任务矩阵、验证矩阵、operations/backup-restore.md、run-integration.sh、plan-status |
 | 2026-11-09 12:32:06 UTC | PRD-36 开工前按本地测试范围重基线 | 把生产 DB/object 来源身份、secret manager 与远端备份依赖改为 RUN_ID 隔离 PostgreSQL/RustFS 合成非管理员角色；保留只读权限 read-back、真实 INSERT/UPDATE/DDL/PUT/DELETE 拒绝验证及清理；移除 DEP-PRD-01 | PRD-36 重基线为 RUN_ID 本地来源身份权限 | PRD-36、任务矩阵、验证矩阵、operations/backup-restore.md、run-integration.sh、plan-status |
 | 2026-11-09 13:38:43 UTC | PRD-60 开工前按本地测试范围重基线 | 将生产 server/janitor 停写、listener/连接关闭改为可复现的本地并发状态机 fixture；验证准入 fence、在途写入 drain、DB 全局 watermark 与每个 attempt 的 committed sequence 同一快照；以 1 GiB 逻辑字节计量，不创建正文；移除生产主机与 DEP-PRD-01 | PRD-60 重基线为本地合成冻结 fence 与一致性水位 | PRD-60、任务矩阵、验证矩阵、operations/backup-restore.md、run-integration.sh、plan-status |
+| 2026-11-09 14:14:23 UTC | PRD-14 开工前按本地测试范围重基线 | 将真实 pg_dump/object 正文、secret manager、production repository 与成功解冻命令改为 RUN_ID 绑定的微型合成数据、临时测试密钥、OpenSSL 加密/认证与 PRD-32 原子 `.complete` fixture；只在完整 checksum 与解密回读成功后释放 PRD-60 本地 freeze；1 GiB 仅为逻辑负载，不生成大正文；移除 DEP-PRD-01、远端与生产验收 | PRD-14 重基线为本地合成加密备份与成功解冻 | PRD-14、任务矩阵、验证矩阵、operations/backup-restore.md、run-integration.sh、plan-status |
 
 ## 已决议设计决策
 
@@ -397,7 +398,7 @@
 | PRD-32 | implementation | 本地合成备份完成协议与保留 | revert | yes | yes | 7/7 | 5/5 | 1/0 | S | PRD-59 | 序列化 | independent | PRD-14 | N/A |
 | PRD-36 | implementation | RUN_ID 本地来源身份权限 | compensating | yes | yes | 8/8 | 4/8 | 2/0 | S | PRD-32、DEP-02 | 序列化 | independent | PRD-32 | N/A |
 | PRD-60 | implementation | 本地合成写入冻结 fence 与一致性水位 | revert | yes | yes | 7/7 | 3/3 | 1/0 | S | PRD-32、PRD-36 | 序列化 | independent | PRD-14 | N/A |
-| PRD-14 | implementation | 正文加密备份与成功解冻 | compensating | yes | yes | 7/8 | 2/8 | 2/5 | M | PRD-60、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
+| PRD-14 | implementation | 本地合成加密备份与成功解冻 | revert | yes | yes | 7/7 | 3/3 | 1/0 | M | PRD-32、PRD-60 | 序列化 | independent | 原生产正文备份卡 | N/A |
 | PRD-61 | implementation | 备份失败解冻与告警 | compensating | yes | yes | 3/8 | 2/8 | 2/4 | M | PRD-14、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
 | PRD-62 | implementation | 恢复 DB 权限生命周期 | compensating | yes | yes | 6/8 | 2/8 | 2/5 | M | PRD-61、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-23 | N/A |
 | PRD-23 | implementation | 隔离恢复与 RTO | compensating | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-62、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
@@ -3020,58 +3021,62 @@
 
 **Granularity:** `type=implementation; axis=RUN_ID 本地来源身份权限; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=4/8; landing=2; prod-files=0; scope=S; deps=PRD-32,DEP-02; writeset=local-test-source-identities; release=independent; split-from=PRD-32; exception=N/A`
 
-### Task PRD-14: 正文加密备份与成功解冻
+### Task PRD-14: 本地合成加密备份与成功解冻
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 只交付 DB/对象正文加密备份、原子完成与成功解冻，不包含排程与保留策略。
+**Description:** 使用 PRD-60 的同 RUN_ID 一致性快照与 PRD-32 的本地 repository 协议，对微型合成 DB/object 正文做加密和认证封装；只在全部密文通过 manifest checksum、`.complete` 与解密回读后调用本地 freeze fixture 的成功解冻路径。1 GiB 仅作为逻辑负载计数，不生成大正文。
 
-**Out of scope:** 写入冻结由 PRD-60 承接；失败解冻由 PRD-61 承接；保留由 PRD-32 承接，调度由 PRD-28 承接；隔离恢复由 PRD-23 承接。
+**Out of scope:** 不连接真实 DB/object 来源、不运行 `pg_dump`、不访问 production、Mega/Mega2 数据、secret manager、remote repository、GitHub/Actions 或 registry；不写 production service/deploy 配置。写入冻结由 PRD-60 承接；失败解冻由 PRD-61 承接；保留由 PRD-32 承接；调度由 PRD-28 承接；隔离恢复由 PRD-23 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 当前只有空库启动与对象 roundtrip，没有跨存储正文备份 | 无生产备份协议 |
+| PRD-32 已提供 RUN_ID 隔离的原子备份目录、manifest、checksum 与 `.complete` 校验；PRD-60 已提供不可变 freeze snapshot | `scripts/test-infra/local_backup_repository.py`、`scripts/test-infra/local_backup_freeze.py` |
+| AES-256-CTR/PBKDF2 密文、独立 HMAC-SHA256、key-file `0600`/argv 隔离、RUN_ID/member/key/tamper 拒绝、完整 manifest/readback 与成功解冻通过；marker/checksum/readback 失败保持冻结并删除部分结果 | `scripts/test-infra/local_encrypted_backup.py`、`scripts/test-infra/test_local_encrypted_backup.py`；7/7 fixture |
+| 最终本地 integration 与 evidence 通过，资源清理完成 | RUN_ID `prd-14-final-20261109t1454z`；33 targets/284 passed/0 failed/0 ignored，bootstrap 42/42、healthcheck 1/1、staging worker 4/4；lifecycle 2 success/1 failure，A/B isolation、`evidence ok`、六个 RUN_ID `assert-cleaned.sh` 均通过 |
+| fmt、Clippy、workspace tests 与 test-target build 通过 | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`source .env.test && cargo test --workspace`、`cargo build --workspace --tests` 均退出 0；`bash -n`、33 项 command-contract、relative links、`libra diff --check` 通过 |
 
 **Acceptance criteria:**
 
-- [ ] 备份只使用 PRD-36 的 DB dump 与对象只读身份。
-- [ ] `backup.sh` 使用版本匹配的 `pg_dump` 流式导出 DB。
-- [ ] 备份使用 secret manager 密钥和固定版本工具加密。
-- [ ] 所有 manifest/chunk 正文均复制并加密到独立 repository。
-- [ ] 清单记录每个对象的 key、size 与 SHA-256。
-- [ ] 完整备份集最后原子发布 `.complete`。
-- [ ] 只有完整备份集发布成功后才执行 `unfreeze-writes.sh`。
+- [x] 仅接受同一 RUN_ID 的 PRD-60 冻结快照及小型合成 DB/object bytes；清单 watermark 与快照一致。
+- [x] 每次测试生成随机临时密钥并以权限 `0600` 保存；密钥不进入 argv、日志、manifest 或 evidence，结束后清理。
+- [x] 使用本机 OpenSSL 的 AES-256-CTR/PBKDF2 与独立 HMAC-SHA256 encrypt-then-MAC；MAC 绑定 RUN_ID、member 名、salt 和 ciphertext，错误密钥、RUN_ID/member 或篡改均拒绝。
+- [x] repository 仅接收密文成员；PRD-32 manifest 精确记录 RUN_ID、source watermark、schema/key ID、member 名、密文 size 与 SHA-256。
+- [x] `.complete` 在所有密文成员及 manifest 校验通过后最后原子发布，PRD-32 `list_complete_backups()` 能完整验证成员集合与 checksum。
+- [x] 成功路径先解密回读并逐 member 比对原合成 bytes，再允许 PRD-60 freeze fixture 解冻；缺失 marker、checksum 或回读失败时保持冻结。
+- [x] 1 GiB 只作为 logical payload bytes 验证预算，不分配或写入大型正文；临时密文、密钥与 RUN_ID 资源均清理。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-backup.py backup && scripts/ci/check-deployment-artifacts.sh` 退出码 0，校验只读身份、正文复制、加密与成功解冻。
-- [ ] `export RUN_ID="prd-14-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh backup` 退出码 0，以至少 1 GiB 代表数据验证正文、加密清单、原子完成与成功解冻。
+- [x] `python3 scripts/test-infra/test_local_encrypted_backup.py` 通过，覆盖成功加密/认证回读、错误 RUN_ID/member/key、密文篡改、缺失/错误 `.complete`、解冻门、临时密钥权限与清理（7/7）。
+- [x] PRD-32 与 PRD-60 focused fixture、`bash -n scripts/ci/run-integration.sh`、本地 plan command-contract（33 项）、文档链接与 `libra diff --check` 均通过；fixture 已加入本地 integration aggregate 且失败传播。
+- [x] RUN_ID `prd-14-final-20261109t1454z` 下本地 `scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh`、六个相关 RUN_ID 的 `assert-cleaned.sh` 通过；T-5 Cargo fmt、Clippy、`source .env.test && cargo test --workspace` 与 `cargo build --workspace --tests` 全通过，密钥与 Compose/volume/network 资源清理。
 
 **Full-suite trigger:** T-5：正文加密备份与成功解冻。
 
-**Dependencies:** PRD-60、DEP-PRD-01
+**Dependencies:** PRD-32、PRD-60
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/unfreeze-writes.sh`、`scripts/deploy/backup.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/local_encrypted_backup.py`、`scripts/test-infra/test_local_encrypted_backup.py`、`scripts/test-infra/local_backup_freeze.py`、`scripts/ci/run-integration.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 备份 runbook 明确只读凭证、正文、冻结与成功/失败解冻。
+**Docs and compatibility impact:** `operations/backup-restore.md` 记录本地合成加密协议、测试密钥生命周期、完整回读前保持冻结，以及不适用于 production 的边界；不修改 Orion2/Mega2 服务配置/API。
 
-**Rollback mode:** compensating
+**Rollback mode:** revert
 
-**Migration and rollback:** 原 namespace 不变；部分备份不视为有效，失败丢弃后恢复原调用路径并告警。
+**Migration and rollback:** 无持久 namespace；fixture 仅在本进程及 RUN_ID 临时目录工作，失败产物由 fixture 清理且不解冻；回退本卡写集即可。
 
-**Security and privacy:** 备份正文加密，备份凭证只读，密钥由 secret manager 管理；证据不含 secret 或原始正文。
+**Security and privacy:** 使用随机 test-only key 与认证加密封装；临时 key 文件权限为 `0600`，绝不进入进程 argv、日志或证据；fixture 仅使用合成正文，不读取凭据或业务数据。
 
-**Performance budget:** 1 GiB 基线冻结 <=15 分钟，流式处理 DB/对象，不把整份日志读入内存。
+**Performance budget:** 遵守 PRD-60 的 1 GiB logical freeze budget <=15 分钟；只对微型合成正文做实际加解密，不生成大型文件，不据此宣称 production 吞吐。
 
 **Estimated scope:** M
 
@@ -3081,7 +3086,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=正文加密备份与成功解冻; recovery=compensating; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=5; scope=M; deps=PRD-60,DEP-PRD-01; writeset=序列化于 PRD-60; release=independent; split-from=N/A; exception=N/A`
+**Granularity:** `type=implementation; axis=本地合成加密备份与成功解冻; recovery=revert; complete=yes; self-contained=yes; AC=7/7; VER=3/3; landing=1; prod-files=0; scope=M; deps=PRD-32,PRD-60; writeset=local-encrypted-backup-success; release=independent; split-from=原生产正文备份卡; exception=N/A`
 
 ### Task PRD-23: 隔离恢复与 RTO
 
@@ -7513,7 +7518,7 @@
 | PRD-13 | 无本地 build bundle runtime smoke | `run-local-build-bundle-smoke.py`、现有 RUN_ID test infra | `operations/release.md` | 本地 runtime smoke driver、离线 fixture、`run-integration.sh` |
 | PRD-32 | 本地合成备份 manifest、完成标记与保留 | `scripts/test-infra/local_backup_repository.py` | `operations/backup-restore.md` | 17 项 fixture、本地 integration aggregate |
 | PRD-36 | RUN_ID 本地来源身份权限 | `scripts/test-infra/backup-identity-smoke.sh` | `operations/backup-restore.md` | PostgreSQL/RustFS 权限 snapshot 与拒绝 smoke |
-| PRD-14 | 无正文备份 | DB/object namespace | `operations/backup-restore.md` | `check-backup.py backup`、`backup-restore-smoke.sh backup` |
+| PRD-14 | 无本地合成正文加密与成功解冻闭环 | RUN_ID 密文 members、manifest 与 freeze state | `operations/backup-restore.md` | `test_local_encrypted_backup.py`、本地 integration aggregate |
 | PRD-23 | 无隔离恢复/DB bootstrap | DB/object namespace | `operations/backup-restore.md` | `check-backup.py restore`、`backup-restore-smoke.sh restore` |
 | PRD-28 | 无调度与年龄告警 | deploy units | `operations/backup-restore.md` | `check-backup.py schedule`、`backup-restore-smoke.sh schedule` |
 | PRD-37 | 核心 manifests 未独立发布验证 | core manifests/blob checksum | `operations/release.md` | operations release validator、core 授权 run |
@@ -7626,7 +7631,7 @@
 | 无界流式连接或历史缓冲导致 OOM | 高 | 逐页懒加载、常数高水位、HUB_CAPACITY 上限与断连 | PRD-25、PRD-08、PRD-22 |
 | 故障被误判成功或锁失效后继续服务 | 高 | readiness 503、锁 watchdog、有界退出与恢复验证 | PRD-03、PRD-09、PRD-16 |
 | 发布与 staging/生产代码或部署输入不一致 | 高 | 客户端与运行时先于镜像，candidate/release_head/deployment SHA 分离，digest 与 bundle manifest 贯穿验收 | PRD-20、PRD-11 至 PRD-13、PRD-31、PRD-15、PRD-16、PRD-24、PRD-17 |
-| 备份跨存储不一致、越权或只有清单无正文 | 高 | 独立 repository、DB/object 只读身份、原子完成、正文加密与至少 1 GiB 恢复演练 | PRD-32、PRD-14、PRD-23 |
+| 合成备份跨成员不一致、越权或只有清单无正文 | 高 | RUN_ID 隔离 repository、密文 checksum、认证解密回读、原子完成；1 GiB 仅逻辑计量 | PRD-32、PRD-36、PRD-60、PRD-14、PRD-23 |
 | 首次无旧 digest 无法回滚 | 中 | 维护 client A→B→A，再 redeploy 候选并保留业务数据 | PRD-24、PRD-17 |
 | 未授权生产操作或生产数据污染 | 高 | 当次授权、非测试 caller、只读生产验证 | PRD-12、PRD-24、PRD-17 |
 
@@ -7648,7 +7653,7 @@
 | Prometheus | 有界 probe/textfile 快照 | 7 天且最多 1GiB | 仅 loopback，实际 scrape 两个目标 | PRD-34 |
 | repository | 独立故障域 namespace、原子完成与容量检查 | 实际数据量加 2GiB 余量，按数量保留 7 日 + 4 周 | 越权/容量不足 blocked，部分结果不可见 | PRD-32 |
 | 来源身份 | DB/object 只读 | 禁止 DB 写入/DDL 与对象 PUT/DELETE | 禁止 root 降级，来源不可修改 | PRD-36 |
-| 正文备份 | 流式 DB/对象正文与加密清单 | 1 GiB 基线冻结 <=15min | 只读凭证，成功/失败解冻分离 | PRD-60、PRD-14、PRD-61 |
+| 正文备份 | 微型合成 DB/object bytes 的认证密文与 manifest | 1 GiB logical freeze <=15min，不生成大正文 | 临时 test-only key；完整回读成功才解冻 | PRD-32、PRD-60、PRD-14、PRD-61 |
 | 调度 | 每 12 小时调度与年龄告警 | RPO <=24h，年龄 >20h 告警，静默 <=20min | 成功时间戳与告警失败 counter/log | PRD-28、PRD-63 |
 | lease 恢复 | TTL 停止重连、fence 与未过期 replay | 只处理未过期 lease，不伪造完成 | 客户端真实重连且重新获锁 | PRD-46、PRD-74、PRD-67 |
 | bundle 发布 | 显式成员与 blob checksum | source/tooling 分离，root-owned 只读路径与原子 current 链接 | manifest 等于显式 libra ls-tree 集合，不覆盖旧 bundle | PRD-31、PRD-49 |
@@ -7888,6 +7893,8 @@
 | 2026-11-09 12:27:11 UTC | PRD-32 本地合成备份完成协议与保留 | `py_compile`、17 项离线 fixture、`bash -n`、33 项 command-contract、Cargo fmt/Clippy/workspace test/test-build、完整本地 integration 与 collect/check evidence | RUN_ID `prd-32-test-20261109t120813z`；17/17 fixture；33 组、284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；`evidence ok`、with-run 成功/失败清理与 A/B isolation 通过 | PRD-32 七条 AC、五项 Verification 均完成并设为 done/complete；只使用本机与隔离测试依赖，无 GitHub/Actions/registry/production/远端/Mega 数据访问；临时 evidence、Compose、volume、network 与 Python cache 已清理；在本地 `main` Libra 提交，不推送 |
 | 2026-11-09 13:33:44 UTC | PRD-36 RUN_ID 本地来源身份最终整合验收 | `bash -n`、33 项 command-contract、focused `with-run.sh` identity smoke、最终完整 `scripts/ci/run-integration.sh` + evidence、Cargo fmt/Clippy/workspace test/test-build | RUN_ID `prd-36-final2-20261109t1324z`；PostgreSQL snapshot 为 CONNECT + schema USAGE + 单表 SELECT，无 owner/superuser/role membership，INSERT/UPDATE/DDL 均 SQLSTATE 42501；RustFS policy read-back 精确为本 RUN_ID prefix 的 GET/LIST，signed GET/LIST 成功且 PUT/DELETE AccessDenied；33 组 284 passed、0 failed、0 ignored，`production_bootstrap` 42/42、healthcheck 1/1、staging_worker 4/4；with-run lifecycle 2 success/1 failure 与 A/B isolation 通过；`evidence ok`、`assert-cleaned.sh` 及 RUN_ID/Compose/volume/network/容器临时文件清理成功；Cargo 所有门 exit 0 | PRD-36 八条 AC、四项 Verification 完成并设为 done/complete；仅运行本机与隔离测试环境，未访问 GitHub/Actions、registry、production、远端或 Mega 数据；无 credentials 写入或版本 bump；在本地 `main` 签名提交，不推送 |
 | 2026-11-09 14:04:39 UTC | PRD-60 本地合成冻结 fence 与一致性水位验收 | PRD-60 fixture 7/7、`py_compile`、33 项 command-contract、Cargo fmt/Clippy/workspace test/test-build、RUN_ID `prd-60-final-20261109t1400z` 完整本地 integration、evidence 与 cleanup | fixture 覆盖 listener/写入/janitor 准入 fence、并发 drain、全局 DB watermark、每个 attempt 的 committed sequence、超时不发布、跨 RUN_ID 拒绝与不可变快照；1 GiB 只作逻辑字节数。integration 33 组共 284 passed、0 failed、0 ignored，`production_bootstrap` 42/42、healthcheck 1/1、staging_worker 4/4；with-run 2 success/1 failure、A/B isolation、`evidence ok` 与 `assert-cleaned.sh` 通过，RUN_ID/Compose/volume/network 清理完成；所有 Cargo 门退出 0 | PRD-60 七条 AC、三项 Verification 完成并设为 done/complete；只运行本机与隔离测试依赖，未访问 GitHub/Actions、registry、production、远端或 Mega 数据；无正文 payload、凭据或版本变更；本地 `main` 提交、不推送 |
+
+| 2026-11-09 15:05:13 UTC | PRD-14 本地合成加密备份与成功解冻验收 | 7 项加密 fixture、PRD-32/60 focused fixtures、33 项 command-contract、`bash -n`、文档链接、`libra diff --check`、完整本地 integration/evidence/cleanup、Cargo fmt/Clippy/workspace test/test-build | RUN_ID `prd-14-final-20261109t1454z`；manifest 只记录密文成员和 key ID；OpenSSL AES-256-CTR/PBKDF2 加独立 HMAC-SHA256，密钥临时 `0600` 文件不进入 argv，解密回读与 PRD-32 全量 checksum 通过后才解冻；wrong key/RUN_ID/member、篡改、missing/corrupt `.complete`、回读错误均保持冻结并清理；1 GiB 只作 logical bytes。integration 33 targets/284 passed/0 failed/0 ignored，`production_bootstrap` 42/42、healthcheck 1/1、staging_worker 4/4；with-run 2 success/1 failure、A/B isolation、`evidence ok`、六个 RUN_ID 清理检查通过 | PRD-14 七条 AC、三项 Verification 完成并设为 done/complete；只使用本机与隔离测试依赖，未访问 GitHub/Actions、registry、production、远端或 Mega 数据；无业务正文、凭据或版本变更；在本地 `main` 逐卡签名提交，不推送 |
 
 ## 完成判据
 
