@@ -67,6 +67,23 @@ not consume the PRD-14 encrypted backup, connect to a real source database,
 restore Mega/Mega2 data, or establish production recovery behavior. See
 [PRD-62](../plan/plan-20261030-production-rollout.md#task-prd-62-run_id-本地-postgresql-恢复角色生命周期).
 
+## Test-only isolated restore and RTO
+
+[`restore-rto-smoke.py`](../../scripts/test-infra/restore-rto-smoke.py) builds
+a temporary encrypted backup from a synthetic PostgreSQL dump and a 1 GiB
+deterministic object. It verifies the tool version, `.complete` manifest digest,
+member set, member checksums, and authenticated decryption before restoring to
+a new RUN_ID-scoped database and RustFS prefix. The restored database row must
+match the object key, byte count, SHA-256, watermark, and attempt sequences;
+the object is read back and hashed before the local recovery time is recorded.
+
+The source database and object are checked again to confirm they remain
+unchanged. Success and injected failure cleanup remove only this fixture's
+database names, object keys, temporary bundle, plaintext, and test key. This
+measures local Compose recovery mechanics only; PRD-14's separate short-lived
+key is not retained or reused, and the result does not claim a production RTO.
+See [PRD-23](../plan/plan-20261030-production-rollout.md#task-prd-23-隔离恢复与-rto).
+
 ## Test-only freeze fence and watermarks
 
 [`local_backup_freeze.py`](../../scripts/test-infra/local_backup_freeze.py) and

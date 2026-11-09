@@ -167,6 +167,9 @@
 | 2026-11-09 15:42:00 UTC | PRD-61 本地失败恢复验收完成 | 增加精确 RUN_ID/backup ID 清理、恢复 freeze admission 与固定 reason 内存事件；开始前失败、发布后失败、清理拒绝及 A/B isolation 10/10 fixture 通过；local integration 33/284、evidence、Cargo 门均通过 | PRD-61 in-progress → done/complete | PRD-61、operations/backup-restore.md、实施证据汇总、plan-status |
 | 2026-11-09 15:51:33 UTC | PRD-62 开工前按本地测试范围重基线 | 将生产 pg_restore 权限生命周期改为 RUN_ID 隔离 Postgres 测试服务内的合成 `pg_dump`/`pg_restore`；验证短效非 superuser admin、限域 restore role、撤权清理与 target-only runtime role；移除部署脚本、DEP-02、DEP-PRD-01 与外部/生产操作 | PRD-62 重基线为 RUN_ID 本地 PostgreSQL 恢复角色生命周期 | PRD-62、任务矩阵、验证矩阵、operations/backup-restore.md、run-integration.sh、plan-status |
 | 2026-11-09 16:47:01 UTC | PRD-62 本地验收完成 | 实际合成 `pg_dump`/`pg_restore` fixture 覆盖角色最小权限、target-only 只读 runtime、失败退出清理；33 targets/284 passed integration、证据检查、Cargo T-5 门通过 | PRD-62 in-progress → done/complete | PRD-62、operations/backup-restore.md、实施证据汇总、plan-status |
+| 2026-11-09 17:02:59 UTC | PRD-23 开工前按本地测试范围重基线 | 将生产隔离恢复、host/proxy health、远端工具 provenance 与部署 artifact 检查改为本机 RUN_ID PostgreSQL/RustFS test service 中实际 1 GiB 合成对象的加密 bundle、custom-format DB restore、跨存储关系与 RTO；未知版本、marker/member checksum 负例须在目标写入前拒绝；移除 DEP-02、DEP-PRD-01 与所有外部/生产操作 | PRD-23 重基线为 RUN_ID 本地合成 1 GiB 恢复与 RTO | PRD-23、任务矩阵、验证矩阵、operations/backup-restore.md、run-integration.sh、plan-status |
+
+| 2026-11-09 17:46:30 UTC | PRD-23 本地验收完成 | 1 GiB 加密合成 bundle、跨 PostgreSQL/RustFS 恢复与关系核验；六类坏 bundle/HMAC 负例、完整 integration/evidence/cleanup、workspace T-4/T-5 门 | 33 组共 284 passed、0 failed、0 ignored；`evidence ok`；本地 RTO 35.484 秒；七项 AC 与三项 Verification 全部通过 | PRD-23 in-progress → done/complete；只限本机/隔离测试环境；本地 `main` 单卡签名提交，不推送，不访问 production、GitHub/Actions 或远端 |
 
 ## 已决议设计决策
 
@@ -405,7 +408,7 @@
 | PRD-14 | implementation | 本地合成加密备份与成功解冻 | revert | yes | yes | 7/7 | 3/3 | 1/0 | M | PRD-32、PRD-60 | 序列化 | independent | 原生产正文备份卡 | N/A |
 | PRD-61 | implementation | RUN_ID 本地备份失败恢复与告警事件 | revert | yes | yes | 5/5 | 3/3 | 1/0 | S | PRD-14 | 序列化 | independent | 原生产备份失败恢复卡 | N/A |
 | PRD-62 | implementation | RUN_ID 本地 PostgreSQL 恢复角色生命周期 | compensating | yes | yes | 6/6 | 3/3 | 1/0 | M | PRD-61 | 序列化 | independent | 原生产恢复权限卡 | N/A |
-| PRD-23 | implementation | 隔离恢复与 RTO | compensating | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-62、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
+| PRD-23 | implementation | RUN_ID 本地合成 1 GiB 恢复与 RTO | compensating | yes | yes | 7/7 | 3/3 | 1/0 | M | PRD-62 | 序列化 | independent | PRD-14 | N/A |
 | PRD-63 | implementation | 维护静默与告警失败观察 | compensating | yes | yes | 8/8 | 2/8 | 3/5 | M | PRD-23、PRD-74、DEP-PRD-01 | 序列化 | independent | PRD-28 | N/A |
 | PRD-73 | implementation | operations run 选择 | revert | yes | yes | 8/8 | 2/8 | 1/2 | S | PRD-63、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-37 | N/A |
 | PRD-82 | implementation | operations wait-created 状态 | revert | yes | yes | 2/8 | 2/8 | 1/2 | S | PRD-73、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-77 | N/A |
@@ -3096,55 +3099,57 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 在新 RUN_ID DB/bucket 恢复 PRD-14 的加密正文并验证跨存储关系，以至少 1 GiB 代表数据测量 RTO。`bootstrap-storage.sh` 建立新 bucket 的私有 policy、readiness sentinel、lifecycle、独立凭证和锁 key。
+**Description:** 仅在本机 RUN_ID 隔离 PostgreSQL 与 RustFS 测试服务验证本地恢复：生成一条跨 DB/object 的合成关系和 1 GiB 确定性测试正文，将 custom-format DB dump 与正文用 PRD-14 同类的临时加密密钥封装到 RUN_ID 临时备份集，再恢复到新的 RUN_ID 派生 DB 和 RustFS prefix。只在新目标上验证 schema、清单关系、字节数、SHA-256、水位和 attempt sequences，并测量包含清单/成员校验与回读的本地恢复耗时，目标 <=60 分钟。
 
-**Out of scope:** 不修改原 namespace，不执行生产流量切换；DB 权限生命周期由 PRD-62 承接。
+**Out of scope:** 不消费 PRD-14 fixture 的独立备份产物或保留其短生命周期密钥；本卡在一次本地测试进程中创建并恢复独立 synthetic backup。不得接触 production、外部 DB/object、Mega/Mega2 数据、host/proxy、secret manager、registry、GitHub/Actions 或远端；不改变服务部署或运行 API。该 RTO 仅反映本机 Compose 测试服务，不代表生产 RTO。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 清单本身不能恢复对象正文；必须验证实际 DB/chunk 内容和恢复耗时 | PRD-14 加密备份与对象清单 |
+| PRD-14 加密 fixture 有意将成员限制为最多 1 MiB、将随机密钥限于单次 fixture 生命周期；不能作为 1 GiB 恢复产物或跨进程 key source | `scripts/test-infra/local_encrypted_backup.py` |
+| PRD-62 已证明 RUN_ID 测试 PostgreSQL 内真实 custom-format dump/restore、target 隔离与权限资源清理；本卡在同一隔离测试服务增加对象正文恢复与 RTO | `scripts/test-infra/restore-db-lifecycle-smoke.sh`、`docker-compose.test.yml` |
+| RUN_ID `prd-23-integration-20261109t1730z` 完成实际 1 GiB 加密 bundle 恢复；六类无效 bundle 均在目标写入前拒绝，PostgreSQL/object 关系、回读 checksum、源数据不变及 cleanup 均通过；本地 RTO 35.484 秒 | `scripts/test-infra/restore-rto-smoke.py`、本地 integration（33 组、284 passed、0 failed、0 ignored）、`evidence ok` |
 
 **Acceptance criteria:**
 
-- [ ] 恢复只接受工具版本和清单 checksum 均已验证的 `.complete` 备份集。
-- [ ] 恢复后的 DB/object 关系图与清单的 key、size、SHA-256、watermark 和 attempt sequences 完全相等。
-- [ ] 原 namespace 的内容保持不变。
-- [ ] 隔离候选通过 proxy health。
-- [ ] 隔离候选通过内部 ready。
-- [ ] 隔离候选在验收结束后关闭。
-- [ ] 代表数据的完整恢复 RTO 不超过 60 分钟。
-- [ ] 候选镜像支持恢复后的 schema。
+- [x] 所有 DB、对象和临时文件资源都从本次 RUN_ID 派生，并经 test service ownership 标签核对；发生名称冲突时不覆盖既有资源。
+- [x] 恢复拒绝未知 `tool_version`、错误 `.complete` manifest digest、缺失/多余成员、成员 SHA-256 不符和 HMAC tag 不匹配；所有拒绝均发生于创建 target DB/object 前。
+- [x] 本地完整备份含 custom-format PostgreSQL dump 与恰为 1 GiB 的加密合成对象正文；清单关联其 object key、size、SHA-256、source watermark、schema version 与 attempt sequences。
+- [x] 恢复在全新 RUN_ID target DB 与独立 RustFS prefix 完成；target DB 关系值与清单逐项相等，target 对象实际回读的字节数和 SHA-256 与清单相等。
+- [x] 源 DB 记录与源对象的字节数、SHA-256、watermark 和 attempt sequences 在恢复前后相同；target PostgreSQL 服务版本与 source 一致且 ready。
+- [x] 从验证完整备份集开始计时，DB bootstrap/pg_restore、对象解密上传、read-back、关系核验的本地 RTO <=3600 秒。
+- [x] 成功和注入失败路径均移除本卡的 source/target DB、RustFS objects、临时密钥、备份集和正文文件；不影响 RUN_ID 内其它 fixture 前缀。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-backup.py restore && scripts/ci/check-deployment-artifacts.sh` 退出码 0，校验正文回灌、checksum、schema、隔离与离线接入。
-- [ ] `export RUN_ID="prd-23-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh restore` 退出码 0，以至少 1 GiB 数据验证 RTO <=60min、sentinel、DB/对象正文关系、独立锁与清理，并记录本卡干净、已推送且 CI 成功的 `verification_tool_sha` 与工具 blob ID。
+- [x] `export RUN_ID="prd-23-$(date -u +%Y%m%dt%H%M%Sz)" && export ORION_TEST_WITH_RUN_TIMEOUT=3600 && scripts/test-infra/with-run.sh python3 scripts/test-infra/restore-rto-smoke.py` 退出码 0；以 1 GiB 合成正文验证坏 tool version/marker/member/HMAC 在写入前拒绝、真实 `pg_restore` + RustFS 恢复、精确关系图、RTO 和 teardown。
+- [x] `python3 -m py_compile scripts/test-infra/restore-rto-smoke.py`、`bash -n scripts/ci/run-integration.sh`、本地 33 项 plan command-contract、backup-restore 相对链接和 `libra diff --check` 通过；fixture 由现有本地 integration aggregate 执行。
+- [x] T-4/T-5 本地门通过：nightly fmt、Clippy、`.env.test` workspace tests、workspace test-target build；完整 `scripts/ci/run-integration.sh` 与 evidence/cleanup 检查通过，1 GiB RTO fixture 有实际成功记录。
 
-**Full-suite trigger:** T-5：隔离恢复与 RTO。
+**Full-suite trigger:** T-4/T-5：本地 integration/test-infra 变更与隔离恢复 RTO。
 
-**Dependencies:** PRD-62、DEP-02、DEP-PRD-01
+**Dependencies:** PRD-62
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/restore.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/restore-rto-smoke.py`、`scripts/ci/run-integration.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 恢复 runbook 明确正文回灌、隔离、checksum、RTO 与 schema 兼容性。
+**Docs and compatibility impact:** `operations/backup-restore.md` 记录本地合成加密恢复、RTO 范围和不接触生产/外部数据的边界；不改变 service API。
 
 **Rollback mode:** compensating
 
-**Migration and rollback:** 原 namespace 保持不变；失败清理仅限新 RUN_ID namespace，恢复后继续使用 forward-only schema。
+**Migration and rollback:** 仅删除本卡创建的 RUN_ID source/target DB、prefix 与临时文件；不改其它 namespace 或 schema migration。
 
-**Security and privacy:** 解密仅写入隔离 namespace；证据只含计数、非敏感 ID 与耗时，不保存 secret、私有地址或原始日志正文。
+**Security and privacy:** 只用 deterministic synthetic 1 GiB object 与一行 metadata；随机测试 key 仅留在本 RUN_ID 的 mode-`0600` 临时文件且不进入 argv、日志或 evidence；teardown 后移除。
 
-**Performance budget:** 至少 1 GiB 数据完整恢复 <=60 分钟，流式处理正文，不覆盖原对象。
+**Performance budget:** 正文固定 1 GiB，流式生成、加密、校验与传输，避免全量驻内存；本机完整恢复 <=60 分钟。
 
 **Estimated scope:** M
 
@@ -3154,7 +3159,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=隔离恢复与 RTO; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-62,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-62; release=independent; split-from=PRD-14; exception=N/A`
+**Granularity:** `type=implementation; axis=RUN_ID 1GiB local synthetic backup restore and RTO; recovery=compensating; complete=yes; self-contained=yes; AC=7/7; VER=3/3; landing=1; prod-files=0; scope=M; deps=PRD-62; writeset=local-restore-rto-fixture; release=independent; split-from=PRD-14; exception=N/A`
 
 ### Task PRD-28: 备份调度与年龄告警
 
@@ -7530,7 +7535,7 @@
 | PRD-32 | 本地合成备份 manifest、完成标记与保留 | `scripts/test-infra/local_backup_repository.py` | `operations/backup-restore.md` | 17 项 fixture、本地 integration aggregate |
 | PRD-36 | RUN_ID 本地来源身份权限 | `scripts/test-infra/backup-identity-smoke.sh` | `operations/backup-restore.md` | PostgreSQL/RustFS 权限 snapshot 与拒绝 smoke |
 | PRD-14 | 无本地合成正文加密与成功解冻闭环 | RUN_ID 密文 members、manifest 与 freeze state | `operations/backup-restore.md` | `test_local_encrypted_backup.py`、本地 integration aggregate |
-| PRD-23 | 无隔离恢复/DB bootstrap | DB/object namespace | `operations/backup-restore.md` | `check-backup.py restore`、`backup-restore-smoke.sh restore` |
+| PRD-23 | 无 RUN_ID 本地合成 1 GiB DB/object 恢复与 RTO | 隔离 source/target DB、RustFS prefixes、临时加密 bundle | `operations/backup-restore.md` | `restore-rto-smoke.py`、本地 integration aggregate |
 | PRD-28 | 无调度与年龄告警 | deploy units | `operations/backup-restore.md` | `check-backup.py schedule`、`backup-restore-smoke.sh schedule` |
 | PRD-37 | 核心 manifests 未独立发布验证 | core manifests/blob checksum | `operations/release.md` | operations release validator、core 授权 run |
 | PRD-38 | 监控/备份 manifests 未独立发布验证 | monitoring/backup manifests/blob checksum | `operations/release.md` | operations release validator、monitoring/backup 授权 run |
@@ -7909,6 +7914,8 @@
 | 2026-11-09 15:42:00 UTC | PRD-61 RUN_ID 本地失败恢复与告警事件验收 | 10 项 encrypted-backup fixtures、7 项 freeze fixtures、33 项 command-contract、`bash -n`、链接与 `libra diff --check`；RUN_ID `prd-61-final-20261109t1520z` 完整 integration/evidence/cleanup；Cargo fmt/Clippy/workspace test/test-build | 失败发生于发布前及发布后均只清理当前 backup ID；既有同 RUN_ID 完成备份与 RUN_ID B 不变；cleanup 拒绝时保持 frozen 且不发 alert。33 targets 共 284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；with-run 2 success/1 failure、A/B isolation、`evidence ok`；主及五个衍生 RUN_ID 的 `assert-cleaned.sh` 全通过 | PRD-61 五条 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试依赖，容器镜像为预缓存 digest，未访问 GitHub/Actions、registry、production、远端或 Mega 数据；临时 artifact、RUN_ID、Compose/volume/network 与 Python cache 清理；本地 `main` 单卡签名提交，不推送 |
 
 | 2026-11-09 16:47:01 UTC | PRD-62 RUN_ID 本地 PostgreSQL 恢复角色生命周期验收 | 本地 fixture、33 项 command-contract、`bash -n`、14/14 文档链接与 `libra diff --check`；完整 integration、collect/check evidence、六个 RUN_ID 清理检查；离线 fmt、Clippy、workspace test/test-build | 合成源行经 custom-format `pg_dump` 与实际 `pg_restore` 精确读回；admin/restore 角色受限并删除，runtime 只读 target，非 target 连接、INSERT/DDL/TEMP 均拒绝；注入失败由 EXIT cleanup 回收资源并恢复 ACL。33 targets 共 284 passed、0 failed、0 ignored；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；`evidence ok` | PRD-62 六条 AC、三项 Verification 完成并设为 done/complete；仅本机/隔离测试服务与缓存镜像，无 GitHub/Actions、registry、production、远端或 Mega 数据访问；主及五个衍生 RUN_ID 的 `assert-cleaned.sh` 通过；本地 `main` 单卡提交，不推送 |
+
+| 2026-11-09 17:46:30 UTC | PRD-23 RUN_ID 本地合成恢复与 RTO 验收 | 1 GiB `restore-rto-smoke.py`、33 项 command-contract、`py_compile`、`bash -n`、14 项 backup-restore 相对链接、`libra diff --check`；RUN_ID `prd-23-integration-20261109t1730z` 完整 integration/evidence/cleanup；离线 nightly fmt、workspace Clippy/test/test-build | 六类无效 bundle（未知工具版本、错误 marker、缺失成员、多余成员、成员 checksum 错误、HMAC tag 错误）均在 target DB/object 创建前拒绝；实际 `pg_restore`、RustFS upload/read-back 与关系图/水位/attempt 序列核对通过，源数据未变，1 GiB 本地 RTO 35.484 秒；33 组共 284 passed、0 failed、0 ignored，`evidence ok`；主及衍生 RUN_ID 清理通过 | PRD-23 七条 AC、三项 Verification 完成并设为 done/complete；仅本机/隔离 Compose 测试服务与合成数据，不代表生产 RTO，无 GitHub/Actions、registry、production、远端或 Mega 数据访问；Python cache 与 evidence 临时目录清理；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 
