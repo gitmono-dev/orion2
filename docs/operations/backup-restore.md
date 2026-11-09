@@ -46,3 +46,17 @@ removes both identities and its objects before the test services are torn down.
 
 These identities and policies exist only in temporary test services. They are
 not production credentials or a deployment policy.
+
+## Test-only freeze fence and watermarks
+
+[`local_backup_freeze.py`](../../scripts/test-infra/local_backup_freeze.py) and
+[`test_local_backup_freeze.py`](../../scripts/test-infra/test_local_backup_freeze.py)
+exercise an in-memory freeze state machine keyed by RUN_ID. The fixture closes
+write and janitor admission before draining already admitted synthetic work,
+then records one database watermark and each attempt's last committed
+sequence. A 1 GiB workload is represented by a byte count; no payload is
+allocated or written. The integration runner executes this fixture locally.
+
+This checks ordering and snapshot bookkeeping only. It does not stop Orion2 or
+Mega2 services, connect to a database or object store, or provide a production
+backup freeze operation.

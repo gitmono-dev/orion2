@@ -200,6 +200,7 @@ run_step image-build-record-fixtures python3 "${ROOT}/scripts/deploy/test-local-
 run_step local-build-bundle-fixtures python3 "${ROOT}/scripts/deploy/test-local-build-bundle.py"
 run_step local-build-bundle-smoke-fixtures python3 "${ROOT}/scripts/deploy/test-local-build-bundle-smoke.py"
 run_step local-backup-repository-fixtures python3 "${ROOT}/scripts/test-infra/test_local_backup_repository.py"
+run_step local-backup-freeze-fixtures python3 "${ROOT}/scripts/test-infra/test_local_backup_freeze.py"
 run_step legacy-rotation-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --legacy-rotation-fixtures "${ROOT}/docs/plan/plan-20261030-production-rollout.md"
 run_step generic-root-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --generic-root-fixtures
 
