@@ -48,6 +48,29 @@ Run `python3 scripts/deploy/test-local-build-bundle.py` for the offline
 producer/verifier fixtures; `scripts/ci/run-integration.sh` includes the same
 suite in its local aggregate.
 
+To run the complete local integration suite against that bundle's server
+binary, use a fresh RUN_ID and the same candidate/source labels used to create
+the bundle:
+
+```bash
+python3 scripts/deploy/run-local-build-bundle-smoke.py \
+  --bundle "$(pwd -P)/.tmp/test-infra/${BUNDLE_RUN_ID}/bundles/${BUNDLE_NAME}" \
+  --candidate "${CANDIDATE_SHA}" \
+  --source-sha "${RELEASE_HEAD_SHA}" \
+  --run-id "prd-13-test-$(date -u +%Y%m%dt%H%M%Sz)"
+```
+
+The driver refuses a RUN_ID that still owns test resources, verifies the
+bundle before extraction, and exposes only its `orion-server` member to the
+existing `scripts/ci/run-integration.sh` process as `ORION_SERVER_BIN`. That
+runner manages the existing Postgres/RustFS test Compose stack, evidence, and
+teardown. The driver verifies cleanup again and removes its private extracted
+binary directory on exit. This exercises the selected binary in local tests;
+it does not create a production deployment or establish release provenance.
+The offline driver fixtures are `python3
+scripts/deploy/test-local-build-bundle-smoke.py` and are included in the local
+integration aggregate.
+
 The active image verification path is local and test-only. It reads a sealed
 build record from the local test workspace; it does not call GitHub, a remote
 workflow, a registry, or a production Environment.

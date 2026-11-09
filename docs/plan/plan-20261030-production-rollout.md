@@ -156,6 +156,8 @@
 | 2026-11-09 09:05:14 UTC | PRD-11 与 Mega2 构建系统的本地测试范围对齐 | 将不可执行的 production OCI/registry/GitHub Environment 卡改为固定 offline/locked 的 `orion-server` build 与本地 image-run record producer；取消版本 bump 和远端权限依赖，record 只供 PRD-76 resolver 本机测试 | PRD-11 重基线为本地构建 record producer | PRD-11、PRD-76、PRD-12 前置、矩阵、operations/release.md、plan-status |
 | 2026-11-09 09:45:17 UTC | PRD-11 本地验收完成 | 固定离线构建成功；producer record 被 resolver 读取；7/7 producer fixture、39/39 resolver fixture、35 项 command-contract、Cargo 门与 33 组本地 integration 通过；无远端 D 门 | PRD-11 重基线后完成 | PRD-11、实施证据汇总、plan-status |
 | 2026-11-09 09:54:00 UTC | 用户澄清 GitHub Actions 不属于 Orion2/Mega2 构建系统设计 | 将 PRD-12 的 registry/workflow 发布行为改为从 PRD-11 本地二进制及 PRD-76 本地 record 生成可校验、不可覆盖的 content-addressed bundle；不访问 GitHub、Actions、registry 或 production | PRD-12 重基线为本地 build bundle 打包与验证 | PRD-12、依赖矩阵、状态视图、operations/release.md、本地 integration fixtures |
+| 2026-11-09 10:49:55 UTC | PRD-13 开工前按本地测试范围重基线 | 移除生产依赖部署、registry、Actions 与 production Environment 行为；改为安全消费 PRD-12 本地 bundle，并通过现有 RUN_ID 隔离 integration runner 启动正式二进制、验证 bootstrap/health/shutdown；fixture 本地接线，不增加新 Compose 项目 | PRD-13 重基线为本地 build bundle 运行时冒烟 | PRD-13、依赖与矩阵、operations/release.md、run-integration.sh、plan-status |
+| 2026-11-09 11:20:50 UTC | PRD-13 本地验收完成 | PRD-11 producer/PRD-12 packager 生成的 build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7` 由 smoke driver 验证并抽取；35 项 fixture、33 组 integration、evidence、Cargo gates 均通过 | PRD-13 六条 AC、五项 Verification 完成，Lifecycle/Acceptance 设为 done/complete | 本机/隔离测试、run-integration、plan-status；无 GH/Actions/registry/production/远端操作 |
 
 ## 已决议设计决策
 
@@ -386,7 +388,7 @@
 | PRD-95 | implementation | 本地 image-record resolver 文件系统 trust root | revert | yes | yes | 6/8 | 4/8 | 2/0 | S | PRD-101、DEP-02 | 序列化 | independent | PRD-89 | N/A |
 | PRD-11 | implementation | 本地离线构建与 image-run record | revert | yes | yes | 6/8 | 3/8 | 3/0 | S | PRD-76、PRD-95、PRD-101 | 序列化 | independent | 原生产镜像卡 | N/A |
 | PRD-12 | implementation | 本地 content-addressed build bundle | revert | yes | yes | 8/8 | 4/4 | 3/0 | S | PRD-11、PRD-76 | 序列化 | independent | 原生产镜像卡 | N/A |
-| PRD-13 | implementation | 生产依赖部署 | revert | yes | yes | 8/8 | 2/8 | 4/9 | M | PRD-12、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
+| PRD-13 | implementation | 本地 build bundle 运行时冒烟 | revert | yes | yes | 6/6 | 5/5 | 4/6 | M | PRD-12、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-59 | implementation | staging 隔离与匿名拒绝 | compensating | yes | yes | 8/8 | 1/8 | 2/3 | M | PRD-13、DEP-02、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-13 | N/A |
 | PRD-32 | implementation | 备份 repository 完成协议与保留 | compensating | yes | yes | 6/8 | 2/8 | 3/6 | M | PRD-59、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
 | PRD-36 | implementation | 来源端只读身份 | compensating | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-32、DEP-PRD-01 | 序列化 | independent | PRD-32 | N/A |
@@ -2815,60 +2817,62 @@
 
 **Granularity:** `type=implementation; axis=本地 content-addressed build bundle; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=4/4; landing=3; prod-files=0; scope=S; deps=PRD-11,PRD-76; writeset=local-build-bundle; release=independent; split-from=原生产镜像卡; exception=N/A`
 
-### Task PRD-13: 生产依赖部署
+### Task PRD-13: 本地 build bundle 运行时冒烟
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 用发布 run 的完整 `ORION_IMAGE_DIGEST` 和 host-network Compose 部署 server、独立 PostgreSQL、私有 RustFS、反代与告警组件，所有第三方镜像固定 digest。唯一项目名为 `orion2`，非 proxy listener 仅 loopback，console/cluster 禁用；secret 只经受保护的 `*_FILE` 提供。启动顺序为 lock → migration → preflight → bind，120 秒 start_period 覆盖 90 秒启动预算，stop grace period 为 45 秒，`restart: on-failure:5`。本卡是部署 artifact、身份、CI 与镜像 resolver checker 的集中 CI 接线步骤；operations checker 由后续 PRD-77 接入。
+**Description:** 将 PRD-12 的只读本地 build bundle 消费到 Orion2 隔离测试运行时。driver 先用 PRD-12 verifier 核实本地 candidate/source SHA 标签和 bundle 内容，再将唯一 `orion-server` 成员安全复制到私有临时目录，并以其绝对路径设置 `ORION_SERVER_BIN` 调用现有 `scripts/ci/run-integration.sh`。由该 runner 在 `RUN_ID` 隔离的测试 Postgres/RustFS 上运行 `production_bootstrap` 与 `production_healthcheck`，验证正式二进制启动、健康检查和退出；runner 负责 Compose 生命周期与证据清理。candidate/source SHA 只是本地 bundle 关联标签，不表示远端发布或 production provenance。
 
-**Out of scope:** 不修改测试 Compose，不部署真实 runner/scheduler，不开放 DB/bucket 公网端口，不继承测试匿名下载、关闭 fsync 或 `RUSTFS_UNSAFE_BYPASS_DISK_CHECK`；staging 隔离由 PRD-59 承接。
+**Out of scope:** 不创建或启动生产 Compose、proxy、监控/告警、host 安装器或 OCI 镜像；不访问 GitHub/Actions、registry、production、任何远端服务或 Mega/Mega2 数据库；不修改 Rust 服务行为、测试 Compose 拓扑或依赖。历史生产部署材料不构成本卡验收。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 只有测试依赖，无生产 manifests；第三方镜像也须固定 digest | `docker-compose.test.yml`、无生产部署目录 |
-| mega2 提供健康检查、幂等 rc 初始化与隔离模式；其 RustFS/rc 固定 digest，但 Postgres 仅为 tag，匿名下载/unsafe bypass 仅属测试 | `mega2/docker/docker-compose.test.yml:1-90`（2026-10-30 核对） |
+| PRD-12 bundle verifier 可验证本地 bundle，但不提供执行期抽取/启动入口 | `scripts/deploy/verify-local-build-bundle.py`、`scripts/deploy/package-local-build-bundle.py` |
+| 现有本地 integration runner 支持 RUN_ID 隔离 Compose、启动/停止正式二进制相关集成测试并收集证据 | `scripts/ci/run-integration.sh`、`scripts/test-infra/`、`crates/orion-server/tests/production_bootstrap.rs`、`production_healthcheck.rs` |
+| 测试依赖仅绑定 loopback，`.env.test` 与 RustFS unsafe bypass 属测试拓扑 | `docker-compose.test.yml`、`scripts/test-infra/`；不得将其表述为生产部署 |
 
 **Acceptance criteria:**
 
-- [ ] registry 只读 inspect 的 digest/candidate SHA 与发布 run 的镜像身份一致。
-- [ ] Compose 的完整运行拓扑与 secret-file 配置快照等于 Description。
-- [ ] 预发布安装入口只渲染/验证/readiness，路径配置符合 OPS-RELEASE-CONTRACT，最终安装只由 PRD-49 执行。
-- [ ] 实际启动在预算内依次完成 lock、migration、preflight、bind。
-- [ ] 停止与重启策略的完整配置快照等于 Description。
-- [ ] 重启耗尽后触发外部告警并保留持久数据。
-- [ ] 部署后的内部 readiness 成功。
-- [ ] stack-PID 没有非 loopback 的业务依赖 listener。
+- [x] driver 在访问 bundle 前拒绝非绝对路径、畸形 SHA/RUN_ID、symlink 与不可信身份；必须先通过 PRD-12 独立 verifier。
+- [x] 只复制已验证的唯一 `orion-server` regular member 到 mode `0500` 私有临时目录，复制时重新核对字节摘要和大小；拒绝额外/重复/链接成员、内容变化及非预期归档。
+- [x] driver 先用现有 `assert-cleaned.sh` 拒绝仍占用的 RUN_ID，再使用 argv（不经 shell）仅调用仓库内 `scripts/ci/run-integration.sh`，并向其传递该 `RUN_ID` 与提取二进制 `ORION_SERVER_BIN`；不得调用远端命令或读取凭证。
+- [x] 集成 runner 使用该 bundle 二进制执行 `production_bootstrap` 与 `production_healthcheck`，覆盖正式启动成功/失败不监听、ready、内置 health-check、SIGTERM 和退出后拒绝；现有 Postgres/RustFS 仅为隔离测试依赖。
+- [x] 离线 fixture 覆盖参数拒绝、安全抽取往返、恶意/重复成员、摘要与大小不符、输入变化、测试 runner argv/environment、失败时临时目录清理，并接入本地 integration aggregate。
+- [x] 运维文档说明本地 bundle runtime smoke 命令、RUN_ID 清理责任及其只证明隔离测试行为、不代表 production 发布或部署。
 
 **Verification:**
 
-- [ ] `scripts/ci/check-deployment-artifacts.sh && scripts/deploy/check-release-identity.sh --acl-fixtures && scripts/deploy/check-release-identity.sh --credential-fixtures && scripts/deploy/check-release-pins.sh --offline-fixtures && scripts/deploy/check-ci-green.sh --self-test && scripts/deploy/check-release-resolvers.sh --image && python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml && python3 scripts/ci/validate-release-workflow.py .github/workflows/release.yml` 全部退出码 0；这些已存在 checker 同时接入 `run-integration.sh` 与证据收集，pin 只跑离线 fixture，`pt01` 不读取 Environment，不提前调用 PRD-73/77 的 operations 模式，且各 deploy validator 有非零场景通过，`pt01` 的 `timeout-minutes` 调为 180 以覆盖两次 Docker build。
-- [ ] `export RUN_ID="prd-13-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/install-control-plane.sh` 退出码 0，验证发布 digest、registry 只读 inspect、host topology、私有监听、启停、`health-check --ready` 和资源清理，并以 `ss -H -ltnp` 仅检查本栈 PID 的非 loopback 监听。
+- [x] `python3 -m py_compile scripts/deploy/run-local-build-bundle-smoke.py scripts/deploy/test-local-build-bundle-smoke.py` 与专属离线 fixture 通过，覆盖所有本卡确定性拒绝路径；fixture 35/35。
+- [x] 由 PRD-11 本地 binary/record 与 PRD-12 packager 生成 bundle；driver 对其完整消费成功，`RUN_ID=prd-13-test-20261109t105832z` 的 integration 通过，候选 bundle 路径用于两项 production server target，evidence 检查与 `assert-cleaned.sh` 通过，提取目录与临时 bundle 清理。
+- [x] PRD-13 fixture 由 `scripts/ci/run-integration.sh` 执行；整合运行报告 33 组、284 passed、0 failed、0 ignored，Compose/volume/network/证据及 RUN_ID 目录清理。
+- [x] `scripts/deploy/check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 退出码 0，33 项通过；确认命令仅在本机/隔离测试环境运行且没有 GH/Actions/registry/production 外部门。
+- [x] 本地 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests` 与 `libra diff --check` 通过；不访问远端。
 
-**Full-suite trigger:** T-1、T-5：workflow 与生产部署拓扑。
+**Full-suite trigger:** T-4、T-5：本卡接入 `scripts/ci/**`，且 plan 明确要求完整本地 integration 与 workspace 收口。
 
-**Dependencies:** PRD-12、DEP-PRD-01
+**Dependencies:** PRD-12、DEP-02
 
 **Deliverables:** N/A
 
-**Implementation write set:** `deploy/compose.yaml`、`deploy/orion-server.env.example`、`scripts/deploy/install-control-plane.sh`、`scripts/ci/check-deployment-artifacts.sh`、`scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh`、`.github/workflows/ci.yml`、`scripts/ci/validate-workflow.py`、`docs/operations/server.md`、`docs/operations/ci.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/run-local-build-bundle-smoke.py`、`scripts/deploy/test-local-build-bundle-smoke.py`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 运维文档补生产依赖、namespace、持久卷、启停、registry 权限、digest 来源、固定身份/CI/resolver checker 的 integration 门与回滚；不修改测试 Compose。
+**Docs and compatibility impact:** `docs/operations/release.md` 增加本地 bundle runtime smoke 的命令、输入限制和测试环境边界；不改 API、Compose 拓扑或 production 配置。
 
 **Rollback mode:** revert
 
-**Migration and rollback:** 部署失败停止候选并恢复原调用路径；首次没有旧 digest，不虚构回滚。恢复已登记旧 digest 前必须验证旧 binary 支持当前 schema；不兼容则保留原路径并前滚修复，不强行运行旧 binary，持久卷与 bucket 不随 revert 删除。
+**Migration and rollback:** N/A：仅为短生命周期隔离测试执行器；回退移除 driver/fixture 与文档，不修改持久服务或 schema。
 
-**Security and privacy:** DB、bucket、upstream、Prometheus、Alertmanager、blackbox-exporter 与 node-exporter 仅监听 loopback，proxy 仅接受批准私网；secret 不进入 Compose、镜像或日志。
+**Security and privacy:** 只运行 PRD-12 verifier 接受的本地 bundle；逐成员抽取到 mode `0700` 临时目录并以 `O_NOFOLLOW|O_EXCL` 建立 mode `0500` 二进制；不读取 secret、不调用 shell/远端或 production。
 
-**Performance budget:** 持久卷独立于容器生命周期；server/Postgres/RustFS/nginx/Prometheus/Alertmanager/blackbox-exporter/node-exporter 分别限制 512MiB/1GiB/1GiB/128MiB/512MiB/128MiB/128MiB/256MiB，host monitor `MemoryMax=64MiB`，pool 不超过 PRD-06 上限。
+**Performance budget:** archive 与 binary 均按固定 chunk 流式验证/复制，禁止整文件载入内存；集成运行沿用 `run-integration.sh` 的既有 timeout 与资源预算。
 
 **Estimated scope:** M
 
@@ -2878,7 +2882,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=生产依赖部署; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=4; prod-files=9; scope=M; deps=PRD-12,DEP-PRD-01; writeset=序列化于 PRD-12; release=independent; split-from=N/A; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 build bundle 运行时冒烟; recovery=revert; complete=yes; self-contained=yes; AC=6/6; VER=5/5; landing=4; prod-files=0; scope=M; deps=PRD-12,DEP-02; writeset=local-build-bundle-runtime-smoke; release=independent; split-from=原生产部署与集中CI接线卡; exception=N/A`
 
 ### Task PRD-32: 备份 repository、完成协议与保留
 
@@ -7489,7 +7493,7 @@
 | FIX-01 | 断连清理失败或提交超时可能留下 connected session | `orion-server`、CI integration | `operations/server.md` | `prd56_reconnect_`、session 容量与旧 session 清理回归 |
 | PRD-11 | 无本地离线 build-record producer | `scripts/deploy/build-local-image-record.py` | `operations/release.md` | `test-local-image-build-record.py` 与 `resolve-image-record.py` 往返 |
 | PRD-12 | 无不可变发布/candidate 规则 | release workflow/validator | `operations/release.md` | release validator、`verify-release.sh`、授权 run |
-| PRD-13 | 无生产部署 | `deploy/compose.yaml` | `operations/server.md`、`operations/ci.md` | `check-deployment-artifacts.sh`、`install-control-plane.sh` |
+| PRD-13 | 无本地 build bundle runtime smoke | `run-local-build-bundle-smoke.py`、现有 RUN_ID test infra | `operations/release.md` | 本地 runtime smoke driver、离线 fixture、`run-integration.sh` |
 | PRD-32 | 无 repository/完成协议/保留 | backup repository | `operations/backup-restore.md` | `check-backup.py repository`、`backup-restore-smoke.sh repository` |
 | PRD-36 | 无来源端只读身份 | DB/object roles | `operations/backup-restore.md` | `check-backup.py identities`、`backup-restore-smoke.sh identities` |
 | PRD-14 | 无正文备份 | DB/object namespace | `operations/backup-restore.md` | `check-backup.py backup`、`backup-restore-smoke.sh backup` |
@@ -7862,6 +7866,7 @@
 | 2026-11-09 09:45:17 UTC | PRD-11 本地离线构建与 image-run record producer | 固定 `cargo build --offline --locked --release -p orion-server`；producer/resolver fixtures；35 项 command-contract；fmt、clippy、workspace test/build；RUN_ID `prd-11-test-20261109t093456z` 的本地 integration、collect/check evidence | producer 与 resolver 往返成功；实际 build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7`；producer fixture 7/7、resolver fixture 39/39；Cargo 门全退出 0；integration 33 组 284 passed、0 failed、0 ignored；`evidence ok`、with-run lifecycle、isolation、资源清理均通过 | 六条 AC、三项 Verification 完成；candidate/release-head 仅为本地 SHA 标签，不构成 CI/生产 provenance；无 GH/Actions/registry/production/远端访问；无版本 bump；本地提交后继续 PRD-12 重基线 |
 
 | 2026-11-09 10:40:43 UTC | PRD-12 本地不可变 build bundle 验收 | `py_compile`、18 项 bundle fixture、实际 PRD-11 record/binary 打包与 verifier read-back、双输出目录字节比较、33 项 command-contract、Cargo 全量门、完整本地 integration 与 evidence/cleanup | build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7`；18/18 fixture；bundle mode 0400、28,170,240 bytes、deterministic bytes；Cargo fmt/Clippy/test/test-build 退出码 0；RUN_ID `prd-12-test-20261109t102022z` 的 33 组 integration 共 284 passed、0 failed、0 ignored，`evidence ok` 与资源清理通过 | PRD-12 八条 AC、四项 Verification 完成并设为 done/complete；只涉及本机/隔离测试环境，无 GitHub/Actions/registry/production/远端操作；无版本变更或推送 |
+| 2026-11-09 11:20:50 UTC | PRD-13 本地 build bundle 运行时冒烟验收 | `py_compile`、35 项 smoke fixture、PRD-11 record/PRD-12 packager 往返、完整 `scripts/ci/run-integration.sh`、`collect-evidence.sh`/`check-evidence.sh`、command-contract 33 项、fmt/Clippy/workspace test/test-build | RUN_ID `prd-13-test-20261109t105832z`；build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7`；33 组、284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；`evidence ok` 与所有 RUN_ID/Compose/volume/network/extracted-binary/artifact 清理通过 | PRD-13 六条 AC、五项 Verification 均勾选并设为 done/complete；workspace test-build 的 nested no-DB build 检查通过；没有访问 GitHub/Actions/registry/production/远端或 Mega DB，无版本变更与远端推送 |
 ## 完成判据
 
 - [ ] 所有任务卡满足 `G-*`，粒度审计表已填。
