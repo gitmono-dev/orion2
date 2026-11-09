@@ -159,6 +159,7 @@
 | 2026-11-09 10:49:55 UTC | PRD-13 开工前按本地测试范围重基线 | 移除生产依赖部署、registry、Actions 与 production Environment 行为；改为安全消费 PRD-12 本地 bundle，并通过现有 RUN_ID 隔离 integration runner 启动正式二进制、验证 bootstrap/health/shutdown；fixture 本地接线，不增加新 Compose 项目 | PRD-13 重基线为本地 build bundle 运行时冒烟 | PRD-13、依赖与矩阵、operations/release.md、run-integration.sh、plan-status |
 | 2026-11-09 11:20:50 UTC | PRD-13 本地验收完成 | PRD-11 producer/PRD-12 packager 生成的 build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7` 由 smoke driver 验证并抽取；35 项 fixture、33 组 integration、evidence、Cargo gates 均通过 | PRD-13 六条 AC、五项 Verification 完成，Lifecycle/Acceptance 设为 done/complete | 本机/隔离测试、run-integration、plan-status；无 GH/Actions/registry/production/远端操作 |
 | 2026-11-09 11:31:22 UTC | PRD-59 开工前按用户澄清重基线 | 将“staging/production 部署”改为本地 RUN_ID namespace 隔离、匿名 storage 拒绝与 test-only JWT 双向拒绝；明确 `RUSTFS_UNSAFE_BYPASS_DISK_CHECK` 仅测试拓扑，移除真实环境、凭证、GitHub/Actions 与 Mega 数据依赖 | PRD-59 重基线为本地测试 trust profile 与资源隔离验收 | PRD-59、任务矩阵、验证矩阵、operations/staging.md、plan-status |
+| 2026-11-09 11:59:41 UTC | PRD-32 开工前按本地测试范围重基线 | 将独立生产备份 repository、加密正文与容量主机检查改为纯本地临时目录中的合成成员协议；保留 manifest/checksum、`.complete`、7 日/4 周保留、key-id 引用与容量边界 fixture；移除生产存储/密钥、DEP-PRD-01 与 Mega 数据依赖 | PRD-32 重基线为本地合成备份完成协议与保留 | PRD-32、任务矩阵、验证矩阵、operations/backup-restore.md、run-integration.sh、plan-status |
 
 ## 已决议设计决策
 
@@ -391,7 +392,7 @@
 | PRD-12 | implementation | 本地 content-addressed build bundle | revert | yes | yes | 8/8 | 4/4 | 3/0 | S | PRD-11、PRD-76 | 序列化 | independent | 原生产镜像卡 | N/A |
 | PRD-13 | implementation | 本地 build bundle 运行时冒烟 | revert | yes | yes | 6/6 | 5/5 | 4/6 | M | PRD-12、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-59 | implementation | 本地测试 trust profile 与资源隔离验收 | revert | yes | yes | 7/7 | 5/5 | 1/0 | S | PRD-13、DEP-02 | 序列化 | independent | 原 staging/production 部署卡 | N/A |
-| PRD-32 | implementation | 备份 repository 完成协议与保留 | compensating | yes | yes | 6/8 | 2/8 | 3/6 | M | PRD-59、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
+| PRD-32 | implementation | 本地合成备份完成协议与保留 | revert | yes | yes | 7/7 | 5/5 | 1/0 | S | PRD-59 | 序列化 | independent | PRD-14 | N/A |
 | PRD-36 | implementation | 来源端只读身份 | compensating | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-32、DEP-PRD-01 | 序列化 | independent | PRD-32 | N/A |
 | PRD-60 | implementation | 写入冻结与一致性水位 | compensating | yes | yes | 7/8 | 2/8 | 2/4 | M | PRD-36、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
 | PRD-14 | implementation | 正文加密备份与成功解冻 | compensating | yes | yes | 7/8 | 2/8 | 2/5 | M | PRD-60、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
@@ -2885,59 +2886,63 @@
 
 **Granularity:** `type=implementation; axis=本地 build bundle 运行时冒烟; recovery=revert; complete=yes; self-contained=yes; AC=6/6; VER=5/5; landing=4; prod-files=0; scope=M; deps=PRD-12,DEP-02; writeset=local-build-bundle-runtime-smoke; release=independent; split-from=原生产部署与集中CI接线卡; exception=N/A`
 
-### Task PRD-32: 备份 repository、完成协议与保留
+### Task PRD-32: 本地合成备份完成协议与保留
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 建立独立故障域的备份 repository、原子完成协议和保留，不负责来源端只读身份。manifest 包含水位、schema、key、size 与 SHA-256；保留 7 个日备份和 4 个周备份，旧解密密钥保留到对应备份过期。
+**Description:** 用纯本地临时目录和合成 member bytes 验证 RUN_ID 隔离的备份 repository manifest、checksum、原子 `.complete` 发布、7 个 daily/4 个 weekly 完整备份保留、仍被有效备份引用的 key ID 集合，以及 `member bytes + 2 GiB` 容量阈值。该 fixture 不生成真实数据库 dump 或业务对象，不代表独立生产故障域。
 
-**Out of scope:** 来源端只读身份由 PRD-36 承接；正文备份由 PRD-14 承接。
+**Out of scope:** 不访问真实/production storage、secret manager、Mega/mega2 数据或远端 repository；不生成真实数据库 dump、业务对象或加密密钥。来源读取隔离由 PRD-36 承接，备份正文生成与恢复由 PRD-14 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 同一业务 bucket/磁盘不能构成独立故障域，且没有实际保留执行脚本 | 当前无生产备份配置 |
+| 本地合成 repository fixture 已实现并接入集成 aggregate；17/17 专属 fixture 与所有验收通过 | `scripts/test-infra/local_backup_repository.py`、`scripts/test-infra/test_local_backup_repository.py`、`scripts/ci/run-integration.sh`、`docs/operations/backup-restore.md`；RUN_ID `prd-32-test-20261109t120813z` |
 
 **Acceptance criteria:**
 
-- [ ] repository 位于不同 object-store endpoint 或独立文件系统。
-- [ ] repository 的完整权限快照仅含备份 namespace 写入身份与独立只读 restore 身份，不含业务 bucket 写权限。
-- [ ] 合成写入者仅在全部加密内容 checksum 完整后原子发布 `.complete`。
-- [ ] manifest 的完整 schema 等于 Description。
-- [ ] `prune-backups.sh` 只按 Description 的保留规则删除自有过期完整备份。
-- [ ] 容量低于实际数据量加 2GiB 余量时阻止备份，不降级为 root。
+- [x] fixture 为每个合法 RUN_ID 创建独立 temporary repository root；拒绝 symlink root、非法 RUN_ID 与跨 RUN_ID 读取/删除。
+- [x] manifest 使用固定 `orion2.backup-fixture.v1` schema，包含 RUN_ID、backup ID、cadence、UTC 时间、source watermark、schema version、key ID 与成员的精确名称/size/SHA-256 集合，拒绝缺字段、多字段、重复成员及错误类型。
+- [x] 只有所有成员写入并回读 checksum 成功后才原子发布 `.complete`（manifest SHA-256）；已存在目标不覆盖，未完成临时目录不被识别为可恢复备份。
+- [x] 完成记录读取时重新校验 marker、manifest、成员清单和全部成员 SHA-256；截断、篡改或多余成员均 fail closed。
+- [x] retention 只保留最新 7 个 daily 与 4 个 weekly 完整记录；只删除当前 RUN_ID repository 自己的超额完整备份，不清理不完整临时目录或相邻 RUN_ID 数据。
+- [x] 保留的 key ID 集合与所有剩余完整备份引用精确相等；对应备份过期删除后才允许移除不再引用的 key ID。
+- [x] 容量判断按 synthetic member bytes 总量 + 2 GiB reserve；低于阈值拒绝且不生成完成记录，恰等于阈值允许继续。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-backup.py repository && scripts/ci/check-deployment-artifacts.sh` 退出码 0，校验故障域、身份、原子完成、保留与容量。
-- [ ] `export RUN_ID="prd-32-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh repository` 退出码 0，验证独立故障域、合成完成、部分结果不可见、7 日/4 周保留和容量检查。
+- [x] `python3 scripts/test-infra/test_local_backup_repository.py` 运行专属离线 fixtures，覆盖 manifest 正反例、checksum、原子发布/中断、保留、key ID 与容量边界。
+- [x] 全新 RUN_ID 下运行 `scripts/ci/run-integration.sh`；aggregate 必须实际执行本卡 fixture 并传播失败，`collect-evidence.sh`/`check-evidence.sh` 为 `evidence ok`，本卡 temporary roots 已自动清理。
+- [x] `python3 -m py_compile scripts/test-infra/local_backup_repository.py scripts/test-infra/test_local_backup_repository.py`、`bash -n scripts/ci/run-integration.sh` 与 `libra diff --check` 退出码 0；确认只使用本地临时目录，无远端/production command。
+- [x] `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests` 全部通过；ignored service suites 仍由本地 integration runner 执行。
+- [x] `docs/operations/backup-restore.md` 中的相对链接均可解析，并明确 manifest fixture 不构成真实备份/独立故障域证据。
 
 **Full-suite trigger:** T-5：备份 repository 与完成协议。
 
-**Dependencies:** PRD-59、DEP-PRD-01
+**Dependencies:** PRD-59
 
 **Deliverables:** N/A
 
-**Implementation write set:** `deploy/backup-repository.env.example`、`scripts/deploy/bootstrap-backup.sh`、`scripts/deploy/prune-backups.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/local_backup_repository.py`、`scripts/test-infra/test_local_backup_repository.py`、`scripts/ci/run-integration.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 备份 runbook 明确独立故障域、完成协议、保留、身份与容量。
+**Docs and compatibility impact:** `docs/operations/backup-restore.md` 说明本地 fixture 的 manifest、`.complete`、保留与容量规则，并明确不代表生产 repository、凭证或恢复能力。
 
-**Rollback mode:** compensating
+**Rollback mode:** revert
 
-**Migration and rollback:** 失败仅清理本 RUN_ID 的未完成备份，不删除既有备份或业务 namespace。
+**Migration and rollback:** N/A：只在 `TemporaryDirectory` 内写入合成测试数据；fixture 在成功/失败时自动移除，不触及持久备份或业务 namespace。
 
-**Security and privacy:** 凭证由 secret manager 提供并分权；不记录 secret、连接串或对象正文。
+**Security and privacy:** fixture 不使用凭证或真实 payload；只输出测试计数与固定失败标签，不记录成员正文或绝对临时路径。
 
-**Performance budget:** 容量按实际数据量加 2GiB 余量检查；按数量保留 7 个日备份与 4 个周备份，部分备份不占用有效恢复位置。
+**Performance budget:** hash 采用分块读；fixture payload 小且有界；容量阈值通过注入的字节数测试，不实际占用 2 GiB。
 
-**Estimated scope:** M
+**Estimated scope:** S
 
 **Version increment:** N/A
 
@@ -2945,7 +2950,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=备份 repository 完成协议与保留; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=3; prod-files=6; scope=M; deps=PRD-59,DEP-PRD-01; writeset=序列化于 PRD-59; release=independent; split-from=PRD-14; exception=N/A`
+**Granularity:** `type=implementation; axis=本地合成备份完成协议与保留; recovery=revert; complete=yes; self-contained=yes; AC=7/7; VER=5/5; landing=1; prod-files=0; scope=S; deps=PRD-59; writeset=local-test-backup-repository; release=independent; split-from=PRD-14; exception=N/A`
 
 ### Task PRD-36: 来源端只读身份
 
@@ -7501,7 +7506,7 @@
 | PRD-11 | 无本地离线 build-record producer | `scripts/deploy/build-local-image-record.py` | `operations/release.md` | `test-local-image-build-record.py` 与 `resolve-image-record.py` 往返 |
 | PRD-12 | 无不可变发布/candidate 规则 | release workflow/validator | `operations/release.md` | release validator、`verify-release.sh`、授权 run |
 | PRD-13 | 无本地 build bundle runtime smoke | `run-local-build-bundle-smoke.py`、现有 RUN_ID test infra | `operations/release.md` | 本地 runtime smoke driver、离线 fixture、`run-integration.sh` |
-| PRD-32 | 无 repository/完成协议/保留 | backup repository | `operations/backup-restore.md` | `check-backup.py repository`、`backup-restore-smoke.sh repository` |
+| PRD-32 | 本地合成备份 manifest、完成标记与保留 | `scripts/test-infra/local_backup_repository.py` | `operations/backup-restore.md` | 17 项 fixture、本地 integration aggregate |
 | PRD-36 | 无来源端只读身份 | DB/object roles | `operations/backup-restore.md` | `check-backup.py identities`、`backup-restore-smoke.sh identities` |
 | PRD-14 | 无正文备份 | DB/object namespace | `operations/backup-restore.md` | `check-backup.py backup`、`backup-restore-smoke.sh backup` |
 | PRD-23 | 无隔离恢复/DB bootstrap | DB/object namespace | `operations/backup-restore.md` | `check-backup.py restore`、`backup-restore-smoke.sh restore` |
@@ -7875,6 +7880,8 @@
 | 2026-11-09 10:40:43 UTC | PRD-12 本地不可变 build bundle 验收 | `py_compile`、18 项 bundle fixture、实际 PRD-11 record/binary 打包与 verifier read-back、双输出目录字节比较、33 项 command-contract、Cargo 全量门、完整本地 integration 与 evidence/cleanup | build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7`；18/18 fixture；bundle mode 0400、28,170,240 bytes、deterministic bytes；Cargo fmt/Clippy/test/test-build 退出码 0；RUN_ID `prd-12-test-20261109t102022z` 的 33 组 integration 共 284 passed、0 failed、0 ignored，`evidence ok` 与资源清理通过 | PRD-12 八条 AC、四项 Verification 完成并设为 done/complete；只涉及本机/隔离测试环境，无 GitHub/Actions/registry/production/远端操作；无版本变更或推送 |
 | 2026-11-09 11:20:50 UTC | PRD-13 本地 build bundle 运行时冒烟验收 | `py_compile`、35 项 smoke fixture、PRD-11 record/PRD-12 packager 往返、完整 `scripts/ci/run-integration.sh`、`collect-evidence.sh`/`check-evidence.sh`、command-contract 33 项、fmt/Clippy/workspace test/test-build | RUN_ID `prd-13-test-20261109t105832z`；build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7`；33 组、284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；`evidence ok` 与所有 RUN_ID/Compose/volume/network/extracted-binary/artifact 清理通过 | PRD-13 六条 AC、五项 Verification 均勾选并设为 done/complete；workspace test-build 的 nested no-DB build 检查通过；没有访问 GitHub/Actions/registry/production/远端或 Mega DB，无版本变更与远端推送 |
 | 2026-11-09 11:55:07 UTC | PRD-59 本地测试 trust profile 与资源隔离验收 | focused config 单测；A/B isolation fixture；`production_bootstrap` anon 与双向 JWT；`scripts/ci/run-integration.sh` + collect/check evidence；command-contract 33；fmt、Clippy、workspace test/test-build | RUN_ID `prd-59-test-20261109t113404z`；33 组 284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；匿名 PUT/LIST/GET 401/403；两个有效 test-only JWT profile 双向互拒；`evidence ok`；A/B sentinel、失败清理、all RUN_ID Compose/volume/network cleanup passed；Cargo gates exit 0 | PRD-59 七条 AC、五项 Verification 均通过并设为 done/complete；只运行本机和隔离测试环境，GitHub/Actions/registry/production/远端与 Mega 数据均未访问；本地 evidence artifacts 随后清理 |
+| 2026-11-09 12:27:11 UTC | PRD-32 本地合成备份完成协议与保留 | `py_compile`、17 项离线 fixture、`bash -n`、33 项 command-contract、Cargo fmt/Clippy/workspace test/test-build、完整本地 integration 与 collect/check evidence | RUN_ID `prd-32-test-20261109t120813z`；17/17 fixture；33 组、284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；`evidence ok`、with-run 成功/失败清理与 A/B isolation 通过 | PRD-32 七条 AC、五项 Verification 均完成并设为 done/complete；只使用本机与隔离测试依赖，无 GitHub/Actions/registry/production/远端/Mega 数据访问；临时 evidence、Compose、volume、network 与 Python cache 已清理；在本地 `main` Libra 提交，不推送 |
+
 ## 完成判据
 
 - [ ] 所有任务卡满足 `G-*`，粒度审计表已填。

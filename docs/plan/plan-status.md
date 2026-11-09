@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-09 11:55:07 UTC。
+最新同步：2026-11-09 12:27:11 UTC。
 
 ## 计划一览
 
@@ -22,6 +22,8 @@ PRD-76 已按本地测试环境完成：`resolve-image-record.py` 验证 `orion2
 PRD-13 已完成本地 build bundle runtime smoke：35/35 专属 fixture、command-contract 33 项、fmt/Clippy/workspace test/test-build 与 RUN_ID `prd-13-test-20261109t105832z` 的 33 组 integration（284 passed、0 failed、0 ignored）均通过；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；`evidence ok`、RUN_ID 隔离资源清理通过。PRD-13 已 done/complete；只运行本机及隔离测试依赖，无 GitHub/Actions、registry、production 或远端操作。
 
 PRD-59 已按本地测试范围完成：匿名 PUT/LIST/GET 拒绝与两个有效 test-only JWT profile 双向拒绝通过，RUN_ID A/B 隔离及故障清理通过；33 组 284 passed、0 failed、0 ignored，evidence 与所有 Cargo 门通过，RUN_ID/Compose 资源已清理。无真实环境、GitHub/Actions、registry、Mega 数据或远端操作。
+
+PRD-32 已完成本地合成备份 manifest、原子 `.complete`、RUN_ID 路径隔离、保留与容量阈值 fixture；17/17 专属 fixture、33 组/284 passed 集成、evidence 与清理以及 Cargo fmt/Clippy/workspace test/test-build 全部通过。本地 `main` 逐卡提交；未访问 GitHub/Actions、registry、production、远端或 Mega 数据。
 
 ## 现行任务卡
 
@@ -160,7 +162,7 @@ PRD-59 已按本地测试范围完成：匿名 PUT/LIST/GET 拒绝与两个有�
 | PRD-12 | plan-20261030-production-rollout | done | complete | PRD-11、PRD-76 |
 | PRD-13 | plan-20261030-production-rollout | done | complete | PRD-12、DEP-02 |
 | PRD-59 | plan-20261030-production-rollout | done | complete | PRD-13、DEP-02 |
-| PRD-32 | plan-20261030-production-rollout | pending | 空 | PRD-59、DEP-PRD-01 |
+| PRD-32 | plan-20261030-production-rollout | done | complete | 无 |
 | PRD-36 | plan-20261030-production-rollout | pending | 空 | PRD-32、DEP-PRD-01 |
 | PRD-60 | plan-20261030-production-rollout | pending | 空 | PRD-36、DEP-PRD-01 |
 | PRD-14 | plan-20261030-production-rollout | pending | 空 | PRD-60、DEP-PRD-01 |
