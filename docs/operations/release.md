@@ -37,10 +37,15 @@ prints one reason code to stderr. The offline fixture suite is
 
 The fixture runner locates the resolver as a regular, non-symlink sibling of
 its own canonical script path. It does not use the current working directory
-to select the verifier. The resolver rejects a symlink entry point or a mismatch between `argv[0]`
-and its source path before it reads a build record. The fixtures cover a hostile
-working directory and these path failures without network access or external
-commands.
+to select the verifier. The resolver rejects a symlink entry point or a
+mismatch between `argv[0]` and its source path before it reads a build record.
+It also checks every directory from the resolver's parent through `/`: each
+must be canonical and owned by root or the effective user, and group/other
+write access is rejected except on sticky shared directories. The resolver
+file must be regular, owned by root or the effective user, and not group/other
+writable. Unsafe roots fail with the `root` reason before the record is opened.
+The fixtures cover hostile working directories and these path failures without
+network access or external commands.
 
 The local `scripts/ci/run-integration.sh` aggregate runs this suite as the
 `image-record-fixtures` step. Its exit status contributes to the aggregate

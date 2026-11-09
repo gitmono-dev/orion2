@@ -79,19 +79,46 @@ def reject_constant(_value: str) -> None:
     reject("record")
 
 
-def verify_entrypoint() -> None:
-    if not sys.argv or not sys.argv[0]:
-        reject("resolver")
-    invoked = Path(os.path.abspath(sys.argv[0]))
-    source = Path(os.path.abspath(__file__))
+def verify_directory_chain(directory: Path) -> None:
+    if not hasattr(os, "geteuid"):
+        reject("platform")
+    trusted_owners = {0, os.geteuid()}
+    current = directory
+    while True:
+        try:
+            info = current.lstat()
+            if (
+                not stat.S_ISDIR(info.st_mode)
+                or stat.S_ISLNK(info.st_mode)
+                or current.resolve(strict=True) != current
+                or info.st_uid not in trusted_owners
+            ):
+                reject("root")
+        except OSError:
+            reject("root")
+
+        mode = stat.S_IMODE(info.st_mode)
+        if mode & 0o022 and not info.st_mode & stat.S_ISVTX:
+            reject("root")
+
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+
+
+def verify_entrypoint_paths(invoked: Path, source: Path) -> None:
     try:
         invoked_info = invoked.lstat()
         source_info = source.lstat()
-        if not stat.S_ISREG(invoked_info.st_mode) or stat.S_ISLNK(invoked_info.st_mode):
-            reject("resolver")
-        if not stat.S_ISREG(source_info.st_mode) or stat.S_ISLNK(source_info.st_mode):
-            reject("resolver")
-        if invoked.resolve(strict=True) != invoked or source.resolve(strict=True) != source:
+        if (
+            not stat.S_ISREG(invoked_info.st_mode)
+            or stat.S_ISLNK(invoked_info.st_mode)
+            or not stat.S_ISREG(source_info.st_mode)
+            or stat.S_ISLNK(source_info.st_mode)
+            or invoked.resolve(strict=True) != invoked
+            or source.resolve(strict=True) != source
+        ):
             reject("resolver")
     except OSError:
         reject("resolver")
@@ -100,6 +127,20 @@ def verify_entrypoint() -> None:
         source_info.st_ino,
     ):
         reject("resolver")
+
+    if not hasattr(os, "geteuid"):
+        reject("platform")
+    if source_info.st_uid not in {0, os.geteuid()} or stat.S_IMODE(source_info.st_mode) & 0o022:
+        reject("root")
+    verify_directory_chain(source.parent)
+
+
+def verify_entrypoint() -> None:
+    if not sys.argv or not sys.argv[0]:
+        reject("resolver")
+    invoked = Path(os.path.abspath(sys.argv[0]))
+    source = Path(os.path.abspath(__file__))
+    verify_entrypoint_paths(invoked, source)
 
 
 def read_record(path: str) -> dict[str, object]:

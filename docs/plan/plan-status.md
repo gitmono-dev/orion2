@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-09 07:59:01 UTC。
+最新同步：2026-11-09 08:49:45 UTC。
 
 ## 计划一览
 
@@ -13,11 +13,11 @@
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
-| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 测试环境交付 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。用户确认无 production 环境、Orion2 是 Mega2 构建系统；当前只做本机/隔离测试环境工作，在本地 `main` 逐卡提交，不推送，不访问 GitHub Actions、远端 registry 或 production。原生产上线与远端 CI 内容仅留作历史；每张剩余卡执行前重基线。PRD-76 已改为本地 image record，PRD-89 已完成本地 resolver 路径守门，PRD-101 已把 31 项离线 fixture 接入本地 integration aggregate；全量门禁 33 组共 284 passed、0 failed、0 ignored，test-infra 资源已清理。 |
+| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 测试环境交付 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。用户确认无 production 环境、Orion2 是 Mega2 构建系统；当前只做本机/隔离测试环境工作，在本地 `main` 逐卡提交，不推送，不访问 GitHub Actions、远端 registry 或 production。原生产上线与远端 CI 内容仅留作历史；每张剩余卡执行前重基线。PRD-76 已改为本地 image record，PRD-89 已完成本地 resolver 路径守门，PRD-101 已把 31 项离线 fixture 接入本地 integration aggregate；PRD-95 已完成 resolver 文件系统 trust-root 守门（39 项 fixture）。最近全量门禁 33 组共 284 passed、0 failed、0 ignored，test-infra 资源已清理。 |
 
 用户于 2026-11-09 取消本计划后续 Codex/Claude review；历史记录保留。后续只执行本地验收和本地 Libra 提交，不推送远端，也不使用 GitHub Actions。
 
-PRD-76 已按本地测试环境完成：`resolve-image-record.py` 验证 `orion2.image-run.v1` 记录；23/23 专属 fixture、plan command-contract 37 项、workspace fmt/Clippy/test/test-build 均通过。RUN_ID `prd-76-test-20261109060849-1577381` 的 integration 证据为 33 组、284 passed、0 failed、0 ignored，证据检查和资源清理通过。此前 Actions run `42504305943` 仅保留历史记录，不作后续门槛或访问依据。PRD-89 已按本地测试环境完成：runner 只从自身 canonical 脚本目录加载 regular、非 symlink resolver，hostile CWD decoy 不生效，runner/resolver symlink 与 argv/source 不匹配会拒绝。31/31 专属 fixture、command-contract 37 项、Python AST 与 Libra whitespace 检查通过；无远端访问或测试残留。PRD-101 已把该 31/31 suite 以 `image-record-fixtures` 接入本地 `run-integration.sh`；fmt/clippy/workspace test/build 均通过，RUN_ID `prd-101-test-20261109t074540z` 的 integration、证据检查、资源清理通过（33 组、284 passed、0 failed、0 ignored）。后续未完成卡仍须逐卡重基线；不访问 GitHub Actions。
+PRD-76 已按本地测试环境完成：`resolve-image-record.py` 验证 `orion2.image-run.v1` 记录；23/23 专属 fixture、plan command-contract 37 项、workspace fmt/Clippy/test/test-build 均通过。RUN_ID `prd-76-test-20261109060849-1577381` 的 integration 证据为 33 组、284 passed、0 failed、0 ignored，证据检查和资源清理通过。此前 Actions run `42504305943` 仅保留历史记录，不作后续门槛或访问依据。PRD-89 已按本地测试环境完成：runner 只从自身 canonical 脚本目录加载 regular、非 symlink resolver，hostile CWD decoy 不生效，runner/resolver symlink 与 argv/source 不匹配会拒绝。31/31 专属 fixture、command-contract 37 项、Python AST 与 Libra whitespace 检查通过；无远端访问或测试残留。PRD-101 已把该 31/31 suite 以 `image-record-fixtures` 接入本地 `run-integration.sh`；fmt/clippy/workspace test/build 均通过，RUN_ID `prd-101-test-20261109t074540z` 的 integration、证据检查、资源清理通过（33 组、284 passed、0 failed、0 ignored）。PRD-95 已加固 canonical resolver 祖先目录与工具文件的属主/写权限；39/39 fixture、36 项命令契约、fmt/Clippy/workspace test/build 以及 RUN_ID `prd-95-test-20261109t083835z` 的完整本地 integration 通过，证据与 test-infra 资源已清理。后续未完成卡仍须逐卡重基线；不访问 GitHub Actions。
 
 ## 现行任务卡
 
@@ -151,7 +151,7 @@ PRD-76 已按本地测试环境完成：`resolve-image-record.py` 验证 `orion2
 | PRD-76 | plan-20261030-production-rollout | done | complete | DEP-02 |
 | PRD-89 | plan-20261030-production-rollout | done | complete | PRD-76、DEP-02 |
 | PRD-101 | plan-20261030-production-rollout | done | complete | PRD-89、DEP-02 |
-| PRD-95 | plan-20261030-production-rollout | pending | 空 | PRD-101、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-95 | plan-20261030-production-rollout | done | complete | PRD-101、DEP-02 |
 | PRD-11 | plan-20261030-production-rollout | pending | 空 | PRD-95、DEP-02、DEP-PRD-03、DEP-PRD-04 |
 | PRD-12 | plan-20261030-production-rollout | pending | 空 | PRD-11、PRD-95、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
 | PRD-13 | plan-20261030-production-rollout | pending | 空 | PRD-12、DEP-PRD-01 |

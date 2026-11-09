@@ -125,6 +125,107 @@ class ImageRunRecordTests(unittest.TestCase):
         self.assertEqual(RESOLVER.parent, SCRIPT_ROOT)
         self.assertEqual(resolve_sibling(SCRIPT_ROOT, RESOLVER.name), RESOLVER)
 
+    def test_resolver_accepts_trusted_filesystem_root(self) -> None:
+        with patch.object(RESOLVER_MODULE.sys, "argv", [str(RESOLVER)]):
+            RESOLVER_MODULE.verify_entrypoint()
+
+    def test_resolver_root_rejects_symlink_ancestor(self) -> None:
+        target = self.root / "trusted-root"
+        target.mkdir()
+        link = self.root / "root-link"
+        link.symlink_to(target, target_is_directory=True)
+        with self.assertRaises(RESOLVER_MODULE.Rejected) as error:
+            RESOLVER_MODULE.verify_directory_chain(link)
+        self.assertEqual(error.exception.reason, "root")
+
+    def test_resolver_root_rejects_untrusted_directory_owner(self) -> None:
+        directory = self.root / "untrusted-owner"
+        directory.mkdir()
+        original_lstat = Path.lstat
+
+        def lstat_with_untrusted_owner(path: Path) -> os.stat_result | SimpleNamespace:
+            info = original_lstat(path)
+            if path == directory:
+                return SimpleNamespace(st_mode=info.st_mode, st_uid=info.st_uid + 10000)
+            return info
+
+        with patch.object(Path, "lstat", lstat_with_untrusted_owner):
+            with self.assertRaises(RESOLVER_MODULE.Rejected) as error:
+                RESOLVER_MODULE.verify_directory_chain(directory)
+        self.assertEqual(error.exception.reason, "root")
+
+    def test_resolver_root_rejects_group_writable_directory(self) -> None:
+        directory = self.root / "group-writable"
+        directory.mkdir()
+        script = directory / RESOLVER.name
+        script.write_bytes(RESOLVER.read_bytes())
+        directory.chmod(0o770)
+        try:
+            with self.assertRaises(RESOLVER_MODULE.Rejected) as error:
+                RESOLVER_MODULE.verify_entrypoint_paths(script, script)
+            self.assertEqual(error.exception.reason, "root")
+        finally:
+            directory.chmod(0o700)
+
+    def test_resolver_root_rejects_other_writable_directory(self) -> None:
+        directory = self.root / "other-writable"
+        directory.mkdir()
+        script = directory / RESOLVER.name
+        script.write_bytes(RESOLVER.read_bytes())
+        directory.chmod(0o777)
+        try:
+            with self.assertRaises(RESOLVER_MODULE.Rejected) as error:
+                RESOLVER_MODULE.verify_entrypoint_paths(script, script)
+            self.assertEqual(error.exception.reason, "root")
+        finally:
+            directory.chmod(0o700)
+
+    def test_resolver_root_rejects_group_writable_file(self) -> None:
+        script = self.root / "group-writable-resolver.py"
+        script.write_bytes(RESOLVER.read_bytes())
+        script.chmod(0o664)
+        with self.assertRaises(RESOLVER_MODULE.Rejected) as error:
+            RESOLVER_MODULE.verify_entrypoint_paths(script, script)
+        self.assertEqual(error.exception.reason, "root")
+
+    def test_resolver_root_rejects_other_writable_file(self) -> None:
+        script = self.root / "other-writable-resolver.py"
+        script.write_bytes(RESOLVER.read_bytes())
+        script.chmod(0o642)
+        with self.assertRaises(RESOLVER_MODULE.Rejected) as error:
+            RESOLVER_MODULE.verify_entrypoint_paths(script, script)
+        self.assertEqual(error.exception.reason, "root")
+
+    def test_unsafe_root_is_rejected_before_record_read(self) -> None:
+        directory = self.root / "unsafe-runner"
+        directory.mkdir()
+        script = directory / RESOLVER.name
+        script.write_bytes(RESOLVER.read_bytes())
+        script.chmod(0o644)
+        directory.chmod(0o777)
+        try:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "--completed-success",
+                    "--candidate",
+                    CANDIDATE,
+                    "--release-head",
+                    RELEASE_HEAD,
+                    "--record",
+                    str(self.path),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        finally:
+            directory.chmod(0o700)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "image record resolution rejected: root\n")
+
     def test_fixture_runner_rejects_symlink_entrypoint(self) -> None:
         symlink = self.root / "test-image-run-record.py"
         symlink.symlink_to(TEST_SCRIPT)

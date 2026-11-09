@@ -152,6 +152,7 @@
 | 2026-11-09 04:47:53 UTC | 用户纠正 Orion2 执行环境与架构 | 明确无 production 环境、仅测试环境、GitHub 不属于设计；停止 Actions/Environment 外部操作，将未完成卡的相关门标为待重基线；保留已完成卡历史证据 | 执行期指令、PRD-76 执行状态 | PRD-76 与后续未完成卡、plan-status |
 | 2026-11-09 06:34:47 UTC | 用户追问 GitHub Actions 的设计必要性 | 确认 Actions 不是 Orion2/Mega2 设计依赖；后续只在本地 `main` 做本地提交，不推送远端；记录 workspace、integration 与 PRD-76 离线 fixture 的测试结果，PRD-76 仍须改为本地产物行为后方可完成 | 执行期验收、PRD-76 | 执行期指令、PRD-76、plan-status |
 | 2026-11-09 06:51:33 UTC | PRD-76 本地化实现与验收 | 新增本地 `orion2.image-run.v1` record verifier 与 23 项离线 fixture；移除 GitHub Actions/production Environment 作为本卡输入，旧远端记录只留历史；workspace fmt、Clippy、test、test-build 与 284 项 integration evidence 通过 | PRD-76 重基线后完成 | PRD-76、`operations/release.md`、plan-status |
+| 2026-11-09 08:04:01 UTC | PRD-95 原 fixed checkout/Environment pin 与本地设计不符 | 将 root 验收限定为本地 image-record resolver 的 canonical 文件系统信任链：核对祖先目录属主/写权限及 resolver 文件权限；移除 GitHub、production pin、detached checkout 与外部登记门 | PRD-95 重基线为本地 root 权限守门 | PRD-95、实现顺序与依赖、矩阵、验证矩阵、plan-status |
 
 ## 已决议设计决策
 
@@ -379,7 +380,7 @@
 | PRD-76 | implementation | 镜像 run 状态与记录 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-81、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-12 | N/A |
 | PRD-89 | implementation | 本地 image-record resolver 路径绑定 | revert | yes | yes | 7/8 | 2/8 | 2/0 | S | PRD-76、DEP-02 | 序列化 | independent | PRD-76 | N/A |
 | PRD-101 | implementation | 本地 image-record integration aggregate | revert | yes | yes | 3/8 | 4/8 | 1/0 | S | PRD-89、DEP-02 | 序列化 | independent | PRD-89 | N/A |
-| PRD-95 | implementation | 镜像 resolver root 拒绝与最终登记 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-101、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-89 | N/A |
+| PRD-95 | implementation | 本地 image-record resolver 文件系统 trust root | revert | yes | yes | 6/8 | 4/8 | 2/0 | S | PRD-101、DEP-02 | 序列化 | independent | PRD-89 | N/A |
 | PRD-11 | implementation | 不可变镜像 | revert | yes | yes | 8/8 | 2/8 | 3/4 | M | PRD-95、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | N/A | N/A |
 | PRD-12 | release | digest 发布 | immutable-release | yes | yes | 7/12 | 3/12 | 3/3 | M | PRD-11、PRD-95、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | N/A | N/A |
 | PRD-13 | implementation | 生产依赖部署 | revert | yes | yes | 8/8 | 2/8 | 4/9 | M | PRD-12、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
@@ -6599,60 +6600,60 @@
 
 **Granularity:** `type=implementation; axis=fault sentinel 负例; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=3; scope=M; deps=PRD-88,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-88; release=independent; split-from=PRD-88; exception=N/A`
 
-### Task PRD-95: 镜像 resolver root 拒绝与最终登记
+### Task PRD-95: 本地 image-record resolver root 权限拒绝
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 独立验证镜像 resolver 的 fixed-root 状态与 hostile CWD，使用 PRD-91 共享 root 校验，并登记、回读最终镜像工具 SHA。
+**Description:** 加固本地 image-record resolver 的文件系统信任根：从实际 resolver 文件所在目录逐级核对 canonical 目录、属主与写权限，并拒绝可被非信任用户改写的工具文件；hostile CWD 不改变实际 resolver root。
 
-**Out of scope:** 同 root/文件绑定由 PRD-89 承接；aggregate 由 PRD-101 承接；operations 由 PRD-90/96/102 承接。
+**Out of scope:** resolver 入口文件与 test runner 的同目录绑定由 PRD-89 承接；aggregate 由 PRD-101 承接；GitHub CI、fixed detached checkout、production Environment 与最终远端 SHA pin 登记不属于当前设计。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| root 的每种非法状态都是独立运行时拒绝结果 | R20 G-03 审查 |
+| resolver 在读 record 前验证入口文件身份/权限，并逐级验证 canonical 祖先目录、root/euid 属主及 group/other 写权限 | `scripts/deploy/resolve-image-record.py::verify_entrypoint_paths`、`verify_directory_chain` |
+| 离线 suite 覆盖可信 root、symlink ancestor、非可信 owner、group/other-writable directory/file、拒绝先于 record read 与 hostile CWD | `scripts/deploy/test-image-run-record.py`，39/39 通过 |
 
 **Acceptance criteria:**
 
-- [ ] 相对 `FIXED_RESOLVER_ROOT` 在 GH 调用前拒绝。
-- [ ] symlink `FIXED_RESOLVER_ROOT` 在 GH 调用前拒绝。
-- [ ] dirty resolver root 在 GH 调用前拒绝。
-- [ ] attached resolver root 在 GH 调用前拒绝。
-- [ ] resolver root HEAD 与登记 SHA 不符在 GH 调用前拒绝。
-- [ ] hostile CWD 的 canary gh-as 不被调用，只使用 fixed root。
-- [ ] 本卡 CI 成功后登记 `ORION_IMAGE_RESOLVER_TOOL_SHA=PRD-95 SHA`。
-- [ ] read 角色回读的值等于 PRD-95 SHA，固定 root 随后通过 aggregate/root/wait 检查。
+- [x] resolver 源文件所在的每个祖先均为 canonical directory，属主为 root 或当前有效用户；拒绝 symlink 与非可信属主。
+- [x] 祖先目录的 group/other 写权限一律拒绝，sticky shared directory 除外；resolver 文件必须为 regular、非 symlink，且 group/other 不可写。
+- [x] 任一不可信 root 或文件状态均以稳定 `root` 原因、非零退出、空 stdout 拒绝，且在读取 image record 前完成拒绝。
+- [x] 安全的当前本地 root 通过；hostile CWD 不能替换 resolver 路径或改变其 root。
+- [x] 离线专属 fixtures 覆盖安全 root、symlink ancestor、group/other-writable directory 和 resolver file，以及拒绝发生在 record read 前。
+- [x] 本卡只在本机执行，不读取 credential、不访问网络、GitHub、registry、Environment 或 production；不登记远端 pin。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-resolvers.sh --image && scripts/deploy/check-release-resolvers.sh --image-root-fixtures && scripts/deploy/check-release-resolvers.sh --image-wait` 全部退出码 0，六类 root 结果分别非零并重验 aggregate 与独立 wait。
-- [ ] `bash -n scripts/deploy/release-root.sh scripts/deploy/resolve-image-release.sh scripts/deploy/check-release-resolvers.sh` 通过，共享 root owner/parent 校验不复制实现。
-- [ ] 本卡 CI 成功后执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && test -n "${FIXED_RESOLVER_ROOT}" && export FIXED_RESOLVER_ROOT && RESOLVER_TOOL_SHA="$(cd "${FIXED_RESOLVER_ROOT}" && libra rev-parse HEAD)" && export RESOLVER_TOOL_SHA && test -n "${ORION_EXPECTED_RESOLVER_TOOL_SHA}" && export ORION_EXPECTED_RESOLVER_TOOL_SHA && test "${RESOLVER_TOOL_SHA}" = "${ORION_EXPECTED_RESOLVER_TOOL_SHA}" && ORION_GH_AS_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_GH_AS_SHA --env production)" && export ORION_GH_AS_SHA && test -n "${ORION_GH_AS_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RESOLVER_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_RESOLVER_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-image-release.sh)" && EXPECTED_RESOLVER_CHECKER_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/check-release-resolvers.sh)" && EXPECTED_ROOT_GUARD_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/release-root.sh)" && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_GH_AS_SHA}" scripts/deploy/gh-as.sh)" && EXPECTED_FIXED_GH_AS_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/gh-as.sh)" && test "${EXPECTED_FIXED_GH_AS_BLOB}" = "${EXPECTED_GH_AS_BLOB}" && export EXPECTED_RESOLVER_BLOB EXPECTED_RESOLVER_CHECKER_BLOB EXPECTED_ROOT_GUARD_BLOB EXPECTED_FIXED_GH_AS_BLOB && { verify_fixed_blob() { test "$(cd "${FIXED_RESOLVER_ROOT}" && libra cat-file -p "$1" | sha256sum | cut -d\  -f1)" = "$(sha256sum "$2" | cut -d\  -f1)"; }; check_fixed_root() { "${FIXED_RESOLVER_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && verify_fixed_blob "${EXPECTED_RESOLVER_BLOB}" "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-image-release.sh" && verify_fixed_blob "${EXPECTED_RESOLVER_CHECKER_BLOB}" "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" && verify_fixed_blob "${EXPECTED_ROOT_GUARD_BLOB}" "${FIXED_RESOLVER_ROOT}/scripts/deploy/release-root.sh" && verify_fixed_blob "${EXPECTED_FIXED_GH_AS_BLOB}" "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --image && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --image-root-fixtures && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --image-wait; }; check_fixed_root && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set ORION_IMAGE_RESOLVER_TOOL_SHA --env production --body "${RESOLVER_TOOL_SHA}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_IMAGE_RESOLVER_TOOL_SHA --env production)" = "${RESOLVER_TOOL_SHA}" && check_fixed_root; }'`，先由受信 pin root 独立验 root、CI 与 gh-as，再比对 resolver/checker/root guard 的固定 blob 和磁盘 SHA-256；登记前与回读后执行同一组检查，未登记 root 不得自证。
+- [x] `python3 scripts/deploy/test-image-run-record.py` 退出码 0；39/39 fixtures 通过，含安全 root 接受、symlink/非可信 owner/写权限拒绝，且拒绝时 record reader 未运行。
+- [x] `scripts/deploy/check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 退出码 0，36 项计划命令契约通过。
+- [x] `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests` 均退出码 0。
+- [x] RUN_ID `prd-95-test-20261109t083835z` 的本地 `scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh` 均退出码 0；image-record fixture 显示 39/39，33 个 integration groups 共 284 passed、0 failed、0 ignored，test-infra 资源清理。
 
-**Full-suite trigger:** T-2：镜像 resolver root 拒绝与最终登记。
+**Full-suite trigger:** T-2：本地 resolver trust-root 安全边界。
 
-**Dependencies:** PRD-101、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+**Dependencies:** PRD-101、DEP-02
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/resolve-image-release.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/resolve-image-record.py`、`scripts/deploy/test-image-run-record.py`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 镜像固定 root 最终更新到 PRD-95，登记与回读分别验证。
+**Docs and compatibility impact:** 说明本地 resolver 的 canonical 文件系统 root 所有权与写权限约束；record schema、Mega2 build interface 与远端配置不变。
 
 **Rollback mode:** revert
 
-**Migration and rollback:** N/A：非法 root 不查询、不发布。
+**Migration and rollback:** N/A：回退仅移除 resolver 文件系统 root 检查与对应 fixtures。
 
-**Security and privacy:** hostile CWD 不能获得凭证或替换身份工具。
+**Security and privacy:** hostile CWD 不得替换工具路径；不可由 root/当前用户可信控制的目录或 resolver 文件在读取 record 前拒绝。
 
-**Performance budget:** 有界本地 root 校验与一次 pin 更新。
+**Performance budget:** 每次调用只逐级 `lstat` 有界的 resolver 路径祖先，不增加网络或持久化操作。
 
 **Estimated scope:** S
 
@@ -6662,7 +6663,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=镜像 resolver root 拒绝与最终登记; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=1; prod-files=2; scope=S; deps=PRD-101,DEP-02,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-101; release=independent; split-from=PRD-89; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 image-record resolver 文件系统 trust root; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=4/8; landing=2; prod-files=0; scope=S; deps=PRD-101,DEP-02; writeset=序列化于 PRD-101; release=independent; split-from=PRD-89; exception=N/A`
 
 ### Task PRD-96: operations resolver root 拒绝与最终登记
 
@@ -7534,7 +7535,7 @@
 | PRD-92 | pin root checkout 与 expected SHA 拒绝未验证 | dirty/attached、missing/malformed/mismatch、Environment 交叉核对 | `operations/release.md` | `check-release-pins.sh --pin-root-checkout-fixtures` |
 | PRD-93 | 冒名工具与最终 pin 轮换未验证 | hostile CWD、说谎工具、外部 rotation、命令契约 | `operations/release.md` | `--pin-impersonation-fixtures`、`--command-contract`、`--legacy-rotation-fixtures`、旧 root 轮换 |
 | PRD-94 | fault sentinel 负例未验证 | ambient、missing/mismatched/wrong-RUN_ID sentinel | `operations/release.md` | `check-installer-install.sh --fault-sentinel-fixtures` 与零写入快照 |
-| PRD-95 | 镜像 resolver root 与最终 pin 未验证 | root 状态、hostile CWD、最终 SHA | `operations/release.md` | `--image-root-fixtures`、共享 root 校验、登记与回读 |
+| PRD-95 | 本地 resolver 文件系统 root 权限未验证 | canonical 祖先目录、owner/mode、symlink 与 hostile CWD | `operations/release.md` | image-record fixtures 验证安全 root 接受与不可信路径早期拒绝 |
 | PRD-96 | operations resolver root 与最终 pin 未验证 | root 状态、hostile CWD、最终 SHA | `operations/release.md` | `--operations-root-fixtures`、共享 root 校验、登记与回读 |
 | PRD-98 | online rehearsal 实现未验证 | A→B、health/ready、单 active 与失败停止 | `operations/cutover.md` | fake proxy/host 主流程 fixture，回滚由 PRD-104 验收 |
 | PRD-99 | online cutover 实现未验证 | 同候选 redeploy、caller、404/401、单 active | `operations/cutover.md` | fake proxy/host cutover fixture，不创建业务数据，恢复由 PRD-105 验收 |
@@ -7845,6 +7846,7 @@
 
 | 2026-11-09 07:31:43 UTC | PRD-89 本地 resolver root/path 验收 | 31 项 image-record fixture；command-contract 37；fmt、clippy、workspace test/build；RUN_ID `prd-89-test-20261109t071912z` 的本地 integration、collect/check evidence | 31/31 专属 fixture、37 项命令契约通过；fmt/clippy/test/build 退出码 0；integration 33 组共 284 passed、0 failed、0 ignored；三个 RUN_ID test-infra 根均 assert-cleaned，Compose 资源与 evidence 目录已清理 | 七条 AC 与四项 Verification 完成；仅本机/隔离 test infra，无 GitHub/远端/production；本地 `main` Libra 提交，不推送 |
 | 2026-11-09 07:59:01 UTC | PRD-101 本地 image-record integration aggregate | `bash -n scripts/ci/run-integration.sh`；`python3 scripts/deploy/test-image-run-record.py`；fmt、clippy、workspace test/build；RUN_ID `prd-101-test-20261109t074540z` 的本地 integration、collect/check evidence | 31/31 image-record fixture；fmt/clippy/test/build 退出码 0；integration 33 组共 284 passed、0 failed、0 ignored；`evidence ok` 与 `assert-cleaned` 通过 | 三条 AC、四项 Verification 完成；仅本机/隔离 test infra，无凭证、GitHub/远端/production 访问；artifact evidence 与临时资源已清理；本地 `main` Libra 提交，不推送 |
+| 2026-11-09 08:49:45 UTC | PRD-95 本地 resolver 文件系统 trust-root 守门 | `python3 scripts/deploy/test-image-run-record.py`（39）；command-contract（36）；fmt、clippy、workspace test/build；RUN_ID `prd-95-test-20261109t083835z` 的本地 integration、collect/check evidence | 39/39 image-record fixtures；全量静态/测试/build 门禁退出码 0；integration 33 组共 284 passed、0 failed、0 ignored；`evidence ok` 与 root/a/b `assert-cleaned` 均通过 | 六条 AC、四项 Verification 完成；仅本机/隔离 test infra，无凭证、GitHub/远端/production 访问；artifact evidence、Compose 资源及空临时目录已清理；本地 `main` Libra 提交，不推送 |
 
 ## 完成判据
 
