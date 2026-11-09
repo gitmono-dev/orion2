@@ -74,8 +74,12 @@ through the local repository protocol and verifies every member checksum and
 decrypted readback before reopening the in-memory freeze fixture.
 
 Invalid authentication, missing or modified `.complete`, member checksum
-failure, or readback mismatch keeps the fixture frozen and removes the partial
-backup. The 1 GiB value remains a logical byte count; no large body is created.
-This is a test fixture, not a production encryption or backup implementation.
+failure, or readback mismatch first keeps the PRD-14 fixture frozen and removes
+the current partial backup. The PRD-61 failure-recovery wrapper then restores
+that RUN_ID's listener/write/janitor admission and records one in-memory alert
+with a fixed reason code. Other RUN_IDs and completed backups remain untouched.
+The 1 GiB value remains a logical byte count; no large body is created. This is
+a test fixture, not a production encryption, backup, or alerting implementation.
 The local integration aggregate executes the fixture. See
-[PRD-14](../plan/plan-20261030-production-rollout.md#task-prd-14-本地合成加密备份与成功解冻).
+[PRD-14](../plan/plan-20261030-production-rollout.md#task-prd-14-本地合成加密备份与成功解冻)
+and [PRD-61](../plan/plan-20261030-production-rollout.md#task-prd-61-run_id-本地备份失败恢复与告警事件).

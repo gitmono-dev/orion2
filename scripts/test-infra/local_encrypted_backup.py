@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 from typing import Iterator
 
-from local_backup_freeze import FreezeSnapshot, LocalBackupFreeze
+from local_backup_freeze import BackupFailureAlert, FreezeSnapshot, LocalBackupFreeze
 from local_backup_repository import BackupRepositoryError, list_complete_backups, publish_backup
 
 
@@ -183,6 +183,41 @@ def _remove_partial_backup(repository: Path, backup_path: Path) -> None:
         shutil.rmtree(backup_path)
 
 
+def _validate_attempt_target(repository: Path, run_id: str, backup_id: str) -> Path:
+    if not isinstance(backup_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", backup_id):
+        raise LocalEncryptedBackupError("invalid-backup-id")
+    root = Path(repository)
+    try:
+        root_info = root.lstat()
+        canonical_root = root.resolve(strict=True)
+        run_root = root.parent
+        run_info = run_root.lstat()
+        canonical_run_root = run_root.resolve(strict=True)
+    except OSError as error:
+        raise LocalEncryptedBackupError("invalid-repository-root") from error
+    if (
+        not root.is_absolute()
+        or root.is_symlink()
+        or not stat.S_ISDIR(root_info.st_mode)
+        or canonical_root != root
+        or root.name != "backup-repository"
+        or run_root.name != run_id
+        or run_root.is_symlink()
+        or not stat.S_ISDIR(run_info.st_mode)
+        or canonical_run_root != run_root
+    ):
+        raise LocalEncryptedBackupError("repository-run-id-mismatch")
+
+    target = root / backup_id
+    try:
+        target.lstat()
+    except FileNotFoundError:
+        return target
+    except OSError as error:
+        raise LocalEncryptedBackupError("backup-target-unavailable") from error
+    raise LocalEncryptedBackupError("backup-id-already-exists")
+
+
 def create_encrypted_backup(
     freeze: LocalBackupFreeze,
     snapshot: FreezeSnapshot,
@@ -263,3 +298,40 @@ def create_encrypted_backup(
         if backup_path is not None:
             _remove_partial_backup(repository_path, backup_path)
         raise
+
+
+def attempt_encrypted_backup(
+    freeze: LocalBackupFreeze,
+    snapshot: FreezeSnapshot,
+    repository: Path,
+    run_id: str,
+    backup_id: str,
+    created_at: str,
+    members: dict[str, bytes],
+) -> EncryptedBackupResult | BackupFailureAlert:
+    """Run one local backup attempt and recover only its failed target on error."""
+
+    _validate_inputs(run_id, members)
+    if (
+        not isinstance(freeze, LocalBackupFreeze)
+        or not isinstance(snapshot, FreezeSnapshot)
+        or freeze.run_id != run_id
+        or snapshot.run_id != run_id
+    ):
+        raise LocalEncryptedBackupError("snapshot-run-id-mismatch")
+    freeze.validate_snapshot(snapshot)
+    repository_path = Path(repository)
+    _validate_attempt_target(repository_path, run_id, backup_id)
+
+    try:
+        return create_encrypted_backup(
+            freeze,
+            snapshot,
+            repository_path,
+            run_id,
+            backup_id,
+            created_at,
+            members,
+        )
+    except Exception:
+        return freeze.recover_after_failure(snapshot, repository_path, backup_id)

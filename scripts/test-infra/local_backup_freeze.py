@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import re
+import shutil
 import stat
 import threading
 import time
@@ -16,6 +17,8 @@ from pathlib import Path
 
 RUN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,48}$")
 ATTEMPT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+BACKUP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+BACKUP_FAILURE_REASON = "backup-failed"
 
 
 class BackupFreezeError(ValueError):
@@ -50,6 +53,13 @@ class FreezeStatus:
     in_flight_janitor: int
 
 
+@dataclass(frozen=True, slots=True)
+class BackupFailureAlert:
+    run_id: str
+    backup_id: str
+    reason_code: str
+
+
 class LocalBackupFreeze:
     """Model only the local admission, drain, and immutable snapshot boundary."""
 
@@ -69,18 +79,20 @@ class LocalBackupFreeze:
         self._db_watermark = 0
         self._attempt_sequences: dict[str, int] = {}
         self._snapshot: FreezeSnapshot | None = None
+        self._failure_alerts: list[BackupFailureAlert] = []
 
     def _begin(self, kind: str, attempt_id: str | None = None) -> Operation:
         with self._condition:
+            accepting_phase = self._phase in {"open", "complete", "recovered-after-failure"}
             if kind == "write":
                 allowed = (
-                    self._phase in {"open", "complete"}
+                    accepting_phase
                     and self._accepting_writes
                     and self._listener_open
                 )
                 if not allowed or not self._writer_pool_open:
                     raise BackupFreezeError("writes-frozen")
-            elif self._phase not in {"open", "complete"} or not self._accepting_janitor:
+            elif not accepting_phase or not self._accepting_janitor:
                 raise BackupFreezeError("janitor-frozen")
 
             self._next_ordinal += 1
@@ -157,6 +169,11 @@ class LocalBackupFreeze:
                 raise BackupFreezeError("snapshot-not-ready")
             return self._snapshot
 
+    @property
+    def failure_alerts(self) -> tuple[BackupFailureAlert, ...]:
+        with self._condition:
+            return tuple(self._failure_alerts)
+
     def validate_snapshot(self, snapshot: FreezeSnapshot) -> None:
         with self._condition:
             if not isinstance(snapshot, FreezeSnapshot) or snapshot.run_id != self.run_id:
@@ -222,6 +239,76 @@ class LocalBackupFreeze:
             self._listener_open = True
             self._writer_pool_open = True
             self._condition.notify_all()
+
+    def recover_after_failure(
+        self,
+        snapshot: FreezeSnapshot,
+        repository: Path,
+        backup_id: str,
+        reason_code: str = BACKUP_FAILURE_REASON,
+    ) -> BackupFailureAlert:
+        """Remove only this RUN_ID's failed attempt, then reopen local admission."""
+
+        self.validate_snapshot(snapshot)
+        if not isinstance(backup_id, str) or not BACKUP_ID_RE.fullmatch(backup_id):
+            raise BackupFreezeError("invalid-backup-id")
+        if reason_code != BACKUP_FAILURE_REASON:
+            raise BackupFreezeError("invalid-backup-failure-reason")
+
+        root = Path(repository)
+        try:
+            root_info = root.lstat()
+            canonical_root = root.resolve(strict=True)
+            run_root = root.parent
+            run_info = run_root.lstat()
+            canonical_run_root = run_root.resolve(strict=True)
+            if (
+                not root.is_absolute()
+                or root.is_symlink()
+                or not stat.S_ISDIR(root_info.st_mode)
+                or canonical_root != root
+                or root.name != "backup-repository"
+                or run_root.name != self.run_id
+                or run_root.is_symlink()
+                or not stat.S_ISDIR(run_info.st_mode)
+                or canonical_run_root != run_root
+            ):
+                raise OSError("invalid backup repository")
+
+            partial = root / backup_id
+            try:
+                partial_info = partial.lstat()
+            except FileNotFoundError:
+                partial_info = None
+            if partial_info is not None:
+                canonical_partial = partial.resolve(strict=True)
+                if (
+                    partial.is_symlink()
+                    or not stat.S_ISDIR(partial_info.st_mode)
+                    or canonical_partial != partial
+                    or canonical_partial.parent != canonical_root
+                ):
+                    raise OSError("invalid partial backup")
+                shutil.rmtree(partial)
+            if partial.exists() or partial.is_symlink():
+                raise OSError("partial backup remains")
+        except OSError as error:
+            raise BackupFreezeError("partial-backup-cleanup-failed") from error
+
+        alert = BackupFailureAlert(self.run_id, backup_id, BACKUP_FAILURE_REASON)
+        with self._condition:
+            if self._phase != "frozen" or self._snapshot is not snapshot:
+                raise BackupFreezeError("snapshot-not-frozen")
+            if self._active:
+                raise BackupFreezeError("operations-active-during-recovery")
+            self._phase = "recovered-after-failure"
+            self._accepting_writes = True
+            self._accepting_janitor = True
+            self._listener_open = True
+            self._writer_pool_open = True
+            self._failure_alerts.append(alert)
+            self._condition.notify_all()
+        return alert
 
     def freeze(self, logical_payload_bytes: int, timeout_seconds: float = 900.0) -> FreezeSnapshot:
         if (

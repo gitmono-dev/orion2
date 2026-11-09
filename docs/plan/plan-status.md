@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-09 15:05:13 UTC。
+最新同步：2026-11-09 15:42:00 UTC。
 
 ## 计划一览
 
@@ -30,6 +30,8 @@ PRD-36 已完成 RUN_ID Postgres/RustFS 合成来源身份 least-privilege smoke
 PRD-60 已重基线并完成本地合成 freeze fence 与一致性水位 fixture：7/7 专属测试通过；验证准入停止、在途 drain、DB watermark、逐 attempt committed sequence、超时 fail closed 与 1 GiB metadata-only 计量。最终 integration 33 组/284 passed、`evidence ok`、清理通过，Cargo fmt/Clippy/test/test-build 全通过。只运行本机和隔离测试依赖，无 GitHub/Actions/registry/production/远端操作。
 
 PRD-14 已完成本地合成加密备份与成功解冻：7/7 fixture 覆盖 AES-256-CTR/PBKDF2、独立 HMAC-SHA256、临时 key `0600`/argv 隔离、密文 readback、错误身份/篡改拒绝、marker/readback 失败保持冻结及清理。最终 RUN_ID `prd-14-final-20261109t1454z` 的 integration 为 33 targets/284 passed/0 failed/0 ignored；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；lifecycle、A/B isolation、`evidence ok`、六个 RUN_ID 清理与 Cargo fmt/Clippy/workspace test/test-build 均通过。仅本机/隔离测试环境，无 GitHub/Actions、production、registry 或远端访问。
+
+PRD-61 已完成 RUN_ID 本地备份失败恢复与告警事件：清理严格限定当前 RUN_ID/backup ID，成功清理后恢复 listener/writer pool/write/janitor 准入并仅记录 RUN_ID、backup ID、固定 reason code；清理失败则保持 frozen 且不产生 alert。10/10 加密备份 fixture、7/7 freeze fixture、33 项 command-contract、完整本地 integration 33 targets/284 passed、`evidence ok`、六个 RUN_ID cleanup 以及 Cargo fmt/Clippy/workspace test/test-build 全通过。本地缓存 Compose 镜像和隔离测试 namespace；无 GitHub/Actions、registry、production、远端或 Mega 数据访问。本地 `main` 签名单卡提交，不推送。
 
 ## 现行任务卡
 
@@ -172,7 +174,7 @@ PRD-14 已完成本地合成加密备份与成功解冻：7/7 fixture 覆盖 AES
 | PRD-36 | plan-20261030-production-rollout | done | complete | PRD-32、DEP-02 |
 | PRD-60 | plan-20261030-production-rollout | done | complete | PRD-32、PRD-36 |
 | PRD-14 | plan-20261030-production-rollout | done | complete | PRD-32、PRD-60 |
-| PRD-61 | plan-20261030-production-rollout | pending | 空 | PRD-14、DEP-PRD-01 |
+| PRD-61 | plan-20261030-production-rollout | done | complete | PRD-14 |
 | PRD-62 | plan-20261030-production-rollout | pending | 空 | PRD-61、DEP-02、DEP-PRD-01 |
 | PRD-23 | plan-20261030-production-rollout | pending | 空 | PRD-62、DEP-02、DEP-PRD-01 |
 | PRD-63 | plan-20261030-production-rollout | pending | 空 | PRD-23、PRD-74、DEP-PRD-01 |

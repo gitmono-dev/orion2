@@ -61,6 +61,19 @@ class LocalEncryptedBackupTests(unittest.TestCase):
             self.members,
         )
 
+    def _attempt(
+        self, backup_id: str = "fixture-attempt"
+    ) -> ENCRYPTED.EncryptedBackupResult | FREEZE.BackupFailureAlert:
+        return ENCRYPTED.attempt_encrypted_backup(
+            self.freeze,
+            self.snapshot,
+            self.repository,
+            self.run_id,
+            backup_id,
+            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            self.members,
+        )
+
     def test_complete_encrypted_backup_is_read_back_before_unfreeze(self) -> None:
         result = self._create()
         verified = REPOSITORY.list_complete_backups(self.repository, self.run_id)
@@ -191,8 +204,21 @@ class LocalEncryptedBackupTests(unittest.TestCase):
                 "2026-11-09T00:00:00Z",
                 {"empty.synthetic": b""},
             )
+        with self.assertRaisesRegex(ENCRYPTED.LocalEncryptedBackupError, "snapshot-run-id-mismatch"):
+            ENCRYPTED.attempt_encrypted_backup(
+                foreign,
+                self.snapshot,
+                self.repository,
+                self.run_id,
+                "foreign-run-attempt",
+                "2026-11-09T00:00:00Z",
+                self.members,
+            )
+        with self.assertRaisesRegex(ENCRYPTED.LocalEncryptedBackupError, "invalid-backup-id"):
+            self._attempt("../foreign")
         self.assertEqual(list(self.repository.iterdir()), [])
         self.assertEqual(self.freeze.status().phase, "frozen")
+        self.assertEqual(self.freeze.failure_alerts, ())
 
     def test_member_tamper_after_repository_check_prevents_unfreeze(self) -> None:
         original_list = ENCRYPTED.list_complete_backups
@@ -221,6 +247,124 @@ class LocalEncryptedBackupTests(unittest.TestCase):
         self.assertFalse(self.freeze.status().accepting_writes)
         self.assertEqual(list(self.repository.iterdir()), [])
         self.assertFalse(list(self.root.glob("**/.backup-key-*")))
+
+    def test_failure_before_publish_recovers_admission_and_records_one_redacted_alert(self) -> None:
+        secret_marker = "synthetic-secret-must-not-be-recorded"
+        with mock.patch.object(
+            ENCRYPTED,
+            "encrypt_member",
+            side_effect=ENCRYPTED.LocalEncryptedBackupError(secret_marker),
+        ):
+            alert = self._attempt("failed-before-publish")
+
+        self.assertIsInstance(alert, FREEZE.BackupFailureAlert)
+        self.assertEqual(
+            alert,
+            FREEZE.BackupFailureAlert(
+                self.run_id, "failed-before-publish", FREEZE.BACKUP_FAILURE_REASON
+            ),
+        )
+        self.assertNotIn(secret_marker, repr(alert))
+        self.assertEqual(self.freeze.failure_alerts, (alert,))
+        status = self.freeze.status()
+        self.assertEqual(status.phase, "recovered-after-failure")
+        self.assertTrue(status.accepting_writes)
+        self.assertTrue(status.accepting_janitor)
+        self.assertTrue(status.listener_open)
+        self.assertTrue(status.writer_pool_open)
+        self.assertEqual(list(self.repository.iterdir()), [])
+
+        write = self.freeze.begin_write("attempt-after-failure")
+        self.assertEqual(self.freeze.commit_write(write), 2)
+        janitor = self.freeze.begin_janitor_operation()
+        self.freeze.finish_janitor_operation(janitor)
+        self.assertEqual(self.freeze.failure_alerts, (alert,))
+
+    def test_post_publish_failure_cleans_only_current_attempt_and_isolates_run_ids(self) -> None:
+        neighbor = REPOSITORY.publish_backup(
+            self.repository,
+            self.run_id,
+            "completed-neighbor",
+            "daily",
+            "2026-11-09T00:00:00Z",
+            self.snapshot.db_watermark,
+            "synthetic-v1",
+            "test-neighbor-key",
+            {"neighbor.synthetic": b"completed synthetic neighbor"},
+        )
+
+        other_run_id = f"{self.run_id[:45].rstrip('-')}-b"
+        other_root = self.root / "other-root"
+        other_root.mkdir(mode=0o700)
+        other_repository = REPOSITORY.create_repository(other_root, other_run_id)
+        other_freeze = FREEZE.LocalBackupFreeze(other_run_id)
+        other_write = other_freeze.begin_write("attempt-b")
+        other_freeze.commit_write(other_write)
+        other_snapshot = other_freeze.freeze(LOGICAL_ONE_GIB)
+        other_result = ENCRYPTED.create_encrypted_backup(
+            other_freeze,
+            other_snapshot,
+            other_repository,
+            other_run_id,
+            "other-complete",
+            "2026-11-09T00:00:00Z",
+            {"other.synthetic": b"other RUN_ID completed backup"},
+        )
+        other_alerts_before = other_freeze.failure_alerts
+
+        # A same-ID completed backup belongs to an earlier attempt and must be preserved.
+        with self.assertRaisesRegex(ENCRYPTED.LocalEncryptedBackupError, "backup-id-already-exists"):
+            self._attempt("completed-neighbor")
+        self.assertTrue(neighbor.exists())
+        self.assertEqual(self.freeze.status().phase, "frozen")
+        self.assertEqual(self.freeze.failure_alerts, ())
+
+        original_publish = ENCRYPTED.publish_backup
+
+        def publish_then_fail(*args: object, **kwargs: object) -> Path:
+            published = original_publish(*args, **kwargs)
+            raise ENCRYPTED.LocalEncryptedBackupError("verification-failed-with-private-detail")
+
+        with mock.patch.object(ENCRYPTED, "publish_backup", side_effect=publish_then_fail):
+            alert = self._attempt("failed-after-publish")
+
+        self.assertIsInstance(alert, FREEZE.BackupFailureAlert)
+        self.assertEqual(self.freeze.failure_alerts, (alert,))
+        self.assertEqual(
+            [item["manifest"]["backup_id"] for item in REPOSITORY.list_complete_backups(self.repository, self.run_id)],
+            ["completed-neighbor"],
+        )
+        self.assertTrue(neighbor.exists())
+        self.assertEqual(self.freeze.status().phase, "recovered-after-failure")
+        self.assertFalse((self.repository / "failed-after-publish").exists())
+        self.assertEqual(other_freeze.status().phase, "complete")
+        self.assertEqual(other_freeze.failure_alerts, other_alerts_before)
+        self.assertTrue(other_result.path.exists())
+        self.assertEqual(
+            [item["manifest"]["backup_id"] for item in REPOSITORY.list_complete_backups(other_repository, other_run_id)],
+            ["other-complete"],
+        )
+
+    def test_partial_cleanup_failure_keeps_fixture_frozen_without_alert(self) -> None:
+        def leave_partial(*args: object, **kwargs: object) -> Path:
+            target = self.repository / "cleanup-fails"
+            target.mkdir(mode=0o700)
+            (target / ".complete").write_text("incomplete\n", encoding="ascii")
+            return target
+
+        with (
+            mock.patch.object(ENCRYPTED, "publish_backup", side_effect=leave_partial),
+            mock.patch.object(ENCRYPTED, "_remove_partial_backup"),
+            mock.patch.object(FREEZE.shutil, "rmtree", side_effect=PermissionError("injected cleanup failure")),
+        ):
+            with self.assertRaisesRegex(FREEZE.BackupFreezeError, "partial-backup-cleanup-failed"):
+                self._attempt("cleanup-fails")
+
+        self.assertTrue((self.repository / "cleanup-fails" / ".complete").exists())
+        self.assertEqual(self.freeze.status().phase, "frozen")
+        self.assertFalse(self.freeze.status().accepting_writes)
+        self.assertFalse(self.freeze.status().accepting_janitor)
+        self.assertEqual(self.freeze.failure_alerts, ())
 
 
 if __name__ == "__main__":
