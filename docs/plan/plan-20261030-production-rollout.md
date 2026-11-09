@@ -132,6 +132,7 @@
 | 2026-10-30 23:26:46 UTC | Codex 与 Claude R22 均 FAIL，执行 R23 修订 | 修正 cat-file/quoting 并以 shlex 与 bash -n 守门；PRD-95/96 改由受信 pin root 做 pre-pin 验证；PRD-49 与六张 staging 卡固定绝对工具路径并校验磁盘内容；拆分 G-03 谓词；隔离顺序改为 PRD-105 → PRD-100 → PRD-106 → PRD-97，最终 blob 重跑 isolation；补齐 PRD-103 ownership 与 PRD-16 writeset | PRD-95/96/49/107/104/24/17/100/106/97/16 修订，仍为一百零七卡，无 EX | 发布契约、实施顺序、全部依赖、粒度审计、矩阵、里程碑、状态视图与 review log |
 | 2026-10-30 23:50:57 UTC | Codex R23 FAIL、Claude R23 PASS，执行 R24 修订 | PRD-12/31/37-40 在每次 verifier/checker 调用前校验固定 blob、HEAD 与磁盘 SHA-256；resolver/install/staging root 绑定 out-of-band expected SHA；consumer 与 closeout 改由受信 pin root 验 fixed root 并核对内容；PRD-80 登记前比对 installer 内容；PRD-95/96 以守卫分组避免函数未定义；PRD-107 拆分混合 AC | PRD-12/31/37-40/49/95/96/107/80/18 修订，仍为一百零七卡，无 EX | 发布契约、授权命令、粒度审计、状态依赖、review log |
 | 2026-11-09 06:59:22 UTC | 用户确认当前无 production 环境，Orion2 是 Mega2 构建系统，并取消后续 Codex/Claude review | 将现行执行范围限定为本机/隔离测试环境，排除 GitHub Actions、远端 registry、production Environment、真实部署与推送；未完成卡逐卡按本地行为重基线。PRD-76 改为本地 image record；PRD-89 改为本地 resolver root/path 守门 | PRD-76、PRD-89 已重基线；其余未完成卡在执行前逐卡重基线 | 任务卡、状态视图、后续卡验收与依赖 |
+| 2026-11-09 07:35:38 UTC | PRD-101 本地 aggregate 重基线 | 将远端 selection/wait/state checker wiring 改为把本地 image-record fixture 纳入 `scripts/ci/run-integration.sh`，并要求失败传播与本地 evidence 收口 | PRD-101 适配为本地测试环境，依赖改为 PRD-89、DEP-02 | PRD-101、状态视图、integration runner 与运维说明 |
 
 ## 执行期指令（2026-11-09）
 
@@ -377,7 +378,7 @@
 | PRD-81 | implementation | 镜像 wait-created 状态 | revert | yes | yes | 2/8 | 2/8 | 1/2 | S | PRD-72、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-76 | N/A |
 | PRD-76 | implementation | 镜像 run 状态与记录 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-81、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-12 | N/A |
 | PRD-89 | implementation | 本地 image-record resolver 路径绑定 | revert | yes | yes | 7/8 | 2/8 | 2/0 | S | PRD-76、DEP-02 | 序列化 | independent | PRD-76 | N/A |
-| PRD-101 | implementation | 镜像 aggregate wiring | revert | yes | yes | 3/8 | 2/8 | 1/2 | S | PRD-89、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-89 | N/A |
+| PRD-101 | implementation | 本地 image-record integration aggregate | revert | yes | yes | 3/8 | 4/8 | 1/0 | S | PRD-89、DEP-02 | 序列化 | independent | PRD-89 | N/A |
 | PRD-95 | implementation | 镜像 resolver root 拒绝与最终登记 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-101、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-89 | N/A |
 | PRD-11 | implementation | 不可变镜像 | revert | yes | yes | 8/8 | 2/8 | 3/4 | M | PRD-95、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | N/A | N/A |
 | PRD-12 | release | digest 发布 | immutable-release | yes | yes | 7/12 | 3/12 | 3/3 | M | PRD-11、PRD-95、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | N/A | N/A |
@@ -6982,54 +6983,57 @@
 
 **Granularity:** `type=implementation; axis=online observe 实现; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-105,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-105; release=independent; split-from=PRD-50; exception=N/A`
 
-### Task PRD-101: 镜像 aggregate wiring
+### Task PRD-101: 本地 image record integration aggregate
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 独立交付镜像 checker 的 selection、wait、state aggregate wiring，不登记过渡 pin。
+**Description:** 将本地 image record 离线 fixture suite 接入统一的本机 integration runner，让常规测试环境验证自动包含 record/path 校验，且任一 fixture 失败都会使 aggregate 失败。
 
-**Out of scope:** 同 root/文件绑定由 PRD-89 承接；root 拒绝与最终 pin 由 PRD-95 承接。
+**Out of scope:** record schema/status 与 root/path 拒绝由 PRD-76/89 承接；本卡不构建或发布镜像，不访问 GitHub、远端 registry、credential、Environment 或 production。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 三类 aggregate 结果是独立动态谓词 | R20 G-03 审查 |
+| integration runner 用 `run_step` 统一传播离线检查失败 | `scripts/ci/run-integration.sh` 的 `run_step` |
+| 本地 image record suite 独立可执行，覆盖 record 与路径拒绝 | `scripts/deploy/test-image-run-record.py`，31/31 通过 |
 
 **Acceptance criteria:**
 
-- [ ] `--image` 的 selection 场景集合非零且包含空、多结果与唯一正例。
-- [ ] `--image` 的 wait 场景集合非零且分别包含 queued 与 in_progress。
-- [ ] `--image` 的 state 场景集合非零且包含 completed-success 正例与状态/记录拒绝。
+- [x] `run-integration.sh` 以唯一命名步骤 `image-record-fixtures` 调用本地 image-record suite。
+- [x] suite 返回非零时，integration runner 保留非零失败状态并以失败退出。
+- [x] suite 不读取 credential、不访问网络、GitHub、registry、Environment 或 production。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-resolvers.sh --image` 退出码 0，分别断言 selection、wait、state 三集合非零，随后实际执行 `scripts/deploy/check-release-resolvers.sh --image-wait` 验证独立 queued/in_progress 场景。
-- [ ] `bash -n scripts/deploy/resolve-image-release.sh scripts/deploy/check-release-resolvers.sh` 通过，aggregate 不读取真实 Environment，不以 selection 或 wait 替代 state。
+- [x] `bash -n scripts/ci/run-integration.sh` 退出码 0；静态确认 image-record suite 只接入一次并由 `run_step` 调用。
+- [x] `python3 scripts/deploy/test-image-run-record.py` 退出码 0，31/31 fixture 通过。
+- [x] `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests` 均退出码 0。
+- [x] RUN_ID `prd-101-test-20261109t074540z` 的本地 `scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh` 均退出码 0；image-record fixture 步骤显示 31/31，所有 33 个 integration groups 通过，test-infra 资源清理。
 
-**Full-suite trigger:** T-2：镜像 aggregate wiring。
+**Full-suite trigger:** T-4：修改 `scripts/ci/**` 的本地 image-record aggregate。
 
-**Dependencies:** PRD-89、DEP-02、DEP-PRD-04
+**Dependencies:** PRD-89、DEP-02
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/resolve-image-release.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 明确 aggregate 与独立 wait 都必须实际执行，不设置 resolver pin。
+**Docs and compatibility impact:** 运维说明列出本机 integration aggregate 会运行的 image-record fixture 步骤；不改变 record schema 或用户 API。
 
 **Rollback mode:** revert
 
-**Migration and rollback:** N/A：aggregate 缺场景即失败，不发布。
+**Migration and rollback:** N/A：回退仅移除 integration runner 中的本地 fixture 步骤。
 
-**Security and privacy:** 只使用离线 fake read，不读取凭证。
+**Security and privacy:** 仅执行本地 Python fixtures；不读取凭证，不访问远端服务。
 
-**Performance budget:** 有界 fixture 集合，不访问无界历史。
+**Performance budget:** 31 个离线用例；不增加 DB、object store 或网络请求。
 
 **Estimated scope:** S
 
@@ -7039,7 +7043,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=镜像 aggregate wiring; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-89,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-89; release=independent; split-from=PRD-89; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 image-record integration aggregate; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=4/8; landing=1; prod-files=0; scope=S; deps=PRD-89,DEP-02; writeset=local integration runner; release=independent; split-from=PRD-89; exception=N/A`
 
 ### Task PRD-102: operations aggregate wiring
 
@@ -7535,7 +7539,7 @@
 | PRD-98 | online rehearsal 实现未验证 | A→B、health/ready、单 active 与失败停止 | `operations/cutover.md` | fake proxy/host 主流程 fixture，回滚由 PRD-104 验收 |
 | PRD-99 | online cutover 实现未验证 | 同候选 redeploy、caller、404/401、单 active | `operations/cutover.md` | fake proxy/host cutover fixture，不创建业务数据，恢复由 PRD-105 验收 |
 | PRD-100 | online observe 实现未验证 | 首次备份、解冻、15 分钟/30 秒采样 | `operations/cutover.md` | 加速时钟、连续 ready 与提前结束/失败负例 |
-| PRD-101 | 镜像 aggregate wiring 未验证 | selection、wait、state 独立结果集 | `operations/release.md` | `--image`、`--image-wait` 实际调用，不登记 pin |
+| PRD-101 | 本地 image-record suite 未接入统一 aggregate | image-record fixture 步骤与失败传播 | `operations/release.md` | `run-integration.sh` 实际运行 31 项本地 fixture |
 | PRD-102 | operations aggregate wiring 未验证 | selection、wait、state 独立结果集 | `operations/release.md` | `--operations`、`--operations-wait` 实际调用，不登记 pin |
 | PRD-103 | 通用 root checkout 守门未验证 | clean detached、expected HEAD、owner/ancestor | `operations/release.md` | `check-release-pins.sh --generic-root-fixtures` 的正反例 |
 | PRD-104 | rehearsal 回滚终态未验证 | caller=A、candidate=stopped、namespace 保留 | `operations/cutover.md` | 回滚终态断言与 PRD-98 主流程重验 |
@@ -7840,6 +7844,7 @@
 
 
 | 2026-11-09 07:31:43 UTC | PRD-89 本地 resolver root/path 验收 | 31 项 image-record fixture；command-contract 37；fmt、clippy、workspace test/build；RUN_ID `prd-89-test-20261109t071912z` 的本地 integration、collect/check evidence | 31/31 专属 fixture、37 项命令契约通过；fmt/clippy/test/build 退出码 0；integration 33 组共 284 passed、0 failed、0 ignored；三个 RUN_ID test-infra 根均 assert-cleaned，Compose 资源与 evidence 目录已清理 | 七条 AC 与四项 Verification 完成；仅本机/隔离 test infra，无 GitHub/远端/production；本地 `main` Libra 提交，不推送 |
+| 2026-11-09 07:59:01 UTC | PRD-101 本地 image-record integration aggregate | `bash -n scripts/ci/run-integration.sh`；`python3 scripts/deploy/test-image-run-record.py`；fmt、clippy、workspace test/build；RUN_ID `prd-101-test-20261109t074540z` 的本地 integration、collect/check evidence | 31/31 image-record fixture；fmt/clippy/test/build 退出码 0；integration 33 组共 284 passed、0 failed、0 ignored；`evidence ok` 与 `assert-cleaned` 通过 | 三条 AC、四项 Verification 完成；仅本机/隔离 test infra，无凭证、GitHub/远端/production 访问；artifact evidence 与临时资源已清理；本地 `main` Libra 提交，不推送 |
 
 ## 完成判据
 

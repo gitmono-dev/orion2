@@ -42,6 +42,10 @@ and its source path before it reads a build record. The fixtures cover a hostile
 working directory and these path failures without network access or external
 commands.
 
+The local `scripts/ci/run-integration.sh` aggregate runs this suite as the
+`image-record-fixtures` step. Its exit status contributes to the aggregate
+result, so a fixture failure fails the integration run.
+
 ## Historical GitHub release tooling (not used by the current design)
 
 The material below documents tooling created by the superseded production
