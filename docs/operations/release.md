@@ -35,6 +35,13 @@ On success, stdout contains only the local `build_id`. A rejection exits 2 and
 prints one reason code to stderr. The offline fixture suite is
 `python3 scripts/deploy/test-image-run-record.py`.
 
+The fixture runner locates the resolver as a regular, non-symlink sibling of
+its own canonical script path. It does not use the current working directory
+to select the verifier. The resolver rejects a symlink entry point or a mismatch between `argv[0]`
+and its source path before it reads a build record. The fixtures cover a hostile
+working directory and these path failures without network access or external
+commands.
+
 ## Historical GitHub release tooling (not used by the current design)
 
 The material below documents tooling created by the superseded production

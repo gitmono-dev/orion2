@@ -8,6 +8,7 @@ import os
 import re
 import stat
 import sys
+from pathlib import Path
 
 
 MAX_RECORD_BYTES = 65_536
@@ -76,6 +77,29 @@ def reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 def reject_constant(_value: str) -> None:
     reject("record")
+
+
+def verify_entrypoint() -> None:
+    if not sys.argv or not sys.argv[0]:
+        reject("resolver")
+    invoked = Path(os.path.abspath(sys.argv[0]))
+    source = Path(os.path.abspath(__file__))
+    try:
+        invoked_info = invoked.lstat()
+        source_info = source.lstat()
+        if not stat.S_ISREG(invoked_info.st_mode) or stat.S_ISLNK(invoked_info.st_mode):
+            reject("resolver")
+        if not stat.S_ISREG(source_info.st_mode) or stat.S_ISLNK(source_info.st_mode):
+            reject("resolver")
+        if invoked.resolve(strict=True) != invoked or source.resolve(strict=True) != source:
+            reject("resolver")
+    except OSError:
+        reject("resolver")
+    if invoked != source or (invoked_info.st_dev, invoked_info.st_ino) != (
+        source_info.st_dev,
+        source_info.st_ino,
+    ):
+        reject("resolver")
 
 
 def read_record(path: str) -> dict[str, object]:
@@ -165,6 +189,7 @@ def validate_record(record: dict[str, object], candidate: str, release_head: str
 
 def main(argv: list[str]) -> int:
     try:
+        verify_entrypoint()
         candidate, release_head, path = parse_args(argv)
         record = read_record(path)
         build_id = validate_record(record, candidate, release_head)

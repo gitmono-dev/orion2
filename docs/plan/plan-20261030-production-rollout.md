@@ -8,6 +8,10 @@
 
 本文只规划任务，不宣称实现完成。生产发布、恢复与切换须在对应卡执行时另行确认当次授权和目标环境；计划编写不等于生产授权。
 
+## 当前执行范围（2026-11-09）
+
+用户已确认目前没有 production 环境，Orion2 是配合 mega2 的构建系统。当前执行限定为本机及隔离测试环境中的实现、fixture、构建和验证，不访问 GitHub/GitHub Actions、远端 registry、production Environment 或真实部署目标，也不推送远端。下文原始生产上线设计与远端 CI 记录保留为计划历史；它们不构成当前实施目标或验收门。每张未完成卡在开工前必须按当前代码和本地/测试环境重新界定行为、写集、依赖和验收；完成时只表示本地/测试验收完成，不表示生产已上线。每张卡仍在 `main` 上独立 Libra 提交。
+
 ### 适用范围
 
 - 正式进程启动、跨进程单实例、依赖 preflight、优雅停止和运行期故障语义。
@@ -127,6 +131,7 @@
 | 2026-10-30 22:43:35 UTC | Codex 与 Claude R21 均 FAIL，执行 R22 修订 | 新增 PRD-103 通用 root、PRD-104 回滚终态、PRD-105 失败恢复、PRD-106 隔离与 PRD-107 staging provenance；分离 installed verifier root；最终 pin 先验后写并补独立内容 SHA-256 | 新增 PRD-103 至 PRD-107；全计划一百零七卡 | 发布契约、全部依赖、粒度审计、矩阵、里程碑与状态视图 |
 | 2026-10-30 23:26:46 UTC | Codex 与 Claude R22 均 FAIL，执行 R23 修订 | 修正 cat-file/quoting 并以 shlex 与 bash -n 守门；PRD-95/96 改由受信 pin root 做 pre-pin 验证；PRD-49 与六张 staging 卡固定绝对工具路径并校验磁盘内容；拆分 G-03 谓词；隔离顺序改为 PRD-105 → PRD-100 → PRD-106 → PRD-97，最终 blob 重跑 isolation；补齐 PRD-103 ownership 与 PRD-16 writeset | PRD-95/96/49/107/104/24/17/100/106/97/16 修订，仍为一百零七卡，无 EX | 发布契约、实施顺序、全部依赖、粒度审计、矩阵、里程碑、状态视图与 review log |
 | 2026-10-30 23:50:57 UTC | Codex R23 FAIL、Claude R23 PASS，执行 R24 修订 | PRD-12/31/37-40 在每次 verifier/checker 调用前校验固定 blob、HEAD 与磁盘 SHA-256；resolver/install/staging root 绑定 out-of-band expected SHA；consumer 与 closeout 改由受信 pin root 验 fixed root 并核对内容；PRD-80 登记前比对 installer 内容；PRD-95/96 以守卫分组避免函数未定义；PRD-107 拆分混合 AC | PRD-12/31/37-40/49/95/96/107/80/18 修订，仍为一百零七卡，无 EX | 发布契约、授权命令、粒度审计、状态依赖、review log |
+| 2026-11-09 06:59:22 UTC | 用户确认当前无 production 环境，Orion2 是 Mega2 构建系统，并取消后续 Codex/Claude review | 将现行执行范围限定为本机/隔离测试环境，排除 GitHub Actions、远端 registry、production Environment、真实部署与推送；未完成卡逐卡按本地行为重基线。PRD-76 改为本地 image record；PRD-89 改为本地 resolver root/path 守门 | PRD-76、PRD-89 已重基线；其余未完成卡在执行前逐卡重基线 | 任务卡、状态视图、后续卡验收与依赖 |
 
 ## 执行期指令（2026-11-09）
 
@@ -371,7 +376,7 @@
 | PRD-72 | implementation | 镜像 run 选择 | revert | yes | yes | 8/8 | 2/8 | 1/2 | S | PRD-93、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-12 | N/A |
 | PRD-81 | implementation | 镜像 wait-created 状态 | revert | yes | yes | 2/8 | 2/8 | 1/2 | S | PRD-72、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-76 | N/A |
 | PRD-76 | implementation | 镜像 run 状态与记录 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-81、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-12 | N/A |
-| PRD-89 | implementation | 镜像 resolver 同 root 绑定 | revert | yes | yes | 7/8 | 2/8 | 1/2 | S | PRD-76、DEP-02、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-76 | N/A |
+| PRD-89 | implementation | 本地 image-record resolver 路径绑定 | revert | yes | yes | 7/8 | 2/8 | 2/0 | S | PRD-76、DEP-02 | 序列化 | independent | PRD-76 | N/A |
 | PRD-101 | implementation | 镜像 aggregate wiring | revert | yes | yes | 3/8 | 2/8 | 1/2 | S | PRD-89、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-89 | N/A |
 | PRD-95 | implementation | 镜像 resolver root 拒绝与最终登记 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-101、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-89 | N/A |
 | PRD-11 | implementation | 不可变镜像 | revert | yes | yes | 8/8 | 2/8 | 3/4 | M | PRD-95、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | N/A | N/A |
@@ -6191,58 +6196,62 @@
 
 **Granularity:** `type=implementation; axis=fixture-only fault guard; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=2; prod-files=3; scope=M; deps=PRD-85,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-85; release=independent; split-from=PRD-80; exception=N/A`
 
-### Task PRD-89: 镜像 resolver 同 root 绑定
+### Task PRD-89: 本地镜像记录 resolver 路径绑定
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 以 canonical `SCRIPT_DIR` 固定镜像 resolver 与 gh-as 的同 root 调用，验证 gh-as blob、gh-as 缺檔与 resolver 文件类型，不登记过渡 pin。
+**Description:** 将 image-record fixture runner 绑定到自身的 canonical 脚本目录，且让 resolver 拒绝经符号链接或 argv/source 路径不匹配执行，确保 hostile CWD 或同名脚本不能替换本地 record validator。
 
-**Out of scope:** aggregate wiring 由 PRD-101 承接；root 状态、hostile CWD 与最终登记由 PRD-95 承接。
+**Out of scope:** 本地 record schema 与状态校验由 PRD-76 承接；aggregate 由 PRD-101 重基线后承接；本卡不访问 GH、网络、registry、Environment 或 production，也不登记 pin。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 固定 resolver 若经 CWD 寻找 gh-as，会把受信查询交给调用者树中的 canary | PRD-76 resolver 与 R20 审查 |
+| fixture runner 从自身 canonical 路径解析同目录 resolver，拒绝缺失、非 regular 或 symlink sibling | `scripts/deploy/test-image-run-record.py` 的 `resolve_sibling` 与初始化守门 |
+| resolver 比较 `argv[0]` 与自身源文件路径/身份；symlink 入口和路径不匹配均在读取 record 前拒绝 | `scripts/deploy/resolve-image-record.py::verify_entrypoint`、对应两个 fixture |
+| hostile CWD 中的同名 resolver decoy 不替换脚本根中的 validator；resolver symlink 与 argv/source 路径不匹配均拒绝 | `test_invocation_ignores_hostile_current_directory`、resolver entrypoint fixtures |
 
 **Acceptance criteria:**
 
-- [ ] resolver 以 canonical `SCRIPT_DIR` 定位自身，不用 caller CWD 决定工具路径。
-- [ ] gh-as 以同一 root 的绝对路径执行。
-- [ ] 同 root gh-as 的实际 blob 等于授权 pin 对应 tree 中的 blob。
-- [ ] 同 root gh-as 缺檔在 GH 调用前拒绝。
-- [ ] resolver 缺檔在 GH 调用前拒绝。
-- [ ] resolver 非 regular file 在 GH 调用前拒绝。
-- [ ] resolver symlink 在 GH 调用前拒绝。
+- [x] fixture runner canonicalize 自身脚本路径，并且只从同一目录选取 regular、非 symlink resolver。
+- [x] fixture runner 经 symlink entrypoint 启动时拒绝执行。
+- [x] resolver 缺失、非 regular 或 symlink sibling 时，fixture runner 在执行前拒绝。
+- [x] hostile CWD 中的同名 decoy 不改变被执行的 resolver。
+- [x] resolver 经 symlink 调用或 `argv[0]` 与 source path 不匹配时，在读取 build record 前拒绝。
+- [x] 正常同目录调用仍返回匹配本地 record 的 build ID，既有 record 负例语义不变。
+- [x] 本卡运行不读取 credential、不调用 GH、网络、registry、Environment 或 production。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-resolvers.sh --image-file-fixtures` 退出码 0，分别验证 SCRIPT_DIR、绝对 gh-as、blob、gh-as 缺檔与 resolver 缺檔/非 regular/symlink；aggregate 与独立 wait 由 PRD-101 实际执行。
-- [ ] `bash -n scripts/deploy/resolve-image-release.sh scripts/deploy/check-release-resolvers.sh` 通过，静态检查 gh-as 为同 root 绝对路径，离线 fixture 不需要凭证。
+- [x] `python3 scripts/deploy/test-image-run-record.py` 退出码 0，31/31 fixture 通过；覆盖 canonical sibling resolver、runner symlink entrypoint、缺失/非 regular/symlink sibling、hostile CWD decoy、resolver symlink 和 argv/source 不匹配，以及既有 record 行为。
+- [x] fixture runner 与 resolver 的代码核查确认 path 拒绝发生在 record 读取前，且实现不含 GH、网络、credential 或外部命令调用；计划 command-contract 37 项通过。
+- [x] `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests` 均退出码 0。
+- [x] RUN_ID `prd-89-test-20261109t071912z` 的本地 `run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh` 均退出码 0；33 组 284 passed、0 failed、0 ignored，测试资源通过 assert-cleaned 并清理。
 
-**Full-suite trigger:** T-2：镜像 resolver 同 root 绑定。
+**Full-suite trigger:** T-2：本地 image-record resolver 路径绑定。
 
-**Dependencies:** PRD-76、DEP-02、DEP-PRD-01、DEP-PRD-04
+**Dependencies:** PRD-76、DEP-02
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/resolve-image-release.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/resolve-image-record.py`、`scripts/deploy/test-image-run-record.py`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 本卡不登记 pin；PRD-95 才确定最终镜像固定 root，run 选择与状态语义不变。
+**Docs and compatibility impact:** 文档说明本地 fixture runner 与 validator 的 root/path 约束；record schema 与状态语义不变，不涉及 GitHub 或生产配置。
 
 **Rollback mode:** revert
 
-**Migration and rollback:** N/A：root 或 blob 不符不查询、不发布、不下载。
+**Migration and rollback:** N/A：路径或文件类型不符时在读取前拒绝本地 record。
 
-**Security and privacy:** hostile CWD 不能替换身份工具或读取凭证。
+**Security and privacy:** hostile CWD 不能替换 resolver；symlink 或 `argv[0]`/source path 不匹配时在读取 record 前拒绝；不读取凭证。
 
-**Performance budget:** 本地路径与 blob 校验有界，不增加 run 查询次数。
+**Performance budget:** 只做有界本地路径校验，不增加文件读取或网络请求。
 
 **Estimated scope:** S
 
@@ -6252,7 +6261,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=镜像 resolver 同 root 绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-76,DEP-02,DEP-PRD-01,DEP-PRD-04; writeset=序列化于 PRD-76; release=independent; split-from=PRD-76; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 image-record resolver 路径绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=4/8; landing=1; prod-files=0; scope=S; deps=PRD-76,DEP-02; writeset=序列化于 PRD-76; release=independent; split-from=PRD-76; exception=N/A`
 
 ### Task PRD-90: operations resolver 同 root 绑定
 
@@ -7515,7 +7524,7 @@
 | PRD-86 | 外部锚定授权入口未验证 | 只读 wrapper、旧 root rotation helper、初始 pin | `operations/release.md` | 外部 HEAD/blob 核对、旧 root 登记回读、无 bootstrap/write 入口 |
 | PRD-87 | 五类凭证来源拒绝未验证 | unsealed file、pipe、symlink、directory、ambient credential | `operations/release.md` | `check-release-identity.sh --source-rejection-fixtures` 的读取前 canary |
 | PRD-88 | fixture 正例与目标 root 拒绝未验证 | 临时 RUN_ID root、sentinel、staging/生产/默认根 | `operations/release.md` | `check-installer-install.sh --fault-guard-fixtures` 与零写入快照 |
-| PRD-89 | 镜像 resolver 同 root 与文件类型未验证 | SCRIPT_DIR、absolute gh-as、blob、gh-as/resolver file | `operations/release.md` | `--image-file-fixtures`，不登记 pin |
+| PRD-89 | 本地 image-record fixture runner 的 resolver root/path 未验证 | canonical script root、同目录 regular sibling、hostile CWD、symlink entrypoint | `operations/release.md` | 31 项离线 Python fixture，不访问网络或凭证 |
 | PRD-90 | operations resolver 同 root 与文件类型未验证 | SCRIPT_DIR、absolute gh-as、blob、gh-as/resolver file | `operations/release.md` | `--operations-file-fixtures`，不登记 pin |
 | PRD-91 | pin root 路径与权限拒绝未验证 | 相对/symlink/caller root、owner/mode、父目录 | `operations/release.md` | `check-release-pins.sh --pin-root-path-fixtures` 与 GH 前 canary |
 | PRD-92 | pin root checkout 与 expected SHA 拒绝未验证 | dirty/attached、missing/malformed/mismatch、Environment 交叉核对 | `operations/release.md` | `check-release-pins.sh --pin-root-checkout-fixtures` |
@@ -7829,12 +7838,15 @@
 | 2026-11-08 00:08:10 UTC | PRD-81 第七轮实现审查的处置 | 实现差异第七轮三项审查均以 medium 推理强度运行，所见差异逐字节相同：checker 的等待用例与 release.md `01a1b872-2dbc-7ab1-a816-bafb4dc59fda`、checker 的其余部分与变异 `01a1b872-819c-77d2-a6ba-f30c5d7ad73c`、计划文本 `01a1b872-d5f3-75c1-9c8d-aab1665dae1e`。00:08:10 UTC 删除各审查的临时目录与审查期间建立的 6 个空 `.tmp*` 目录，其名称另存于仓库外的列表 | 三项审查均 PASS，共提出 1 项 P3。checker 等待用例与 release.md 的审查无发现，确认 23:37:20 行所记的修改改正了上一轮的 P3：等待用例的每份清单都由 `emit` 补足至 20 个 run，release.md 该句与 `wait_case` 的注释已把比对限于该例自己的 run，两种模式的输出与修改前逐字节相同。checker 其余部分与变异的审查无发现，确认 checker 只改两行注释，新注释不改变两种模式先对 checker 自身运行的检查，23:00:29 行所记两轮变异的结果仍适用。计划文本的审查提出：23:55:00 行称各步的输出行除 clippy 报告的一行耗时外均与 23:19:01 行的门禁相同，此说不实，完整的步骤记录中构建另有耗时之差，workspace、黑盒与 integration 的记录有耗时与测试先后顺序之差，integration 的记录还含本次的 RUN_ID、临时目录名与 fixture 提交的哈希。经核对属实：门禁后核对比较的只是从各步记录摘出的行，integration 的记录另有请求标识之差。checker 其余部分与变异的审查按提示比较的也只是摘出的行，其所称只有 clippy 的耗时不同，同样只适用于这些行 | 修改：删去 23:55:00 行的这句；该行另写明 integration 各测试二进制与各 fixture 的计数、`case_counts.json` 各组的计数均与 23:19:01 行的门禁相同，二者分别有仓库外逐字节相同的 integration 计数摘录与 `case_counts.json` 副本为据。本轮只修改计划与 plan-status 的文本，checker、release.md、resolver 与仓库外的变异脚本均未修改，故未重跑两种模式、变异与完整门禁，23:55:00 行的门禁仍是本卡 Current evidence 所引的门禁；读取计划文件的 command contract 与 legacy rotation 两步由其后的文件门禁对最终文本重跑 |
 | 2026-11-08 00:49:56 UTC | PRD-81 实现提交的审查与精确 CI | 实现差异审查 Codex 共 24 次，均以 medium 推理强度运行：首轮 `01a1b791-1c63-7d03-85e4-60884e3632f1`、`01a1b791-8ea7-7193-9cee-9756e76f5f57`、`01a1b791-e192-76d2-9bea-8b828d91cad0`；第二轮 `01a1b79f-e6fc-7691-9488-d236d372f341`、`01a1b7a0-3a13-75b2-ab45-7872aee3ab2e`、`01a1b7a0-8cae-7931-b826-08e2d207a0c4`、`01a1b7a0-df42-7230-bb83-b2a6b98e3514`；第三轮 `01a1b7d1-fa93-7e92-9a40-0785c1c491e1`、`01a1b7d2-50c8-71e0-9817-3dcfa26fc2cb`、`01a1b7d2-a71d-7303-8e8d-5ba94a6ad4b3`、`01a1b7d2-fd3f-7242-9139-008de9a85d57`；第四轮 `01a1b7fa-9ad8-7261-aa53-851831d01872`、`01a1b7fa-f097-7a82-b51a-858e2955bafa`、`01a1b7fb-47c5-79a0-9f3c-236490360273`；第五轮 `01a1b829-c1fb-7861-8bf8-b4235131a58f`、`01a1b82a-17f8-7953-9d1e-26350562a8a2`、`01a1b82a-6e26-7003-b2a6-3d7be8008d7f`；第六轮 `01a1b855-7c3a-7042-8047-c9fc49b60c16`、`01a1b855-d244-73d0-b7ca-7daae95eb638`、`01a1b856-296f-7281-8e4b-c4b1b297faa7`；第七轮 `01a1b872-2dbc-7ab1-a816-bafb4dc59fda`、`01a1b872-819c-77d2-a6ba-f30c5d7ad73c`、`01a1b872-d5f3-75c1-9c8d-aab1665dae1e`；第八轮 `01a1b881-b73b-70e1-b6f8-48d2f5ef618e`；[CI run 42429377397](https://github.com/gitmono-dev/orion2/actions/runs/42429377397) | 首轮分为 resolver 与 release.md、checker、计划文本三项；第二、三轮把 checker 再分为等待用例与其余部分及变异两项，共四项；resolver 自首轮起未再修改，第四至第七轮把 release.md 并入 checker 的等待用例，与 checker 的其余部分及变异、计划文本共三项，resolver 在等待与状态处理上是否仍有未被用例发现的错误由 checker 的其余部分及变异一项兼查；第八轮之前只修改了计划与 plan-status 的文本，只审查计划文本；各轮按此顺序列出。首轮 checker 的审查因输出长度上限而中止，无结论，第二轮把 checker 拆为两项重做；其余 23 次均 PASS，各轮均无 P0、P1 或 P2。首轮至第七轮依次提出 4、6、3、2、5、1、1 项 P3 与 2、1、1、1、1、0、0 个开放问题，其中 gh 是否把并发组中排队的 run 列为 `pending` 一问在首轮至第三轮各提出一次。第四轮的开放问题未记于 22:15:32 行，于此补记：checker 的其余部分与变异的审查注明它未运行 checker，其所称会存活的变异只凭阅读用例清单与自测 `select_run` 得出；该轮把此变异加入变异脚本，结果为它在新增的 older-completed-run-ignored 用例失败、只运行 `--image-selection` 时存活，见 22:15:32 行。其余各项的处置与未修改者的原因均见 20:02:53、20:31:28、21:24:07、22:15:32、23:00:29、23:37:20 与 00:08:10 行。第八轮计划文本 PASS，无发现。签名提交 `1d21214d54d40a00d0fa64f7977bded363c13773` 于 00:21:16–00:21:24 UTC 推送，其完整差异与第八轮审查所见逐字节相同；该 SHA 唯一 `orion2 CI` main push run、唯一 `pt01` job 及全部 21 个步骤均 completed/success | PRD-81 改为 done / complete，两条验收已勾选。各轮审查 ID 按各行所述于此登记；第八轮审查在 00:08:10 行之后、提交之前，CI 在提交之后，故补记于此；该审查的临时目录与其间建立的 2 个空 `.tmp*` 目录于 00:20:38 UTC 删除，其名称另存于仓库外的列表。审查沙箱无网络，CI 事实由本机 `gh` 只读查询核对：仓库外的 watcher 于 00:49:31 UTC 判定通过，其通过条件为该 SHA 只有一个 run、该 run 是 main 上 `orion2 CI` 的 push run，run 与各 job 的结论均为 success 且各步骤均成功，完成后再查一次 run 清单仍只有该 run；00:49:52–00:49:56 UTC 另以 `gh run view` 与 `gh run list --commit` 只读复核，该 SHA 只有这一个 run，其唯一 job 名为 `pt01`，21 个步骤均成功，run 创建于 00:21:26Z、更新于 00:49:21Z。CI 尚不运行 `check-release-resolvers.sh`，本卡的 fixture、变异与门禁事实均来自本地运行。本收口提交的审查与精确 CI 由下一张卡补记 |
 
+
+| 2026-11-09 07:31:43 UTC | PRD-89 本地 resolver root/path 验收 | 31 项 image-record fixture；command-contract 37；fmt、clippy、workspace test/build；RUN_ID `prd-89-test-20261109t071912z` 的本地 integration、collect/check evidence | 31/31 专属 fixture、37 项命令契约通过；fmt/clippy/test/build 退出码 0；integration 33 组共 284 passed、0 failed、0 ignored；三个 RUN_ID test-infra 根均 assert-cleaned，Compose 资源与 evidence 目录已清理 | 七条 AC 与四项 Verification 完成；仅本机/隔离 test infra，无 GitHub/远端/production；本地 `main` Libra 提交，不推送 |
+
 ## 完成判据
 
 - [ ] 所有任务卡满足 `G-*`，粒度审计表已填。
 - [ ] 所有非 `DEFER-*` 任务为 `Lifecycle=done` 且 `Acceptance=complete`。
 - [ ] 每张卡的 `Verification` 已运行，结果写在「实施证据汇总」。
-- [ ] 收口全量已跑：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`。适用的 ignored 集成测试由 CI integration 证明 `passed >= 1` 且 `failed = 0`。
+- [ ] 收口全量已在本机/隔离测试环境运行：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`。适用的 ignored 集成测试由本地 `scripts/ci/run-integration.sh` 证明 `passed >= 1` 且 `failed = 0`；不依赖 GitHub Actions。
 - [ ] 全量或集成暴露的失败已修复，或已用基线复现登记为既有失败。
 - [ ] 必要的 API、运维文档和 snapshot 已更新。
 - [ ] 每张卡的 `Rollback mode` 已验证，或写明为何不能在本环境验证。

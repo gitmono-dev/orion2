@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import importlib.util
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,13 +16,45 @@ import unittest
 from pathlib import Path
 
 
-RESOLVER = Path(__file__).with_name("resolve-image-record.py")
+def resolve_sibling(root: Path, name: str) -> Path | None:
+    root_path = Path(os.path.abspath(root))
+    try:
+        if root_path.resolve(strict=True) != root_path:
+            return None
+        candidate = root_path / name
+        info = candidate.lstat()
+        if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            return None
+        resolved = candidate.resolve(strict=True)
+    except OSError:
+        return None
+    if resolved != candidate or resolved.parent != root_path:
+        return None
+    return resolved
+
+
+TEST_SCRIPT = Path(os.path.abspath(__file__))
+try:
+    test_script_info = TEST_SCRIPT.lstat()
+except OSError as error:
+    raise RuntimeError("test script path is unavailable") from error
+if (
+    not stat.S_ISREG(test_script_info.st_mode)
+    or stat.S_ISLNK(test_script_info.st_mode)
+    or TEST_SCRIPT.resolve(strict=True) != TEST_SCRIPT
+):
+    raise RuntimeError("test script path is not canonical")
+SCRIPT_ROOT = TEST_SCRIPT.parent
+RESOLVER = resolve_sibling(SCRIPT_ROOT, "resolve-image-record.py")
+if RESOLVER is None:
+    raise RuntimeError("image record resolver is missing from the test script root")
 CANDIDATE = "a" * 40
 RELEASE_HEAD = "b" * 40
 SPEC = importlib.util.spec_from_file_location("resolve_image_record", RESOLVER)
 if SPEC is None or SPEC.loader is None:
     raise RuntimeError("could not load image record resolver")
 RESOLVER_MODULE = importlib.util.module_from_spec(SPEC)
+sys.dont_write_bytecode = True
 SPEC.loader.exec_module(RESOLVER_MODULE)
 
 
@@ -60,11 +93,13 @@ class ImageRunRecordTests(unittest.TestCase):
         *args: str,
         candidate: str = CANDIDATE,
         release_head: str = RELEASE_HEAD,
+        script: Path = RESOLVER,
+        cwd: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
                 sys.executable,
-                str(RESOLVER),
+                str(script),
                 "--completed-success",
                 "--candidate",
                 candidate,
@@ -77,6 +112,7 @@ class ImageRunRecordTests(unittest.TestCase):
             check=False,
             capture_output=True,
             text=True,
+            cwd=cwd,
         )
 
     def test_completed_success_returns_build_id_only(self) -> None:
@@ -84,6 +120,63 @@ class ImageRunRecordTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "local-build-20261109-01\n")
         self.assertEqual(result.stderr, "")
+
+    def test_resolver_is_resolved_from_the_test_script_root(self) -> None:
+        self.assertEqual(RESOLVER.parent, SCRIPT_ROOT)
+        self.assertEqual(resolve_sibling(SCRIPT_ROOT, RESOLVER.name), RESOLVER)
+
+    def test_fixture_runner_rejects_symlink_entrypoint(self) -> None:
+        symlink = self.root / "test-image-run-record.py"
+        symlink.symlink_to(TEST_SCRIPT)
+        result = subprocess.run(
+            [sys.executable, str(symlink)],
+            check=False,
+            capture_output=True,
+            text=True,
+            cwd=self.root,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("test script path is not canonical", result.stderr)
+
+    def test_sibling_lookup_rejects_missing_resolver(self) -> None:
+        self.assertIsNone(resolve_sibling(self.root, "missing-resolver.py"))
+
+    def test_sibling_lookup_rejects_non_regular_resolver(self) -> None:
+        resolver = self.root / "resolve-image-record.py"
+        resolver.mkdir()
+        self.assertIsNone(resolve_sibling(self.root, resolver.name))
+
+    def test_sibling_lookup_rejects_symlink_resolver(self) -> None:
+        resolver = self.root / "resolve-image-record.py"
+        resolver.symlink_to(RESOLVER)
+        self.assertIsNone(resolve_sibling(self.root, resolver.name))
+
+    def test_invocation_ignores_hostile_current_directory(self) -> None:
+        hostile = self.root / "hostile"
+        decoy = hostile / "scripts" / "deploy" / RESOLVER.name
+        decoy.parent.mkdir(parents=True)
+        decoy.write_text("raise SystemExit(91)\n", encoding="utf-8")
+        decoy.chmod(0o400)
+        result = self.invoke(cwd=hostile)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "local-build-20261109-01\n")
+        self.assertEqual(result.stderr, "")
+
+    def test_invocation_rejects_symlink_entrypoint(self) -> None:
+        symlink = self.root / "resolver-link.py"
+        symlink.symlink_to(RESOLVER)
+        result = self.invoke(script=symlink)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "image record resolution rejected: resolver\n")
+
+    def test_resolver_rejects_mismatched_entrypoint_path(self) -> None:
+        alternate = self.root / "alternate-resolver.py"
+        with patch.object(RESOLVER_MODULE.sys, "argv", [str(alternate)]):
+            with self.assertRaises(RESOLVER_MODULE.Rejected) as error:
+                RESOLVER_MODULE.verify_entrypoint()
+        self.assertEqual(error.exception.reason, "resolver")
 
     def test_rejects_running_status(self) -> None:
         self.write_record(record(status="in_progress"))
