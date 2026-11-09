@@ -176,6 +176,8 @@
 | 2026-11-09 18:46:20 UTC | PRD-63 本地验收完成 | 10/10 专属 fake-clock/counter/callback fixture、33 项 command-contract、Python/shell syntax、17 项文档相对链接、完整 integration/evidence/cleanup、workspace T-5 gates | 33 组 284 passed、0 failed、0 ignored；`evidence ok`；1 GiB 本地 RTO 22.027 秒；八项 AC 与三项 Verification 全部通过 | PRD-63 in-progress → done/complete；仅本地 RUN_ID synthetic fixture，无 systemd、Alertmanager、网络、production 或远端访问；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-09 18:51:06 UTC | PRD-73 按使用者确认的构建系统边界重基线 | 将 GitHub Actions `workflow_dispatch` run selection 改为 `scripts/test-infra` 中纯内存合成记录快照的 component/final 唯一选择 fixture；依赖移除 DEP-02、DEP-PRD-04，不再修改 release/deploy 生产路径 | PRD-73 保持 in-progress/空，等待本地 fixture、integration 与 Cargo T-4 验收 | PRD-73、任务矩阵、验证矩阵、run-integration.sh、plan-status |
 | 2026-11-09 19:40:15 UTC | PRD-73 本地验收完成 | 12/12 operations selector fixture、33 项 command-contract、Python/shell syntax、完整 integration/evidence/cleanup、workspace T-4 gates | RUN_ID `prd-73-final-20261109t191927z`：33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB local restore RTO 35.636 秒；主与五个派生 RUN_ID cleanup 通过 | PRD-73 八项 AC、三项 Verification 完成并设为 done/complete；仅内存合成快照与本机隔离测试环境，不访问 GitHub/Actions、network、registry、production 或远端；本地 `main` 单卡签名提交，不推送 |
+| 2026-11-09 19:42:14 UTC | PRD-82 按使用者确认的构建系统边界重基线 | 将 GitHub queued/in_progress run wait 改为本地合成 operations `queued`/`running` 状态的独立有限快照等待；依赖移除 DEP-02、DEP-PRD-04，不新增 release resolver 或生产路径 | PRD-82 保持 in-progress/空，等待本地 fixture、integration 与 Cargo T-4 验收 | PRD-82、任务矩阵、验证矩阵、run-integration.sh、plan-status |
+| 2026-11-09 20:05:42 UTC | PRD-82 本地验收完成 | 12/12 有界 operations wait fixture、33 项 command-contract、Python/shell syntax、完整本地 integration/evidence/cleanup、workspace T-4 gates | RUN_ID `prd-82-final-20261109t194429z`：33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB local restore RTO 35.279 秒；主与五个派生 RUN_ID cleanup 通过；Cargo fmt、Clippy、workspace tests 与 test-target build 全通过 | PRD-82 八项 AC、三项 Verification 完成并设为 done/complete；仅本地合成快照与隔离测试环境，无 GitHub/Actions、network、registry、production 或远端操作；本地 `main` 单卡签名提交，不推送 |
 
 ## 已决议设计决策
 
@@ -417,7 +419,7 @@
 | PRD-23 | implementation | RUN_ID 本地合成 1 GiB 恢复与 RTO | compensating | yes | yes | 7/7 | 3/3 | 1/0 | M | PRD-62 | 序列化 | independent | PRD-14 | N/A |
 | PRD-63 | implementation | RUN_ID 本地维护静默与告警失败继续备份 | revert | yes | yes | 8/8 | 3/3 | 1/0 | S | PRD-23、PRD-74 | local-backup-maintenance-fixture | independent | PRD-28 | N/A |
 | PRD-73 | implementation | 本地合成 operations 选择 fixture | revert | yes | yes | 8/8 | 3/8 | 2/0 | S | PRD-63 | local-operations-run-selection | independent | PRD-37 | N/A |
-| PRD-82 | implementation | operations wait-created 状态 | revert | yes | yes | 2/8 | 2/8 | 1/2 | S | PRD-73、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-77 | N/A |
+| PRD-82 | implementation | 本地合成 operations queued/running 有界等待 fixture | revert | yes | yes | 8/8 | 3/8 | 2/0 | S | PRD-73 | local-operations-wait-fixture | independent | PRD-77 | N/A |
 | PRD-77 | implementation | operations run 状态与记录 | revert | yes | yes | 8/8 | 3/8 | 2/3 | S | PRD-82、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-37 | N/A |
 | PRD-90 | implementation | operations resolver 同 root 绑定 | revert | yes | yes | 7/8 | 2/8 | 1/2 | S | PRD-77、DEP-02、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-77 | N/A |
 | PRD-102 | implementation | operations aggregate wiring | revert | yes | yes | 3/8 | 2/8 | 1/2 | S | PRD-90、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-90 | N/A |
@@ -5267,53 +5269,62 @@
 
 **Granularity:** `type=implementation; axis=本地合成 operations 記錄的唯一選擇; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-63; writeset=local-operations-run-selection; release=independent; split-from=PRD-37; exception=N/A`
 
-### Task PRD-82: operations wait-created 状态
+### Task PRD-82: 本地合成 operations queued/running 有界等待 fixture
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 为 operations resolver 的 `--wait-created` 分别验证 queued 与 in_progress 的有界等待，不把两种状态合并为一个成功结果。
+**Description:** 扩展 PRD-73 的本地合成 operations 记录，新增 `queued`、`running`、`completed` 状态等待 fixture。对 `queued` 与 `running` 分别从预先提供的最多 24 份内存快照中等待唯一匹配记录；只有观察到请求的确切状态才返回 operation ID，两个状态均不表示 completed 或成功。等待使用有限快照，不睡眠、不轮询服务。
 
-**Out of scope:** component/final 唯一选择由 PRD-73 承接；completed-success 与记录校验由 PRD-77 承接；镜像等待由 PRD-81 承接。
+**Out of scope:** 不新增部署 resolver 或修改 release path；不连接 GitHub、Actions、network、registry、production 或外部服务；不读取凭证或下载 artifact。唯一记录选择由已完成的 PRD-73 承接；completed 结果与后续本地 build-record 校验由 PRD-77 重基线承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| queued 与 in_progress 是两个独立可观察的等待行为 | PRD-73 的 component/final 唯一 run 选择 |
+| 原计划的 GitHub queued/in_progress run wait 不属于目前构建系统设计或执行环境 | 使用者确认 Orion2 配合 Mega2 构建、没有 production 环境；执行范围记录于本文件开头 |
+| 本地唯一 operations 记录选择已有明确输入与 fail-closed 行为，可为状态等待 fixture 提供独立匹配基线 | PRD-73 `local_operations_run_selection.py`、12/12 focused tests 与最终本地 integration 证据 |
+| 两种状态必须分别观察，不能互相替代，也不能当作完成状态 | 本卡通过有限合成快照独立验证 `queued` 与 `running` 的状态过滤与 operation ID 绑定 |
 
 **Acceptance criteria:**
 
-- [ ] queued fixture 在有界等待后出现唯一匹配 run，再核对其身份，不直接当作 completed/success。
-- [ ] in_progress fixture 在有界等待后出现唯一匹配 run，再核对其身份，不直接当作 completed/success。
+- [x] `queued` 等待在有限快照中只于出现唯一匹配 `queued` 记录后返回其 operation ID。
+- [x] `running` 等待在有限快照中只于出现唯一匹配 `running` 记录后返回其 operation ID。
+- [x] `queued` 目标不会把 `running` 或 `completed` 记录当作匹配结果。
+- [x] `running` 目标不会把 `queued` 或 `completed` 记录当作匹配结果。
+- [x] 同一轮出现多个完全匹配记录时 fail-closed，即使其 ID 相同也不得任取。
+- [x] 请求 source/head 与记录不符、非本地 origin 或 malformed title 均不能满足等待。
+- [x] 匹配记录的 operation ID 非 1..=9223372036854775807 整数（含 bool、零、负数、字符串与超出上限）时 fail-closed。
+- [x] 最多 24 份快照耗尽仍无唯一目标状态时以稳定 timeout 失败结束；不 sleep、不轮询外部服务。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-resolvers.sh --operations-wait && scripts/deploy/check-release-resolvers.sh --operations-selection && scripts/deploy/check-release-resolvers.sh --image` 全部退出码 0，分别证明两种等待状态，重验唯一选择并防止镜像 resolver 回归。
-- [ ] `bash -n scripts/deploy/resolve-operations-run.sh scripts/deploy/check-release-resolvers.sh` 通过，等待次数与 timeout 均有界。
+- [x] `python3 scripts/test-infra/test_local_operations_wait.py` 退出码 0，分别覆盖 queued/running 正例、状态互斥、completed 拒绝、重复匹配、身份与 ID 拒绝及有界耗尽。
+- [x] `python3 -m py_compile scripts/test-infra/local_operations_run_selection.py scripts/test-infra/local_operations_wait.py scripts/test-infra/test_local_operations_wait.py`、`bash -n scripts/ci/run-integration.sh`、plan command-contract 与 `libra diff --check` 通过；fixture 接入本地 integration aggregate。
+- [x] T-4 本地门通过：workspace fmt、Clippy、`.env.test` workspace tests、test-target build、完整本地 integration/evidence/cleanup；不得访问网络或外部服务。
 
-**Full-suite trigger:** T-2：operations wait-created 状态。
+**Full-suite trigger:** T-4：扩展 `scripts/test-infra` 并接入 `scripts/ci`。
 
-**Dependencies:** PRD-73、DEP-02、DEP-PRD-04
+**Dependencies:** PRD-73
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/resolve-operations-run.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/local_operations_run_selection.py`、`scripts/test-infra/local_operations_wait.py`、`scripts/test-infra/test_local_operations_wait.py`、`scripts/ci/run-integration.sh`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 发布说明分别列出 queued 与 in_progress 的等待语义，不合并为 completed-success。
+**Docs and compatibility impact:** N/A：纯测试 fixture，不改公开 API、release 操作或生产/部署行为。
 
 **Rollback mode:** revert
 
-**Migration and rollback:** N/A：等待失败或超时均不发布，不修改 run。
+**Migration and rollback:** N/A：fixture 只读内存合成快照，不创建外部或持久状态。
 
-**Security and privacy:** 仅使用 DEP-PRD-04 只读查询，不输出 token 或私有地址。
+**Security and privacy:** 不使用 token、私有地址、production 数据或外部 URL；全部输入为合成记录。
 
-**Performance budget:** 每种状态都有独立有界轮询和确定超时，不无限等待。
+**Performance budget:** 最多检查 24 份预载快照，不 sleep；测试在 1 秒内完成。
 
 **Estimated scope:** S
 
@@ -5323,7 +5334,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=operations wait-created 状态; recovery=revert; complete=yes; self-contained=yes; AC=2/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-73,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-73; release=independent; split-from=PRD-77; exception=N/A`
+**Granularity:** `type=implementation; axis=本地合成 operations queued/running 状态的独立有界等待; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-73; writeset=local-operations-wait-fixture; release=independent; split-from=PRD-77; exception=N/A`
 
 ### Task PRD-77: operations run 状态与记录校验
 
@@ -7587,7 +7598,7 @@
 | PRD-74 | TTL 停止后的客户端恢复未验证 | server、staging WS client | `operations/server.md` | prd74_、正式 binary、`with-run.sh`、`staging-worker-smoke.sh recovery` |
 | PRD-63 | RUN_ID 本地维护静默与告警失败 callback 已验证 | fake-clock matcher/expiry、atomic informational counter/log、backup continuation | `operations/backup-restore.md` | `test_local_backup_maintenance.py`、本地 integration aggregate |
 | PRD-73 | 本地合成 operations 记录唯一选择已验证 | 有限快照唯一选择、严格 mode/source/head/id/origin 筛选 | N/A：测试专用，不改变发布文档 | 12/12 专属案例、本地 integration aggregate |
-| PRD-82 | operations wait-created 状态未验证 | `resolve-operations-run.sh`、queued/in_progress | `operations/release.md` | `check-release-resolvers.sh --operations-wait` |
+| PRD-82 | 本地合成 operations queued/running 有界等待未验证 | PRD-73 本地 operations 记录与有限快照 | N/A：测试专用，不改变发布文档 | `test_local_operations_wait.py`、本地 integration aggregate |
 | PRD-77 | operations run 状态与记录未验证 | `resolve-operations-run.sh`、installed-record、`ORION_OPERATIONS_RESOLVER_TOOL_SHA` | `operations/release.md` | `check-release-resolvers.sh --operations-state`、completed-success 正例与固定 SHA 登记 |
 | PRD-79 | installer 原子安装与成功记录未验证 | install-operations、current、ops.env、record | `operations/release.md` | `check-installer-install.sh`、rootful 临时 root、record schema 与成功一致性 |
 | PRD-75 | installer 来源与写入前守门未验证 | install-operations、detached/clean checkout | `operations/release.md` | `check-installer-gate.sh`、`install-operations.sh --check-only`、外部预期 blob |
