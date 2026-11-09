@@ -131,14 +131,21 @@
 ## 执行期指令（2026-11-09）
 
 - 用户取消本计划后续 Codex 与 Claude review。此前的计划和任务 review 记录是历史事实，保留原样；不再启动或等待新的 Codex/Claude review。
-- 此指令仅取消本计划的正式 Codex/Claude review 门，不取消任务卡 A/B/C/D 验收、源码与差异核查、测试、CI、精确提交、推送或远端结果核对。
-- 不得以 review 已取消为由把未通过其它适用门的卡标为完成；ER-05 的 review 阻断仅对本计划后续正式 Codex/Claude review 不适用。
+- 后续卡只做本地代码/差异核查、`.env.test` 与 Compose 测试、各卡专属 fixture 和本地 Libra 提交；不启动 Codex/Claude review，不推送远端，不触发或查询 GitHub Actions。
+- 不得以 review 已取消為由把未通過其它適用的本地驗收門之卡標為完成；ER-05 的 review 阻斷僅對本計劃後續正式 Codex/Claude review 不適用。
+- 用户另确认：目前没有 production 环境，orion2 是配合 mega2 的构建系统；本计划后续工作只在本地/测试环境进行，GitHub 不属于设计。不得访问 GitHub API/Actions/gh-as，不得推送远端，不得写入 production Environment，也不得执行 staging/production host 或 registry 操作。
+- 现有未完成卡把 GitHub CI、Actions run 与 production Environment 写成验收门，与上述架构和执行边界冲突。保留已完成卡的历史证据；继续前须将未完成卡按本地 `.env.test`、Compose 与 fixture 验收重基线，不得以本地通过伪称原外部门已通过。远端推送会触发仓库外 CI，故每卡只提交到本地 `main`。
+- 重基线前，受影响卡的原 GitHub/production 命令只保留为历史要求，不执行；Acceptance 保持未完成，直到计划正文写明其有效的测试环境验收。
 
 ### 修订记录补充
 
 | 时间 | 触发 | 变更内容 | 原卡 → 新卡 | 受影响的引用 |
 |---|---|---|---|---|
 | 2026-11-08 16:27:39 UTC | 用户取消后续 Codex/Claude review | 保留既有评审历史；后续任务卡与计划收口不再要求或启动 Codex/Claude review；其它验收与 CI 门不变 | 执行期指令，无任务卡行为范围变更 | ER-05 执行说明、完成判据、plan-status |
+| 2026-11-09 00:09:40 UTC | PRD-76 角色门核对 | 修正生产登记 Verification：原单一 shell 未隔离 read 与 variable FD，改为逐次关闭未选 FD、只向 gh-as 提供当前角色变量，并固定核对实现提交 SHA | PRD-76 → PRD-76（行为范围不变） | PRD-76 Verification、Production Environment 初始登记 |
+| 2026-11-09 04:47:53 UTC | 用户纠正 Orion2 执行环境与架构 | 明确无 production 环境、仅测试环境、GitHub 不属于设计；停止 Actions/Environment 外部操作，将未完成卡的相关门标为待重基线；保留已完成卡历史证据 | 执行期指令、PRD-76 执行状态 | PRD-76 与后续未完成卡、plan-status |
+| 2026-11-09 06:34:47 UTC | 用户追问 GitHub Actions 的设计必要性 | 确认 Actions 不是 Orion2/Mega2 设计依赖；后续只在本地 `main` 做本地提交，不推送远端；记录 workspace、integration 与 PRD-76 离线 fixture 的测试结果，PRD-76 仍须改为本地产物行为后方可完成 | 执行期验收、PRD-76 | 执行期指令、PRD-76、plan-status |
+| 2026-11-09 06:51:33 UTC | PRD-76 本地化实现与验收 | 新增本地 `orion2.image-run.v1` record verifier 与 23 项离线 fixture；移除 GitHub Actions/production Environment 作为本卡输入，旧远端记录只留历史；workspace fmt、Clippy、test、test-build 与 284 项 integration evidence 通过 | PRD-76 重基线后完成 | PRD-76、`operations/release.md`、plan-status |
 
 ## 已决议设计决策
 
@@ -2592,62 +2599,64 @@
 
 **Granularity:** `type=implementation; axis=镜像 wait-created 状态; recovery=revert; complete=yes; self-contained=yes; AC=2/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-72,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-72; release=independent; split-from=PRD-76; exception=N/A`
 
-### Task PRD-76: 镜像 run 状态与记录校验
+### Task PRD-76: 本地镜像构建状态与记录校验
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 为镜像 resolver 增加 completed-success 重验，并校验 Environment candidate 和 run metadata 中的 candidate/head；PRD-81 已分别覆盖 queued/in_progress，PRD-12 在 watch 后、下载前实际调用 completed-success，不假定 resolver 已下载 artifact。
+**Description:** 将原镜像 run 完成状态与 candidate/head 核验改为本地测试构建记录校验。读取 `orion2.image-run.v1` 记录，仅当本地 build 已 completed/success 且 candidate SHA、release/source head 与调用参数一致时返回 build ID。当前范围不访问 GitHub、远端 workflow、registry、Environment 或 production。
 
-**Out of scope:** 唯一选择由 PRD-72 承接；实际镜像发布与 artifact 校验由 PRD-12 承接；operations installed-record 不属于镜像 resolver。
+**Out of scope:** 本卡不构建镜像或生成 build record；记录生产由重基线后的 PRD-11/12 承接。本卡不做远端 run 唯一选择、等待、发布或 operations installed-record。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| `--completed-success` 与 `--wait-created` 共用精确标题、workflow、main、workflow_dispatch、20 行清单和 run ID 校验；状态模式只请求一次清单，唯一匹配须为 completed/success，返回原正整数 ID | `scripts/deploy/resolve-image-release.sh`；`scripts/deploy/check-release-resolvers.sh --image-state` 的成功、in_progress、failure、cancelled、多重匹配、空匹配、畸形行、无效 ID、列表失败与超时用例 |
-| release head 必须显式给出，不读取 Environment head；Environment 仅供 candidate 比对，run 标题中的 candidate/head 均须精确相符 | state fixture 的缺少 `--release-head`、Environment 缺值/读取失败与 metadata candidate/head 错配案例；成功案例的 Environment 仅含 candidate |
-| dispatch 选择、两种等待状态与完成状态的离线验证均通过 | `--image-selection`: 164 例；`--image-wait`: 53 例；`--image-state`: 15 例；`--image`: 三组依序通过。所有 fixture 使用假 token 与替身 gh，不访问 GitHub 或真实凭证 |
+| 本地 record verifier | `scripts/deploy/resolve-image-record.py` 只接受精确 schema、completed/success、匹配的 candidate/head、合法 build ID；文件须 regular、非 symlink、当前用户拥有、mode `0400`、大小不超过 64 KiB，并在读取期间保持不变 |
+| 专属离线 fixture | `python3 scripts/deploy/test-image-run-record.py`：23/23 通过，覆盖 success、状态/结论拒绝、malformed/mismatched SHA、build ID、重复/缺漏/额外字段、畸形 JSON、symlink、mode、类型、大小、读取期间变化及 CLI 拒绝；不读取凭证、不调用网络/外部命令 |
+| 先前远端记录（仅历史，不作本卡设计或验收） | Actions run `42504305943` 留作历史事实；后续不查询或调用 GitHub Actions |
+| 本地 workspace / integration 基线 | RUN_ID `prd-76-test-20261109060849-1577381`；`cargo test --workspace` 和 `scripts/ci/run-integration.sh` 退出码 0；证据检查通过，33 组共 284 passed、0 failed、0 ignored；测试资源已清理 |
 
 **Acceptance criteria:**
 
-- [x] `--completed-success` 对精确匹配且 completed/success 的唯一 run 返回原正整数 run ID。
-- [x] `--completed-success` 拒绝 in_progress。
-- [x] `--completed-success` 拒绝 failure。
-- [x] `--completed-success` 拒绝 cancelled。
-- [x] Environment 缺少 `ORION_CANDIDATE_SHA` 时 fail-closed。
-- [x] 请求缺少显式 `--release-head` 时 fail-closed，不要求 release head 预先写入 Environment。
-- [x] run metadata 的 candidate 与 Environment 不一致时 fail-closed。
-- [x] run metadata 的 release head 与请求不一致时 fail-closed。
+- [x] 合法本地 `orion2.image-run.v1` completed/success 记录只在 candidate/head 完全匹配时返回 build ID。
+- [x] 非 completed 状态（含 in_progress 与未知值）fail-closed。
+- [x] 非 success conclusion fail-closed。
+- [x] malformed SHA、candidate mismatch 与 release-head mismatch fail-closed。
+- [x] JSON 缺字段、额外字段、重复 key、畸形编码或未知 schema fail-closed。
+- [x] build ID 非法或含路径穿越片段时 fail-closed。
+- [x] symlink、非 regular 文件、非当前用户所有、权限不是 `0400`、超限或读取期间变动均 fail-closed。
+- [x] 参数重复、缺失、未知或模式不符时 fail-closed；stdout 仅返回 build ID，拒绝时不返回数据。
 
 **Verification:**
 
-- [x] `scripts/deploy/check-release-resolvers.sh --image-state` 退出码 0，覆盖 completed-success 正例、三种状态拒绝、Environment 缺值、显式 head 缺值和 metadata/head 不符；15 例全部通过。
-- [x] `scripts/deploy/check-release-resolvers.sh --image-wait && scripts/deploy/check-release-resolvers.sh --image` 全部退出码 0，同时重验 PRD-81 两种等待状态、selection 与 state，未复用空成功 fixture；aggregate 输出依序为 164、53、15 例通过。
-- [ ] 在本卡精确实现提交且 CI 成功后，执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$(libra rev-parse HEAD)" && export RESOLVER_TOOL_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RESOLVER_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set ORION_IMAGE_RESOLVER_TOOL_SHA --env production --body "${RESOLVER_TOOL_SHA}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_IMAGE_RESOLVER_TOOL_SHA --env production)" = "${RESOLVER_TOOL_SHA}"'`，只作初始登记；PRD-89/101 不写 protected variable，最终由 PRD-95 重新登记并替换固定 root。
+- [x] `python3 -m py_compile scripts/deploy/resolve-image-record.py scripts/deploy/test-image-run-record.py` 退出码 0。
+- [x] `python3 scripts/deploy/test-image-run-record.py` 退出码 0，23/23 用例通过；每例在独立临时目录生成本地 record 并通过子进程调用 resolver。
+- [x] `scripts/deploy/check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 退出码 0；计划文本契约检查 37 项通过。
+- [x] 本地全量门通过：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`；integration RUN_ID 的 33 组证据检查通过，284 passed、0 failed、0 ignored，测试资源清理完成。
 
-**Full-suite trigger:** T-2：镜像 run 状态与记录。
+**Full-suite trigger:** T-2：本地镜像构建状态与记录。
 
-**Dependencies:** PRD-81、DEP-02、DEP-PRD-03、DEP-PRD-04
+**Dependencies:** DEP-02
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/resolve-image-release.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/resolve-image-record.py`、`scripts/deploy/test-image-run-record.py`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 发布说明明确镜像 resolver 的状态模式、run metadata 与登记的固定工具 SHA；不引入安装记录。
+**Docs and compatibility impact:** 发布说明定义本地 record schema、文件权限、状态、SHA 与 build ID；不改变公开 HTTP/WS/SSE 契约，也不引入 production Environment。
 
 **Rollback mode:** revert
 
 **Migration and rollback:** N/A：重验失败不下载或接受发布 artifact。
 
-**Security and privacy:** 只读 Environment 与 run，不读取 secret，不扩大 PRD-18 权限。
+**Security and privacy:** 只读受限本地 record；拒绝 symlink、非 regular、owner/mode 不符与 TOCTOU 变化；不读取 secret、不展开 shell 内容、不启动外部命令。
 
-**Performance budget:** 轮询有界，失败状态立即拒绝，不重复下载 artifact。
+**Performance budget:** record 最大 64 KiB；单次有界读取和 JSON parse；不轮询、不下载。
 
 **Estimated scope:** S
 
@@ -2657,7 +2666,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=镜像 run 状态与记录; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=1; prod-files=2; scope=S; deps=PRD-81,DEP-02,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-81; release=independent; split-from=PRD-12; exception=N/A`
+**Granularity:** `type=implementation; axis=本地镜像构建状态与记录; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=4/4; landing=1; prod-files=0; scope=S; deps=DEP-02; writeset=local-record; release=independent; split-from=PRD-12; exception=N/A`
 
 ### Task PRD-11: 不可变容器镜像
 
@@ -7816,7 +7825,7 @@
 | 2026-11-07 23:00:29 UTC | PRD-81 第五轮实现审查的处置与补充的 fixture 与变异 | 实现差异第五轮三项审查均以 medium 推理强度运行，所见差异逐字节相同：checker 的等待用例与 release.md `01a1b829-c1fb-7861-8bf8-b4235131a58f`、checker 的其余部分与变异 `01a1b82a-17f8-7953-9d1e-26350562a8a2`、计划文本 `01a1b82a-6e26-7003-b2a6-3d7be8008d7f`。22:42:36 UTC 删除各审查的临时目录，22:42:45 UTC 删除审查期间建立的 6 个空 `.tmp*` 目录，其名称另存于仓库外的列表。其后 checker 与仓库外的变异脚本均于 22:46:05 UTC 修改；22:46:16–22:47:06 UTC 依次运行 `--image-wait` 与 `--image-selection`；22:47:32–22:53:52 UTC 以 8 路并行运行 154 个变异及两次未变异对照，22:53:52–22:58:39 UTC 只以 `--image-selection` 再运行 84 个 PRD-81 变异，不含对照；23:00:29 UTC 修改 release.md 的 fixture 一段并检查行宽 | 三项审查均 PASS，共提出 5 项 P3 与 1 个开放问题。checker 等待用例与 release.md 的审查提出 3 项：`fixture_runs` 对匹配者以外的 run 只打印状态而不打印结论，较旧 run 的结论由 success 改为 failure 时 checker 不会察觉，注释与 release.md 却会失实；`older_run` 的注释称该 run 创建于匹配者之前，其开始时间却与匹配者相同，resolver 不读取该栏，只是注释不符；`entry_end` 只限定匹配条目的结尾，`x=queued/` 也会匹配，因 `=` 只打印在匹配者之前，现时无害。checker 其余部分与变异的审查提出 1 项：`completed` 的精确比较从未以写法不同的状态测试，把 `state == "completed"` 改为 `state ~ /completed/` 或 `tolower(state) == "completed"` 的 resolver 会通过两种模式，只是 ` completed` 等状态改以 `completed` 而非 `status` 拒绝，两者都以退出码 2 拒绝，影响低；开放问题为没有用例以仅含空白的结论配合去除空白的变异，gh 不会输出这种结论。计划文本的审查提出 1 项：22:15:32 行称只有 4 个用例名所含的随机私有目录名不同，实为 6 行（5 个用例名与 1 条 bash 错误信息）。修改后 `--image-wait` 输出 `image wait fixtures ok: 53 (queued=6 in_progress=6 other=41; positive=17: queued=3 in_progress=3 other=11)`，`--image-selection` 的输出与修改前逐字节相同（164 例）。第一轮 154 个变异均被拒绝，批次退出码 0：84 个 PRD-81 变异均在 `--image-wait` 失败，新增的 4 个均因 resolver 以 `completed` 而非 `status` 拒绝而失败，忽略大小写者在 `status-[Completed:]`，不锚定者与只失去开头锚定者在 `status-[ completed:]`，只失去结尾锚定者在 `status-[completed :]`；其余 150 个变异失败的模式均与 22:15:32 行那一轮相同，记有用例名者用例亦同，原始行中有 6 行只有所含的随机私有目录名不同（5 个用例名与 1 条 bash 错误信息），另有 child-only-stderr-discard 一行所记的标准错误末行片段多 1 个字符，该行两轮均不含用例名；两次对照均通过两种模式。第二轮按预期退出 1，61 个变异存活：22:15:32 行所述的 57 个与新增的 4 个 | 修改：checker 的 `fixture_runs` 对匹配者以外带结论的 run 亦打印 `/` 与结论，older-completed-run-ignored 两份清单所列的较旧 run 相应改为 `completed/success`；`older_run` 的开始时间改为 `2026-11-07T09:19:50Z`，晚于填充 run 中最新的 09:19:45Z、早于匹配者的 09:20:00Z，与 gh 由新到旧的列出次序一致；`wait_case` 另以 `entry_start` 要求匹配条目位于清单开头或空格之后；写法用例的循环加入 `completed`，`other` 组增 `Completed`、` completed` 与 `completed ` 三例，均须以 `status` 拒绝，该组由 38 例增至 41 例、正向仍为 11 例，总数由 50 例增至 53 例。变异脚本另增对 `completed` 的比较忽略大小写、不锚定、只失去开头锚定与只失去结尾锚定的 4 个变异，PRD-81 变异由 80 个增至 84 个。release.md 的 fixture 一段相应改为 53 例、`other` 组 41 例，并写明 `completed` 首字母大写或前后带空格者亦以 `status` 拒绝。22:15:32 行的该句改为只有 6 行所含的随机私有目录名不同，并注明 5 个用例名与 1 条 bash 错误信息。未修改：仅含空白的结论未增用例，因 gh 不输出这种结论，resolver 又以与空串的精确比较拒绝任何非空结论。变异的工作目录均已删除；变异脚本与原始日志位于仓库外 |
 | 2026-11-07 23:19:01 UTC | PRD-81 第五次完整本地门禁与门禁后核对 | RUN_ID `p81-gate-20261107t230052z`；23:00:52–23:16:37 UTC 在本仓库根目录对当前工作区串行执行与 19:34:56 行相同的 25 步；23:17:20–23:19:01 UTC 在会话中另存门禁的结束时间，读取门禁记录与证据目录并检查遗留，随后删除该证据目录与本 RUN_ID 的三个空测试目录 | 25 步均退出 0：五个脚本逐一 `bash -n`；Verification 第 1 项原文命令（52 秒）输出 53 例与 164 例通过，第 2 项原文命令退出 0；image wait 53 例（20 秒）；image selection 164 例（32 秒）；只读副本依次运行两种模式（54 秒），`ro_rc=0 tree_unchanged=yes tree_writable_entries=0 tmp_leftover=0`；CI 自测 selection 16、verdict 8；offline 10；command contract 38；legacy rotation 94（88 秒）。workspace 51 组测试结果 136 通过、0 失败、229 忽略；黑盒两步各 6 通过；integration 27 次测试二进制运行共 233 通过、0 失败、0 忽略，各测试二进制与各 fixture 的计数均与 22:32:36 行的门禁相同，隔离测试通过；证据检查输出 `evidence ok`。`case_counts.json` 33 组状态均为 ok，共 284 通过、0 失败、0 忽略，各组计数与 22:32:36 行的门禁相同；`/tmp` 下无 checker、resolver 或 gh-as 的私有目录遗留；`/tmp` 中的 `.tmp*` 条目与顶层条目均与门禁开始前保存的列表相同；仓库 `.tmp` 除本 RUN_ID 的三个空测试目录外无新增条目，Docker 无容器，`target/tmp` 为空 | 本门禁取代 22:32:36 行的门禁，是本卡 Current evidence 所引的门禁。release.md 与 checker 均于门禁开始前修改，其后只修改计划与 plan-status 的文本；25 步中只有 command contract 与 legacy rotation 两步读取计划文件，二者由其后的文件门禁对最终文本重跑。门禁的摘要记录未含结束时间，结束时间取自门禁命令的输出。门禁开始前保存的三份列表按本机 locale 排序，门禁后核对所用的比较须按 C locale 排序，故 23:18:05 UTC 另按 C locale 重排一份再核对，条目不变，原列表另存于仓库外。本地门禁不替代实现提交的精确 CI，CI 目前不运行 `check-release-resolvers.sh`。会话中的原始输出位于仓库外，不属计划证据 |
 | 2026-11-07 23:37:20 UTC | PRD-81 第六轮实现审查的处置 | 实现差异第六轮三项审查均以 medium 推理强度运行，所见差异逐字节相同：checker 的等待用例与 release.md `01a1b855-7c3a-7042-8047-c9fc49b60c16`、checker 的其余部分与变异 `01a1b855-d244-73d0-b7ca-7daae95eb638`、计划文本 `01a1b856-296f-7281-8e4b-c4b1b297faa7`。23:30:46 UTC 删除各审查的临时目录与审查期间建立的 6 个空 `.tmp*` 目录，其名称另存于仓库外的列表。其后 checker 于 23:36:09 UTC、release.md 于 23:36:10 UTC 修改；23:36:30–23:37:20 UTC 依次运行 `--image-wait` 与 `--image-selection` | 三项审查均 PASS，共提出 1 项 P3。checker 等待用例与 release.md 的审查提出：release.md 的 fixture 一段称判定所在与下一份清单恰含所列的 run，`fixture_runs` 却只比对该例自己的 run（ID 以 4236 开头），不比对把每份清单补足至 20 个的填充 run，日后若把填充 run 改成会匹配的 run，这一说法会掩盖此事。该审查只指出 release.md；checker 中 `wait_case` 的注释与本卡 Current evidence 有同样的说法，一并修改。checker 其余部分与变异的审查无发现，并同意 23:00:29 行对仅含空白之结论的处置；计划文本的审查无发现。修改后 `--image-wait` 与 `--image-selection` 的标准输出与标准错误均与修改前逐字节相同（53 例与 164 例） | 修改：release.md 该句注明把每份清单补足至 20 个的 run 不在其内；checker 中 `wait_case` 注释的同一说法改为该例自己的 run 在第 k 与第 k+1 份清单中恰为所给，只改两行注释，行数不变；本卡 Current evidence 的同一说法改为该例自己的 run 恰为所列，并注明填充 run 不予比对。resolver 与仓库外的变异脚本均未修改；checker 只改注释，两种模式先对 checker 自身运行的语法检查与隐藏结束码的赋值检查仍通过，而变异只改 resolver，故未重跑变异，23:00:29 行所记两轮变异的结果仍适用。22:15:32 行所记第四轮的发现与修改照当时的说法保留 |
-| 2026-11-08 17:17:05 UTC | PRD-76 本地实现与离线验收 | `bash -n` resolver/checker/gh-as；`--image-state`、`--image-wait && --image` | 15 个 state fixture（success 1、status 1、conclusion 2、candidate 3、head 1、multiple 1、extra 6）、53 个 wait fixture 与 aggregate 中 164 个 selection、53 个 wait、15 个 state fixture 均退出 0；无网络或真实凭证调用 | 8 条 AC 与前两项本地 Verification 已勾选。PRD-76 保持 in-progress；精确实现提交、其 CI 与 `ORION_IMAGE_RESOLVER_TOOL_SHA` 的生产变量写入/回读仍待完成。依用户指令，未启动 Codex/Claude review；计划与状态文件记载取消规则 |
+| 2026-11-08 17:42:32 UTC | PRD-76 离线验收与精确提交 CI | 实现提交 `c31dbb7c1fa56b7ea8a387b5f7bf7f42e5e9721b`；`bash -n` resolver/checker/gh-as；`--image-state`、`--image-wait && --image`；[CI run 42504305943](https://github.com/gitmono-dev/orion2/actions/runs/42504305943) | 15 个 state fixture、53 个 wait fixture，aggregate 中 164 个 selection、53 个 wait、15 个 state fixture 均退出 0；该 SHA 唯一 main push `orion2 CI` completed/success，唯一 `pt01` job 及全部 21 步成功，前后 run list 均仅有该 run | 八条 AC 与前两项本地 Verification 已勾选。PRD-76 为 `in-progress / remote-pending`：`PIN_TOOL_ROOT`、`ORION_EXPECTED_PIN_TOOL_SHA` 与 read/variable role FD 当前未配置，故尚未写入并回读 `ORION_IMAGE_RESOLVER_TOOL_SHA`。依用户指令，未启动 Codex/Claude review |
 | 2026-11-08 00:08:10 UTC | PRD-81 第七轮实现审查的处置 | 实现差异第七轮三项审查均以 medium 推理强度运行，所见差异逐字节相同：checker 的等待用例与 release.md `01a1b872-2dbc-7ab1-a816-bafb4dc59fda`、checker 的其余部分与变异 `01a1b872-819c-77d2-a6ba-f30c5d7ad73c`、计划文本 `01a1b872-d5f3-75c1-9c8d-aab1665dae1e`。00:08:10 UTC 删除各审查的临时目录与审查期间建立的 6 个空 `.tmp*` 目录，其名称另存于仓库外的列表 | 三项审查均 PASS，共提出 1 项 P3。checker 等待用例与 release.md 的审查无发现，确认 23:37:20 行所记的修改改正了上一轮的 P3：等待用例的每份清单都由 `emit` 补足至 20 个 run，release.md 该句与 `wait_case` 的注释已把比对限于该例自己的 run，两种模式的输出与修改前逐字节相同。checker 其余部分与变异的审查无发现，确认 checker 只改两行注释，新注释不改变两种模式先对 checker 自身运行的检查，23:00:29 行所记两轮变异的结果仍适用。计划文本的审查提出：23:55:00 行称各步的输出行除 clippy 报告的一行耗时外均与 23:19:01 行的门禁相同，此说不实，完整的步骤记录中构建另有耗时之差，workspace、黑盒与 integration 的记录有耗时与测试先后顺序之差，integration 的记录还含本次的 RUN_ID、临时目录名与 fixture 提交的哈希。经核对属实：门禁后核对比较的只是从各步记录摘出的行，integration 的记录另有请求标识之差。checker 其余部分与变异的审查按提示比较的也只是摘出的行，其所称只有 clippy 的耗时不同，同样只适用于这些行 | 修改：删去 23:55:00 行的这句；该行另写明 integration 各测试二进制与各 fixture 的计数、`case_counts.json` 各组的计数均与 23:19:01 行的门禁相同，二者分别有仓库外逐字节相同的 integration 计数摘录与 `case_counts.json` 副本为据。本轮只修改计划与 plan-status 的文本，checker、release.md、resolver 与仓库外的变异脚本均未修改，故未重跑两种模式、变异与完整门禁，23:55:00 行的门禁仍是本卡 Current evidence 所引的门禁；读取计划文件的 command contract 与 legacy rotation 两步由其后的文件门禁对最终文本重跑 |
 | 2026-11-08 00:49:56 UTC | PRD-81 实现提交的审查与精确 CI | 实现差异审查 Codex 共 24 次，均以 medium 推理强度运行：首轮 `01a1b791-1c63-7d03-85e4-60884e3632f1`、`01a1b791-8ea7-7193-9cee-9756e76f5f57`、`01a1b791-e192-76d2-9bea-8b828d91cad0`；第二轮 `01a1b79f-e6fc-7691-9488-d236d372f341`、`01a1b7a0-3a13-75b2-ab45-7872aee3ab2e`、`01a1b7a0-8cae-7931-b826-08e2d207a0c4`、`01a1b7a0-df42-7230-bb83-b2a6b98e3514`；第三轮 `01a1b7d1-fa93-7e92-9a40-0785c1c491e1`、`01a1b7d2-50c8-71e0-9817-3dcfa26fc2cb`、`01a1b7d2-a71d-7303-8e8d-5ba94a6ad4b3`、`01a1b7d2-fd3f-7242-9139-008de9a85d57`；第四轮 `01a1b7fa-9ad8-7261-aa53-851831d01872`、`01a1b7fa-f097-7a82-b51a-858e2955bafa`、`01a1b7fb-47c5-79a0-9f3c-236490360273`；第五轮 `01a1b829-c1fb-7861-8bf8-b4235131a58f`、`01a1b82a-17f8-7953-9d1e-26350562a8a2`、`01a1b82a-6e26-7003-b2a6-3d7be8008d7f`；第六轮 `01a1b855-7c3a-7042-8047-c9fc49b60c16`、`01a1b855-d244-73d0-b7ca-7daae95eb638`、`01a1b856-296f-7281-8e4b-c4b1b297faa7`；第七轮 `01a1b872-2dbc-7ab1-a816-bafb4dc59fda`、`01a1b872-819c-77d2-a6ba-f30c5d7ad73c`、`01a1b872-d5f3-75c1-9c8d-aab1665dae1e`；第八轮 `01a1b881-b73b-70e1-b6f8-48d2f5ef618e`；[CI run 42429377397](https://github.com/gitmono-dev/orion2/actions/runs/42429377397) | 首轮分为 resolver 与 release.md、checker、计划文本三项；第二、三轮把 checker 再分为等待用例与其余部分及变异两项，共四项；resolver 自首轮起未再修改，第四至第七轮把 release.md 并入 checker 的等待用例，与 checker 的其余部分及变异、计划文本共三项，resolver 在等待与状态处理上是否仍有未被用例发现的错误由 checker 的其余部分及变异一项兼查；第八轮之前只修改了计划与 plan-status 的文本，只审查计划文本；各轮按此顺序列出。首轮 checker 的审查因输出长度上限而中止，无结论，第二轮把 checker 拆为两项重做；其余 23 次均 PASS，各轮均无 P0、P1 或 P2。首轮至第七轮依次提出 4、6、3、2、5、1、1 项 P3 与 2、1、1、1、1、0、0 个开放问题，其中 gh 是否把并发组中排队的 run 列为 `pending` 一问在首轮至第三轮各提出一次。第四轮的开放问题未记于 22:15:32 行，于此补记：checker 的其余部分与变异的审查注明它未运行 checker，其所称会存活的变异只凭阅读用例清单与自测 `select_run` 得出；该轮把此变异加入变异脚本，结果为它在新增的 older-completed-run-ignored 用例失败、只运行 `--image-selection` 时存活，见 22:15:32 行。其余各项的处置与未修改者的原因均见 20:02:53、20:31:28、21:24:07、22:15:32、23:00:29、23:37:20 与 00:08:10 行。第八轮计划文本 PASS，无发现。签名提交 `1d21214d54d40a00d0fa64f7977bded363c13773` 于 00:21:16–00:21:24 UTC 推送，其完整差异与第八轮审查所见逐字节相同；该 SHA 唯一 `orion2 CI` main push run、唯一 `pt01` job 及全部 21 个步骤均 completed/success | PRD-81 改为 done / complete，两条验收已勾选。各轮审查 ID 按各行所述于此登记；第八轮审查在 00:08:10 行之后、提交之前，CI 在提交之后，故补记于此；该审查的临时目录与其间建立的 2 个空 `.tmp*` 目录于 00:20:38 UTC 删除，其名称另存于仓库外的列表。审查沙箱无网络，CI 事实由本机 `gh` 只读查询核对：仓库外的 watcher 于 00:49:31 UTC 判定通过，其通过条件为该 SHA 只有一个 run、该 run 是 main 上 `orion2 CI` 的 push run，run 与各 job 的结论均为 success 且各步骤均成功，完成后再查一次 run 清单仍只有该 run；00:49:52–00:49:56 UTC 另以 `gh run view` 与 `gh run list --commit` 只读复核，该 SHA 只有这一个 run，其唯一 job 名为 `pt01`，21 个步骤均成功，run 创建于 00:21:26Z、更新于 00:49:21Z。CI 尚不运行 `check-release-resolvers.sh`，本卡的 fixture、变异与门禁事实均来自本地运行。本收口提交的审查与精确 CI 由下一张卡补记 |
 

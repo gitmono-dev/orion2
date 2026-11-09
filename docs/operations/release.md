@@ -1,4 +1,47 @@
-# Release identity
+# Local image build record
+
+The active image verification path is local and test-only. It reads a sealed
+build record from the local test workspace; it does not call GitHub, a remote
+workflow, a registry, or a production Environment.
+
+The record schema is `orion2.image-run.v1` and contains exactly these fields:
+
+```json
+{
+  "schema": "orion2.image-run.v1",
+  "build_id": "local-build-20261109-01",
+  "status": "completed",
+  "conclusion": "success",
+  "candidate_sha": "<40-character candidate SHA>",
+  "release_head_sha": "<40-character source SHA>"
+}
+```
+
+The file must be a regular, non-symlink file owned by the current user, mode
+`0400`, and no larger than 64 KiB. Duplicate JSON keys, extra fields, malformed
+SHA values, mismatched candidate/source SHAs, non-success states, and invalid
+build IDs fail closed. The verifier reads the file once and rejects metadata
+that changes during the read.
+
+```bash
+python3 scripts/deploy/resolve-image-record.py \
+  --completed-success \
+  --candidate "${CANDIDATE_SHA}" \
+  --release-head "${RELEASE_HEAD_SHA}" \
+  --record ".tmp/test-infra/${RUN_ID}/image-run.json"
+```
+
+On success, stdout contains only the local `build_id`. A rejection exits 2 and
+prints one reason code to stderr. The offline fixture suite is
+`python3 scripts/deploy/test-image-run-record.py`.
+
+## Historical GitHub release tooling (not used by the current design)
+
+The material below documents tooling created by the superseded production
+rollout plan. It is retained as history and must not be used by the current
+local/test-only Orion2–Mega2 build-system work.
+
+## Release identity
 
 `gh-as.sh` is a fail-closed wrapper around `gh`. It is not a release workflow and
 does not bypass Environment approvals. Invocation is:

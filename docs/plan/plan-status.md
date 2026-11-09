@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-08 17:17:05 UTC。
+最新同步：2026-11-09 06:49:59 UTC。
 
 ## 计划一览
 
@@ -13,11 +13,11 @@
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
-| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。模板 `v2.14-orion`；FIX-01 已完成 session 清理缺陷的服务端修复；PRD-48 的历史重连失败已按证据登记处置，本卡已完成，M1 所列卡均已完成；PRD-93 已在当次授权下以兼容旧固定根的内联轮换命令把 `ORION_PIN_TOOL_SHA` 轮换到本卡实现提交 `7391d5f` 并回读确认，本卡已完成，收口提交 `6f3dbf9` 的精确 CI 已补记；PRD-72 已交付 dispatch 后唯一镜像 run 的选择及其离线 fixture，实现提交 `c9a705b` 的精确 CI 成功，本卡已完成，收口提交 `6898ffb` 的精确 CI 已补记；PRD-81 已为镜像 resolver 的 `--wait-created` 增加唯一匹配的状态允许清单与拒绝原因 `status`，以 53 个离线 fixture 分别验证 queued 与 in_progress 的有界等待，并覆盖 waiting、requested 与 pending，实现提交 `1d21214` 的精确 CI 成功，本卡已完成，收口提交的精确 CI 待下一张卡补记；PRD-12 派发前须先修改 gh-as.sh 并经授权轮换 pin。其余已完成卡保留历史实现与 CI 记录 |
+| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 生产上线 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。模板 `v2.14-orion`；既有完成卡与远端 CI 记录仅保留为历史事实。用户已确认无 production 环境、Orion2 为 Mega2 构建系统、GitHub 不属于设计；后续仅在本地 `main` 执行测试与提交，不推送远端。PRD-76 已改为本地镜像构建记录验收；PRD-89 及其后未完成卡仍需逐卡重基线。 |
 
-用户于 2026-11-09 取消本计划后续 Codex/Claude review；历史记录保留，卡片验收与 CI 门继续适用。
+用户于 2026-11-09 取消本计划后续 Codex/Claude review；历史记录保留。后续只执行本地验收和本地 Libra 提交，不推送远端，也不使用 GitHub Actions。
 
-当前推进 PRD-76：`--completed-success` 与 15 个 state fixture 已实现并通过；53 个 wait 与 164 个 selection fixture 及 aggregate 同步通过。卡片仍为 `in-progress / 空`，待精确实现提交及 CI 成功后执行生产 Environment pin 写入与回读。
+PRD-76 已按本地测试环境完成：`resolve-image-record.py` 验证 `orion2.image-run.v1` 记录；23/23 专属 fixture、plan command-contract 37 项、workspace fmt/Clippy/test/test-build 均通过。RUN_ID `prd-76-test-20261109060849-1577381` 的 integration 证据为 33 组、284 passed、0 failed、0 ignored，证据检查和资源清理通过。此前 Actions run `42504305943` 仅保留历史记录，不作后续门槛或访问依据。当前下一卡 PRD-89 的旧范围依赖 GitHub resolver，须先改为本地 record resolver 的 root/path 安全校验，再开工。
 
 ## 现行任务卡
 
@@ -148,7 +148,7 @@
 | PRD-93 | plan-20261030-production-rollout | done | complete | PRD-92、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
 | PRD-72 | plan-20261030-production-rollout | done | complete | PRD-93、DEP-02、DEP-PRD-04 |
 | PRD-81 | plan-20261030-production-rollout | done | complete | PRD-72、DEP-02、DEP-PRD-04 |
-| PRD-76 | plan-20261030-production-rollout | in-progress | 空 | PRD-81、DEP-02、DEP-PRD-03、DEP-PRD-04 |
+| PRD-76 | plan-20261030-production-rollout | done | complete | DEP-02 |
 | PRD-89 | plan-20261030-production-rollout | pending | 空 | PRD-76、DEP-02、DEP-PRD-01、DEP-PRD-04 |
 | PRD-101 | plan-20261030-production-rollout | pending | 空 | PRD-89、DEP-02、DEP-PRD-04 |
 | PRD-95 | plan-20261030-production-rollout | pending | 空 | PRD-101、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
