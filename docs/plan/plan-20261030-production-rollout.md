@@ -153,6 +153,8 @@
 | 2026-11-09 06:34:47 UTC | 用户追问 GitHub Actions 的设计必要性 | 确认 Actions 不是 Orion2/Mega2 设计依赖；后续只在本地 `main` 做本地提交，不推送远端；记录 workspace、integration 与 PRD-76 离线 fixture 的测试结果，PRD-76 仍须改为本地产物行为后方可完成 | 执行期验收、PRD-76 | 执行期指令、PRD-76、plan-status |
 | 2026-11-09 06:51:33 UTC | PRD-76 本地化实现与验收 | 新增本地 `orion2.image-run.v1` record verifier 与 23 项离线 fixture；移除 GitHub Actions/production Environment 作为本卡输入，旧远端记录只留历史；workspace fmt、Clippy、test、test-build 与 284 项 integration evidence 通过 | PRD-76 重基线后完成 | PRD-76、`operations/release.md`、plan-status |
 | 2026-11-09 08:04:01 UTC | PRD-95 原 fixed checkout/Environment pin 与本地设计不符 | 将 root 验收限定为本地 image-record resolver 的 canonical 文件系统信任链：核对祖先目录属主/写权限及 resolver 文件权限；移除 GitHub、production pin、detached checkout 与外部登记门 | PRD-95 重基线为本地 root 权限守门 | PRD-95、实现顺序与依赖、矩阵、验证矩阵、plan-status |
+| 2026-11-09 09:05:14 UTC | PRD-11 与 Mega2 构建系统的本地测试范围对齐 | 将不可执行的 production OCI/registry/GitHub Environment 卡改为固定 offline/locked 的 `orion-server` build 与本地 image-run record producer；取消版本 bump 和远端权限依赖，record 只供 PRD-76 resolver 本机测试 | PRD-11 重基线为本地构建 record producer | PRD-11、PRD-76、PRD-12 前置、矩阵、operations/release.md、plan-status |
+| 2026-11-09 09:45:17 UTC | PRD-11 本地验收完成 | 固定离线构建成功；producer record 被 resolver 读取；7/7 producer fixture、39/39 resolver fixture、35 项 command-contract、Cargo 门与 33 组本地 integration 通过；无远端 D 门 | PRD-11 重基线后完成 | PRD-11、实施证据汇总、plan-status |
 
 ## 已决议设计决策
 
@@ -381,7 +383,7 @@
 | PRD-89 | implementation | 本地 image-record resolver 路径绑定 | revert | yes | yes | 7/8 | 2/8 | 2/0 | S | PRD-76、DEP-02 | 序列化 | independent | PRD-76 | N/A |
 | PRD-101 | implementation | 本地 image-record integration aggregate | revert | yes | yes | 3/8 | 4/8 | 1/0 | S | PRD-89、DEP-02 | 序列化 | independent | PRD-89 | N/A |
 | PRD-95 | implementation | 本地 image-record resolver 文件系统 trust root | revert | yes | yes | 6/8 | 4/8 | 2/0 | S | PRD-101、DEP-02 | 序列化 | independent | PRD-89 | N/A |
-| PRD-11 | implementation | 不可变镜像 | revert | yes | yes | 8/8 | 2/8 | 3/4 | M | PRD-95、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | N/A | N/A |
+| PRD-11 | implementation | 本地离线构建与 image-run record | revert | yes | yes | 6/8 | 3/8 | 3/0 | S | PRD-76、PRD-95、PRD-101 | 序列化 | independent | 原生产镜像卡 | N/A |
 | PRD-12 | release | digest 发布 | immutable-release | yes | yes | 7/12 | 3/12 | 3/3 | M | PRD-11、PRD-95、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | N/A | N/A |
 | PRD-13 | implementation | 生产依赖部署 | revert | yes | yes | 8/8 | 2/8 | 4/9 | M | PRD-12、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
 | PRD-59 | implementation | staging 隔离与匿名拒绝 | compensating | yes | yes | 8/8 | 1/8 | 2/3 | M | PRD-13、DEP-02、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-13 | N/A |
@@ -2614,7 +2616,7 @@
 
 **Description:** 将原镜像 run 完成状态与 candidate/head 核验改为本地测试构建记录校验。读取 `orion2.image-run.v1` 记录，仅当本地 build 已 completed/success 且 candidate SHA、release/source head 与调用参数一致时返回 build ID。当前范围不访问 GitHub、远端 workflow、registry、Environment 或 production。
 
-**Out of scope:** 本卡不构建镜像或生成 build record；记录生产由重基线后的 PRD-11/12 承接。本卡不做远端 run 唯一选择、等待、发布或 operations installed-record。
+**Out of scope:** 本卡不生成 build record；本地记录由 PRD-11 承接。本卡不做远端 run 唯一选择、等待、发布或 operations installed-record。
 
 **Current evidence:**
 
@@ -2675,69 +2677,71 @@
 
 **Granularity:** `type=implementation; axis=本地镜像构建状态与记录; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=4/4; landing=1; prod-files=0; scope=S; deps=DEP-02; writeset=local-record; release=independent; split-from=PRD-12; exception=N/A`
 
-### Task PRD-11: 不可变容器镜像
+### Task PRD-11: 本地离线构建与 image-run record
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 建立固定依赖 digest 的多阶段生产镜像，使用根 `.dockerignore`、非 root、exec-form PID 1、内建 healthcheck、启动宽限与可复现构建；本卡 CI 成功后在 production Environment 登记完整 `ORION_CANDIDATE_SHA`。
+**Description:** 为 Orion2 本地测试构建提供可重复的 `orion-server` 离线构建入口。只运行固定的 `cargo build --offline --locked --release -p orion-server`，对生成的 regular binary 流式计算 SHA-256，并原子写出 `orion2.image-run.v1` 只读 record，供 PRD-76 的本地 resolver 校验。candidate/release-head SHA 只是本地记录标签，不代表远端 CI、发布身份或 production provenance。
 
-**Out of scope:** 不推送 registry，不打包 runner、scheduler、测试凭证或构建缓存。
+**Out of scope:** 不构建或发布 OCI 镜像，不访问 GitHub、Actions、registry、Environment 或 production，不改 workspace version，不打 tag，不推送远端；不打包 runner、scheduler、测试凭证或构建缓存。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 只有测试 Compose；没有生产 Dockerfile 或根 `.dockerignore` | 当前无生产 Dockerfile/根 `.dockerignore` |
+| PRD-76 提供本地 `orion2.image-run.v1` verifier，PRD-95 加固其本地 root；本卡提供固定离线 producer | `scripts/deploy/build-local-image-record.py` 固定运行 offline/locked Cargo build，读取 `target/release/orion-server`，生成 digest-based build ID 与 mode `0400` record |
+| producer 负例与 record 往返 fixture | `scripts/deploy/test-local-image-build-record.py`：7/7；`scripts/deploy/test-image-run-record.py`：39/39；覆盖构建失败、缺产物、SHA 拒绝、可写/symlink 目录、已有目标、临时文件清理和 resolver 成功解析 |
+| 实际本地离线构建与 record | `cargo build --offline --locked --release -p orion-server` 由 producer 执行成功；record 的 build ID 为 `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7`，resolver 成功返回同值。SHA 参数仅为本地标签 |
+| 本地 integration aggregate | RUN_ID `prd-11-test-20261109t093456z`：33 组、284 passed、0 failed、0 ignored；`image-build-record-fixtures` 7/7，`image-record-fixtures` 39/39，证据检查通过，资源清理通过 |
 
 **Acceptance criteria:**
 
-- [ ] workspace version 为 `0.1.1`。
-- [ ] `Cargo.lock` 仅由 Cargo 更新。
-- [ ] 完整构建配置快照包含固定 digest、`cargo build --locked --release` 与 path remap。
-- [ ] 根 `.dockerignore` 的敏感路径 canary 全部被排除。
-- [ ] 完整运行配置快照包含非 root、exec-form `orion-server` PID 1、内建 readiness healthcheck、120 秒 start_period 与 45 秒 stop grace period。
-- [ ] 镜像内容的完整排除集合不包含 secret、测试凭证、Libra metadata、构建缓存或 staging-worker。
-- [ ] 同一 source/toolchain 的重复构建产生相同应用二进制 checksum。
-- [ ] 镜像内实际 health-check 成功。
+- [x] 构建器从其脚本所在 checkout 执行固定 Cargo argv，不使用 shell，并带 `--offline --locked`；构建失败时不生成 record。
+- [x] 只接受 40 位小写十六进制 candidate/release-head 标签；缺失、畸形或未知参数在调用 Cargo 前拒绝。
+- [x] 构建产物必须是 `target/release/orion-server` regular file；缺失、symlink 或非 regular 产物均拒绝。
+- [x] `build_id` 为产物字节的 `sha256-<64 lowercase hex>`；record 字段与 PRD-76 schema 完全一致。
+- [x] record 通过同目录临时文件与 no-overwrite 原子发布，mode 为 `0400`；拒绝不可信/可写目录、既有目标和部分失败残留。
+- [x] 离线 fixture 覆盖命令固定、record/resolver 往返、构建失败、产物缺失、SHA 拒绝与不覆盖既有文件；不访问网络或凭证。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-identity.sh --acl-fixtures && scripts/deploy/check-release-identity.sh --credential-fixtures && scripts/deploy/check-release-identity.sh --sequential-fixtures && scripts/deploy/check-release-identity.sh --source-rejection-fixtures && scripts/deploy/check-ci-green.sh --self-test && scripts/deploy/check-release-resolvers.sh --image && scripts/deploy/check-image.sh` 全部退出码 0，重验身份、连续凭证、来源拒绝、CI 与 aggregate resolver，再验证版本、可复现 checksum、镜像构建/内容/healthcheck 与启停；不要求尚未生成的提交 SHA。
-- [ ] 在本卡精确实现提交且 CI 成功后，以 DEP-PRD-03 写权限执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && CANDIDATE_SHA="$(libra rev-parse HEAD)" && export CANDIDATE_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${CANDIDATE_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set ORION_CANDIDATE_SHA --env production --body "${CANDIDATE_SHA}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_CANDIDATE_SHA --env production)" = "${CANDIDATE_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/check-release-pins.sh" --assert-gh-as && "${PIN_TOOL_ROOT}/scripts/deploy/check-release-pins.sh" --assert-ci-green'`，在同一 fail-closed 命令先验证 pin 与 CI，再登记回读 candidate，最后重验两个工具 blob；不得先登记再验证。
+- [x] `python3 scripts/deploy/test-local-image-build-record.py`（7/7）和 `python3 scripts/deploy/test-image-run-record.py`（39/39）通过；producer 生成的 record 经 resolver 成功解析为其 binary digest build ID。
+- [x] `scripts/deploy/check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 退出码 0，35 项通过；确认本卡只含本地离线命令，没有 GH/Actions/production 命令。
+- [x] 本地 fmt、Clippy、workspace test、workspace test-build 与完整 `scripts/ci/run-integration.sh` 全部退出码 0；RUN_ID `prd-11-test-20261109t093456z` 的 evidence check 通过，33 组共 284 passed、0 failed、0 ignored，所有本卡 Compose/volume/network 与 RUN_ID 目录均清理。
 
-**Full-suite trigger:** T-1、T-5：workspace version 与镜像生命周期。
+**Full-suite trigger:** T-2：本地构建产物与 image-run record 生产路径。
 
-**Dependencies:** PRD-95、DEP-02、DEP-PRD-03、DEP-PRD-04
+**Dependencies:** PRD-76、PRD-95、PRD-101
 
 **Deliverables:** N/A
 
-**Implementation write set:** `Cargo.toml`、`Cargo.lock`、`deploy/Dockerfile`、`.dockerignore`、`scripts/deploy/check-image.sh`、`docs/operations/server.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/build-local-image-record.py`、`scripts/deploy/test-local-image-build-record.py`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
-**Release write set:** `Cargo.lock`
+**Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 运维文档补版本、工作树验证、可复现构建、非 root、readiness healthcheck 与启停；不改变 API。
+**Docs and compatibility impact:** 运维文档说明本地离线构建、binary digest 和 record 权限；不改变 API 或远端发布配置。
 
 **Rollback mode:** revert
 
-**Migration and rollback:** N/A：无 schema 变更；版本退回只能作为未发布候选的 revert，不改写已发布镜像。
+**Migration and rollback:** N/A：无 schema 变更；revert 移除本地构建器和 record producer，不改动运行中服务。
 
-**Security and privacy:** 构建日志与镜像扫描不得泄露 secret；不得把 `.env.test`、生产凭证或 staging-worker 放进生产镜像。
+**Security and privacy:** 构建固定使用 Cargo offline/locked；不读取凭证、不访问网络；record 使用 0400 且禁止覆盖，失败不留下可消费记录。
 
-**Performance budget:** 多阶段构建，运行镜像不含 Rust toolchain、测试依赖或 staging client。
+**Performance budget:** 只流式读取一次 release binary 计算 SHA-256；record 最大 64 KiB，不额外保留二进制副本。
 
-**Estimated scope:** M
+**Estimated scope:** S
 
-**Version increment:** patch（`0.1.0` → `0.1.1`，本卡唯一版本变更点）
+**Version increment:** N/A
 
 **Release boundary:** independent
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=不可变镜像; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=3; prod-files=4; scope=M; deps=PRD-95,DEP-02,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-95; release=independent; split-from=N/A; exception=N/A`
+**Granularity:** `type=implementation; axis=本地离线构建及 image-run record 生产; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=3/8; landing=3; prod-files=0; scope=S; deps=PRD-76,PRD-95,PRD-101; writeset=序列化于 PRD-95; release=independent; split-from=原生产镜像卡; exception=N/A`
 
 ### Task PRD-12: 不可变 registry 发布
 
@@ -7475,7 +7479,7 @@
 | PRD-30 | 无告警通知通道 | Alertmanager | `operations/server.md` | `check-observability.py notify`、`alert-smoke.sh notify` |
 | PRD-20 | 无真实 WS staging 客户端 | `orion-test-support` | `operations/staging.md` | prd20_、`staging-worker-smoke.sh`、`ORION_SERVER_BIN` |
 | FIX-01 | 断连清理失败或提交超时可能留下 connected session | `orion-server`、CI integration | `operations/server.md` | `prd56_reconnect_`、session 容量与旧 session 清理回归 |
-| PRD-11 | 无生产镜像 | `deploy/Dockerfile`、根 `.dockerignore` | `operations/server.md` | `check-image.sh`；前置 `check-ci-green.sh --self-test` 与 `check-release-resolvers.sh --image` |
+| PRD-11 | 无本地离线 build-record producer | `scripts/deploy/build-local-image-record.py` | `operations/release.md` | `test-local-image-build-record.py` 与 `resolve-image-record.py` 往返 |
 | PRD-12 | 无不可变发布/candidate 规则 | release workflow/validator | `operations/release.md` | release validator、`verify-release.sh`、授权 run |
 | PRD-13 | 无生产部署 | `deploy/compose.yaml` | `operations/server.md`、`operations/ci.md` | `check-deployment-artifacts.sh`、`install-control-plane.sh` |
 | PRD-32 | 无 repository/完成协议/保留 | backup repository | `operations/backup-restore.md` | `check-backup.py repository`、`backup-restore-smoke.sh repository` |
@@ -7846,7 +7850,8 @@
 
 | 2026-11-09 07:31:43 UTC | PRD-89 本地 resolver root/path 验收 | 31 项 image-record fixture；command-contract 37；fmt、clippy、workspace test/build；RUN_ID `prd-89-test-20261109t071912z` 的本地 integration、collect/check evidence | 31/31 专属 fixture、37 项命令契约通过；fmt/clippy/test/build 退出码 0；integration 33 组共 284 passed、0 failed、0 ignored；三个 RUN_ID test-infra 根均 assert-cleaned，Compose 资源与 evidence 目录已清理 | 七条 AC 与四项 Verification 完成；仅本机/隔离 test infra，无 GitHub/远端/production；本地 `main` Libra 提交，不推送 |
 | 2026-11-09 07:59:01 UTC | PRD-101 本地 image-record integration aggregate | `bash -n scripts/ci/run-integration.sh`；`python3 scripts/deploy/test-image-run-record.py`；fmt、clippy、workspace test/build；RUN_ID `prd-101-test-20261109t074540z` 的本地 integration、collect/check evidence | 31/31 image-record fixture；fmt/clippy/test/build 退出码 0；integration 33 组共 284 passed、0 failed、0 ignored；`evidence ok` 与 `assert-cleaned` 通过 | 三条 AC、四项 Verification 完成；仅本机/隔离 test infra，无凭证、GitHub/远端/production 访问；artifact evidence 与临时资源已清理；本地 `main` Libra 提交，不推送 |
-| 2026-11-09 08:49:45 UTC | PRD-95 本地 resolver 文件系统 trust-root 守门 | `python3 scripts/deploy/test-image-run-record.py`（39）；command-contract（36）；fmt、clippy、workspace test/build；RUN_ID `prd-95-test-20261109t083835z` 的本地 integration、collect/check evidence | 39/39 image-record fixtures；全量静态/测试/build 门禁退出码 0；integration 33 组共 284 passed、0 failed、0 ignored；`evidence ok` 与 root/a/b `assert-cleaned` 均通过 | 六条 AC、四项 Verification 完成；仅本机/隔离 test infra，无凭证、GitHub/远端/production 访问；artifact evidence、Compose 资源及空临时目录已清理；本地 `main` Libra 提交，不推送 |
+| 2026-11-09 09:05:14 UTC | PRD-11 本地 producer 重基线与实现启动 | 本地固定 Cargo build 命令、hash-based build ID、原子 no-overwrite sealed record、离线 fixture 与 integration aggregate | 重基线后的 AC/写集/依赖已登记；实现进行中，待 focused 与全量本地验收 | 不访问 GitHub/Actions、registry、Environment 或 production；无版本 bump、无远端 push |
+| 2026-11-09 09:45:17 UTC | PRD-11 本地离线构建与 image-run record producer | 固定 `cargo build --offline --locked --release -p orion-server`；producer/resolver fixtures；35 项 command-contract；fmt、clippy、workspace test/build；RUN_ID `prd-11-test-20261109t093456z` 的本地 integration、collect/check evidence | producer 与 resolver 往返成功；实际 build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7`；producer fixture 7/7、resolver fixture 39/39；Cargo 门全退出 0；integration 33 组 284 passed、0 failed、0 ignored；`evidence ok`、with-run lifecycle、isolation、资源清理均通过 | 六条 AC、三项 Verification 完成；candidate/release-head 仅为本地 SHA 标签，不构成 CI/生产 provenance；无 GH/Actions/registry/production/远端访问；无版本 bump；本地提交后继续 PRD-12 重基线 |
 
 ## 完成判据
 

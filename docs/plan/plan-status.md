@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-09 08:49:45 UTC。
+最新同步：2026-11-09 09:45:17 UTC。
 
 ## 计划一览
 
@@ -17,7 +17,7 @@
 
 用户于 2026-11-09 取消本计划后续 Codex/Claude review；历史记录保留。后续只执行本地验收和本地 Libra 提交，不推送远端，也不使用 GitHub Actions。
 
-PRD-76 已按本地测试环境完成：`resolve-image-record.py` 验证 `orion2.image-run.v1` 记录；23/23 专属 fixture、plan command-contract 37 项、workspace fmt/Clippy/test/test-build 均通过。RUN_ID `prd-76-test-20261109060849-1577381` 的 integration 证据为 33 组、284 passed、0 failed、0 ignored，证据检查和资源清理通过。此前 Actions run `42504305943` 仅保留历史记录，不作后续门槛或访问依据。PRD-89 已按本地测试环境完成：runner 只从自身 canonical 脚本目录加载 regular、非 symlink resolver，hostile CWD decoy 不生效，runner/resolver symlink 与 argv/source 不匹配会拒绝。31/31 专属 fixture、command-contract 37 项、Python AST 与 Libra whitespace 检查通过；无远端访问或测试残留。PRD-101 已把该 31/31 suite 以 `image-record-fixtures` 接入本地 `run-integration.sh`；fmt/clippy/workspace test/build 均通过，RUN_ID `prd-101-test-20261109t074540z` 的 integration、证据检查、资源清理通过（33 组、284 passed、0 failed、0 ignored）。PRD-95 已加固 canonical resolver 祖先目录与工具文件的属主/写权限；39/39 fixture、36 项命令契约、fmt/Clippy/workspace test/build 以及 RUN_ID `prd-95-test-20261109t083835z` 的完整本地 integration 通过，证据与 test-infra 资源已清理。后续未完成卡仍须逐卡重基线；不访问 GitHub Actions。
+PRD-76 已按本地测试环境完成：`resolve-image-record.py` 验证 `orion2.image-run.v1` 记录；23/23 专属 fixture、plan command-contract 37 项、workspace fmt/Clippy/test/test-build 均通过。RUN_ID `prd-76-test-20261109060849-1577381` 的 integration 证据为 33 组、284 passed、0 failed、0 ignored，证据检查和资源清理通过。此前 Actions run `42504305943` 仅保留历史记录，不作后续门槛或访问依据。PRD-89 已按本地测试环境完成：runner 只从自身 canonical 脚本目录加载 regular、非 symlink resolver，hostile CWD decoy 不生效，runner/resolver symlink 与 argv/source 不匹配会拒绝。31/31 专属 fixture、command-contract 37 项、Python AST 与 Libra whitespace 检查通过；无远端访问或测试残留。PRD-101 已把该 31/31 suite 以 `image-record-fixtures` 接入本地 `run-integration.sh`；fmt/clippy/workspace test/build 均通过，RUN_ID `prd-101-test-20261109t074540z` 的 integration、证据检查、资源清理通过（33 组、284 passed、0 failed、0 ignored）。PRD-95 已加固 canonical resolver 祖先目录与工具文件的属主/写权限；39/39 fixture、36 项命令契约、fmt/Clippy/workspace test/build 以及 RUN_ID `prd-95-test-20261109t083835z` 的完整本地 integration 通过，证据与 test-infra 资源已清理。PRD-11 已改为本地构建与 record producer 并完成：固定 offline/locked Cargo 构建成功，record 通过 PRD-76 resolver；producer 7/7、resolver 39/39、command-contract 35 项、Cargo 全量门及 RUN_ID `prd-11-test-20261109t093456z` 的 33 组 integration（284 passed、0 failed、0 ignored）均通过，资源已清理。无 OCI 镜像、GH/Actions、registry、production 或远端操作；下一张 PRD-12 开工前仍须重基线。
 
 ## 现行任务卡
 
@@ -152,7 +152,7 @@ PRD-76 已按本地测试环境完成：`resolve-image-record.py` 验证 `orion2
 | PRD-89 | plan-20261030-production-rollout | done | complete | PRD-76、DEP-02 |
 | PRD-101 | plan-20261030-production-rollout | done | complete | PRD-89、DEP-02 |
 | PRD-95 | plan-20261030-production-rollout | done | complete | PRD-101、DEP-02 |
-| PRD-11 | plan-20261030-production-rollout | pending | 空 | PRD-95、DEP-02、DEP-PRD-03、DEP-PRD-04 |
+| PRD-11 | plan-20261030-production-rollout | done | complete | PRD-76、PRD-95、PRD-101 |
 | PRD-12 | plan-20261030-production-rollout | pending | 空 | PRD-11、PRD-95、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
 | PRD-13 | plan-20261030-production-rollout | pending | 空 | PRD-12、DEP-PRD-01 |
 | PRD-59 | plan-20261030-production-rollout | pending | 空 | PRD-13、DEP-02、DEP-PRD-01、DEP-PRD-02 |

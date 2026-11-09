@@ -9,7 +9,7 @@ The record schema is `orion2.image-run.v1` and contains exactly these fields:
 ```json
 {
   "schema": "orion2.image-run.v1",
-  "build_id": "local-build-20261109-01",
+  "build_id": "sha256-<64-character binary SHA-256>",
   "status": "completed",
   "conclusion": "success",
   "candidate_sha": "<40-character candidate SHA>",
@@ -22,6 +22,24 @@ The file must be a regular, non-symlink file owned by the current user, mode
 SHA values, mismatched candidate/source SHAs, non-success states, and invalid
 build IDs fail closed. The verifier reads the file once and rejects metadata
 that changes during the read.
+
+The local producer runs the fixed offline build command
+`cargo build --offline --locked --release -p orion-server`, hashes the output
+binary, then atomically creates a new record with mode `0400`. It never
+overwrites a record and writes nothing if Cargo fails or the binary is missing.
+The candidate and release-head SHA values are local labels used only for the
+resolver comparison; they are not a remote CI result or production attestation.
+Invoke it with an existing, trusted output directory:
+
+```bash
+python3 scripts/deploy/build-local-image-record.py \
+  --candidate "${CANDIDATE_SHA}" \
+  --release-head "${RELEASE_HEAD_SHA}" \
+  --record "${RECORD_PATH}"
+```
+
+Offline producer fixtures run with
+`python3 scripts/deploy/test-local-image-build-record.py`.
 
 ```bash
 python3 scripts/deploy/resolve-image-record.py \
@@ -47,9 +65,10 @@ writable. Unsafe roots fail with the `root` reason before the record is opened.
 The fixtures cover hostile working directories and these path failures without
 network access or external commands.
 
-The local `scripts/ci/run-integration.sh` aggregate runs this suite as the
-`image-record-fixtures` step. Its exit status contributes to the aggregate
-result, so a fixture failure fails the integration run.
+The local `scripts/ci/run-integration.sh` aggregate runs the verifier suite as
+`image-record-fixtures` and the producer suite as `image-build-record-fixtures`.
+Their exit statuses contribute to the aggregate result, so a fixture failure
+fails the integration run.
 
 ## Historical GitHub release tooling (not used by the current design)
 
