@@ -3986,6 +3986,7 @@ async fn prd19_production_trust_rejects_test_and_invalid_tokens() {
     let _lock = PROCESS_DB_LOCK.lock().await;
     let mut config = isolated_config(&session).await;
     config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    let staging_server_config = config.clone();
     let staging_files = child_config(&config);
     let staging_config = orion_server::load_config_with_secret_files(
         |name| staging_files.get(name).cloned(),
@@ -4040,9 +4041,19 @@ async fn prd19_production_trust_rejects_test_and_invalid_tokens() {
         "task.read",
     );
     let valid_token = encode_test_jwt(&production_secret, &valid).expect("valid token");
+    let staging_claims = claims(
+        &staging.jwt_issuer,
+        &staging.jwt_audience,
+        "env-prd19-staging",
+        "service01",
+        "task.read",
+    );
+    let staging_token =
+        encode_test_jwt(session.jwt_hmac_secret(), &staging_claims).expect("staging token");
     let (mut process, address) = spawn_at(&config).await;
     wait_healthy(&mut process.0, address);
     assert_eq!(task_status(address, &valid_token).await, 404);
+    assert_eq!(task_status(address, &staging_token).await, 401);
     let wrong_hmac = encode_test_jwt(session.jwt_hmac_secret(), &valid).expect("wrong HMAC");
     assert_eq!(task_status(address, &wrong_hmac).await, 401);
     for (issuer, audience, scope, expiry) in [
@@ -4080,6 +4091,15 @@ async fn prd19_production_trust_rejects_test_and_invalid_tokens() {
         let token = encode_test_jwt(&production_secret, &invalid).expect("invalid token fixture");
         assert_eq!(task_status(address, &token).await, 401);
     }
+
+    send_signal(&process, "-TERM");
+    assert!(wait_output(process).status.success());
+
+    let (mut staging_process, staging_address) = spawn_at(&staging_server_config).await;
+    wait_healthy(&mut staging_process.0, staging_address);
+    assert_eq!(task_status(staging_address, &valid_token).await, 401);
+    send_signal(&staging_process, "-TERM");
+    assert!(wait_output(staging_process).status.success());
 }
 
 fn encode_key_id(secret: &str, claims: &JwtClaims, key_id: &str) -> String {

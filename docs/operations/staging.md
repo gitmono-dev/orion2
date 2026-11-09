@@ -32,6 +32,24 @@ of an unrelated CA, wrong scope, expired token, wrong trust domain, unprotected
 token descriptor and invalid descriptor. A timeout is not accepted as a
 successful rejection.
 
+## Local test trust profiles and resource isolation
+
+The `production_bootstrap` integration target also uses the labels `staging` and
+`production-like` for two test-only JWT profiles. Both servers run locally with
+RUN_ID-scoped test credentials; the test signs a valid token for each profile,
+then verifies that the other profile rejects it. This does not configure or
+represent a deployed staging or production environment.
+
+`scripts/test-infra/isolation-test.sh`, called by
+`scripts/ci/run-integration.sh`, derives separate PostgreSQL databases, RustFS
+buckets and object prefixes from two RUN_IDs. It checks that their sentinels do
+not cross, that removing and rebuilding one namespace leaves the other intact,
+and that failed setup cleans its resources. The same integration run checks the
+server storage identity's allowed prefixes and anonymous PUT, LIST and GET
+denial. `RUSTFS_UNSAFE_BYPASS_DISK_CHECK=true` in `docker-compose.test.yml` is a
+local test container setting only; it is not a deployment or production
+configuration.
+
 ## Running
 
 Build the server explicitly and run either focused check under an isolated test

@@ -158,6 +158,7 @@
 | 2026-11-09 09:54:00 UTC | 用户澄清 GitHub Actions 不属于 Orion2/Mega2 构建系统设计 | 将 PRD-12 的 registry/workflow 发布行为改为从 PRD-11 本地二进制及 PRD-76 本地 record 生成可校验、不可覆盖的 content-addressed bundle；不访问 GitHub、Actions、registry 或 production | PRD-12 重基线为本地 build bundle 打包与验证 | PRD-12、依赖矩阵、状态视图、operations/release.md、本地 integration fixtures |
 | 2026-11-09 10:49:55 UTC | PRD-13 开工前按本地测试范围重基线 | 移除生产依赖部署、registry、Actions 与 production Environment 行为；改为安全消费 PRD-12 本地 bundle，并通过现有 RUN_ID 隔离 integration runner 启动正式二进制、验证 bootstrap/health/shutdown；fixture 本地接线，不增加新 Compose 项目 | PRD-13 重基线为本地 build bundle 运行时冒烟 | PRD-13、依赖与矩阵、operations/release.md、run-integration.sh、plan-status |
 | 2026-11-09 11:20:50 UTC | PRD-13 本地验收完成 | PRD-11 producer/PRD-12 packager 生成的 build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7` 由 smoke driver 验证并抽取；35 项 fixture、33 组 integration、evidence、Cargo gates 均通过 | PRD-13 六条 AC、五项 Verification 完成，Lifecycle/Acceptance 设为 done/complete | 本机/隔离测试、run-integration、plan-status；无 GH/Actions/registry/production/远端操作 |
+| 2026-11-09 11:31:22 UTC | PRD-59 开工前按用户澄清重基线 | 将“staging/production 部署”改为本地 RUN_ID namespace 隔离、匿名 storage 拒绝与 test-only JWT 双向拒绝；明确 `RUSTFS_UNSAFE_BYPASS_DISK_CHECK` 仅测试拓扑，移除真实环境、凭证、GitHub/Actions 与 Mega 数据依赖 | PRD-59 重基线为本地测试 trust profile 与资源隔离验收 | PRD-59、任务矩阵、验证矩阵、operations/staging.md、plan-status |
 
 ## 已决议设计决策
 
@@ -389,7 +390,7 @@
 | PRD-11 | implementation | 本地离线构建与 image-run record | revert | yes | yes | 6/8 | 3/8 | 3/0 | S | PRD-76、PRD-95、PRD-101 | 序列化 | independent | 原生产镜像卡 | N/A |
 | PRD-12 | implementation | 本地 content-addressed build bundle | revert | yes | yes | 8/8 | 4/4 | 3/0 | S | PRD-11、PRD-76 | 序列化 | independent | 原生产镜像卡 | N/A |
 | PRD-13 | implementation | 本地 build bundle 运行时冒烟 | revert | yes | yes | 6/6 | 5/5 | 4/6 | M | PRD-12、DEP-02 | 序列化 | independent | N/A | N/A |
-| PRD-59 | implementation | staging 隔离与匿名拒绝 | compensating | yes | yes | 8/8 | 1/8 | 2/3 | M | PRD-13、DEP-02、DEP-PRD-01、DEP-PRD-02 | 序列化 | independent | PRD-13 | N/A |
+| PRD-59 | implementation | 本地测试 trust profile 与资源隔离验收 | revert | yes | yes | 7/7 | 5/5 | 1/0 | S | PRD-13、DEP-02 | 序列化 | independent | 原 staging/production 部署卡 | N/A |
 | PRD-32 | implementation | 备份 repository 完成协议与保留 | compensating | yes | yes | 6/8 | 2/8 | 3/6 | M | PRD-59、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
 | PRD-36 | implementation | 来源端只读身份 | compensating | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-32、DEP-PRD-01 | 序列化 | independent | PRD-32 | N/A |
 | PRD-60 | implementation | 写入冻结与一致性水位 | compensating | yes | yes | 7/8 | 2/8 | 2/4 | M | PRD-36、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
@@ -4781,60 +4782,66 @@
 
 **Granularity:** `type=implementation; axis=staging 业务续租与重连; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-58,FIX-01,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-58; release=independent; split-from=PRD-20; exception=N/A`
 
-### Task PRD-59: staging 隔离与匿名拒绝
+### Task PRD-59: 本地测试 trust profile 与资源隔离验收
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 在独立 host 或隔离 network namespace 建立 staging 的持久 DB/bucket、hostname、端口与凭证，并验证匿名与跨 trust domain 拒绝。
+**Description:** 在本地隔离测试栈验证 RUN_ID 对 PostgreSQL database、RustFS bucket/prefix 的隔离，测试存储身份的最小权限与匿名访问拒绝，并证明 staging/test 与 production-like test JWT profile 双向互不接受。production-like 只是在测试进程中使用独立 issuer/audience/HMAC fixture，不是实际 production 配置、host 或环境。
 
-**Out of scope:** 生产 Compose 拓扑由 PRD-13 承接；staging 协议验收由 PRD-15 承接。
+**Out of scope:** 不创建 staging 或 production 部署、持久 namespace、hostname、私网入口或凭证；不访问 GitHub/Actions、registry、远端服务、production 或 Mega 数据；staging-worker 协议由 PRD-15 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 同一持久 namespace 或匿名权限会污染 staging/生产隔离 | PRD-13 的生产与 staging 配置 |
+| 每个测试 RUN_ID 派生独立 database、bucket 和 object prefix | `scripts/test-infra/common.sh::derived_names`、`docker-compose.test.yml` |
+| 两个 RUN_ID 并行的 DB/object sentinel、A 清理后 B 保持、A 重建和故障清理已有可执行验证 | `scripts/test-infra/isolation-test.sh`；本地 integration aggregate 调用该脚本 |
+| 本机 integration 已验证 RUN_ID storage 最小权限与匿名拒绝，并用独立 test-only JWT 验证 staging/test 与 production-like profile 双向互拒 | `crates/orion-server/tests/production_bootstrap.rs::prd04_private_bootstrap_enforces_least_privilege`、`prd19_production_trust_rejects_test_and_invalid_tokens`；RUN_ID `prd-59-test-20261109t113404z` |
+| config fixture 已断言两个 trust profile 的 listen/database/HMAC/bucket/storage credential/issuer/audience 均不同 | `crates/orion-server/src/config.rs::tests::prd19_staging_and_production_configuration_is_isolated` |
 
 **Acceptance criteria:**
 
-- [ ] staging 与生产使用独立持久 DB/bucket namespace、hostname、端口与凭证。
-- [ ] 匿名 PUT 被拒绝。
-- [ ] 匿名 LIST 被拒绝。
-- [ ] 匿名 GET 被拒绝。
-- [ ] 配置不包含 unsafe bypass。
-- [ ] staging token 不能通过生产验证。
-- [ ] 生产 token 不能通过 staging 验证。
-- [ ] staging 数据不写入生产持久 namespace。
+- [x] 两个 RUN_ID 派生不同的测试 DB、RustFS bucket 与 object prefix；隔离 fixture 证明 A/B sentinel 不交叉，删除或重建 A 不改变 B，所有 RUN_ID resources 最终清理。
+- [x] 本地 per-run storage bootstrap 的 service identity 只能访问明确的 service object prefixes，且匿名 PUT、LIST、GET 全部返回 401/403。
+- [x] staging/test 与 production-like test config 的 listen/database/HMAC/bucket/storage credentials/issuer/audience 各不相同；这些只在测试内存与 RUN_ID fixture 中出现。
+- [x] staging/test JWT 在 production-like test server 上因 issuer/audience/HMAC trust 不匹配而拒绝；该 server 只由隔离测试 fixture 启动。
+- [x] production-like test JWT 在 staging/test server 上因 HMAC trust 不匹配而拒绝；不得把 profile 名称解释为有真实 production 环境。
+- [x] 文档明确本卡只验证本地 RUN_ID isolation 与 test-only trust fixtures；test Compose 的 RustFS unsafe bypass 只属于本地测试拓扑，不作为生产配置结论。
+- [x] 本卡的 service tests 由现有 `scripts/ci/run-integration.sh` 执行，失败时退出非零并清理本 RUN_ID Compose、volume、network 与目录。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-59-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/test-infra/with-run.sh scripts/deploy/install-control-plane.sh --staging` 退出码 0，验证隔离、匿名拒绝、trust domain 与清理。
+- [x] `cargo test -p orion-server --lib config::tests::prd19_staging_and_production_configuration_is_isolated` 通过，验证两个逻辑 test profile 的全部独立配置字段。
+- [x] 用全新 RUN_ID 调用 `scripts/ci/run-integration.sh`；`isolation-test.sh`、`production_bootstrap`（包括匿名拒绝与双向 trust profile 用例）全部通过，collect/check evidence 为 `evidence ok`，RUN_ID 与 Docker resources 清理。
+- [x] `bash -n scripts/test-infra/isolation-test.sh` 与 `scripts/deploy/check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 退出码 0；命令均为本地执行，没有 production/remote 调用。
+- [x] 运维文档内部链接可解析（本次新增说明无相对链接），`libra diff --check` 通过；只修改本地测试说明与计划，不改部署配置。
+- [x] `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests` 全部通过；workspace ignored service tests 仍由本地 integration runner 实际执行。
 
-**Full-suite trigger:** T-5：staging 隔离与匿名拒绝。
+**Full-suite trigger:** T-5：本地测试 namespace 隔离、匿名访问与双向 trust profile；workspace gates 与 service integration 均适用。
 
-**Dependencies:** PRD-13、DEP-02、DEP-PRD-01、DEP-PRD-02
+**Dependencies:** PRD-13、DEP-02
 
 **Deliverables:** N/A
 
-**Implementation write set:** `deploy/compose.yaml`、`deploy/orion-server.env.example`、`scripts/deploy/install-control-plane.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `crates/orion-server/tests/production_bootstrap.rs`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** staging 文档明确隔离与匿名拒绝，不开放生产入口。
+**Docs and compatibility impact:** `docs/operations/staging.md` 记录本地 RUN_ID namespace 隔离、test-only trust profile、匿名拒绝测试与非 production 结论；不变更 API。
 
-**Rollback mode:** compensating
+**Rollback mode:** revert
 
-**Migration and rollback:** 仅清理本次 RUN_ID staging 资源，不删除生产 namespace。
+**Migration and rollback:** N/A：只增加测试断言与文档；测试 runner 清除本卡使用的 RUN_ID resources，不写持久部署 namespace。
 
-**Security and privacy:** staging 与生产凭证不共享，证据不含 token 或私有地址。
+**Security and privacy:** staging 与 production-like test HMAC、issuer/audience 都为不同的 test-only 值；日志与证据不保存 token、私有地址或 `.env.test`。
 
-**Performance budget:** 持久 namespace 独立于容器生命周期，测试资源有界。
+**Performance budget:** 复用既有 run-scoped Postgres/RustFS test stack；不引入新的服务、容器或长期资源。
 
-**Estimated scope:** M
+**Estimated scope:** S
 
 **Version increment:** N/A
 
@@ -4842,7 +4849,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=staging 隔离与匿名拒绝; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=1/8; landing=2; prod-files=3; scope=M; deps=PRD-13,DEP-02,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-13; release=independent; split-from=PRD-13; exception=N/A`
+**Granularity:** `type=implementation; axis=本地测试 trust profile 与资源隔离验收; recovery=revert; complete=yes; self-contained=yes; AC=7/7; VER=5/5; landing=1; prod-files=0; scope=S; deps=PRD-13,DEP-02; writeset=local-test-trust-isolation; release=independent; split-from=原 staging/production 部署卡; exception=N/A`
 
 ### Task PRD-60: 写入冻结与一致性水位
 
@@ -7530,7 +7537,7 @@
 | PRD-72 | 镜像 run 唯一选择未验证 | `resolve-image-release.sh` | `operations/release.md` | `check-release-resolvers.sh --image-selection` |
 | PRD-81 | 镜像 wait-created 状态未验证 | `resolve-image-release.sh`、queued/in_progress | `operations/release.md` | `check-release-resolvers.sh --image-wait` |
 | PRD-76 | 镜像 run 状态与记录未验证 | `resolve-image-release.sh`、`ORION_IMAGE_RESOLVER_TOOL_SHA` | `operations/release.md` | `check-release-resolvers.sh --image-state`、completed-success 正例与固定 SHA 登记 |
-| PRD-59 | staging 隔离与匿名拒绝未验证 | staging namespace | `operations/staging.md` | `install-control-plane.sh --staging` |
+| PRD-59 | 本地 test trust profile 与 RUN_ID namespace 隔离未验收 | RUN_ID 测试 namespace | `operations/staging.md` | `scripts/ci/run-integration.sh` |
 | PRD-60 | 写入冻结与水位未验证 | DB/object watermark | `operations/backup-restore.md` | `check-backup.py freeze`、`backup-restore-smoke.sh freeze` |
 | PRD-61 | 备份失败解冻未验证 | backup failure path | `operations/backup-restore.md` | `check-backup.py failure`、`backup-restore-smoke.sh failure` |
 | PRD-62 | 恢复 DB 权限生命周期未验证 | restore DB/roles | `operations/backup-restore.md` | `check-backup.py restore-db`、`backup-restore-smoke.sh restore-db` |
@@ -7867,6 +7874,7 @@
 
 | 2026-11-09 10:40:43 UTC | PRD-12 本地不可变 build bundle 验收 | `py_compile`、18 项 bundle fixture、实际 PRD-11 record/binary 打包与 verifier read-back、双输出目录字节比较、33 项 command-contract、Cargo 全量门、完整本地 integration 与 evidence/cleanup | build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7`；18/18 fixture；bundle mode 0400、28,170,240 bytes、deterministic bytes；Cargo fmt/Clippy/test/test-build 退出码 0；RUN_ID `prd-12-test-20261109t102022z` 的 33 组 integration 共 284 passed、0 failed、0 ignored，`evidence ok` 与资源清理通过 | PRD-12 八条 AC、四项 Verification 完成并设为 done/complete；只涉及本机/隔离测试环境，无 GitHub/Actions/registry/production/远端操作；无版本变更或推送 |
 | 2026-11-09 11:20:50 UTC | PRD-13 本地 build bundle 运行时冒烟验收 | `py_compile`、35 项 smoke fixture、PRD-11 record/PRD-12 packager 往返、完整 `scripts/ci/run-integration.sh`、`collect-evidence.sh`/`check-evidence.sh`、command-contract 33 项、fmt/Clippy/workspace test/test-build | RUN_ID `prd-13-test-20261109t105832z`；build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7`；33 组、284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；`evidence ok` 与所有 RUN_ID/Compose/volume/network/extracted-binary/artifact 清理通过 | PRD-13 六条 AC、五项 Verification 均勾选并设为 done/complete；workspace test-build 的 nested no-DB build 检查通过；没有访问 GitHub/Actions/registry/production/远端或 Mega DB，无版本变更与远端推送 |
+| 2026-11-09 11:55:07 UTC | PRD-59 本地测试 trust profile 与资源隔离验收 | focused config 单测；A/B isolation fixture；`production_bootstrap` anon 与双向 JWT；`scripts/ci/run-integration.sh` + collect/check evidence；command-contract 33；fmt、Clippy、workspace test/test-build | RUN_ID `prd-59-test-20261109t113404z`；33 组 284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；匿名 PUT/LIST/GET 401/403；两个有效 test-only JWT profile 双向互拒；`evidence ok`；A/B sentinel、失败清理、all RUN_ID Compose/volume/network cleanup passed；Cargo gates exit 0 | PRD-59 七条 AC、五项 Verification 均通过并设为 done/complete；只运行本机和隔离测试环境，GitHub/Actions/registry/production/远端与 Mega 数据均未访问；本地 evidence artifacts 随后清理 |
 ## 完成判据
 
 - [ ] 所有任务卡满足 `G-*`，粒度审计表已填。
