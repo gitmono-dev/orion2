@@ -205,6 +205,7 @@ run_step local-backup-maintenance-fixtures python3 "${ROOT}/scripts/test-infra/t
 run_step local-operations-run-selection-fixtures python3 "${ROOT}/scripts/test-infra/test_local_operations_run_selection.py"
 run_step local-operations-wait-fixtures python3 "${ROOT}/scripts/test-infra/test_local_operations_wait.py"
 run_step local-operations-record-fixtures python3 "${ROOT}/scripts/test-infra/test_local_operations_record.py"
+run_step local-operations-root-fixtures python3 "${ROOT}/scripts/test-infra/test_local_operations_root.py"
 run_step local-encrypted-backup-fixtures python3 "${ROOT}/scripts/test-infra/test_local_encrypted_backup.py"
 run_step legacy-rotation-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --legacy-rotation-fixtures "${ROOT}/docs/plan/plan-20261030-production-rollout.md"
 run_step generic-root-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --generic-root-fixtures

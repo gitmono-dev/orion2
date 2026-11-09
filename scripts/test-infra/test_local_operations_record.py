@@ -5,8 +5,7 @@ from __future__ import annotations
 
 import unittest
 
-from local_operations_record import select_completed_success
-from local_operations_run_selection import SelectionError
+from local_operations_record import SelectionError, select_completed_success
 
 
 SOURCE = "1" * 40

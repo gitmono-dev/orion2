@@ -2,14 +2,118 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
+import stat
+from pathlib import Path
+from types import ModuleType
 
-from local_operations_run_selection import (
-    MAX_OPERATION_ID,
-    MAX_SNAPSHOT_POLLS,
-    SelectionError,
-    select_operation_id,
+
+class ModuleRootError(Exception):
+    """A stable failure reason for local sibling-module resolution."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _canonical_regular_file(path: Path, reason: str) -> tuple[Path, os.stat_result]:
+    try:
+        info = path.lstat()
+        canonical = path.resolve(strict=True)
+    except OSError as error:
+        raise ModuleRootError(reason) from error
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or canonical != path:
+        raise ModuleRootError(reason)
+    return canonical, info
+
+
+def load_selection_helper(
+    script_file: str | Path,
+) -> tuple[ModuleType, Path, str]:
+    """Load the regular selector sibling from this fixture's canonical root.
+
+    The module source is read once from an O_NOFOLLOW descriptor, hashed, and
+    executed from those same bytes so caller CWD and same-named modules cannot
+    change the code being loaded.
+    """
+    script_path = Path(os.path.abspath(script_file))
+    canonical_script, _ = _canonical_regular_file(script_path, "entrypoint")
+    root = canonical_script.parent
+    helper_path = root / "local_operations_run_selection.py"
+    canonical_helper, path_info = _canonical_regular_file(helper_path, "selector")
+    if canonical_helper.parent != root:
+        raise ModuleRootError("selector-root")
+    if not hasattr(os, "O_NOFOLLOW"):
+        raise ModuleRootError("platform")
+
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        descriptor = os.open(canonical_helper, flags)
+    except OSError as error:
+        raise ModuleRootError("selector") from error
+
+    try:
+        before = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or (before.st_dev, before.st_ino) != (path_info.st_dev, path_info.st_ino)
+        ):
+            raise ModuleRootError("selector-changed")
+
+        source = bytearray()
+        while chunk := os.read(descriptor, 65_536):
+            source.extend(chunk)
+            if len(source) > 1_048_576:
+                raise ModuleRootError("selector-size")
+        after = os.fstat(descriptor)
+        current = canonical_helper.lstat()
+        identity_before = (
+            before.st_dev,
+            before.st_ino,
+            before.st_size,
+            before.st_mtime_ns,
+            before.st_ctime_ns,
+        )
+        identity_after = (
+            after.st_dev,
+            after.st_ino,
+            after.st_size,
+            after.st_mtime_ns,
+            after.st_ctime_ns,
+        )
+        identity_path = (current.st_dev, current.st_ino)
+        if (
+            identity_before != identity_after
+            or identity_path != identity_before[:2]
+            or after.st_size != len(source)
+        ):
+            raise ModuleRootError("selector-changed")
+    except OSError as error:
+        raise ModuleRootError("selector") from error
+    finally:
+        os.close(descriptor)
+
+    source_bytes = bytes(source)
+    source_sha256 = hashlib.sha256(source_bytes).hexdigest()
+    module = ModuleType("_orion2_local_operations_run_selection")
+    module.__file__ = str(canonical_helper)
+    try:
+        code = compile(source_bytes, str(canonical_helper), "exec")
+        exec(code, module.__dict__)
+    except (SyntaxError, OSError) as error:
+        raise ModuleRootError("selector-load") from error
+    return module, canonical_helper, source_sha256
+
+
+_SELECTION_MODULE, SELECTION_HELPER_PATH, SELECTION_HELPER_SHA256 = (
+    load_selection_helper(__file__)
 )
+MAX_OPERATION_ID = _SELECTION_MODULE.MAX_OPERATION_ID
+MAX_SNAPSHOT_POLLS = _SELECTION_MODULE.MAX_SNAPSHOT_POLLS
+SelectionError = _SELECTION_MODULE.SelectionError
+select_operation_id = _SELECTION_MODULE.select_operation_id
 
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")

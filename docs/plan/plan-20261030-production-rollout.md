@@ -182,6 +182,10 @@
 | 2026-11-09 20:09:15 UTC | PRD-77 按使用者确认的构建系统边界重基线 | 将 GitHub completed-success、protected Environment 与已安装记录 resolver 改为纯内存的本地 operations 完成状态及 installed-record 元数据一致性 fixture；不读真实 Environment、不读写安装文件、不调用 resolver 或外部服务；依赖仅保留 PRD-82 | PRD-77 重基线为本地合成 completed-success/source/head 校验，保持 in-progress/空直至本地门通过 | PRD-77、任务矩阵、验证矩阵、run-integration.sh、plan-status |
 | 2026-11-09 20:36:49 UTC | PRD-77 本地验收完成 | 15/15 operations record fixture、PRD-73/82 selector/wait fixture、32 项 command-contract、Python/shell syntax、完整本地 integration/evidence/cleanup、workspace T-4 gates | RUN_ID `prd-77-final-20261109t2015z`：33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB local restore RTO 35.139 秒；主与五个派生 RUN_ID cleanup 通过；Cargo fmt、Clippy、workspace tests 与 test-target build 全通过 | PRD-77 八项 AC、三项 Verification 完成并设为 done/complete；仅内存合成记录与本机隔离测试环境，无 GitHub/Actions、network、registry、production 或远端操作；本地 `main` 单卡签名提交，不推送 |
 
+| 2026-11-09 20:43:43 UTC | PRD-90 按使用者确认的构建系统边界重基线 | 将 GH resolver/gh-as 授权 root、protected pin 与远端 blob 检查改为本地 record fixture 的 canonical module-root 与同目录 selector helper 校验；覆盖 hostile CWD、missing/non-regular/symlink；不连接 GitHub、Actions、network、registry、production 或外部服务；依赖仅保留 PRD-77 | PRD-90 重基线为本地 operations record fixture root-binding，保持 in-progress/空直至本地门通过 | PRD-90、任务矩阵、验证矩阵、run-integration.sh、plan-status |
+
+| 2026-11-09 21:07:46 UTC | PRD-90 本地验收完成 | 7/7 operations root fixture、15/15 record fixture、PRD-73/82 selector/wait fixtures、32 项 command-contract、Python/shell syntax、完整本地 integration/evidence/cleanup、workspace T-4 gates | RUN_ID `prd-90-final-20261109t2047z`：33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB local restore RTO 32.528 秒；主与五个派生 RUN_ID cleanup 通过；Cargo fmt、Clippy、workspace tests 与 test-target build 全通过 | PRD-90 七项 AC、三项 Verification 完成并设为 done/complete；只运行本地临时 root 与合成快照，不访问 GitHub/Actions、network、registry、production 或远端；本地 `main` 单卡签名提交，不推送 |
+
 ## 已决议设计决策
 
 ### ADR-PRD-01: 依赖就绪和单实例先于监听
@@ -424,7 +428,7 @@
 | PRD-73 | implementation | 本地合成 operations 选择 fixture | revert | yes | yes | 8/8 | 3/8 | 2/0 | S | PRD-63 | local-operations-run-selection | independent | PRD-37 | N/A |
 | PRD-82 | implementation | 本地合成 operations queued/running 有界等待 fixture | revert | yes | yes | 8/8 | 3/8 | 2/0 | S | PRD-73 | local-operations-wait-fixture | independent | PRD-77 | N/A |
 | PRD-77 | implementation | 本地合成 operations 完成状态与 installed-record 元数据校验 fixture | revert | yes | yes | 8/8 | 3/8 | 2/0 | S | PRD-82 | local-operations-record-validation | independent | PRD-90 | N/A |
-| PRD-90 | implementation | operations resolver 同 root 绑定 | revert | yes | yes | 7/8 | 2/8 | 1/2 | S | PRD-77、DEP-02、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-77 | N/A |
+| PRD-90 | implementation | 本地 operations record fixture 同 root helper 绑定 | revert | yes | yes | 7/7 | 3/8 | 2/0 | S | PRD-77 | local-operations-root-binding | independent | PRD-102 | N/A |
 | PRD-102 | implementation | operations aggregate wiring | revert | yes | yes | 3/8 | 2/8 | 1/2 | S | PRD-90、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-90 | N/A |
 | PRD-96 | implementation | operations resolver root 拒绝与最终登记 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-102、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-90 | N/A |
 | PRD-28 | implementation | 备份调度与年龄告警 | compensating | yes | yes | 5/8 | 3/8 | 3/6 | M | PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-14 | N/A |
@@ -6347,58 +6351,59 @@
 
 **Granularity:** `type=implementation; axis=本地 image-record resolver 路径绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=4/8; landing=1; prod-files=0; scope=S; deps=PRD-76,DEP-02; writeset=序列化于 PRD-76; release=independent; split-from=PRD-76; exception=N/A`
 
-### Task PRD-90: operations resolver 同 root 绑定
+### Task PRD-90: 本地 operations record fixture 同 root helper 绑定
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 以 canonical `SCRIPT_DIR` 固定 operations resolver 与 gh-as 的同 root 调用，验证 gh-as blob、gh-as 缺檔与 resolver 文件类型，不登记过渡 pin。
+**Description:** 让 PRD-77 的本地 record fixture 从自身 canonical module directory 载入 selector helper，不受 caller CWD 或同名文件影响；用纯本地临时文件验证 missing、non-regular、symlink helper 拒绝。此 fixture 不读取 pin、不执行 resolver 身份或授权操作。
 
-**Out of scope:** aggregate wiring 由 PRD-102 承接；root 状态、hostile CWD 与最终登记由 PRD-96 承接。
+**Out of scope:** 不实现或调用部署/release resolver，不读取 GH/Environment/pin、不执行授权工具；不连接 GitHub、Actions、network、registry、production 或外部服务。只验证 Python fixture 的本地模块 root；aggregate wiring 由 PRD-102 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| operations 固定 resolver 也不能从 caller CWD 解析 gh-as 或 checker | PRD-77 resolver 与 R20 审查 |
+| PRD-77 的 fixture 从同目录导入 selector helper，若按 module name 搜索会受当前 Python import path 影响 | PRD-77 `local_operations_record.py` 与 sibling selector |
 
 **Acceptance criteria:**
 
-- [ ] resolver 以 canonical `SCRIPT_DIR` 定位自身，不用 caller CWD 决定工具路径。
-- [ ] gh-as 以同一 root 的绝对路径执行。
-- [ ] 同 root gh-as 的实际 blob 等于授权 pin 对应 tree 中的 blob。
-- [ ] 同 root gh-as 缺檔在 GH 调用前拒绝。
-- [ ] resolver 缺檔在 GH 调用前拒绝。
-- [ ] resolver 非 regular file 在 GH 调用前拒绝。
-- [ ] resolver symlink 在 GH 调用前拒绝。
+- [x] record fixture 从自身 canonical module directory 解析 selector helper，不使用 caller CWD 搜索。
+- [x] selector helper 以同一 root 的绝对路径加载，恶意 CWD 中同名 helper 不得执行。
+- [x] 解析到的 helper 必须是与 fixture 同 root 的 regular file，路径及 SHA-256 read-back 对应同一文件。
+- [x] helper 缺失时在任何 operation selection 前 fail-closed。
+- [x] helper 是 directory 或其他 non-regular 类型时 fail-closed。
+- [x] helper symlink 在加载或 selection 前 fail-closed。
+- [x] entrypoint symlink、经 symlink parent 到达的非 canonical module path 均 fail-closed。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-resolvers.sh --operations-file-fixtures` 退出码 0，分别验证 SCRIPT_DIR、绝对 gh-as、blob、gh-as 缺檔与 resolver 缺檔/非 regular/symlink；aggregate 与独立 wait 由 PRD-102 实际执行。
-- [ ] `bash -n scripts/deploy/resolve-operations-run.sh scripts/deploy/check-release-resolvers.sh` 通过，静态检查 gh-as 为同 root 绝对路径，离线 fixture 不需要凭证。
+- [x] `python3 scripts/test-infra/test_local_operations_root.py` 退出码 0，覆盖 hostile CWD 正例、同 root helper、missing/non-regular/symlink helper 与非 canonical entrypoint 拒绝。
+- [x] `python3 scripts/test-infra/test_local_operations_record.py`、PRD-73 selector 与 PRD-82 wait fixture 重跑通过；`py_compile`、`bash -n scripts/ci/run-integration.sh`、plan command-contract 和 `libra diff --check` 通过；新 root fixture 接入本地 integration aggregate。
+- [x] T-4 本地门通过：workspace fmt、Clippy、`.env.test` workspace tests、test-target build、完整本地 integration/evidence/cleanup；不得访问网络或外部服务。
 
-**Full-suite trigger:** T-2：operations resolver 同 root 绑定。
+**Full-suite trigger:** T-4：扩展 `scripts/test-infra` 并接入 `scripts/ci`。
 
-**Dependencies:** PRD-77、DEP-02、DEP-PRD-01、DEP-PRD-04
+**Dependencies:** PRD-77
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/resolve-operations-run.sh`、`scripts/deploy/check-release-resolvers.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/local_operations_record.py`、`scripts/test-infra/test_local_operations_record.py`、`scripts/test-infra/test_local_operations_root.py`、`scripts/ci/run-integration.sh`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 本卡不登记 pin；PRD-96 才确定最终 operations 固定 root，本地 installed-record 语义不变。
+**Docs and compatibility impact:** N/A：仅本地 fixture 模块载入路径，不改变发布工具、安装操作、用户文档或公开接口。
 
 **Rollback mode:** revert
 
-**Migration and rollback:** N/A：root 或 blob 不符不查询、不下载、不安装。
+**Migration and rollback:** N/A：fixture helper 缺失或路径类型不符时不执行 selection；revert 可恢复原 import。
 
-**Security and privacy:** hostile CWD 不能替换身份工具或读取凭证。
+**Security and privacy:** fixture 只从 canonical sibling 加载代码；不执行 GH 工具，不读取凭证或外部文件。
 
-**Performance budget:** 本地路径与 blob 校验有界，不增加 run 查询次数。
+**Performance budget:** 每次载入只 stat 并哈希一个 sibling 文件；不扫描工作树或执行外部命令。
 
 **Estimated scope:** S
 
@@ -6408,7 +6413,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=operations resolver 同 root 绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-77,DEP-02,DEP-PRD-01,DEP-PRD-04; writeset=序列化于 PRD-77; release=independent; split-from=PRD-77; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 operations record fixture 同 root helper 绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/7; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-77; writeset=local-operations-root-binding; release=independent; split-from=PRD-77; exception=N/A`
 
 ### Task PRD-91: pin root 路径与权限拒绝
 
@@ -7612,7 +7617,7 @@
 | PRD-87 | 五类凭证来源拒绝未验证 | unsealed file、pipe、symlink、directory、ambient credential | `operations/release.md` | `check-release-identity.sh --source-rejection-fixtures` 的读取前 canary |
 | PRD-88 | fixture 正例与目标 root 拒绝未验证 | 临时 RUN_ID root、sentinel、staging/生产/默认根 | `operations/release.md` | `check-installer-install.sh --fault-guard-fixtures` 与零写入快照 |
 | PRD-89 | 本地 image-record fixture runner 的 resolver root/path 未验证 | canonical script root、同目录 regular sibling、hostile CWD、symlink entrypoint | `operations/release.md` | 31 项离线 Python fixture，不访问网络或凭证 |
-| PRD-90 | operations resolver 同 root 与文件类型未验证 | SCRIPT_DIR、absolute gh-as、blob、gh-as/resolver file | `operations/release.md` | `--operations-file-fixtures`，不登记 pin |
+| PRD-90 | 本地 operations record fixture canonical module-root 与 sibling helper 文件类型未验证 | PRD-77 record/selector helper 同目录与 hostile CWD | N/A：fixture-only，不修改发布文档 | `test_local_operations_root.py`、本地 integration aggregate |
 | PRD-91 | pin root 路径与权限拒绝未验证 | 相对/symlink/caller root、owner/mode、父目录 | `operations/release.md` | `check-release-pins.sh --pin-root-path-fixtures` 与 GH 前 canary |
 | PRD-92 | pin root checkout 与 expected SHA 拒绝未验证 | dirty/attached、missing/malformed/mismatch、Environment 交叉核对 | `operations/release.md` | `check-release-pins.sh --pin-root-checkout-fixtures` |
 | PRD-93 | 冒名工具与最终 pin 轮换未验证 | hostile CWD、说谎工具、外部 rotation、命令契约 | `operations/release.md` | `--pin-impersonation-fixtures`、`--command-contract`、`--legacy-rotation-fixtures`、旧 root 轮换 |
@@ -7950,6 +7955,8 @@
 | 2026-11-09 19:40:15 UTC | PRD-73 本地合成 operations 唯一选择验收 | 12/12 `test_local_operations_run_selection.py`、33 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-73-final-20261109t191927z` 完整 integration/evidence/cleanup；offline workspace fmt/Clippy/test/test-build | 空集、多重完全匹配、mode/source/head 错配、非正/非法 ID、非本地 origin、有界快照耗尽均拒绝；唯一本地 component/final 记录返回正 ID；33 组 284 passed、0 failed、0 ignored，`evidence ok`；1 GiB local restore RTO 35.636 秒；主及五个派生 RUN_ID cleanup 通过 | PRD-73 八项 AC、三项 Verification 完成并设为 done/complete；纯内存合成记录，仅本机/隔离测试环境；未访问 GitHub/Actions、network、registry、production 或远端；本地 `main` 单卡签名提交，不推送 |
 
 | 2026-11-09 20:36:49 UTC | PRD-77 本地 operations completed-success 与记录一致性验收 | 15/15 `test_local_operations_record.py`、12/12 PRD-73 selector、12/12 PRD-82 wait、32 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-77-final-20261109t2015z` 完整 integration/evidence/cleanup；offline workspace fmt/Clippy/test/test-build | completed/success 唯一本地记录返回原 operation ID；queued/running、failure/cancelled、缺失 source/head、source/head 错配、重复 ID、非法 ID、非本地 origin、malformed title 与有界耗尽均拒绝。33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB 本地 restore RTO 35.139 秒；主与五个派生 RUN_ID cleanup 通过 | PRD-77 八项 AC 与三项 Verification 完成并设为 done/complete；纯内存合成记录和本机隔离测试，无外部服务、GitHub/Actions、production 或远端操作；本地 `main` 单卡签名提交，不推送 |
+
+| 2026-11-09 21:07:46 UTC | PRD-90 本地 operations fixture 同 root helper 绑定验收 | 7/7 `test_local_operations_root.py`、15/15 `test_local_operations_record.py`、12/12 selector、12/12 wait、32 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-90-final-20261109t2047z` 完整 integration/evidence/cleanup；offline workspace fmt/Clippy/test/test-build | hostile CWD 同名 helper 未被加载；同 root 绝对 helper 字节读取与 SHA-256 对应；missing/non-regular/symlink helper、entrypoint symlink 与 symlink parent 均拒绝。33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB 本地 restore RTO 32.528 秒；主及五个派生 RUN_ID cleanup 通过 | PRD-90 七项 AC 与三项 Verification 完成并设为 done/complete；仅本地临时 root 与隔离测试环境，无外部服务、GitHub/Actions、production 或远端操作；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 
