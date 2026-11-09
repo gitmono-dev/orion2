@@ -47,6 +47,26 @@ removes both identities and its objects before the test services are torn down.
 These identities and policies exist only in temporary test services. They are
 not production credentials or a deployment policy.
 
+## Test-only PostgreSQL restore role lifecycle
+
+[`restore-db-lifecycle-smoke.sh`](../../scripts/test-infra/restore-db-lifecycle-smoke.sh)
+runs in the local integration runner's RUN_ID-scoped PostgreSQL service. It
+creates synthetic source, neighbor, and target databases, then uses a
+short-lived non-superuser admin to create the databases and restore/runtime
+roles. A single synthetic row is exported with `pg_dump -Fc` and restored with
+`pg_restore`. The restore role can connect to the target while restoring;
+afterward, the target and restored table are owned by the test service
+administrator, and the runtime role receives only `CONNECT` and `SELECT`. Write,
+DDL, temporary table, and non-target database access are rejected. Both normal
+cleanup and an injected setup failure remove the temporary roles, databases,
+dump, and passfiles, then restore the original test-service `PUBLIC CONNECT`
+ACLs.
+
+This fixture checks only local recovery mechanics and synthetic data. It does
+not consume the PRD-14 encrypted backup, connect to a real source database,
+restore Mega/Mega2 data, or establish production recovery behavior. See
+[PRD-62](../plan/plan-20261030-production-rollout.md#task-prd-62-run_id-本地-postgresql-恢复角色生命周期).
+
 ## Test-only freeze fence and watermarks
 
 [`local_backup_freeze.py`](../../scripts/test-infra/local_backup_freeze.py) and

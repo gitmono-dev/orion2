@@ -252,6 +252,7 @@ run_orion_server_test production_healthcheck
 run_step staging-server-build cargo build -p orion-server --bin orion-server
 export ORION_SERVER_BIN="${ROOT}/target/debug/orion-server"
 run_orion_support_test staging_worker
+run_step local-restore-db-lifecycle "${SCRIPTS}/restore-db-lifecycle-smoke.sh"
 
 trap - EXIT
 main_cleanup

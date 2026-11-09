@@ -165,6 +165,8 @@
 | 2026-11-09 14:14:23 UTC | PRD-14 开工前按本地测试范围重基线 | 将真实 pg_dump/object 正文、secret manager、production repository 与成功解冻命令改为 RUN_ID 绑定的微型合成数据、临时测试密钥、OpenSSL 加密/认证与 PRD-32 原子 `.complete` fixture；只在完整 checksum 与解密回读成功后释放 PRD-60 本地 freeze；1 GiB 仅为逻辑负载，不生成大正文；移除 DEP-PRD-01、远端与生产验收 | PRD-14 重基线为本地合成加密备份与成功解冻 | PRD-14、任务矩阵、验证矩阵、operations/backup-restore.md、run-integration.sh、plan-status |
 | 2026-11-09 15:12:18 UTC | PRD-61 开工前按本地测试范围重基线 | 将生产备份失败后的真实服务解冻、告警通道与部署 artifact 检查改为同 RUN_ID 本地 fixture 的部分结果清理、冻结状态恢复和脱敏内存告警事件；限定只删除本次未验证/失败目录，验证 A/B RUN_ID 隔离；移除 DEP-PRD-01 与外部/生产操作 | PRD-61 重基线为 RUN_ID 本地失败恢复与告警事件 | PRD-61、任务矩阵、验证矩阵、operations/backup-restore.md、run-integration.sh、plan-status |
 | 2026-11-09 15:42:00 UTC | PRD-61 本地失败恢复验收完成 | 增加精确 RUN_ID/backup ID 清理、恢复 freeze admission 与固定 reason 内存事件；开始前失败、发布后失败、清理拒绝及 A/B isolation 10/10 fixture 通过；local integration 33/284、evidence、Cargo 门均通过 | PRD-61 in-progress → done/complete | PRD-61、operations/backup-restore.md、实施证据汇总、plan-status |
+| 2026-11-09 15:51:33 UTC | PRD-62 开工前按本地测试范围重基线 | 将生产 pg_restore 权限生命周期改为 RUN_ID 隔离 Postgres 测试服务内的合成 `pg_dump`/`pg_restore`；验证短效非 superuser admin、限域 restore role、撤权清理与 target-only runtime role；移除部署脚本、DEP-02、DEP-PRD-01 与外部/生产操作 | PRD-62 重基线为 RUN_ID 本地 PostgreSQL 恢复角色生命周期 | PRD-62、任务矩阵、验证矩阵、operations/backup-restore.md、run-integration.sh、plan-status |
+| 2026-11-09 16:47:01 UTC | PRD-62 本地验收完成 | 实际合成 `pg_dump`/`pg_restore` fixture 覆盖角色最小权限、target-only 只读 runtime、失败退出清理；33 targets/284 passed integration、证据检查、Cargo T-5 门通过 | PRD-62 in-progress → done/complete | PRD-62、operations/backup-restore.md、实施证据汇总、plan-status |
 
 ## 已决议设计决策
 
@@ -402,7 +404,7 @@
 | PRD-60 | implementation | 本地合成写入冻结 fence 与一致性水位 | revert | yes | yes | 7/7 | 3/3 | 1/0 | S | PRD-32、PRD-36 | 序列化 | independent | PRD-14 | N/A |
 | PRD-14 | implementation | 本地合成加密备份与成功解冻 | revert | yes | yes | 7/7 | 3/3 | 1/0 | M | PRD-32、PRD-60 | 序列化 | independent | 原生产正文备份卡 | N/A |
 | PRD-61 | implementation | RUN_ID 本地备份失败恢复与告警事件 | revert | yes | yes | 5/5 | 3/3 | 1/0 | S | PRD-14 | 序列化 | independent | 原生产备份失败恢复卡 | N/A |
-| PRD-62 | implementation | 恢复 DB 权限生命周期 | compensating | yes | yes | 6/8 | 2/8 | 2/5 | M | PRD-61、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-23 | N/A |
+| PRD-62 | implementation | RUN_ID 本地 PostgreSQL 恢复角色生命周期 | compensating | yes | yes | 6/6 | 3/3 | 1/0 | M | PRD-61 | 序列化 | independent | 原生产恢复权限卡 | N/A |
 | PRD-23 | implementation | 隔离恢复与 RTO | compensating | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-62、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
 | PRD-63 | implementation | 维护静默与告警失败观察 | compensating | yes | yes | 8/8 | 2/8 | 3/5 | M | PRD-23、PRD-74、DEP-PRD-01 | 序列化 | independent | PRD-28 | N/A |
 | PRD-73 | implementation | operations run 选择 | revert | yes | yes | 8/8 | 2/8 | 1/2 | S | PRD-63、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-37 | N/A |
@@ -4995,57 +4997,59 @@
 
 **Granularity:** `type=implementation; axis=RUN_ID 本地备份失败恢复与告警事件; recovery=revert; complete=yes; self-contained=yes; AC=5/5; VER=3/3; landing=1; prod-files=0; scope=S; deps=PRD-14; writeset=local-encrypted-backup-failure-recovery; release=independent; split-from=原生产备份失败恢复卡; exception=N/A`
 
-### Task PRD-62: 恢复 DB 权限生命周期
+### Task PRD-62: RUN_ID 本地 PostgreSQL 恢复角色生命周期
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 用短效管理身份创建隔离空库与限定 restore role，完成 `pg_restore` 后撤销临时权限并签发新库专用 runtime credential。
+**Description:** 仅在本机 RUN_ID 隔离 Postgres test service 中，从单行合成源库生成 custom-format dump，再恢复到本次新建的隔离 target DB。证明短效、非 superuser 的管理身份只用于该测试 service 的建库、建 role、合成 dump 与 ACL 设置；restore role 只能连接 target 并通过 `pg_restore` 写入；恢复后撤销并删除 admin/restore role，runtime role 只保留 target DB 的连接和读取权限。
 
-**Out of scope:** 对象正文恢复与 RTO 由 PRD-23 承接；来源只读身份由 PRD-36 承接。
+**Out of scope:** 不连接 production/外部数据库，不恢复 PRD-14 密文或 Mega/Mega2 数据，不写 production deploy 配置，不访问 GitHub/Actions、registry 或远端。对象正文恢复与 RTO 由 PRD-23 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 恢复不能遗留长期管理或高权限 restore role | PRD-23 的恢复边界 |
+| local integration aggregate 提供按 RUN_ID 隔离的 PostgreSQL test service、资源所有权校验与 teardown | `docker-compose.test.yml`、`scripts/test-infra/common.sh`、`scripts/ci/run-integration.sh` |
+| RUN_ID fixture 已用单条合成记录执行 custom-format `pg_dump`/`pg_restore`，并验证目标库读回、角色标志、数据库 ACL、只读权限和退出清理 | `scripts/test-infra/restore-db-lifecycle-smoke.sh`；完整 integration RUN_ID `prd-62-final2-20261109t1840z` |
 
 **Acceptance criteria:**
 
-- [ ] 短效管理身份创建隔离空 DB。
-- [ ] restore role 仅能写入隔离恢复 DB。
-- [ ] `pg_restore` 实际恢复到隔离 DB。
-- [ ] 恢复后撤销管理身份。
-- [ ] 恢复后撤销 restore role。
-- [ ] runtime credential 仅能访问新 DB。
+- [x] RUN_ID 派生的 source、neighbor 与空 target DB 均局限在本次测试 service；短效 admin 具备 CREATEDB/CREATEROLE 但不是 superuser，并由其创建 target。
+- [x] restore role 只能连接 target，可在 target 执行恢复；连接 base test DB、source、neighbor、postgres 与 template1 均被拒绝。
+- [x] 对一条合成记录执行真实 `pg_dump -Fc` 和 `pg_restore`，恢复后精确读回该记录。
+- [x] 恢复后撤销并删除 admin 和 restore role，确认 PostgreSQL role catalog 不再包含两者。
+- [x] runtime role 不能创建 DB/role，只能连接新 target；恢复结果由 runtime 身份读取成功，所有非 target DB 连接均被拒绝。
+- [x] 成功/失败清理均移除本次 DB、dump、passfile 与临时 role，并将被临时收紧的本机 test DB CONNECT ACL 恢复到原值。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-backup.py restore-db && scripts/ci/check-deployment-artifacts.sh` 退出码 0。
-- [ ] `export RUN_ID="prd-62-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh restore-db` 退出码 0 并验证实际恢复与权限撤销。
+- [x] `bash -n scripts/test-infra/restore-db-lifecycle-smoke.sh scripts/ci/run-integration.sh`、本地 33 项 plan command-contract、backup-restore 文档相对链接与 `libra diff --check` 通过；本机 fixture 覆盖角色标志、实际恢复、权限拒绝、角色撤销与失败清理。
+- [x] 全新 RUN_ID 下 `scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh` 与所有衍生 RUN_ID `assert-cleaned.sh` 通过，专属 fixture 被 aggregate 调用；不下载镜像，不访问远端。
+- [x] T-5 Cargo fmt、Clippy、`.env.test` workspace tests 和 workspace test-target build 全通过；成功/失败路径均无剩余 target/source DB、role、dump、passfile 或 secret 文件。
 
 **Full-suite trigger:** T-5：恢复 DB 权限生命周期。
 
-**Dependencies:** PRD-61、DEP-02、DEP-PRD-01
+**Dependencies:** PRD-61
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/bootstrap-restore-db.sh`、`scripts/deploy/restore.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/restore-db-lifecycle-smoke.sh`、`scripts/ci/run-integration.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 恢复 runbook 明确短效管理、role 撤销与 runtime credential，不修改原库。
+**Docs and compatibility impact:** `operations/backup-restore.md` 明确该 test-only restore lifecycle 与临时权限回收；不改变 service API 或 production 行为。
 
 **Rollback mode:** compensating
 
 **Migration and rollback:** 仅清理新 RUN_ID DB 与临时角色，不修改原 namespace。
 
-**Security and privacy:** 管理身份短效，证据不含连接串或 secret。
+**Security and privacy:** 仅使用单行合成 payload；generated password 仅存在 mode-`0600` 临时 pgpass/SQL 文件且不进入 argv、输出或证据；test fixture 清理后不保留身份或数据库。
 
-**Performance budget:** 建库、恢复与撤权均有界，不保留长期高权限身份。
+**Performance budget:** 每次只生成一个 synthetic table row 和单个 custom dump；按 RUN_ID 清理固定数量的临时 DB/role，不遍历其它 namespace。
 
 **Estimated scope:** M
 
@@ -5055,7 +5059,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=恢复 DB 权限生命周期; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=5; scope=M; deps=PRD-61,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-61; release=independent; split-from=PRD-23; exception=N/A`
+**Granularity:** `type=implementation; axis=RUN_ID 本地 PostgreSQL 恢复角色生命周期; recovery=compensating; complete=yes; self-contained=yes; AC=6/6; VER=3/3; landing=1; prod-files=0; scope=M; deps=PRD-61; writeset=local-restore-db-lifecycle-fixture; release=independent; split-from=原生产恢复权限卡; exception=N/A`
 
 ### Task PRD-74: TTL 停止后的客户端恢复
 
@@ -7562,7 +7566,7 @@
 | PRD-59 | 本地 test trust profile 与 RUN_ID namespace 隔离未验收 | RUN_ID 测试 namespace | `operations/staging.md` | `scripts/ci/run-integration.sh` |
 | PRD-60 | 本地合成冻结 fence 与一致性水位尚未验证 | DB watermark 与 attempt committed sequence | `operations/backup-restore.md` | `test_local_backup_freeze.py`、本地 integration aggregate |
 | PRD-61 | RUN_ID 本地备份失败清理、解冻与告警事件未验证 | local partial backup and freeze state | `operations/backup-restore.md` | `test_local_encrypted_backup.py`、本地 integration aggregate |
-| PRD-62 | 恢复 DB 权限生命周期未验证 | restore DB/roles | `operations/backup-restore.md` | `check-backup.py restore-db`、`backup-restore-smoke.sh restore-db` |
+| PRD-62 | RUN_ID 本地 PostgreSQL 恢复角色生命周期未验证 | synthetic source/target DB、admin/restore/runtime roles | `operations/backup-restore.md` | `restore-db-lifecycle-smoke.sh`、本地 integration aggregate |
 | PRD-74 | TTL 停止后的客户端恢复未验证 | server、staging WS client | `operations/server.md` | prd74_、正式 binary、`with-run.sh`、`staging-worker-smoke.sh recovery` |
 | PRD-63 | 维护静默与告警失败观察未验证 | maintenance window、informational counter/log | `operations/backup-restore.md` | `check-backup.py maintenance`、`backup-restore-smoke.sh maintenance` |
 | PRD-73 | operations run 唯一选择未验证 | `resolve-operations-run.sh` | `operations/release.md` | `check-release-resolvers.sh --operations-selection` |
@@ -7903,6 +7907,8 @@
 
 | 2026-11-09 15:05:13 UTC | PRD-14 本地合成加密备份与成功解冻验收 | 7 项加密 fixture、PRD-32/60 focused fixtures、33 项 command-contract、`bash -n`、文档链接、`libra diff --check`、完整本地 integration/evidence/cleanup、Cargo fmt/Clippy/workspace test/test-build | RUN_ID `prd-14-final-20261109t1454z`；manifest 只记录密文成员和 key ID；OpenSSL AES-256-CTR/PBKDF2 加独立 HMAC-SHA256，密钥临时 `0600` 文件不进入 argv，解密回读与 PRD-32 全量 checksum 通过后才解冻；wrong key/RUN_ID/member、篡改、missing/corrupt `.complete`、回读错误均保持冻结并清理；1 GiB 只作 logical bytes。integration 33 targets/284 passed/0 failed/0 ignored，`production_bootstrap` 42/42、healthcheck 1/1、staging_worker 4/4；with-run 2 success/1 failure、A/B isolation、`evidence ok`、六个 RUN_ID 清理检查通过 | PRD-14 七条 AC、三项 Verification 完成并设为 done/complete；只使用本机与隔离测试依赖，未访问 GitHub/Actions、registry、production、远端或 Mega 数据；无业务正文、凭据或版本变更；在本地 `main` 逐卡签名提交，不推送 |
 | 2026-11-09 15:42:00 UTC | PRD-61 RUN_ID 本地失败恢复与告警事件验收 | 10 项 encrypted-backup fixtures、7 项 freeze fixtures、33 项 command-contract、`bash -n`、链接与 `libra diff --check`；RUN_ID `prd-61-final-20261109t1520z` 完整 integration/evidence/cleanup；Cargo fmt/Clippy/workspace test/test-build | 失败发生于发布前及发布后均只清理当前 backup ID；既有同 RUN_ID 完成备份与 RUN_ID B 不变；cleanup 拒绝时保持 frozen 且不发 alert。33 targets 共 284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；with-run 2 success/1 failure、A/B isolation、`evidence ok`；主及五个衍生 RUN_ID 的 `assert-cleaned.sh` 全通过 | PRD-61 五条 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试依赖，容器镜像为预缓存 digest，未访问 GitHub/Actions、registry、production、远端或 Mega 数据；临时 artifact、RUN_ID、Compose/volume/network 与 Python cache 清理；本地 `main` 单卡签名提交，不推送 |
+
+| 2026-11-09 16:47:01 UTC | PRD-62 RUN_ID 本地 PostgreSQL 恢复角色生命周期验收 | 本地 fixture、33 项 command-contract、`bash -n`、14/14 文档链接与 `libra diff --check`；完整 integration、collect/check evidence、六个 RUN_ID 清理检查；离线 fmt、Clippy、workspace test/test-build | 合成源行经 custom-format `pg_dump` 与实际 `pg_restore` 精确读回；admin/restore 角色受限并删除，runtime 只读 target，非 target 连接、INSERT/DDL/TEMP 均拒绝；注入失败由 EXIT cleanup 回收资源并恢复 ACL。33 targets 共 284 passed、0 failed、0 ignored；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；`evidence ok` | PRD-62 六条 AC、三项 Verification 完成并设为 done/complete；仅本机/隔离测试服务与缓存镜像，无 GitHub/Actions、registry、production、远端或 Mega 数据访问；主及五个衍生 RUN_ID 的 `assert-cleaned.sh` 通过；本地 `main` 单卡提交，不推送 |
 
 ## 完成判据
 
