@@ -179,6 +179,9 @@
 | 2026-11-09 19:42:14 UTC | PRD-82 按使用者确认的构建系统边界重基线 | 将 GitHub queued/in_progress run wait 改为本地合成 operations `queued`/`running` 状态的独立有限快照等待；依赖移除 DEP-02、DEP-PRD-04，不新增 release resolver 或生产路径 | PRD-82 保持 in-progress/空，等待本地 fixture、integration 与 Cargo T-4 验收 | PRD-82、任务矩阵、验证矩阵、run-integration.sh、plan-status |
 | 2026-11-09 20:05:42 UTC | PRD-82 本地验收完成 | 12/12 有界 operations wait fixture、33 项 command-contract、Python/shell syntax、完整本地 integration/evidence/cleanup、workspace T-4 gates | RUN_ID `prd-82-final-20261109t194429z`：33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB local restore RTO 35.279 秒；主与五个派生 RUN_ID cleanup 通过；Cargo fmt、Clippy、workspace tests 与 test-target build 全通过 | PRD-82 八项 AC、三项 Verification 完成并设为 done/complete；仅本地合成快照与隔离测试环境，无 GitHub/Actions、network、registry、production 或远端操作；本地 `main` 单卡签名提交，不推送 |
 
+| 2026-11-09 20:09:15 UTC | PRD-77 按使用者确认的构建系统边界重基线 | 将 GitHub completed-success、protected Environment 与已安装记录 resolver 改为纯内存的本地 operations 完成状态及 installed-record 元数据一致性 fixture；不读真实 Environment、不读写安装文件、不调用 resolver 或外部服务；依赖仅保留 PRD-82 | PRD-77 重基线为本地合成 completed-success/source/head 校验，保持 in-progress/空直至本地门通过 | PRD-77、任务矩阵、验证矩阵、run-integration.sh、plan-status |
+| 2026-11-09 20:36:49 UTC | PRD-77 本地验收完成 | 15/15 operations record fixture、PRD-73/82 selector/wait fixture、32 项 command-contract、Python/shell syntax、完整本地 integration/evidence/cleanup、workspace T-4 gates | RUN_ID `prd-77-final-20261109t2015z`：33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB local restore RTO 35.139 秒；主与五个派生 RUN_ID cleanup 通过；Cargo fmt、Clippy、workspace tests 与 test-target build 全通过 | PRD-77 八项 AC、三项 Verification 完成并设为 done/complete；仅内存合成记录与本机隔离测试环境，无 GitHub/Actions、network、registry、production 或远端操作；本地 `main` 单卡签名提交，不推送 |
+
 ## 已决议设计决策
 
 ### ADR-PRD-01: 依赖就绪和单实例先于监听
@@ -420,7 +423,7 @@
 | PRD-63 | implementation | RUN_ID 本地维护静默与告警失败继续备份 | revert | yes | yes | 8/8 | 3/3 | 1/0 | S | PRD-23、PRD-74 | local-backup-maintenance-fixture | independent | PRD-28 | N/A |
 | PRD-73 | implementation | 本地合成 operations 选择 fixture | revert | yes | yes | 8/8 | 3/8 | 2/0 | S | PRD-63 | local-operations-run-selection | independent | PRD-37 | N/A |
 | PRD-82 | implementation | 本地合成 operations queued/running 有界等待 fixture | revert | yes | yes | 8/8 | 3/8 | 2/0 | S | PRD-73 | local-operations-wait-fixture | independent | PRD-77 | N/A |
-| PRD-77 | implementation | operations run 状态与记录 | revert | yes | yes | 8/8 | 3/8 | 2/3 | S | PRD-82、DEP-02、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-37 | N/A |
+| PRD-77 | implementation | 本地合成 operations 完成状态与 installed-record 元数据校验 fixture | revert | yes | yes | 8/8 | 3/8 | 2/0 | S | PRD-82 | local-operations-record-validation | independent | PRD-90 | N/A |
 | PRD-90 | implementation | operations resolver 同 root 绑定 | revert | yes | yes | 7/8 | 2/8 | 1/2 | S | PRD-77、DEP-02、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-77 | N/A |
 | PRD-102 | implementation | operations aggregate wiring | revert | yes | yes | 3/8 | 2/8 | 1/2 | S | PRD-90、DEP-02、DEP-PRD-04 | 序列化 | independent | PRD-90 | N/A |
 | PRD-96 | implementation | operations resolver root 拒绝与最终登记 | revert | yes | yes | 8/8 | 3/8 | 1/2 | S | PRD-102、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-90 | N/A |
@@ -5336,60 +5339,62 @@
 
 **Granularity:** `type=implementation; axis=本地合成 operations queued/running 状态的独立有界等待; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-73; writeset=local-operations-wait-fixture; release=independent; split-from=PRD-77; exception=N/A`
 
-### Task PRD-77: operations run 状态与记录校验
+### Task PRD-77: 本地合成 operations 完成状态与记录校验 fixture
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 为 operations resolver 增加 completed-success 模式，并校验 Environment source 以及 installed-record 的 source/head；PRD-82 已分别覆盖 queued/in_progress，只有本卡支持 installed-record 读取。
+**Description:** 扩展 PRD-82 的本地合成 operations 快照 fixture，验证 `completed` + `success` 状态以及 source/head 元数据。测试以纯内存输入模拟 `OPERATIONS_SOURCE_SHA` 来源和 installed-record；只在唯一的本地记录同时满足 source、head、state 与 conclusion 时返回其原 operation ID。PRD-73 承接身份唯一选择，PRD-82 承接 queued/running。
 
-**Out of scope:** 唯一选择由 PRD-73 承接；最终发布与安装分别由 PRD-31/75/49 承接。
+**Out of scope:** 不实现或调用部署/release resolver；不连接 GitHub、Actions、network、registry、production 或外部服务；不读取真实 protected Environment、安装文件、凭证或 artifact。此卡只校验纯内存合成记录；唯一选择由 PRD-73、queued/running 状态由 PRD-82 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| component/final 的唯一 run 仍有状态与记录错配风险 | PRD-73 的选择契约 |
+| 本地 operation 的唯一性、origin、mode/source/head 与 ID 已有 fail-closed 选择基线 | PRD-73 的 `local_operations_run_selection.py` 与专属测试 |
+| queued/running 作为不同状态在有限快照中分别验证 | PRD-82 的 `local_operations_wait.py` 与 12/12 专属测试 |
+| 当前只需验证 completed-success 与合成 installed-record 元数据，不需要任何外部运行环境 | 使用者确认 Orion2 是 Mega2 构建系统且目前只运行测试环境；本卡只消费内存 fixture |
 
 **Acceptance criteria:**
 
-- [ ] `--completed-success` 对精确匹配且 completed/success 的唯一 run 返回原正整数 run ID。
-- [ ] `--completed-success` 拒绝 in_progress。
-- [ ] `--completed-success` 拒绝 failure。
-- [ ] `--completed-success` 拒绝 cancelled。
-- [ ] 使用 Environment 的模式缺少 `OPERATIONS_SOURCE_SHA` 时 fail-closed。
-- [ ] 非 installed-record 模式缺少显式 release/final head 时 fail-closed；本地记录模式的 head 从 record 读取。
-- [ ] installed-record 的 source 与本次请求已确定的 final source 不一致时 fail-closed；PRD-18 只使用本地记录与 final run 交叉校验，不读取 Environment。
-- [ ] installed-record 的 head 与实际 final run 的 head 不一致时 fail-closed。
+- [x] 本地唯一 operation 同時符合 PRD-73 的 final/source/head 身份、`completed` state 與 `success` conclusion 時返回原正整數 operation ID。
+- [x] `queued`、`running` 等未完成 state 不可被當作 completed-success。
+- [x] failure conclusion 必須拒絕。
+- [x] cancelled conclusion 必須拒絕。
+- [x] synthetic environment-source 模式缺少 `OPERATIONS_SOURCE_SHA` 時 fail-closed；只驗證傳入的記憶體 mapping。
+- [x] 非 installed-record 模式缺少明確 final head 時 fail-closed；installed-record fixture 從 record 讀取預期 head。
+- [x] installed-record fixture 的 source 與本次請求已確定的 final source 不一致時 fail-closed。
+- [x] installed-record fixture 的 head 與實際 final operation record 的 head 不一致時 fail-closed。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-release-resolvers.sh --operations-state` 退出码 0，覆盖 completed-success 正例、三种状态拒绝、Environment 缺值、非记录模式 head 缺值和记录/head 不符。
-- [ ] `scripts/deploy/check-release-resolvers.sh --operations-wait && scripts/deploy/check-release-resolvers.sh --image && scripts/deploy/check-release-resolvers.sh --operations` 全部退出码 0，同时重跑 PRD-82 两种等待状态与两条 resolver 的 selection/state，并证明镜像 resolver 不接受 installed-record；`scripts/ci/run-integration.sh` 包含 operations checker 的非 root fixture 门。
-- [ ] 在本卡精确实现提交且 CI 成功后，执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$(libra rev-parse HEAD)" && export RESOLVER_TOOL_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RESOLVER_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production --body "${RESOLVER_TOOL_SHA}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" = "${RESOLVER_TOOL_SHA}"'`，只作初始登记；PRD-90/102 不写 protected variable，最终由 PRD-96 重新登记并替换固定 root。
+- [x] `python3 scripts/test-infra/test_local_operations_record.py` 退出碼 0，覆蓋 completed-success、queued/running/failure/cancelled 拒絕、source/head 必要條件及 installed-record 不一致拒絕。
+- [x] `python3 -m py_compile scripts/test-infra/local_operations_run_selection.py scripts/test-infra/local_operations_wait.py scripts/test-infra/local_operations_record.py scripts/test-infra/test_local_operations_record.py`、`bash -n scripts/ci/run-integration.sh`、plan command-contract 與 `libra diff --check` 通過；PRD-73/82 fixture 重跑通過且本地 integration aggregate 包含本卡 fixture。
+- [x] T-4 本地門通過：workspace fmt、Clippy、`.env.test` workspace tests、test-target build、完整本地 integration/evidence/cleanup；不得訪問網絡或外部服務。
 
-**Full-suite trigger:** T-2：operations run 状态与记录。
+**Full-suite trigger:** T-4：扩展 `scripts/test-infra` 并接入 `scripts/ci`。
 
-**Dependencies:** PRD-82、DEP-02、DEP-PRD-03、DEP-PRD-04
+**Dependencies:** PRD-82
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/resolve-operations-run.sh`、`scripts/deploy/check-release-resolvers.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/local_operations_record.py`、`scripts/test-infra/test_local_operations_record.py`、`scripts/ci/run-integration.sh`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 发布说明明确 operations 的 completed-success 与 installed-record；PRD-18 只读本地记录，不读取 Environment variable。
+**Docs and compatibility impact:** N/A：仅测试 fixture，不修改部署脚本、发布操作、用户文档或公开接口。
 
 **Rollback mode:** revert
 
 **Migration and rollback:** N/A：记录或状态不符不下载、不安装 artifact。
 
-**Security and privacy:** installed-record 只读取本地非秘密记录；Environment 读取只属于显式 gh-as read 调用。
+**Security and privacy:** 只消费内存中的合成记录；不访问文件、Environment、凭证、artifact 或外部服务。
 
-**Performance budget:** 轮询有界，失败状态立即拒绝，不重复下载或安装。
+**Performance budget:** 最多读取 24 个预载快照，失败状态立即拒绝；不轮询、sleep、下载或安装。
 
 **Estimated scope:** S
 
@@ -5399,7 +5404,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=operations run 状态与记录; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=3; scope=S; deps=PRD-82,DEP-02,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-82; release=independent; split-from=PRD-37; exception=N/A`
+**Granularity:** `type=implementation; axis=本地合成 operations completed-success 与 source/head 元数据校验; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-82; writeset=local-operations-record-validation; release=independent; split-from=PRD-77; exception=N/A`
 
 ### Task PRD-79: installer 原子安装与记录
 
@@ -7599,7 +7604,7 @@
 | PRD-63 | RUN_ID 本地维护静默与告警失败 callback 已验证 | fake-clock matcher/expiry、atomic informational counter/log、backup continuation | `operations/backup-restore.md` | `test_local_backup_maintenance.py`、本地 integration aggregate |
 | PRD-73 | 本地合成 operations 记录唯一选择已验证 | 有限快照唯一选择、严格 mode/source/head/id/origin 筛选 | N/A：测试专用，不改变发布文档 | 12/12 专属案例、本地 integration aggregate |
 | PRD-82 | 本地合成 operations queued/running 有界等待未验证 | PRD-73 本地 operations 记录与有限快照 | N/A：测试专用，不改变发布文档 | `test_local_operations_wait.py`、本地 integration aggregate |
-| PRD-77 | operations run 状态与记录未验证 | `resolve-operations-run.sh`、installed-record、`ORION_OPERATIONS_RESOLVER_TOOL_SHA` | `operations/release.md` | `check-release-resolvers.sh --operations-state`、completed-success 正例与固定 SHA 登记 |
+| PRD-77 | 本地合成 operations completed-success 与 installed-record source/head 校验未验证 | PRD-73/82 本地选择与 queued/running 快照 | N/A：fixture-only，不修改发布文档 | `test_local_operations_record.py`、本地 integration aggregate |
 | PRD-79 | installer 原子安装与成功记录未验证 | install-operations、current、ops.env、record | `operations/release.md` | `check-installer-install.sh`、rootful 临时 root、record schema 与成功一致性 |
 | PRD-75 | installer 来源与写入前守门未验证 | install-operations、detached/clean checkout | `operations/release.md` | `check-installer-gate.sh`、`install-operations.sh --check-only`、外部预期 blob |
 | PRD-85 | installer 写入前拒绝未验证 | HEAD/blob/hash/CI 非绿、无安装状态变化 | `operations/release.md` | `check-installer-gate.sh --prewrite-rejection-fixtures` |
@@ -7943,6 +7948,8 @@
 | 2026-11-09 18:46:20 UTC | PRD-63 RUN_ID 本地维护静默与告警失败继续备份验收 | 10/10 `test_local_backup_maintenance.py`、33 项 command-contract、Python/shell syntax、17 项 backup-restore 相对链接、`libra diff --check`；RUN_ID `prd-63-final-20261109t1830z` 完整 integration/evidence/cleanup；offline nightly fmt、workspace Clippy/test/test-build | fake-clock 静默过期/TTL 边界通过；stub failure 原子发布 informational counter 与固定脱敏 reason code 后仍恰好调用 backup callback，counter publication failure 也不阻断 callback；33 组 284 passed、0 failed、0 ignored，`evidence ok`；同次 integration 中 1 GiB restore RTO 22.027 秒；主及五个派生 RUN_ID cleanup 通过 | PRD-63 八项 AC、三项 Verification 完成并设为 done/complete；不调用 systemd、Alertmanager、网络或远端，无 production 行为；临时 Python cache 与 evidence 清理；Cargo gates 通过；本地 `main` 单卡签名提交，不推送 |
 
 | 2026-11-09 19:40:15 UTC | PRD-73 本地合成 operations 唯一选择验收 | 12/12 `test_local_operations_run_selection.py`、33 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-73-final-20261109t191927z` 完整 integration/evidence/cleanup；offline workspace fmt/Clippy/test/test-build | 空集、多重完全匹配、mode/source/head 错配、非正/非法 ID、非本地 origin、有界快照耗尽均拒绝；唯一本地 component/final 记录返回正 ID；33 组 284 passed、0 failed、0 ignored，`evidence ok`；1 GiB local restore RTO 35.636 秒；主及五个派生 RUN_ID cleanup 通过 | PRD-73 八项 AC、三项 Verification 完成并设为 done/complete；纯内存合成记录，仅本机/隔离测试环境；未访问 GitHub/Actions、network、registry、production 或远端；本地 `main` 单卡签名提交，不推送 |
+
+| 2026-11-09 20:36:49 UTC | PRD-77 本地 operations completed-success 与记录一致性验收 | 15/15 `test_local_operations_record.py`、12/12 PRD-73 selector、12/12 PRD-82 wait、32 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-77-final-20261109t2015z` 完整 integration/evidence/cleanup；offline workspace fmt/Clippy/test/test-build | completed/success 唯一本地记录返回原 operation ID；queued/running、failure/cancelled、缺失 source/head、source/head 错配、重复 ID、非法 ID、非本地 origin、malformed title 与有界耗尽均拒绝。33 组 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4；1 GiB 本地 restore RTO 35.139 秒；主与五个派生 RUN_ID cleanup 通过 | PRD-77 八项 AC 与三项 Verification 完成并设为 done/complete；纯内存合成记录和本机隔离测试，无外部服务、GitHub/Actions、production 或远端操作；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 

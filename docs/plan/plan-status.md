@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-09 20:05:42 UTC。
+最新同步：2026-11-09 20:36:49 UTC。
 
 ## 计划一览
 
@@ -42,6 +42,8 @@ PRD-63 已完成 RUN_ID 本地维护静默与告警失败继续备份：10/10 fa
 PRD-73 已完成纯离线的本地合成 operations 记录选择 fixture：12/12 专属案例通过，覆盖空集、重复匹配、mode/source/head/id/origin 拒绝、有界耗尽与 component/final 正例。RUN_ID `prd-73-final-20261109t191927z` 完整 integration 为 33 组、284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging_worker 4/4，1 GiB local restore RTO 35.636 秒，主及五个派生 RUN_ID 清理通过。Cargo fmt/Clippy/workspace test/test-build 全通过。无 GitHub/Actions、network、registry、production 或远端操作；本地 `main` 单卡签名提交，不推送。
 
 PRD-82 已完成本地合成 operations 有界状态等待 fixture：12/12 focused tests、33 组 integration（284 passed、0 failed、0 ignored）、`evidence ok`、主与五个派生 RUN_ID cleanup 及 Cargo fmt/Clippy/workspace tests/test-target build 全通过；依赖只含已完成的 PRD-73。无 GitHub/Actions、network、registry、production 或远端操作；本地 `main` 单卡签名提交，不推送。
+
+PRD-77 已完成内存合成 operations completed-success/source/head 与 installed-record 元数据校验 fixture：15/15 专属测试、PRD-73/82 选择和等待测试、32 项 plan command-contract、33 组 integration（284 passed、0 failed、0 ignored）、evidence 与六个 RUN_ID cleanup check、Cargo fmt/Clippy/workspace tests/test-target build 全通过。只保留 PRD-82 依赖；不实现或调用 release resolver，不读取真实 Environment/安装文件，不访问 GitHub/Actions、network、registry、production 或远端；本地 `main` 单卡签名提交，不推送。
 
 ## 现行任务卡
 
@@ -190,7 +192,7 @@ PRD-82 已完成本地合成 operations 有界状态等待 fixture：12/12 focus
 | PRD-63 | plan-20261030-production-rollout | done | complete | PRD-23、PRD-74 |
 | PRD-73 | plan-20261030-production-rollout | done | complete | PRD-63 |
 | PRD-82 | plan-20261030-production-rollout | done | complete | PRD-73 |
-| PRD-77 | plan-20261030-production-rollout | pending | 空 | PRD-82、DEP-02、DEP-PRD-03、DEP-PRD-04 |
+| PRD-77 | plan-20261030-production-rollout | done | complete | PRD-82 |
 | PRD-90 | plan-20261030-production-rollout | pending | 空 | PRD-77、DEP-02、DEP-PRD-01、DEP-PRD-04 |
 | PRD-102 | plan-20261030-production-rollout | pending | 空 | PRD-90、DEP-02、DEP-PRD-04 |
 | PRD-96 | plan-20261030-production-rollout | pending | 空 | PRD-102、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
