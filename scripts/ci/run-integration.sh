@@ -189,6 +189,7 @@ run_step ready "${SCRIPTS}/check-ready.sh"
 run_step init "${SCRIPTS}/init-bucket.sh"
 run_step empty "${SCRIPTS}/assert-empty-db.sh"
 run_step roundtrip "${SCRIPTS}/object-roundtrip.sh"
+run_step backup-source-identities "${SCRIPTS}/backup-identity-smoke.sh"
 run_step pin-root-path-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --pin-root-path-fixtures
 run_step pin-root-checkout-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --pin-root-checkout-fixtures
 run_step pin-impersonation-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --pin-impersonation-fixtures

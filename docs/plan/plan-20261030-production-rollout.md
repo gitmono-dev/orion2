@@ -160,6 +160,7 @@
 | 2026-11-09 11:20:50 UTC | PRD-13 本地验收完成 | PRD-11 producer/PRD-12 packager 生成的 build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7` 由 smoke driver 验证并抽取；35 项 fixture、33 组 integration、evidence、Cargo gates 均通过 | PRD-13 六条 AC、五项 Verification 完成，Lifecycle/Acceptance 设为 done/complete | 本机/隔离测试、run-integration、plan-status；无 GH/Actions/registry/production/远端操作 |
 | 2026-11-09 11:31:22 UTC | PRD-59 开工前按用户澄清重基线 | 将“staging/production 部署”改为本地 RUN_ID namespace 隔离、匿名 storage 拒绝与 test-only JWT 双向拒绝；明确 `RUSTFS_UNSAFE_BYPASS_DISK_CHECK` 仅测试拓扑，移除真实环境、凭证、GitHub/Actions 与 Mega 数据依赖 | PRD-59 重基线为本地测试 trust profile 与资源隔离验收 | PRD-59、任务矩阵、验证矩阵、operations/staging.md、plan-status |
 | 2026-11-09 11:59:41 UTC | PRD-32 开工前按本地测试范围重基线 | 将独立生产备份 repository、加密正文与容量主机检查改为纯本地临时目录中的合成成员协议；保留 manifest/checksum、`.complete`、7 日/4 周保留、key-id 引用与容量边界 fixture；移除生产存储/密钥、DEP-PRD-01 与 Mega 数据依赖 | PRD-32 重基线为本地合成备份完成协议与保留 | PRD-32、任务矩阵、验证矩阵、operations/backup-restore.md、run-integration.sh、plan-status |
+| 2026-11-09 12:32:06 UTC | PRD-36 开工前按本地测试范围重基线 | 把生产 DB/object 来源身份、secret manager 与远端备份依赖改为 RUN_ID 隔离 PostgreSQL/RustFS 合成非管理员角色；保留只读权限 read-back、真实 INSERT/UPDATE/DDL/PUT/DELETE 拒绝验证及清理；移除 DEP-PRD-01 | PRD-36 重基线为 RUN_ID 本地来源身份权限 | PRD-36、任务矩阵、验证矩阵、operations/backup-restore.md、run-integration.sh、plan-status |
 
 ## 已决议设计决策
 
@@ -393,7 +394,7 @@
 | PRD-13 | implementation | 本地 build bundle 运行时冒烟 | revert | yes | yes | 6/6 | 5/5 | 4/6 | M | PRD-12、DEP-02 | 序列化 | independent | N/A | N/A |
 | PRD-59 | implementation | 本地测试 trust profile 与资源隔离验收 | revert | yes | yes | 7/7 | 5/5 | 1/0 | S | PRD-13、DEP-02 | 序列化 | independent | 原 staging/production 部署卡 | N/A |
 | PRD-32 | implementation | 本地合成备份完成协议与保留 | revert | yes | yes | 7/7 | 5/5 | 1/0 | S | PRD-59 | 序列化 | independent | PRD-14 | N/A |
-| PRD-36 | implementation | 来源端只读身份 | compensating | yes | yes | 8/8 | 2/8 | 2/4 | M | PRD-32、DEP-PRD-01 | 序列化 | independent | PRD-32 | N/A |
+| PRD-36 | implementation | RUN_ID 本地来源身份权限 | compensating | yes | yes | 8/8 | 4/8 | 2/0 | S | PRD-32、DEP-02 | 序列化 | independent | PRD-32 | N/A |
 | PRD-60 | implementation | 写入冻结与一致性水位 | compensating | yes | yes | 7/8 | 2/8 | 2/4 | M | PRD-36、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
 | PRD-14 | implementation | 正文加密备份与成功解冻 | compensating | yes | yes | 7/8 | 2/8 | 2/5 | M | PRD-60、DEP-PRD-01 | 序列化 | independent | N/A | N/A |
 | PRD-61 | implementation | 备份失败解冻与告警 | compensating | yes | yes | 3/8 | 2/8 | 2/4 | M | PRD-14、DEP-PRD-01 | 序列化 | independent | PRD-14 | N/A |
@@ -2952,61 +2953,63 @@
 
 **Granularity:** `type=implementation; axis=本地合成备份完成协议与保留; recovery=revert; complete=yes; self-contained=yes; AC=7/7; VER=5/5; landing=1; prod-files=0; scope=S; deps=PRD-59; writeset=local-test-backup-repository; release=independent; split-from=PRD-14; exception=N/A`
 
-### Task PRD-36: 来源端只读身份
+### Task PRD-36: RUN_ID 本地来源身份权限
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 只实现 DB dump 与业务对象来源的只读身份和越权拒绝，不包含 repository 的完成或保留协议。
+**Description:** 在 RUN_ID 隔离的临时 PostgreSQL 与 RustFS 中创建两个互不共享的合成非管理员来源身份，验证 PostgreSQL 仅有连接、schema 使用和备份 fixture 表 SELECT 权限，RustFS 仅可读取并列出当前 RUN_ID 的测试前缀；实际拒绝写入、更新、DDL、PUT 和 DELETE。所有密码仅为临时随机测试值。
 
-**Out of scope:** repository/完成协议由 PRD-32 承接；正文备份由 PRD-14 承接。
+**Out of scope:** 不创建或读取生产来源身份，不调用 secret manager，不访问真实 DB、对象或 Mega/mega2 数据；不把这些身份、策略或凭据写入生产配置。备份 repository 协议由 PRD-32 承接，正文生成与恢复由 PRD-14 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 备份来源必须不能被写入，且不能只凭 credential 名称推断只读 | 当前无生产备份角色 |
+| RUN_ID `prd-36-final2-20261109t1324z` 的最终 PostgreSQL/RustFS 权限 smoke、完整 integration 与显式临时文件清理已通过；DB privilege snapshot 精确匹配、INSERT/UPDATE/DDL 均 SQLSTATE 42501，RustFS GET/LIST policy read-back 相符且 PUT/DELETE AccessDenied | `scripts/test-infra/backup-identity-smoke.sh`；33 组、284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、healthcheck 1/1、staging_worker 4/4；with-run 两次成功/一次注入失败后的清理与 A/B isolation 通过；`evidence ok`、`assert-cleaned.sh` 通过；Cargo fmt/Clippy/workspace test/test-build 全通过 |
 
 **Acceptance criteria:**
 
-- [ ] DB dump role 的有效权限快照仅含 CONNECT 与业务表 SELECT。
-- [ ] DB dump role 的实际 INSERT 被拒绝。
-- [ ] DB dump role 的实际 UPDATE 被拒绝。
-- [ ] DB dump role 的实际 DDL 被拒绝。
-- [ ] 对象备份 role 的有效权限快照仅含 GET/LIST。
-- [ ] 对象备份 role 的实际 PUT 被拒绝。
-- [ ] 对象备份 role 的实际 DELETE 被拒绝。
-- [ ] smoke 记录两个独立的非 root 来源身份。
+- [x] PostgreSQL backup role 每个 RUN_ID 独立，login=true、superuser=false、非数据库/schema/table owner、无额外角色成员关系；身份不同于临时管理员。
+- [x] PostgreSQL 有效权限快照只允许目标 test DB CONNECT、备份 schema USAGE 与指定合成表 SELECT；CREATE/TEMP 与所有其他表权限均拒绝。
+- [x] 只读角色可读取合成源行；实际 INSERT、UPDATE 与 DDL 均以 SQLSTATE `42501` 拒绝。
+- [x] RustFS backup user 只获准 `s3:GetObject` 于本 RUN_ID 前缀，以及带同一前缀条件的 bucket `s3:ListBucket`；策略 read-back 与所建策略精确相等。
+- [x] RustFS backup user access key 独立于 RUN_ID RustFS admin/root；通过该身份的签名 GET 与 LIST 成功。
+- [x] 使用有效的同一 RustFS backup identity，实际 PUT 与 DELETE 均收到 AccessDenied，已有合成对象仍可读取。
+- [x] 两个身份 ID 与有效权限快照可核对，任何生成的密码/secret 不出现在输出、证据、仓库或测试 artifacts。
+- [x] smoke 成功或失败后撤销本 RUN_ID 临时角色、策略、用户、对象、文件与权限改动；邻近 RUN_ID 与测试配置不变。
 
 **Verification:**
 
-- [ ] `python3 scripts/deploy/check-backup.py identities && scripts/ci/check-deployment-artifacts.sh` 退出码 0，校验 DB/object 只读权限。
-- [ ] `export RUN_ID="prd-36-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/backup-restore-smoke.sh identities` 退出码 0，验证 DB 写入/DDL 拒绝、对象 PUT/DELETE 拒绝与独立角色。
+- [x] `bash -n scripts/test-infra/backup-identity-smoke.sh scripts/ci/run-integration.sh` 与本地 plan command-contract 通过；零生产配置或 secret-manager 命令。
+- [x] 全新 RUN_ID、`scripts/test-infra/setup.sh` 后运行 `scripts/test-infra/backup-identity-smoke.sh`；检查 2 个身份成功读、Postgres 三种 SQLSTATE `42501` 拒绝与 RustFS PUT/DELETE AccessDenied。
+- [x] `scripts/ci/run-integration.sh` 实际执行身份 smoke；`collect-evidence.sh`/`check-evidence.sh` 成功，`assert-cleaned.sh` 确认 RUN_ID 资源清理；无凭据出现在日志。
+- [x] `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 与 `cargo build --workspace --tests` 全部通过；ignored service suites 由本地 integration runner 覆盖。
 
-**Full-suite trigger:** T-5：来源端只读身份。
+**Full-suite trigger:** T-5：来源身份权限拒绝。
 
-**Dependencies:** PRD-32、DEP-PRD-01
+**Dependencies:** PRD-32、DEP-02
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/bootstrap-backup.sh`、`scripts/deploy/check-backup.py`、`scripts/deploy/backup-restore-smoke.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/backup-identity-smoke.sh`、`scripts/ci/run-integration.sh`、`docs/operations/backup-restore.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 备份 runbook 明确 DB/object 只读权限、越权拒绝和独立角色。
+**Docs and compatibility impact:** 更新 `docs/operations/backup-restore.md`，明确只读身份是 RUN_ID 本地测试 fixture，权限快照与拒绝语义不代表生产 credential 或 policy。
 
 **Rollback mode:** compensating
 
-**Migration and rollback:** 失败仅撤销本 RUN_ID 的角色与权限，不改变业务数据。
+**Migration and rollback:** 仅操作 RUN_ID 临时数据库、bucket 前缀和 test identity；trap 回收所有临时资源，最终 compose teardown 丢弃 RUN_ID 数据库和 RustFS volume。
 
-**Security and privacy:** 来源身份只有只读权限，secret 由 secret manager 管理且禁止 root 降级。
+**Security and privacy:** 只生成一次性随机本地测试密码；使用文件描述符/权限 0600 临时文件传递，不打印或持久化 secret；没有 production secret manager 或凭据。
 
-**Performance budget:** 只读角色不获得额外写权限，失败有界且不修改来源数据。
+**Performance budget:** 测试负载限定为少量合成行与对象；每个命令有界，复用现有 RUN_ID test-infra，不引入新的 compose project。
 
-**Estimated scope:** M
+**Estimated scope:** S
 
 **Version increment:** N/A
 
@@ -3014,7 +3017,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=来源端只读身份; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-32,DEP-PRD-01; writeset=序列化于 PRD-32; release=independent; split-from=PRD-32; exception=N/A`
+**Granularity:** `type=implementation; axis=RUN_ID 本地来源身份权限; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=4/8; landing=2; prod-files=0; scope=S; deps=PRD-32,DEP-02; writeset=local-test-source-identities; release=independent; split-from=PRD-32; exception=N/A`
 
 ### Task PRD-14: 正文加密备份与成功解冻
 
@@ -7507,7 +7510,7 @@
 | PRD-12 | 无不可变发布/candidate 规则 | release workflow/validator | `operations/release.md` | release validator、`verify-release.sh`、授权 run |
 | PRD-13 | 无本地 build bundle runtime smoke | `run-local-build-bundle-smoke.py`、现有 RUN_ID test infra | `operations/release.md` | 本地 runtime smoke driver、离线 fixture、`run-integration.sh` |
 | PRD-32 | 本地合成备份 manifest、完成标记与保留 | `scripts/test-infra/local_backup_repository.py` | `operations/backup-restore.md` | 17 项 fixture、本地 integration aggregate |
-| PRD-36 | 无来源端只读身份 | DB/object roles | `operations/backup-restore.md` | `check-backup.py identities`、`backup-restore-smoke.sh identities` |
+| PRD-36 | RUN_ID 本地来源身份权限 | `scripts/test-infra/backup-identity-smoke.sh` | `operations/backup-restore.md` | PostgreSQL/RustFS 权限 snapshot 与拒绝 smoke |
 | PRD-14 | 无正文备份 | DB/object namespace | `operations/backup-restore.md` | `check-backup.py backup`、`backup-restore-smoke.sh backup` |
 | PRD-23 | 无隔离恢复/DB bootstrap | DB/object namespace | `operations/backup-restore.md` | `check-backup.py restore`、`backup-restore-smoke.sh restore` |
 | PRD-28 | 无调度与年龄告警 | deploy units | `operations/backup-restore.md` | `check-backup.py schedule`、`backup-restore-smoke.sh schedule` |
@@ -7881,6 +7884,7 @@
 | 2026-11-09 11:20:50 UTC | PRD-13 本地 build bundle 运行时冒烟验收 | `py_compile`、35 项 smoke fixture、PRD-11 record/PRD-12 packager 往返、完整 `scripts/ci/run-integration.sh`、`collect-evidence.sh`/`check-evidence.sh`、command-contract 33 项、fmt/Clippy/workspace test/test-build | RUN_ID `prd-13-test-20261109t105832z`；build ID `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7`；33 组、284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；`evidence ok` 与所有 RUN_ID/Compose/volume/network/extracted-binary/artifact 清理通过 | PRD-13 六条 AC、五项 Verification 均勾选并设为 done/complete；workspace test-build 的 nested no-DB build 检查通过；没有访问 GitHub/Actions/registry/production/远端或 Mega DB，无版本变更与远端推送 |
 | 2026-11-09 11:55:07 UTC | PRD-59 本地测试 trust profile 与资源隔离验收 | focused config 单测；A/B isolation fixture；`production_bootstrap` anon 与双向 JWT；`scripts/ci/run-integration.sh` + collect/check evidence；command-contract 33；fmt、Clippy、workspace test/test-build | RUN_ID `prd-59-test-20261109t113404z`；33 组 284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；匿名 PUT/LIST/GET 401/403；两个有效 test-only JWT profile 双向互拒；`evidence ok`；A/B sentinel、失败清理、all RUN_ID Compose/volume/network cleanup passed；Cargo gates exit 0 | PRD-59 七条 AC、五项 Verification 均通过并设为 done/complete；只运行本机和隔离测试环境，GitHub/Actions/registry/production/远端与 Mega 数据均未访问；本地 evidence artifacts 随后清理 |
 | 2026-11-09 12:27:11 UTC | PRD-32 本地合成备份完成协议与保留 | `py_compile`、17 项离线 fixture、`bash -n`、33 项 command-contract、Cargo fmt/Clippy/workspace test/test-build、完整本地 integration 与 collect/check evidence | RUN_ID `prd-32-test-20261109t120813z`；17/17 fixture；33 组、284 passed、0 failed、0 ignored；`production_bootstrap` 42/42、`production_healthcheck` 1/1、`staging_worker` 4/4；`evidence ok`、with-run 成功/失败清理与 A/B isolation 通过 | PRD-32 七条 AC、五项 Verification 均完成并设为 done/complete；只使用本机与隔离测试依赖，无 GitHub/Actions/registry/production/远端/Mega 数据访问；临时 evidence、Compose、volume、network 与 Python cache 已清理；在本地 `main` Libra 提交，不推送 |
+| 2026-11-09 13:33:44 UTC | PRD-36 RUN_ID 本地来源身份最终整合验收 | `bash -n`、33 项 command-contract、focused `with-run.sh` identity smoke、最终完整 `scripts/ci/run-integration.sh` + evidence、Cargo fmt/Clippy/workspace test/test-build | RUN_ID `prd-36-final2-20261109t1324z`；PostgreSQL snapshot 为 CONNECT + schema USAGE + 单表 SELECT，无 owner/superuser/role membership，INSERT/UPDATE/DDL 均 SQLSTATE 42501；RustFS policy read-back 精确为本 RUN_ID prefix 的 GET/LIST，signed GET/LIST 成功且 PUT/DELETE AccessDenied；33 组 284 passed、0 failed、0 ignored，`production_bootstrap` 42/42、healthcheck 1/1、staging_worker 4/4；with-run lifecycle 2 success/1 failure 与 A/B isolation 通过；`evidence ok`、`assert-cleaned.sh` 及 RUN_ID/Compose/volume/network/容器临时文件清理成功；Cargo 所有门 exit 0 | PRD-36 八条 AC、四项 Verification 完成并设为 done/complete；仅运行本机与隔离测试环境，未访问 GitHub/Actions、registry、production、远端或 Mega 数据；无 credentials 写入或版本 bump；在本地 `main` 签名提交，不推送 |
 
 ## 完成判据
 

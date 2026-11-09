@@ -34,3 +34,15 @@ allocate large files. Temporary repositories are removed when each fixture exits
 This test scope is narrower than a usable backup/restore system. Body generation,
 database consistency, source identities, and restoration are separate work; the
 plan records the current boundary and remaining cards.
+
+## Test-only source identities
+
+The local integration runner creates one PostgreSQL role and one RustFS user for
+its RUN_ID. The PostgreSQL role can read a synthetic fixture row; its effective
+privileges and rejected INSERT, UPDATE, and DDL statements are checked. The
+RustFS policy is read back and must allow only GET and LIST within the RUN_ID
+prefix; signed PUT and DELETE requests must receive AccessDenied. The fixture
+removes both identities and its objects before the test services are torn down.
+
+These identities and policies exist only in temporary test services. They are
+not production credentials or a deployment policy.
