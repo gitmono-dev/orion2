@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-09 22:52:58 UTC。
+最新同步：2026-11-09 23:30:17 UTC。
 
 ## 计划一览
 
@@ -13,7 +13,7 @@
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
-| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 测试环境交付 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。用户确认无 production 环境、Orion2 是 Mega2 构建系统；当前只做本机/隔离测试环境工作，在本地 `main` 逐卡签名提交，不推送，也不访问 GitHub Actions、远端 registry 或 production。原生产上线与远端 CI 内容仅留作历史；每张剩余卡执行前重基线。PRD-102 已完成本地 operations fixtures aggregate（4/4），PRD-96 已完成 fixed-root/source SHA-256 本地记录读回（13/13），PRD-28 已完成 fake-clock 本地备份调度/RPO/age/failure fixtures（12/12），不创建 host timer。RUN_ID `prd-28-final2-20261109t2240z` 的 integration 为 33 组、284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB 本地恢复 RTO 27.064 秒，test-infra 资源已清理；workspace fmt/Clippy/tests/test-build 均通过。后续 Codex/Claude review 已按用户要求取消。 |
+| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 测试环境交付 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。用户确认无 production 环境、Orion2 是 Mega2 构建系统；当前只做本机/隔离测试环境工作，在本地 `main` 逐卡签名提交，不推送，也不访问 GitHub Actions、远端 registry 或 production。原生产上线与远端 CI 内容仅留作历史；每张剩余卡执行前重基线。PRD-102 已完成本地 operations fixtures aggregate（4/4），PRD-96 已完成 fixed-root/source SHA-256 本地记录读回（13/13），PRD-28 已完成 fake-clock 本地备份调度/RPO/age/failure fixtures（12/12），不创建 host timer。RUN_ID `prd-37-final-20261109t2316z` 的 integration 为 33 组、284 passed、0 failed、0 ignored，`evidence ok`；PRD-37 manifest fixture 26/26、bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB 本地恢复 RTO 35.172 秒，test-infra 资源已清理；workspace fmt/Clippy/tests/test-build 均通过。后续 Codex/Claude review 已按用户要求取消。 |
 
 用户于 2026-11-09 取消本计划后续 Codex/Claude review；历史记录保留。后续只执行本地验收和本地 Libra 提交，不推送远端，也不使用 GitHub Actions。
 
@@ -52,6 +52,8 @@ PRD-102 已完成四个独立 operations fixture subprocess 的 aggregate wiring
 PRD-96 已完成本地 operations fixture 固定根与 source identity：13/13 fixed-root tests、aggregate 4/4，以及 selector/wait/record/PRD-90-root suites 均通过；RUN_ID `prd-96-final-20261109t2147z` 的 integration 为 33 组/284 passed/0 failed/0 ignored，`evidence ok`，六个 RUN_ID cleanup 与 fmt/Clippy/`.env.test` workspace tests/test-target build 全通过。依赖只含 PRD-102；本地临时 SHA-256 record 读回与 hostile CWD/root 拒绝均通过；无 GitHub/Actions、network、registry、production 或远端操作；本地 `main` 已逐卡签名提交，不推送。
 
 PRD-28 已完成本地 fake-clock 备份调度语义：schedule fixture 连续两轮各 12/12；验证 12 小时 schedule、900 秒 jitter 上限、persistent catch-up、RPO、RUN_ID 临时成功 timestamp、20 小时 age event 与失败 event；最终 RUN_ID `prd-28-final2-20261109t2240z` 的 integration 为 33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB local restore RTO 27.064 秒；6 个 RUN_ID cleanup、fmt、Clippy、`.env.test` workspace tests 与 test-target build 全通过。无 backup timer/service；仅本机及隔离测试依赖，无 GH/Actions、network、registry、production 或外部服务访问；本地 `main` 单卡签名提交，不推送。
+
+PRD-37 已完成本地 core manifest integrity fixture：26/26 tests 验证六个已跟踪 core deploy assets 的精确成员、排序、字节数/SHA-256、顶层 digest、RUN_ID 临时目录、原子 no-replace `0600` 写入和 readback，并拒绝缺失/额外/重复/path traversal/错误类别/摘要/symlink/损坏 JSON/公开权限。最终 RUN_ID `prd-37-final-20261109t2316z` 的 integration 为 33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB local restore RTO 35.172 秒；六个 RUN_ID cleanup、fmt、Clippy、`.env.test` workspace tests/test-target build 全通过。仅本机与隔离测试依赖，无 GitHub/Actions、network、registry、production 或远端操作；本地 `main` 单卡签名提交，不推送。
 
 ## 现行任务卡
 
@@ -205,7 +207,7 @@ PRD-28 已完成本地 fake-clock 备份调度语义：schedule fixture 连续�
 | PRD-102 | plan-20261030-production-rollout | done | complete | PRD-90 |
 | PRD-96 | plan-20261030-production-rollout | done | complete | PRD-102 |
 | PRD-28 | plan-20261030-production-rollout | done | complete | PRD-96 |
-| PRD-37 | plan-20261030-production-rollout | pending | 空 | PRD-28、PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-37 | plan-20261030-production-rollout | done | complete | 无 |
 | PRD-38 | plan-20261030-production-rollout | pending | 空 | PRD-37、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
 | PRD-39 | plan-20261030-production-rollout | pending | 空 | PRD-38、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
 | PRD-40 | plan-20261030-production-rollout | pending | 空 | PRD-39、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |

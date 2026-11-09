@@ -192,6 +192,8 @@
 | 2026-11-09 22:07:33 UTC | PRD-96 本地 operations fixture 固定根与 SHA-256 读回验收 | 13/13 fixed-root tests、aggregate 4/4、五组 operations suite、command-contract 31 项、Python/shell syntax、`libra diff --check`；RUN_ID `prd-96-final-20261109t2147z` 完整 integration/evidence/cleanup；workspace fmt、Clippy、`.env.test` tests、test-target build | root/path/source/record 拒绝与本地 SHA read-back 全通过；integration 33 组/284 passed/0 failed/0 ignored，`evidence ok`，六个 RUN_ID cleanup 通过；1 GiB 本地 restore RTO 34.329 秒；所有本地 gates 退出码 0 | PRD-96 四条 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试依赖，无 GitHub/Actions、network、registry、production 或远端操作；生成 evidence、RUN_ID/Compose 资源与 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-09 22:11:29 UTC | PRD-28 按使用者确认的本机测试范围重基线 | checkout 没有 backup timer/service、`check-backup.py` 或 `backup-restore-smoke.sh`；移除 host timer 安装、production textfile/Alertmanager 与 `OPERATIONS_SOURCE_SHA` Environment 写入/回读，保留 schedule/RPO/success timestamp/age/failure 五个行为，用 fake clock、RUN_ID 隔离的本地 atomic record 与 redacted event fixture 验收；依赖只保留 PRD-96 | PRD-28 改为本地备份调度与告警语义 fixture，in-progress/空 | PRD-28、任务矩阵、验证矩阵、run-integration.sh、plan-status |
 | 2026-11-09 22:52:58 UTC | PRD-28 本地验收完成 | 12/12 schedule fixture 连续运行两轮；30 项 command-contract、Python syntax、`bash -n`、`libra diff --check`；最终 RUN_ID `prd-28-final2-20261109t2240z` 完整 integration/evidence/cleanup；workspace fmt、Clippy、`.env.test` tests、test-target build | 33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB 本地 restore RTO 27.064 秒；6 个 RUN_ID cleanup 通过，所有本地门退出码 0 | PRD-28 五项 AC 与三项 Verification 完成，done/complete；只使用本机及隔离测试依赖，无 GitHub/Actions、network、registry、production 或远端；本地 `main` 单卡签名提交，不推送 |
+| 2026-11-09 22:58:40 UTC | PRD-37 按使用者确认的本机测试范围重基线 | 仓库有六个 core deploy source files，但没有本地 core manifest producer/validator；把不可变发布改为 RUN_ID 隔离临时目录内的 canonical manifest fixture，验证精确成员集合、字节 SHA-256、确定性、原子 `0600` 写入与读回，并拒绝损坏/越界输入；不触发任何外部发布行为，移除 DEP 与生产发布前置依赖 | PRD-37 重基线为本地 core manifest integrity fixture，in-progress/空 | PRD-37、任务矩阵、验证矩阵、run-integration.sh、plan-status |
+| 2026-11-09 23:30:17 UTC | PRD-37 本地验收完成 | 26/26 manifest fixture、28 项 command-contract、Python syntax、`bash -n`、`libra diff --check`；RUN_ID `prd-37-final-20261109t2316z` 完整 integration/evidence/cleanup；workspace fmt、Clippy、`.env.test` tests、test-target build | 六个 core asset 的精确 canonical manifest 与 SHA-256 readback 通过；缺失/额外/重复/path traversal/错误摘要/symlink/corrupt JSON 均拒绝；33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB 本地 restore RTO 35.172 秒；6 个 RUN_ID cleanup 全通过 | PRD-37 五项 AC 与三项 Verification 完成，done/complete；只使用本机与隔离测试依赖，无 GitHub/Actions、network、registry、production 或远端；本地 `main` 单卡签名提交，不推送 |
 
 ## 已决议设计决策
 
@@ -439,7 +441,7 @@
 | PRD-102 | implementation | 本地 operations fixture aggregate wiring | revert | yes | yes | 3/3 | 3/8 | 2/0 | S | PRD-90 | local-operations-aggregate | independent | PRD-96 | N/A |
 | PRD-96 | implementation | 本地 operations fixture 固定根与 SHA-256 读回 | revert | yes | yes | 4/4 | 3/8 | 2/0 | S | PRD-102 | local-operations-fixed-root | independent | PRD-102 | N/A |
 | PRD-28 | implementation | 本地备份调度与年龄告警语义 fixture | revert | yes | yes | 5/5 | 3/8 | 2/0 | S | PRD-96 | local-backup-schedule | independent | PRD-96 | N/A |
-| PRD-37 | release | 核心部署 manifests 发布 | immutable-release | yes | yes | 8/12 | 3/12 | 3/4 | M | PRD-28、PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
+| PRD-37 | implementation | 本地 core manifest integrity fixture | revert | yes | yes | 5/5 | 3/3 | 1/0 | S | N/A | local-core-manifest-fixture | independent | PRD-31 | N/A |
 | PRD-38 | release | 监控与备份 manifests 发布 | immutable-release | yes | yes | 8/12 | 3/12 | 3/4 | M | PRD-37、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
 | PRD-39 | release | 控制面运行脚本发布 | immutable-release | yes | yes | 8/12 | 3/12 | 3/4 | M | PRD-38、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
 | PRD-40 | release | 备份运行脚本发布 | immutable-release | yes | yes | 8/12 | 3/12 | 3/4 | M | PRD-39、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
@@ -3246,62 +3248,59 @@
 
 **Granularity:** `type=implementation; axis=本地备份调度与年龄告警语义 fixture; recovery=revert; complete=yes; self-contained=yes; AC=5/5; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-96; writeset=local-backup-schedule; release=independent; split-from=PRD-14; exception=N/A`
 
-### Task PRD-37: 核心部署 manifests 发布
+### Task PRD-37: 本地 core manifest integrity fixture
 
-**Task type:** release
+**Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 按 OPS-RELEASE-CONTRACT 从 PRD-28 的已推送提交发布 core component 的不可变 manifest，不包含监控/备份 manifests 或运行脚本。
+**Description:** 只读 checkout 中六个 core deployment assets，生成并验证 RUN_ID 隔离的 canonical `orion2.core-manifest-fixture.v1` 本地临时记录。验证精确成员集合、成员字节数与 SHA-256、确定性、manifest digest、原子 `0600` 写入及读回；拒绝损坏、缺失、额外、重复、symlink 与越界输入。不发布、不安装、不改变源文件。
 
-**Out of scope:** 监控/备份 manifests 由 PRD-38 承接；运行脚本由 PRD-39/40 承接；最终安装由 PRD-49 承接。
+**Out of scope:** 不创建或调用 GitHub/Actions workflow、Environment、release pin、registry、production 或远端；不生成容器镜像或部署；不创建持久 manifest。监控/备份 manifests 留给 PRD-38 的本机重基线；控制/备份脚本留给 PRD-39/40；最终安装行为不在本卡范围。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| core 成员集合等于这六个路径；Dockerfile 不属于该集合 | `deploy/compose.yaml`、`deploy/orion-server.env.example`、`deploy/nginx.conf`、`deploy/logging.yaml`、`deploy/blackbox.yaml`、`deploy/prometheus.yaml` |
+| 当前 core source set 固定为六个已跟踪部署资产；manifest producer/validator 仅存在于本地 test-infra，没有 production release 工具 | `libra ls-tree HEAD deploy`；`scripts/test-infra/local_core_manifests.py`；checkout 中缺少 `scripts/deploy/verify-operations.sh` 与 `scripts/ci/check-deployment-artifacts.sh` |
 
 **Acceptance criteria:**
 
-- [ ] source、release head 与 diff 精确符合 OPS-RELEASE-CONTRACT。
-- [ ] `RELEASE_TOOL_ROOT` 的 HEAD 等于本卡 `release_head_sha`，`verify-operations.sh` 与 artifact checker 的 blob 均在执行前匹配该提交。
-- [ ] `release_tool_sha=release_head_sha` 等于本卡已推送且 CI 成功的精确提交。
-- [ ] workflow 的 dispatch/main/Environment/action-pin 配置符合 OPS-RELEASE-CONTRACT 的安全发布要求。
-- [ ] core manifest 与 Current evidence 的完整成员集合相等。
-- [ ] manifest 的 blob ID 与内容 SHA-256 和 source 的 Libra tree/blob 对象一致。
-- [ ] `--component core` 的正反例有非零结果并拒绝其他类别。
-- [ ] 实际 core run 产生 component 证据，不产生最终 `deployment_sha`。
+- [x] manifest 的成员集合严格等于上述六个 core path，按相对路径排序；不包含 Dockerfile、告警、monitor service 或其他类别。
+- [x] source root 与成员路径必须 canonical、位于指定 root 内，且成员为 regular、non-symlink 文件。
+- [x] 每个成员记录精确字节数与 SHA-256；同一 RUN_ID/source 重复生成的 canonical manifest 字节相同。
+- [x] manifest 只写入该 RUN_ID 的临时输出目录，使用原子 no-replace 发布与 `0600`，并通过 strict parse、schema、member digest 和顶层 manifest SHA-256 读回验证。
+- [x] 缺失/变化/重复/额外成员、错误类别、path traversal、symlink、非 canonical JSON 或错误摘要均失败；失败不修改 source 且不留下部分 manifest。
 
 **Verification:**
 
-- [ ] 从本卡 release checkout 启动，另以 PRD-96 精确提交的 clean detached `FIXED_RESOLVER_ROOT` 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" && CALLER_CHECKOUT_ROOT="$(pwd -P)" && CALLER_GH_AS_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export CALLER_CHECKOUT_ROOT CALLER_GH_AS_BLOB && CALLER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export RESOLVER_TOOL_SHA CALLER_RESOLVER_BLOB EXPECTED_GH_AS_BLOB && test -n "${FIXED_RESOLVER_ROOT}" && test "${FIXED_RESOLVER_ROOT:0:1}" = "/" && test -d "${FIXED_RESOLVER_ROOT}" && ! test -L "${FIXED_RESOLVER_ROOT}" && test -f "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && ! test -L "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" && cd "${FIXED_RESOLVER_ROOT}" && test "$(libra rev-parse HEAD)" = "${RESOLVER_TOOL_SHA}" && test -z "$(libra status --short)" && ! libra symbolic-ref HEAD >/dev/null 2>&1 && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/resolve-operations-run.sh)" = "${CALLER_RESOLVER_BLOB}" && test "$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && test "${CALLER_GH_AS_BLOB}" = "${EXPECTED_GH_AS_BLOB}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_CONSUMER_RESOLVER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-operations-run.sh)" && EXPECTED_CONSUMER_CHECKER_BLOB="$(libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/check-release-resolvers.sh)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_RESOLVER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_CONSUMER_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" | cut -d\  -f1)" && test "$(libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && libra ls-tree HEAD scripts/deploy/check-release-resolvers.sh scripts/deploy/resolve-operations-run.sh scripts/deploy/gh-as.sh && "${FIXED_RESOLVER_ROOT}/scripts/deploy/check-release-resolvers.sh" --operations && scripts/deploy/check-release-resolvers.sh --operations-root-fixtures'`，实际比对 caller/fixed-root resolver blob 与 fixed/pinned-root gh-as blob，不经本卡可变 wrapper 自证。
-- [ ] `RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && EXPECTED_ARTIFACT_CHECKER_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/ci/check-deployment-artifacts.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/ci/check-deployment-artifacts.sh)" = "${EXPECTED_ARTIFACT_CHECKER_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_ARTIFACT_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/ci/check-deployment-artifacts.sh" | cut -d\  -f1)" && python3 scripts/ci/validate-operations-release.py .github/workflows/operations-release.yml --component core && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --offline --component core && "${RELEASE_TOOL_ROOT}/scripts/ci/check-deployment-artifacts.sh" --component core` 全部退出码 0，工具内部断言本类场景非零，不提供可变 resolver-fixtures 旁路。
-- [ ] 以 DEP-PRD-03 dispatch、DEP-PRD-04 只读 watch/download 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && MODE="core" && export MODE && RELEASE_HEAD_SHA="$(libra rev-parse HEAD)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${RELEASE_HEAD_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && DEPLOYMENT_SOURCE_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get OPERATIONS_SOURCE_SHA --env production)" && export DEPLOYMENT_SOURCE_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" dispatch -- workflow run operations-release.yml --ref main -f mode="${MODE}" -f deployment_source_sha="${DEPLOYMENT_SOURCE_SHA}" && ORION_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --wait-created --component "${MODE}" --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export ORION_OPERATIONS_RUN_ID && timeout 20m "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run watch "${ORION_OPERATIONS_RUN_ID}" --exit-status && VERIFIED_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --component "${MODE}" --completed-success --release-head "${RELEASE_HEAD_SHA}" --source "${DEPLOYMENT_SOURCE_SHA}" --environment production)" && export VERIFIED_OPERATIONS_RUN_ID && test "${VERIFIED_OPERATIONS_RUN_ID}" = "${ORION_OPERATIONS_RUN_ID}" && RUN_DIR="$(mktemp -d)" && export RUN_DIR && trap "rm -rf -- \"${RUN_DIR}\"" EXIT && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run download "${ORION_OPERATIONS_RUN_ID}" --dir "${RUN_DIR}" && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --component "${MODE}" --run-id "${ORION_OPERATIONS_RUN_ID}" --artifact-root "${RUN_DIR}"'` 退出码 0；resolver 有界轮询且唯一选择 run，artifact 的 mode/source/head 与 manifest/checksum 一致。
+- [x] `python3 scripts/test-infra/test_local_core_manifests.py` 26/26 通过，覆盖真实 source positive、deterministic readback、RUN_ID isolation、完整成员与 digest rejection、路径/权限及部分写失败清理。
+- [x] `scripts/ci/run-integration.sh` 登记并运行 fixture；Python syntax、`bash -n scripts/ci/run-integration.sh`、28 项 plan command-contract 与 `libra diff --check` 通过。
+- [x] T-4 本地门通过：workspace fmt、Clippy、`.env.test` workspace tests、test-target build、完整本地 integration/evidence/cleanup；无网络或外部服务操作。
 
-**Full-suite trigger:** T-2：核心 manifests 发布。
+**Full-suite trigger:** T-4：新增本地 test-infra manifest fixture 并接入 integration runner。
 
-**Dependencies:** PRD-28、PRD-96、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+**Dependencies:** N/A：只读取 checkout 中已存在的 core assets。
 
 **Deliverables:** N/A
 
-**Implementation write set:** `.github/workflows/operations-release.yml`、`scripts/ci/validate-operations-release.py`、`scripts/deploy/verify-operations.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/local_core_manifests.py`、`scripts/test-infra/test_local_core_manifests.py`、`scripts/ci/run-integration.sh`、`docs/plan/plan-status.md`、本文件证据汇总
 
-**Release write set:** `.github/workflows/operations-release.yml`
+**Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 发布说明明确核心成员、blob checksum、component 发布与最终 bundle 的区别；resolver 由 PRD-73/77/90/96 固定，不在本卡修改。
+**Docs and compatibility impact:** N/A：fixture-only，不改变部署行为、运行时接口或用户文档。
 
-**Rollback mode:** immutable-release
+**Rollback mode:** revert
 
-**Migration and rollback:** 失败保留原调用路径，不发布部分 manifest，不覆盖旧 bundle。
+**Migration and rollback:** N/A：revert 移除本地 fixture 与 runner registration，不留下持久状态。
 
-**Security and privacy:** 成员不包含 secret、token、私有地址或签名 URL。
+**Security and privacy:** 仅读取版本库的六个 source assets；输出限定为临时 RUN_ID 目录及 `0600`；不打印 manifest 内容或敏感配置值，不读取凭证。
 
-**Performance budget:** 只处理六个核心 manifests，不复制 Dockerfile 或开发缓存。
+**Performance budget:** 每轮仅读取六个小文件；无网络请求、镜像、真实部署或长时间等待。
 
-**Estimated scope:** M
+**Estimated scope:** S
 
 **Version increment:** N/A
 
@@ -3309,7 +3308,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=release; axis=核心部署 manifests 发布; recovery=immutable-release; complete=yes; self-contained=yes; AC=8/12; VER=3/12; landing=3; prod-files=4; scope=M; deps=PRD-28,PRD-96,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-28; release=independent; split-from=PRD-31; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 core manifest exact membership 与 SHA-256 integrity fixture; recovery=revert; complete=yes; self-contained=yes; AC=5/5; VER=3/3; landing=1; prod-files=0; scope=S; deps=N/A; writeset=local-core-manifest-fixture; release=independent; split-from=PRD-31; exception=N/A`
 
 ### Task PRD-38: 监控与备份 manifests 发布
 
@@ -7580,7 +7579,7 @@
 | PRD-14 | 无本地合成正文加密与成功解冻闭环 | RUN_ID 密文 members、manifest 与 freeze state | `operations/backup-restore.md` | `test_local_encrypted_backup.py`、本地 integration aggregate |
 | PRD-23 | 无 RUN_ID 本地合成 1 GiB DB/object 恢复与 RTO | 隔离 source/target DB、RustFS prefixes、临时加密 bundle | `operations/backup-restore.md` | `restore-rto-smoke.py`、本地 integration aggregate |
 | PRD-28 | 本地备份调度、RPO、成功 timestamp 与 age/failure event 语义未验证 | fake-clock 12h/900s schedule policy、RUN_ID atomic record、redacted event boundary | N/A：fixture-only，不改生产文档或部署 units | `test_local_backup_schedule.py` 接入本地 integration runner |
-| PRD-37 | 核心 manifests 未独立发布验证 | core manifests/blob checksum | `operations/release.md` | operations release validator、core 授权 run |
+| PRD-37 | 本地 core manifest 成员集合、SHA-256 与 RUN_ID 临时读回未验证 | 六个 core source assets 的 canonical component fixture | N/A：fixture-only，不发布、不修改部署或 release 文档 | `test_local_core_manifests.py` 接入本地 integration runner |
 | PRD-38 | 监控/备份 manifests 未独立发布验证 | monitoring/backup manifests/blob checksum | `operations/release.md` | operations release validator、monitoring/backup 授权 run |
 | PRD-39 | 控制面脚本未独立发布验证 | control scripts/blob checksum | `operations/release.md` | operations release validator、control-script 授权 run |
 | PRD-40 | 备份脚本未独立发布验证 | backup scripts/blob checksum | `operations/release.md` | operations release validator、backup-script 授权 run |
@@ -7970,6 +7969,7 @@
 | 2026-11-09 21:33:01 UTC | PRD-102 本地 operations fixtures aggregate 验收 | 4/4 aggregate fixture；selector 12/12、wait 12/12、record 15/15、root 7/7；plan command-contract 32 项、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-102-final-20261109t2112z` 完整 integration、evidence、cleanup；workspace fmt/Clippy/test/test-build | 固定顺序的四个子进程各自报告结果；注入子 fixture 退出码 23 后其余子组仍运行且 aggregate 返回 1；33 组 integration 共 284 passed、0 failed、0 ignored，`evidence ok`；1 GiB 本地 restore RTO 31.434 秒；主及五个派生 RUN_ID cleanup 全通过。Cargo fmt、Clippy、`.env.test` workspace tests、test-target build 均退出 0 | PRD-102 三条 AC 与三项 Verification 完成并设为 done/complete；仅本机与隔离测试依赖，不代表生产行为；无 GitHub/Actions、network、registry、production、远端或外部服务访问；生成 evidence、RUN_ID/Compose 资源及 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-09 22:07:33 UTC | PRD-96 本地 operations fixture 固定根与 source SHA-256 读回验收 | 13/13 fixed-root、aggregate 4/4、selector 12/12、wait 12/12、record 15/15、PRD-90 root 7/7；31 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-96-final-20261109t2147z` 完整 integration/evidence/cleanup；workspace fmt/Clippy/test/test-build | 本地 root 与 source 必须 canonical、regular、non-symlink；SHA-256 record 用 exclusive create、`0600` 写入且读回一致，source 变更、symlink、malformed record 与 hostile CWD 均拒绝。33 组 integration 为 284 passed、0 failed、0 ignored，`evidence ok`；1 GiB 本地 restore RTO 34.329 秒；主与五个派生 RUN_ID cleanup 全通过。Cargo fmt、Clippy、`.env.test` workspace tests、test-target build 均退出 0 | PRD-96 四条 AC 与三项 Verification 完成并设为 done/complete；仅本机合成 source record 和隔离测试服务，不代表生产行为；无 GitHub/Actions、network、registry、production、远端或外部服务访问；临时 evidence、RUN_ID/Compose 资源及 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-09 22:52:58 UTC | PRD-28 本地备份排程、RPO、timestamp 与 age/failure event 验收 | 12/12 `test_local_backup_schedule.py` 连续两轮通过、30 项 command-contract、Python syntax、`bash -n`、`libra diff --check`；RUN_ID `prd-28-final2-20261109t2240z` 完整 integration/evidence/cleanup；offline workspace fmt/Clippy/test/test-build | fake-clock 验证 12h schedule、900s jitter 上限、persistent catch-up 与 RPO、RUN_ID 临时 timestamp 原子替换/0600/readback、20h 严格年龄边界、age/failure 固定脱敏事件；33 组 integration 共 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB local restore RTO 27.064 秒；主与五个派生 RUN_ID cleanup 全通过。Cargo fmt、Clippy、`.env.test` workspace tests、test-target build 均退出 0 | PRD-28 五条 AC 与三项 Verification 完成并设为 done/complete；未安装 host timer 或访问 GitHub/Actions、network、registry、production、远端或外部服务；RUN_ID evidence、Compose 资源与生成 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
+| 2026-11-09 23:30:17 UTC | PRD-37 本地 core manifest integrity fixture 验收 | 26/26 manifest fixture、28 项 command-contract、Python syntax、`bash -n`、`libra diff --check`；RUN_ID `prd-37-final-20261109t2316z` 完整 integration/evidence/cleanup；offline workspace fmt/Clippy/test/test-build | 六个 core asset 的精确 canonical manifest 与 SHA-256 readback 通过；缺失/额外/重复/path traversal/错误摘要/symlink/corrupt JSON/公开权限均拒绝；33 组 integration 共 284 passed、0 failed、0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB 本地 restore RTO 35.172 秒；主及五个派生 RUN_ID cleanup 全通过。Cargo fmt、Clippy、`.env.test` workspace tests、test-target build 均退出 0 | PRD-37 五条 AC 与三项 Verification 完成并设为 done/complete；仅本机与隔离测试依赖，无 GitHub/Actions、network、registry、production、远端或外部服务访问；临时 evidence、RUN_ID/Compose 资源与 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 
