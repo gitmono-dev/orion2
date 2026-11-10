@@ -7470,7 +7470,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在純本地 fixture 中實現並驗證全部三種本地模式的 fake caller/host 隔離與精確方法集合，不訪問真實 caller、host、GitHub 或 production。
 
@@ -7492,7 +7492,7 @@
 **Verification:**
 
 - [x] `check-cutover.sh isolation --offline` 對 rehearsal、cutover、observe 斷言真實 caller/host 零訪問與完整方法集合，並重跑三種模式。
-- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通過；任何真實地址、秘密或網絡存取均使 fixture 失敗。
+- [x] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通過；任何真實地址、秘密或網絡存取均使 fixture 失敗。；共同 RUN_ID `prd-66-final2-20261110t104703z` integration 33 組/288 passed、`evidence ok`，Cargo gates 全通過。
 
 **Full-suite trigger:** T-5：fake-host 生产隔离。
 
@@ -7524,7 +7524,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=fake-host 生产隔离; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-100,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-100; release=independent; split-from=PRD-98; exception=N/A`
+**Granularity:** `type=implementation; axis=fake-host 生产隔离; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-100; writeset=local-prd-106; release=independent; split-from=PRD-98; exception=N/A`
 
 ### Task PRD-107: 本地 staging 工具 source provenance
 
@@ -8092,6 +8092,8 @@
 | 2026-11-10 11:10:23 UTC | PRD-105 本地cutover 失敗恢復驗收 | 對應 runtime focused tests、`bash -n`、deployment artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；共同 RUN_ID `prd-66-final2-20261110t104703z` 為 33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-105 done/complete，進度 101/108；僅本地 fixture，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
 
 | 2026-11-10 11:10:23 UTC | PRD-100 本地觀察窗口驗收 | 對應 focused tests、offline modes、artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-100 done/complete，進度 102/108；僅本地測試，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
+
+| 2026-11-10 11:10:23 UTC | PRD-106 fake-host 隔離驗收 | 對應 focused tests、offline modes、artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-106 done/complete，進度 103/108；僅本地測試，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
 
 ## 完成判据
 
