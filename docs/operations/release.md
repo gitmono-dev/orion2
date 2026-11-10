@@ -187,6 +187,20 @@ python3 scripts/test-infra/test_local_operations_install_prewrite.py
 
 This exercises the local helper only; it does not execute a host installer.
 
+## Local installation fault guard fixture
+
+`local_install_fault_guard.py` is a test-infrastructure helper, not an
+installer or runtime switch. Its checker creates an exclusive, RUN_ID-bound
+sentinel only inside a private temporary scratch root, and the guard requires
+that sentinel together with `ORION_TEST_FAULT_INJECTION=1`. Tests use temporary
+paths to model staging and production destinations; `/opt/orion2` and
+`/etc/orion2` are rejected by path comparison before filesystem access. No host
+paths are read or changed. Run the fixture with:
+
+```bash
+python3 scripts/test-infra/test_local_install_fault_guard.py
+```
+
 ## Historical GitHub release tooling (not used by the current design)
 
 The material below documents tooling created by the superseded production
