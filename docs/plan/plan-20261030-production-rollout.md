@@ -3599,51 +3599,54 @@
 
 **Granularity:** `type=implementation; axis=本地 operations fixture manifest integrity; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=3/8; landing=1/0; prod-files=0; scope=S; deps=PRD-96; writeset=local-operations-manifest; release=independent; split-from=N/A; exception=N/A`
 
-### Task PRD-15: staging 核心验收
+### Task PRD-15: 本地 staging 核心验收
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** done / complete
+**Lifecycle / Acceptance:** pending / 空
 
-**Description:** 用 PRD-12 的精确 digest、独立 staging trust domain 和真实 WS 客户端完成正式协议闭环，证明 staging 与生产凭证和数据不共享。
+**Description:** 用 PRD-12 的精确 build bundle digest、独立本地 staging trust profile 和真实 WS 客户端完成协议闭环，验证 RUN_ID 隔离凭证与数据；将原发布输入快照重基线为本地 bundle/worker 身份快照。
 
-**Out of scope:** 不做真实 Buck2/KVM/MegaUI，不在生产创建 smoke 数据或运行 staging-worker，不切换生产流量；retry/targets 由 PRD-64 承接，SSE 由 PRD-65 承接。
+**Out of scope:** 不访问 GitHub/Actions、registry、production 或远端环境；不做真实 Buck2/KVM/MegaUI，不切换流量；retry/targets 由 PRD-64 承接，SSE 由 PRD-65 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
 | PT-04 只验证库内协议，尚无候选镜像经反代的 staging 验收 | PT-04 执行证据、PRD-12 候选 digest、PRD-20 staging-worker |
+| PRD-12 已有本地 content-addressed build bundle，PRD-58 已有真实 WS protocol smoke；不存在 `staging-smoke.sh` 或远端 staging | `package-local-build-bundle.py`、`staging-worker-smoke.sh` |
+| 真实 bundle `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7`、worker `0.1.0` 与当前本地 HEAD 形成 canonical input snapshot | RUN_ID `prd-15-core-20261110t0538z` 的 `core-input.json` |
+| 真实 WS 七阶段闭环与清理通过；focused 11/11；最终 integration 33 组/284 passed/0 failed/0 ignored，`evidence ok`，bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB RTO 30.161 秒 | `prd-15-core-20261110t0538z`、`prd-15-final2-20261110t0605z` |
 
 **Acceptance criteria:**
 
-- [ ] 发布输入的完整静态快照只含匹配的 digest/candidate SHA、WS 客户端版本与最终 `deployment_sha`。
-- [ ] 候选 proxy health 成功。
-- [ ] host 内 `health-check --ready` 成功。
-- [ ] 客户端实际完成 WS register。
-- [ ] 客户端实际完成 WS ack。
-- [ ] 客户端实际写入 output。
-- [ ] 客户端实际写入 target-status。
-- [ ] 客户端实际完成 complete。
+- [x] 本地输入完整静态快照只含 schema、bundle digest、bundle 内 server binary digest、candidate SHA、WS 客户端 digest/版本与相等的 `deployment_sha`。
+- [x] 本地 TLS proxy health 成功。
+- [x] host 内 `health-check --ready` 成功。
+- [x] 客户端实际完成 WS register。
+- [x] 客户端实际完成 WS ack。
+- [x] 客户端实际写入 output。
+- [x] 客户端实际写入 target-status。
+- [x] 客户端实际完成 complete。
 
 **Verification:**
 
-- [ ] `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && export RUN_ID="prd-15-$(date -u +%Y%m%dt%H%M%Sz)" && test -n "${STAGING_TOOL_ROOT}" && export STAGING_TOOL_ROOT && STAGING_TOOL_SHA="$(cd "${STAGING_TOOL_ROOT}" && libra rev-parse HEAD)" && export STAGING_TOOL_SHA && test -n "${ORION_EXPECTED_STAGING_TOOL_SHA}" && export ORION_EXPECTED_STAGING_TOOL_SHA && test "${STAGING_TOOL_SHA}" = "${ORION_EXPECTED_STAGING_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${STAGING_TOOL_ROOT}" --expected-head "${STAGING_TOOL_SHA}" && EXPECTED_STAGING_HELPER_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/with-staging-tool.sh)" && EXPECTED_STAGING_SMOKE_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/staging-smoke.sh)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" | cut -d\  -f1)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_SMOKE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/staging-smoke.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${STAGING_TOOL_SHA}" && "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" --root "${STAGING_TOOL_ROOT}" --expected-sha "${STAGING_TOOL_SHA}" -- core'` 退出码 0，覆盖 trust domain、health/ready、真实 WS 与本卡工具 SHA/path/blob。
-- [ ] `export RUN_ID="prd-15-integration-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/ci/run-integration.sh && scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}" && scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 全部退出码 0。
+- [x] `python3 scripts/deploy/test-local-staging-core.py` 通过静态快照、摘要/身份错误拒绝、worker 版本命令与 smoke 前重验；RUN_ID `prd-15-core-20261110t0538z` 的实际 bundle/worker protocol smoke 退出 0，并写回七项完成记录。
+- [x] RUN_ID `prd-15-final2-20261110t0605z` 的 `scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh` 与 `scripts/ci/check-evidence.sh` 全部退出码 0，33 组/284 passed/0 failed/0 ignored。
 
 **Full-suite trigger:** T-5：staging 独立环境与核心验收。
 
-**Dependencies:** PRD-107、PRD-59、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+**Dependencies:** PRD-107、PRD-59
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/local-staging-core.py`、`scripts/deploy/test-local-staging-core.py`、`crates/orion-test-support/src/bin/staging-worker.rs`、`scripts/ci/run-integration.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 新建 staging 核心验收与 trust domain 记录；不改变协议或生产 runner 范围。
+**Docs and compatibility impact:** 新建本地 staging 核心验收与 trust domain 记录；只增加无配置的 worker `--version` 查询，不改变协议。
 
 **Rollback mode:** revert
 
@@ -3657,9 +3660,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=staging 核心验收; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=1; scope=M; deps=PRD-107,PRD-59,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-107; release=independent; split-from=N/A; exception=N/A`
 
@@ -7490,7 +7493,9 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
+
+**Execution note:** 本卡实现、状态表与本地验收已完成并提交为 `e1d9d2e`；本文件因大文件精确暂存限制在该提交漏记，随 PRD-15 补回证据，卡片状态以本文件补记和状态表为准。
 
 **Description:** 交付 `with-staging-tool.sh` 与独立 source-provenance fixture，让 staging 执行卡从绝对、canonical 本地工具根运行 `staging-worker-smoke.sh`，并记录 helper/smoke 的精确 SHA-256、绝对路径与参数。
 

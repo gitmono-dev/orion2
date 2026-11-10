@@ -658,6 +658,10 @@ async fn main() -> io::Result<()> {
     let mut arguments = std::env::args();
     arguments.next();
     let mode = arguments.next().unwrap_or_default();
+    if mode == "--version" && arguments.next().is_none() {
+        println!("staging-worker {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if arguments.next().is_some() || !matches!(mode.as_str(), "secure" | "protocol" | "reconnect") {
         return Err(fail("usage: staging-worker secure|protocol|reconnect"));
     }

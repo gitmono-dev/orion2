@@ -102,6 +102,16 @@ the run-scoped database and bucket.
 
 ## Protocol smoke
 
+`scripts/deploy/local-staging-core.py` binds a verified local build bundle and
+the explicit staging-worker binary into a canonical input snapshot. The snapshot
+contains only the bundle and binary digests, candidate/deployment SHA and worker
+version. `staging-worker --version` supplies the version without loading runtime
+configuration or credentials. The `run` subcommand rechecks these identities,
+extracts only the verified server binary into the private RUN_ID directory, then
+runs the existing `protocol` smoke below. On success it writes `core-result.json`
+with the seven verified health/protocol milestones. These records are local test
+evidence, not a deployment or remote provenance attestation.
+
 The `protocol` mode submits one bounded `//app:server` task through the TLS HTTP
 proxy, then requires the worker to register, accept exactly one server task, send
 ack, write one output chunk, report target success and complete. It uses the
