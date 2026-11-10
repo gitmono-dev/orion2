@@ -66,6 +66,8 @@ PRD-107 已完成本地 staging tool source provenance：16/16 fixture 覆盖 he
 
 截至 2026-11-10 11:10:23 UTC，PRD-66 已完成，本计划 96/108 张卡 done/complete。只读安装路径的手动备份、恢复、timer 备份与恢复全部通过，代表数据 12,288 bytes；本地 HEAD 与 worktree blob/SHA-256/readback 分开记录。installed backup 4/4、manifests 27/27、installation 10/10、target parity 3/3、provenance 16/16；RUN_ID `prd-66-final2-20261110t104703z` integration 33 组/288 passed/0 failed/0 ignored、`evidence ok`，bootstrap 42/42、healthcheck 1/1、staging worker 8/8，1 GiB RTO 28.855 秒，六组清理与 A/B isolation 通过。Cargo nightly fmt/Clippy/workspace tests/test-target build 全通过。无 GitHub/Actions、registry、production 或远端操作。
 
+PRD-68 已完成，本计划 97/108 张卡 done/complete。三种离线 cutover 模式共享精确候选身份、当前 binary schema、local-test trust 与私有记录清理断言；contract 7/7 和 deployment checker 通过，完整 integration/evidence/cleanup 与 Cargo gates 通过。
+
 ## 现行任务卡
 
 下列 ID 都属于 `plan-20261027-basic-control-plane.md`。已关闭的 `plan-20260915.md` 里有同名旧卡，那些旧卡禁止派工。
@@ -237,7 +239,7 @@ PRD-107 已完成本地 staging tool source provenance：16/16 fixture 覆盖 he
 | PRD-16 | plan-20261030-production-rollout | done | complete | PRD-65、PRD-107、PRD-57 |
 | PRD-67 | plan-20261030-production-rollout | done | complete | PRD-16、PRD-107、PRD-74 |
 | PRD-66 | plan-20261030-production-rollout | done | complete | PRD-67、PRD-107 |
-| PRD-68 | plan-20261030-production-rollout | in-progress | 空 | PRD-66 |
+| PRD-68 | plan-20261030-production-rollout | done | complete | PRD-66 |
 | PRD-98 | plan-20261030-production-rollout | in-progress | 空 | PRD-68 |
 | PRD-104 | plan-20261030-production-rollout | in-progress | 空 | PRD-98 |
 | PRD-99 | plan-20261030-production-rollout | in-progress | 空 | PRD-104 |

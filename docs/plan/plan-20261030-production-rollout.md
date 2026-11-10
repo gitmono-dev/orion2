@@ -6041,7 +6041,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 交付 rehearse/cutover/observe 的純本地 schema 與共享身份、trust 和清理斷言，拒絕不兼容舊 binary 與 staging/production trust 混用；本地 fake-host 行為由 PRD-98/99/100/104/105/106 完成。
 
@@ -6066,7 +6066,7 @@
 **Verification:**
 
 - [x] `scripts/deploy/check-cutover.sh rehearse --offline && scripts/deploy/check-cutover.sh cutover --offline && scripts/deploy/check-cutover.sh observe --offline && scripts/ci/check-deployment-artifacts.sh` 退出碼 0；contract 7/7 覆蓋身份、schema、trust、namespace/清理與 record 正反例。
-- [ ] 最終 RUN_ID 完整 integration/evidence/cleanup 與 workspace nightly fmt、Clippy、`.env.test` tests、test-target build 全通過。
+- [x] RUN_ID `prd-66-final2-20261110t104703z` integration 33 組/288 passed/0 failed/0 ignored、`evidence ok`、六組清理與 A/B isolation 通過；workspace nightly fmt、Clippy、`.env.test` tests、test-target build 全通過。
 
 **Full-suite trigger:** T-5：离线切换契约。
 
@@ -6098,7 +6098,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=离线切换契约与 schema 拒绝; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=1/8; landing=2; prod-files=2; scope=M; deps=PRD-66,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-66; release=independent; split-from=PRD-24; exception=N/A`
+**Granularity:** `type=implementation; axis=离线切换契约与 schema 拒绝; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=1/8; landing=2; prod-files=2; scope=M; deps=PRD-66; writeset=local-cutover-contract; release=independent; split-from=PRD-24; exception=N/A`
 
 ### Task PRD-50: 首次生产备份与切换后观察
 
@@ -8080,6 +8080,8 @@
 | 2026-11-10 08:47:44 UTC | PRD-16 本地 staging 依赖故障与失锁恢复验收 | recovery fixtures 9/9、SSE 8/8、retry 12/12、provenance 16/16、core 11/11；focused `prd16_` 1/1；RUN_ID `prd-16-final2-20261110t082624z` 完整 integration/evidence/cleanup；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | DB/S3 stall 均使 readiness 返回 503，恢复后自动 ready；专用 advisory lock 失效后 listener 关闭且有界非零退出，pending attempt 无伪造 chunk、manifest、target success 或完成状态。33 组/287 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 7/7，1 GiB RTO 33.074 秒；六组清理与 A/B isolation 通过 | PRD-16 八项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、远端或外部服务访问；本地 `main` 单卡签名提交，不推送 |
 
 | 2026-11-10 11:10:23 UTC | PRD-66 本地安裝後備份與恢復驗收 | installed backup 4/4、manifests 27/27、installation 10/10、target parity 3/3、provenance 16/16、相關 backup/staging fixtures、直接與 wrapper installed-ops smoke；RUN_ID `prd-66-final2-20261110t104703z` 完整 integration/evidence/cleanup；workspace fmt/Clippy/tests/test-build | 只讀安裝路徑手動與 timer 備份及兩次恢復成功，代表資料 12,288 bytes；本地 HEAD 與 worktree blob/SHA-256/readback 明確區分。33 組/288 passed/0 failed/0 ignored、`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 8/8，1 GiB RTO 28.855 秒；六組清理與 A/B isolation 通過 | PRD-66 五項 AC、兩項 Verification 完成，done/complete，進度 96/108；僅本機與隔離測試，無 GitHub/Actions、registry、production 或遠端；本地 `main` 單卡簽名提交，不推送 |
+
+| 2026-11-10 11:10:23 UTC | PRD-68 本地 cutover 契約與 schema 拒絕 | contract 7/7、三種 offline 模式、deployment artifact checker；RUN_ID `prd-66-final2-20261110t104703z` integration/evidence/cleanup 與 Cargo gates | 三種模式共享精確 candidate/digest/deployment_sha、當前 binary schema、local-test trust 與清理斷言；不兼容身份、錯誤模式、公開或畸形記錄均拒絕。33 組/288 passed、`evidence ok` | PRD-68 六項 AC、兩項 Verification 完成，done/complete，進度 97/108；僅本地測試，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
 
 ## 完成判据
 
