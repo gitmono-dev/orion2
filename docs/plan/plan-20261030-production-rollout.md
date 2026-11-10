@@ -136,6 +136,8 @@
 | 2026-11-10 01:12:18 UTC | PRD-31 本地 operations fixture 重基线 | 原 release workflow、validator、final verifier 与 artifact checker 均不存在，且 GH/production/registry 发布不属于当前设计；改为对 PRD-73/82/77/90/96/102 本地 operations fixture source 集做 RUN_ID 隔离 manifest 完整性验收 | PRD-31 从 release 改为 local-only implementation，依赖 PRD-96 | PRD-31、粒度矩阵、状态视图、本地 integration runner |
 | 2026-11-10 01:46:49 UTC | PRD-79 本地 installation 重基线 | 原 installer/verifier/rootful checker 均不存在，且 host、root 与 production 文件写入不属于当前范围；改为使用 PRD-31 manifest 在 RUN_ID 临时根内验证只读版本目录、record、ops.env、current 原子切换与回退 | PRD-79 限定为 local-only implementation，依赖 PRD-31 | PRD-79、粒度矩阵、状态视图、release 文档与 local integration runner |
 | 2026-11-10 02:23:50 UTC | PRD-79 本地 installation fixture 验收完成 | 10/10 安装 fixture、20 项 plan command-contract、Python compile、runner shell syntax、diff check、完整 integration/evidence/cleanup、workspace gates | RUN_ID `prd-79-final-20261110t0201z`：33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB local restore RTO 36.111 秒；with-run 2 success/1 failure、A/B isolation 与清理通过；Cargo fmt、Clippy、`.env.test` workspace tests、test-target build 均退出 0 | PRD-79 五项 AC、三项 Verification 完成并设为 done/complete；只使用本机、RUN_ID 临时目录与隔离测试服务，无 GitHub/Actions、registry、Environment、host/production 或远端操作；本地 `main` 单卡签名提交，不推送 |
+| 2026-11-10 02:29:46 UTC | PRD-75 本地 installation tool gate 重基线 | 原卡要求 detached production checkout、Libra blob pin、CI 与首次 host write；这些对象不属于本地构建系统。改为验证 PRD-79 的本地 installation helper：调用方提供预期 SHA-256，helper 对 canonical non-symlink source 做有界内容校验，并在创建/改动 RUN_ID installation root 前通过同一 gate；`--check-only` 不改状态 | PRD-75 改为 local-only installation tool source/prewrite integrity，依赖仅 PRD-79 | PRD-75、粒度矩阵、状态视图、release 文档与本地 integration runner |
+| 2026-11-10 02:57:45 UTC | PRD-75 本地验收完成 | 6/6 source gate fixture、PRD-79 regression 10/10、20 项 command-contract、完整 RUN_ID integration/evidence/cleanup、workspace fmt/Clippy/tests/test-build 均通过 | PRD-75 in-progress → done/complete | PRD-75、实施证据汇总、plan-status |
 
 ## 执行期指令（2026-11-09）
 
@@ -459,7 +461,7 @@
 | PRD-40 | implementation | 本地 backup fixture manifest integrity | revert | yes | yes | 5/8 | 3/8 | 1/0 | S | PRD-39 | local-backup-fixture-manifest | independent | PRD-31 | N/A |
 | PRD-31 | implementation | 本地 operations fixture manifest integrity | revert | yes | yes | 5/8 | 3/8 | 1/0 | S | PRD-96 | local-operations-manifest | independent | N/A | N/A |
 | PRD-79 | implementation | 本地 operations fixture 原子安装与记录 | compensating | yes | yes | 5/8 | 3/8 | 1/0 | M | PRD-31 | local-operations-installation | independent | PRD-49 | N/A |
-| PRD-75 | implementation | 安装工具写入前守门 | revert | yes | yes | 7/8 | 2/8 | 2/4 | M | PRD-79、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-49 | N/A |
+| PRD-75 | implementation | 本地 installation tool 来源与写入前守门 | revert | yes | yes | 5/8 | 3/8 | 1/0 | M | PRD-79 | local-operations-install-tool-gate | independent | N/A | N/A |
 | PRD-85 | implementation | installer 写入前拒绝 | compensating | yes | yes | 4/8 | 2/8 | 2/4 | M | PRD-75、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-75 | N/A |
 | PRD-88 | implementation | fixture-only fault guard | revert | yes | yes | 5/8 | 2/8 | 2/3 | M | PRD-85、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-80 | N/A |
 | PRD-94 | implementation | fault sentinel 负例 | revert | yes | yes | 6/8 | 2/8 | 2/3 | M | PRD-88、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-88 | N/A |
@@ -5501,54 +5503,56 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 交付 `install-operations.sh --check-only` 与 installer 内置写入前守门，比对 HEAD、真实路径和外部提供的预期 blob；PRD-80 最后完成失败恢复并登记最终 `ORION_INSTALLER_BLOB_ID`，供 PRD-49 在自身干净 detached、CI 成功的提交执行。
+**Description:** 为 PRD-79 的本地 installation helper 加入来源完整性 gate 与 `--check-only`。调用方显式提供预期 SHA-256；helper 检查自身来源是 checkout 内 canonical、regular、non-symlink 文件，安全读取内容并比对摘要。实际安装必须在创建或修改 RUN_ID installation root 前通过同一 gate，成功记录继续保存实际工具路径与摘要。
 
-**Out of scope:** installer 原子安装与成功记录由 PRD-79 承接；写入前拒绝由 PRD-85 承接；拒绝、record 失败恢复与最终 blob 登记由 PRD-80 承接；staging/生产 host 执行由 PRD-49 承接；bundle 生成由 PRD-31 承接。
+**Out of scope:** 不比较远端 CI、production Environment、Libra blob pin 或 detached/clean release checkout；不创建 production installer，不访问 GitHub/Actions、registry、网络、host、staging/production 或远端。额外拒绝和故障注入由 PRD-85、PRD-88/94、PRD-80 在开工前分别按本地范围重基线；原子安装与成功记录由 PRD-79 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| CI 成功不证明正在执行的 installer 干净、detached 或字节一致，blob 也不能由 installer 自证 | PRD-79 的 installer 与 OPS-RELEASE-CONTRACT 的 source/tooling checkout |
+| 原 production installer 与 verifier 不在当前 checkout | `scripts/deploy/install-operations.sh`、`scripts/deploy/verify-operations.sh` 缺失 |
+| PRD-79 已提供 RUN_ID 隔离的本地 installation helper，并把实际 helper 路径与 SHA-256 写入只读 record | `scripts/test-infra/local_operations_installation.py`、`test_local_operations_installation.py` |
+| 本地开发允许工作树包含本卡尚未提交的改动，detached/clean/CI 条件与当前执行模型不符 | 当前用户指令：只在本地 `main` 逐卡提交、不推送、不访问 GitHub/Actions 或 production |
+| 专属 fixture、完整本地 integration 与 workspace gates 均通过 | `test_local_operations_install_tool_gate.py` 6/6；RUN_ID `prd-75-final-20261110t0234z`：33 组/284 passed/0 failed/0 ignored、`evidence ok`；fmt、Clippy、`.env.test` tests、test-target build 退出 0 |
 
 **Acceptance criteria:**
 
-- [ ] `--check-only` 要求当前 HEAD 等于完整 `INSTALL_TOOL_SHA`，不相等时在任何 host 写入前退出。
-- [ ] `--check-only` 要求 HEAD 为 detached，才允许进入后续安装。
-- [ ] staged、unstaged 与 untracked 变更组成的完整状态快照必须为空。
-- [ ] 调用路径必须是 checkout 内 `scripts/deploy/install-operations.sh` 的 regular non-symlink 文件。
-- [ ] 调用文件的 `libra ls-tree` blob ID 必须匹配 `INSTALL_TOOL_SHA` 的树和外部提供的预期 blob，最终由 PRD-80 登记为 `ORION_INSTALLER_BLOB_ID`，不允许 installer 自报期望值。
-- [ ] 调用文件内容 SHA-256 必须等于 `libra cat-file` 对该固定 blob 的内容计算结果。
-- [ ] installer 在首次 host 写入前以 `check-ci-green.sh` 验证 `INSTALL_TOOL_SHA`，不得只在安装后检查。
+- [x] `--check-only --expected-sha256 <64 lowercase hex>` 要求调用方提供完整 SHA-256；helper 确认自身路径精确指向 checkout 内的 `scripts/test-infra/local_operations_installation.py`，且文件为 canonical、regular、non-symlink。
+- [x] helper 以有界、拒绝 symlink 的方式读取实际源码并计算 SHA-256；仅当摘要与调用方提供的预期值相同才成功，输出不包含凭证或其它本地路径。
+- [x] 实际 installation API 必须要求显式 expected SHA-256，并在创建/修改 RUN_ID 根、versions、record 或 current 之前调用与 `--check-only` 相同的来源 gate。
+- [x] installation record 保存实际 canonical helper 路径与内容摘要，installation ID 绑定此摘要；readback 验证 record 与当前 helper identity 一致。
+- [x] `--check-only` 只读取 helper 源码，不创建或修改 RUN_ID 目录、安装版本、`ops.env`、record 或 `current`；全部行为仅限本地文件系统。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-installer-gate.sh` 退出码 0，覆盖正确 HEAD、固定 blob/内容、真实 non-symlink 调用路径与无写入正例；写入前拒绝由 PRD-85 执行，其他拒绝与 record 失败恢复由 PRD-80 执行。
-- [ ] `bash -n scripts/deploy/install-operations.sh scripts/deploy/verify-operations.sh scripts/deploy/check-installer-gate.sh` 通过，`--check-only` 不产生安装状态变更；`scripts/ci/run-integration.sh` 包含该 checker 的非 root fixture 门。
+- [x] `python3 scripts/test-infra/test_local_operations_install_tool_gate.py` 通过正反例，覆盖 expected SHA、canonical non-symlink helper、check-only 无写入与安装前 gate 顺序。
+- [x] `python3 -m py_compile scripts/test-infra/local_operations_installation.py scripts/test-infra/test_local_operations_install_tool_gate.py`、`bash -n scripts/ci/run-integration.sh`、plan command-contract 与 `libra diff --check` 通过；本地 integration runner 只注册一次该 fixture。
+- [x] 本地 integration、collect/check evidence、RUN_ID cleanup 与 A/B isolation 通过；workspace fmt、Clippy、`.env.test` tests 与 test-target build 通过。
 
-**Full-suite trigger:** T-2：安装工具来源与写入前守门。
+**Full-suite trigger:** 本地 installation tool gate fixture 接入 `scripts/ci/run-integration.sh`。
 
-**Dependencies:** PRD-79、DEP-PRD-01、DEP-PRD-04
+**Dependencies:** PRD-79
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/install-operations.sh`、`scripts/deploy/verify-operations.sh`、`scripts/deploy/check-installer-gate.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/local_operations_installation.py`、`scripts/test-infra/test_local_operations_install_tool_gate.py`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 发布说明明确外部预期 blob、PRD-49 实际 install_tool_sha、detached/clean/non-symlink 和写入前 CI 守门；最终 blob 登记由 PRD-80 文档化。
+**Docs and compatibility impact:** `operations/release.md` 说明调用方提供 SHA-256 的 local-only check-only/source gate，并明确它不是 release provenance 或 host 安装证明。
 
 **Rollback mode:** revert
 
-**Migration and rollback:** 守门失败不进入安装；拒绝与 record 失败恢复由 PRD-80 验证。
+**Migration and rollback:** source gate 拒绝时 RUN_ID installation state 保持原样；revert 本卡即可移除 gate，不涉及远端或 host state。
 
-**Security and privacy:** 不接受替换路径或 dirty 工具，不读取 secret；最终 Environment 只登记非秘密 blob ID。
+**Security and privacy:** 不接受替换路径、symlink、超大或读取期间变化的 helper；expected SHA 是公开的本地调用输入，不含 secret、token 或外部地址。
 
-**Performance budget:** 只读取 Libra 对象与当前文件，不复制 bundle、不写 host，所有检查有界。
+**Performance budget:** 最多读取 1 MiB 的 helper 源文件，不复制 bundle、不访问网络或写安装状态，所有读取有界。
 
 **Estimated scope:** M
 
@@ -5558,7 +5562,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=安装工具写入前守门; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-79,DEP-PRD-01,DEP-PRD-04; writeset=序列化于 PRD-79; release=independent; split-from=PRD-49; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 installation tool 来源与写入前守门; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=3/8; landing=2; prod-files=0; scope=M; deps=PRD-79; writeset=local-operations-install-tool-gate; release=independent; split-from=PRD-49; exception=N/A`
 
 ### Task PRD-85: installer 写入前拒绝
 
@@ -7636,7 +7640,7 @@
 | PRD-82 | 本地合成 operations queued/running 有界等待未验证 | PRD-73 本地 operations 记录与有限快照 | N/A：测试专用，不改变发布文档 | `test_local_operations_wait.py`、本地 integration aggregate |
 | PRD-77 | 本地合成 operations completed-success 与 installed-record source/head 校验未验证 | PRD-73/82 本地选择与 queued/running 快照 | N/A：fixture-only，不修改发布文档 | `test_local_operations_record.py`、本地 integration aggregate |
 | PRD-79 | 本地 operations fixture 的只读版本树、record 与 current 原子切换未验证 | RUN_ID 私有根中的 11 项 source、ops.env、record 与 current symlink | `operations/release.md`：local-only fixture，不执行真实安装 | `test_local_operations_installation.py` 与本地 integration runner |
-| PRD-75 | installer 来源与写入前守门未验证 | install-operations、detached/clean checkout | `operations/release.md` | `check-installer-gate.sh`、`install-operations.sh --check-only`、外部预期 blob |
+| PRD-75 | 本地 installation helper 的调用方 SHA-256、canonical source 与 RUN_ID 写入前 gate 未验证 | PRD-79 本地 helper path/content identity 与 installation record | `operations/release.md`：local-only source gate | `test_local_operations_install_tool_gate.py`、`--check-only` 与本地 integration runner |
 | PRD-85 | installer 写入前拒绝未验证 | HEAD/blob/hash/CI 非绿、无安装状态变化 | `operations/release.md` | `check-installer-gate.sh --prewrite-rejection-fixtures` |
 | PRD-86 | 外部锚定授权入口未验证 | 只读 wrapper、旧 root rotation helper、初始 pin | `operations/release.md` | 外部 HEAD/blob 核对、旧 root 登记回读、无 bootstrap/write 入口 |
 | PRD-87 | 五类凭证来源拒绝未验证 | unsealed file、pipe、symlink、directory、ambient credential | `operations/release.md` | `check-release-identity.sh --source-rejection-fixtures` 的读取前 canary |
@@ -7993,6 +7997,7 @@
 
 | 2026-11-10 01:01:33 UTC | PRD-40 | `test_local_backup_manifests.py` 26/26；22 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-40-final-20261110t0040z` 完整 integration、collect/check evidence；Cargo fmt、Clippy、`.env.test` workspace test、test-build | 十个 tracked backup fixture/test source 的 exact canonical manifest、字节数/SHA-256/readback 通过；缺失/额外/重复/path traversal/错误 component/摘要/symlink/损坏 JSON/公开权限均拒绝；33 组/284 passed/0 failed/0 ignored，`evidence ok`；1 GiB restore RTO 26.206 秒；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；主与五个派生 RUN_ID cleanup、A/B isolation 全通过 | PRD-40 五项 AC 与三项 Verification 完成，done/complete；仅本机与隔离测试依赖，无 GitHub/Actions/network/registry/production/远端操作；临时 artifacts、RUN_ID、Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-10 02:23:50 UTC | PRD-79 | `test_local_operations_installation.py` 10/10；20 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-79-final-20261110t0201z` 完整 integration、collect/check evidence 与清理；workspace fmt、Clippy、`.env.test` tests、test-target build | 11 项 manifest 成员安全复制并逐项读回；只读目录、record 与 `ops.env`、相对 `current` 原子替换、失败保留旧指针和本地回退均通过；33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB local restore RTO 36.111 秒；with-run lifecycle 2 success/1 failure、A/B isolation 与 cleanup 通过 | PRD-79 五项 AC 与三项 Verification 全部完成；仅本机 RUN_ID 临时目录和隔离测试服务，无 GitHub/Actions、registry、Environment、host/production 或远端操作；测试 artifacts、Compose 资源与空 RUN_ID 目录清理；本地 `main` 单卡签名提交，不推送 |
+| 2026-11-10 02:57:45 UTC | PRD-75 本地 installation tool source/prewrite gate | `test_local_operations_install_tool_gate.py` 6/6；PRD-79 installation regression 10/10；20 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-75-final-20261110t0234z` 完整 local integration/evidence/cleanup；workspace fmt、Clippy、`.env.test` tests、test-target build | expected SHA-256、canonical regular non-symlink source、check-only no-write、安装前 gate 顺序及 record readback 均通过；33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB restore RTO 35.132 秒；A/B isolation 与 RUN_ID 清理通过；Cargo gates 均退出 0 | PRD-75 五项 AC 与三项 Verification 完成并设为 done/complete；只运行本机、RUN_ID 临时目录与隔离测试服务，无 GitHub/Actions、registry、production、host 或远端操作；临时 evidence、Compose 资源、空 RUN_ID 目录与 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 

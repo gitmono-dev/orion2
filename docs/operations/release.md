@@ -158,6 +158,24 @@ This is test-only filesystem behavior. It does not install an operations
 bundle, write host paths, require root, or contact GitHub, a registry, a
 staging target, or production.
 
+## Local installation tool source gate
+
+The PRD-75 source gate applies only to the local installation fixture. The
+caller supplies the expected 64-character SHA-256; the helper checks that its
+own path is the canonical, regular, non-symlink
+`scripts/test-infra/local_operations_installation.py` and that its bounded
+readback matches that value. Run the read-only check with:
+
+```bash
+python3 scripts/test-infra/local_operations_installation.py \
+  --check-only --expected-sha256 "${INSTALL_TOOL_SHA256}"
+```
+
+The command prints the verified digest. The installation API requires the
+same expected digest and performs this gate before it creates or changes a
+RUN_ID installation root. This caller-supplied local value is not a remote
+CI result, Libra blob pin, release provenance, or host installation proof.
+
 ## Historical GitHub release tooling (not used by the current design)
 
 The material below documents tooling created by the superseded production

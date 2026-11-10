@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass
 import hashlib
 import json
@@ -10,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import uuid
 from typing import Any
@@ -141,10 +143,22 @@ def _read_source_member(root: Path, relative: str) -> bytes:
     return _read_regular_file(path, maximum=MAX_MEMBER_BYTES, reason="invalid-source-member")
 
 
-def _tool_identity() -> tuple[Path, str]:
+def verify_install_tool(expected_sha256: str) -> tuple[Path, str]:
+    if not isinstance(expected_sha256, str) or SHA256_RE.fullmatch(expected_sha256) is None:
+        _reject("invalid-expected-install-tool-sha256")
     path = Path(__file__).absolute()
+    repository = path.parents[2]
+    expected_path = repository / "scripts" / "test-infra" / "local_operations_installation.py"
+    if path != expected_path:
+        _reject("invalid-install-tool-path")
+    _canonical_directory(repository, "invalid-install-tool-root")
+    _canonical_directory(repository / ".libra", "invalid-install-tool-root")
+    _canonical_directory(path.parent, "invalid-install-tool-directory")
     content = _read_regular_file(path, maximum=MAX_MEMBER_BYTES, reason="invalid-install-tool")
-    return path, hashlib.sha256(content).hexdigest()
+    actual_sha256 = hashlib.sha256(content).hexdigest()
+    if actual_sha256 != expected_sha256:
+        _reject("install-tool-sha256-mismatch")
+    return path, actual_sha256
 
 
 def _write_new_file(path: Path, content: bytes) -> None:
@@ -242,6 +256,9 @@ def _verify_install(
         _reject("invalid-install-record")
     install_id = record["install_id"]
     tool_sha = record["install_tool_sha256"]
+    if not isinstance(tool_sha, str) or SHA256_RE.fullmatch(tool_sha) is None:
+        _reject("install-record-mismatch")
+    tool_path, actual_tool_sha = verify_install_tool(tool_sha)
     members = record["members"]
     if (
         not isinstance(members, list)
@@ -269,10 +286,8 @@ def _verify_install(
         or record["current_target"] != f"versions/{install_id}"
         or not isinstance(install_id, str)
         or SHA256_RE.fullmatch(install_id) is None
-        or not isinstance(tool_sha, str)
-        or SHA256_RE.fullmatch(tool_sha) is None
-        or not isinstance(record["install_tool_path"], str)
-        or not Path(record["install_tool_path"]).is_absolute()
+        or record["install_tool_path"] != str(tool_path)
+        or actual_tool_sha != tool_sha
         or install_id != hashlib.sha256(f"{manifest_sha}:{tool_sha}".encode("ascii")).hexdigest()
         or install_path.name != install_id
     ):
@@ -453,16 +468,18 @@ def install_operations_fixture(
     manifest_path: Path,
     run_id: str,
     scratch_root: Path,
+    *,
+    expected_tool_sha256: str,
 ) -> Installation:
     source = _canonical_directory(Path(source_root), "invalid-source-root")
     if not isinstance(run_id, str) or RUN_ID_RE.fullmatch(run_id) is None:
         _reject("invalid-run-id")
+    tool_path, tool_sha = verify_install_tool(expected_tool_sha256)
     manifest = Path(manifest_path)
     if not manifest.is_absolute():
         _reject("invalid-source-manifest")
     manifest_sha = _verify_manifest(source, run_id, manifest)
     members = _member_records(manifest, run_id)
-    tool_path, tool_sha = _tool_identity()
     install_id = hashlib.sha256(
         f"{manifest_sha}:{tool_sha}".encode("ascii")
     ).hexdigest()
@@ -540,3 +557,23 @@ def install_operations_fixture(
 
     _switch_current(run_root, current, target, final, run_id)
     return Installation(install_id, manifest_sha, tool_sha, final, current)
+
+
+def _main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="local_operations_installation.py")
+    parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--expected-sha256", required=True)
+    arguments = parser.parse_args(argv)
+    if not arguments.check_only:
+        parser.error("--check-only is required")
+    try:
+        _, actual_sha256 = verify_install_tool(arguments.expected_sha256)
+    except OperationsInstallError as error:
+        print(f"local installation tool check rejected: {error}", file=sys.stderr)
+        return 2
+    print(actual_sha256)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

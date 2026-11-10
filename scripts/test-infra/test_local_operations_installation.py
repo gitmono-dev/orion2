@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -78,11 +79,14 @@ class LocalOperationsInstallationTests(unittest.TestCase):
         return create_operations_manifest(source, self.run_id, output)
 
     def install(self, source: Path | None = None, manifest: Path | None = None):
+        tool_path = Path(installation_module.__file__).absolute()
+        expected_tool_sha256 = hashlib.sha256(tool_path.read_bytes()).hexdigest()
         return install_operations_fixture(
             self.source_root if source is None else source,
             self.manifest if manifest is None else manifest,
             self.run_id,
             self.scratch_root,
+            expected_tool_sha256=expected_tool_sha256,
         )
 
     def test_install_copies_exact_verified_members_into_readonly_version(self) -> None:
