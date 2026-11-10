@@ -86,6 +86,8 @@ PRD-24 已完成，本计划 105/108 张卡 done/complete。使用 PRD-97 本地
 
 PRD-17 已完成，本计划 106/108 张卡 done/complete。使用 PRD-97 本地 HEAD 的实际 provenance record 执行本地正式切換演練并通过；无真实 host/caller、GitHub 或 production。
 
+PRD-50 已完成，本计划 107/108 张卡 done/complete。使用 PRD-97 本地 HEAD 的实际 provenance record 执行本地首次備份與觀察并通过；无真实 host/caller、GitHub 或 production。
+
 ## 现行任务卡
 
 下列 ID 都属于 `plan-20261027-basic-control-plane.md`。已关闭的 `plan-20260915.md` 里有同名旧卡，那些旧卡禁止派工。
@@ -267,7 +269,7 @@ PRD-17 已完成，本计划 106/108 张卡 done/complete。使用 PRD-97 本地
 | PRD-97 | plan-20261030-production-rollout | done | complete | PRD-106 |
 | PRD-24 | plan-20261030-production-rollout | done | complete | PRD-97 |
 | PRD-17 | plan-20261030-production-rollout | done | complete | PRD-24 |
-| PRD-50 | plan-20261030-production-rollout | in-progress | 空 | PRD-17 |
+| PRD-50 | plan-20261030-production-rollout | done | complete | PRD-17 |
 | PRD-18 | plan-20261030-production-rollout | in-progress | 空 | PRD-50 |
 
 ## 延后项

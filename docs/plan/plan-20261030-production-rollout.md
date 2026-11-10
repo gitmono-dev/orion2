@@ -6104,7 +6104,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在純本地隔離 fixture 中執行本地首次備份與切換後觀察；當前無 production，完成僅表示測試環境驗收。
 
@@ -6131,7 +6131,7 @@
 **Verification:**
 
 - [x] `check-cutover.sh observe --offline` 與 `check-deployment-artifacts.sh` 退出碼 0，覆蓋備份、ready、完整觀察窗口與失敗拒絕。
-- [ ] 最終本地觀察、integration/evidence/cleanup 與 workspace gates 全通過，不創建業務 smoke 數據。
+- [x] 最終本地觀察、integration/evidence/cleanup 與 workspace gates 全通過，不創建業務 smoke 數據。；PRD-97 本地 HEAD `e3d0338055d3fcda8d5caf3ce64aa03d28d68aab` record 實際建立並讀回，共同 integration/Cargo gates 全通過。
 
 **Full-suite trigger:** T-5：首次生产备份与切换后观察。
 
@@ -6163,7 +6163,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=首次生产备份与切换后观察; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=0; scope=M; deps=PRD-17,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-17; release=independent; split-from=PRD-17; exception=N/A`
+**Granularity:** `type=implementation; axis=首次生产备份与切换后观察; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=0; scope=M; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-17; exception=N/A`
 
 ### Task PRD-86: 独立授权信任根与 pin 入口
 
@@ -6232,7 +6232,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=独立授权信任根与 pin 入口; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=1; prod-files=2; scope=S; deps=PRD-83,DEP-02,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-83; release=independent; split-from=PRD-83; exception=N/A`
+**Granularity:** `type=implementation; axis=独立授权信任根与 pin 入口; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=1; prod-files=2; scope=S; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-83; exception=N/A`
 
 ### Task PRD-87: 凭证来源写入前拒绝
 
@@ -6296,7 +6296,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=凭证来源写入前拒绝; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-84,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-84; release=independent; split-from=PRD-84; exception=N/A`
+**Granularity:** `type=implementation; axis=凭证来源写入前拒绝; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-84; exception=N/A`
 
 ### Task PRD-88: fixture-only fault guard
 
@@ -6362,7 +6362,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=本地 fixture fault guard 与目标 root 拒绝; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=3/8; landing=2/0; prod-files=0; scope=M; deps=PRD-85; writeset=local-install-fault-guard; release=independent; split-from=PRD-80; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 fixture fault guard 与目标 root 拒绝; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=3/8; landing=2/0; prod-files=0; scope=M; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-80; exception=N/A`
 
 ### Task PRD-89: 本地镜像记录 resolver 路径绑定
 
@@ -6429,7 +6429,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=本地 image-record resolver 路径绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=4/8; landing=1; prod-files=0; scope=S; deps=PRD-76,DEP-02; writeset=序列化于 PRD-76; release=independent; split-from=PRD-76; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 image-record resolver 路径绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=4/8; landing=1; prod-files=0; scope=S; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-76; exception=N/A`
 
 ### Task PRD-90: 本地 operations record fixture 同 root helper 绑定
 
@@ -6493,7 +6493,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=本地 operations record fixture 同 root helper 绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/7; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-77; writeset=local-operations-root-binding; release=independent; split-from=PRD-77; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 operations record fixture 同 root helper 绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/7; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-77; exception=N/A`
 
 ### Task PRD-91: pin root 路径与权限拒绝
 
@@ -6557,7 +6557,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=pin root 路径与权限拒绝; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-86,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-86; release=independent; split-from=PRD-86; exception=N/A`
+**Granularity:** `type=implementation; axis=pin root 路径与权限拒绝; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-86; exception=N/A`
 
 ### Task PRD-92: pin root checkout 与预期 SHA 拒绝
 
@@ -6622,7 +6622,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=pin root checkout 与预期 SHA 拒绝; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=1; prod-files=3; scope=S; deps=PRD-103,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-103; release=independent; split-from=PRD-86; exception=N/A`
+**Granularity:** `type=implementation; axis=pin root checkout 与预期 SHA 拒绝; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=1; prod-files=3; scope=S; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-86; exception=N/A`
 
 ### Task PRD-93: 冒名工具拒绝与最终 pin 轮换
 
@@ -6703,7 +6703,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=冒名工具拒绝与最终 pin 轮换; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=5/8; landing=1; prod-files=3; scope=S; deps=PRD-92,DEP-02,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-92; release=independent; split-from=PRD-86; exception=N/A`
+**Granularity:** `type=implementation; axis=冒名工具拒绝与最终 pin 轮换; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=5/8; landing=1; prod-files=3; scope=S; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-86; exception=N/A`
 
 ### Task PRD-94: fault sentinel 负例
 
@@ -6768,7 +6768,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=本地 fault guard sentinel 负例与状态不变; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=3/8; landing=1/0; prod-files=0; scope=S; deps=PRD-88; writeset=local-install-fault-guard-negative; release=independent; split-from=PRD-88; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 fault guard sentinel 负例与状态不变; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=3/8; landing=1/0; prod-files=0; scope=S; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-88; exception=N/A`
 
 ### Task PRD-95: 本地 image-record resolver root 权限拒绝
 
@@ -6833,7 +6833,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=本地 image-record resolver 文件系统 trust root; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=4/8; landing=2; prod-files=0; scope=S; deps=PRD-101,DEP-02; writeset=序列化于 PRD-101; release=independent; split-from=PRD-89; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 image-record resolver 文件系统 trust root; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=4/8; landing=2; prod-files=0; scope=S; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-89; exception=N/A`
 
 ### Task PRD-96: 本地 operations fixture 固定根与 SHA-256 读回
 
@@ -6897,7 +6897,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=本地 operations fixture 固定根与 source SHA-256 读回; recovery=revert; complete=yes; self-contained=yes; AC=4/4; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-102; writeset=local-operations-fixed-root; release=independent; split-from=PRD-90; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 operations fixture 固定根与 source SHA-256 读回; recovery=revert; complete=yes; self-contained=yes; AC=4/4; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-90; exception=N/A`
 
 ### Task PRD-97: 生产操作工具 provenance 与 pin
 
@@ -6963,7 +6963,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=生产操作工具 provenance 与 pin; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=3; scope=M; deps=PRD-106; writeset=local-prd-97; release=independent; split-from=PRD-24; exception=N/A`
+**Granularity:** `type=implementation; axis=生产操作工具 provenance 与 pin; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=3; scope=M; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-24; exception=N/A`
 
 ### Task PRD-98: online rehearsal 实现
 
@@ -7026,7 +7026,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=online rehearsal 实现; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-68; writeset=local-cutover-rehearsal; release=independent; split-from=PRD-24; exception=N/A`
+**Granularity:** `type=implementation; axis=online rehearsal 实现; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-24; exception=N/A`
 
 ### Task PRD-99: online cutover 实现
 
@@ -7090,7 +7090,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=online cutover 实现; recovery=compensating; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-104; writeset=local-prd-99; release=independent; split-from=PRD-17; exception=N/A`
+**Granularity:** `type=implementation; axis=online cutover 实现; recovery=compensating; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-17; exception=N/A`
 
 ### Task PRD-100: online observe 实现
 
@@ -7155,7 +7155,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=online observe 实现; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-105; writeset=local-prd-100; release=independent; split-from=PRD-50; exception=N/A`
+**Granularity:** `type=implementation; axis=online observe 实现; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-17; writeset=local-prd-50; release=independent; split-from=PRD-50; exception=N/A`
 
 ### Task PRD-101: 本地 image record integration aggregate
 
@@ -8100,6 +8100,8 @@
 | 2026-11-10 11:10:23 UTC | PRD-24 本地首次回滾演練 | 使用 PRD-97 HEAD `e3d0338055d3fcda8d5caf3ce64aa03d28d68aab` 建立並讀回私有 operator record，wrapper gate 與對應 offline 模式退出 0；共同 integration/Cargo gates | 本卡本地執行 AC 全部通過；無真實 caller/host、GitHub 或 production | PRD-24 done/complete，進度 105/108；本地 `main` 單卡簽名提交，不推送 |
 
 | 2026-11-10 11:10:23 UTC | PRD-17 本地正式切換演練 | 使用 PRD-97 HEAD `e3d0338055d3fcda8d5caf3ce64aa03d28d68aab` 建立並讀回私有 operator record，wrapper gate 與對應 offline 模式退出 0；共同 integration/Cargo gates | 本卡本地執行 AC 全部通過；無真實 caller/host、GitHub 或 production | PRD-17 done/complete，進度 106/108；本地 `main` 單卡簽名提交，不推送 |
+
+| 2026-11-10 11:10:23 UTC | PRD-50 本地首次備份與觀察 | 使用 PRD-97 HEAD `e3d0338055d3fcda8d5caf3ce64aa03d28d68aab` 建立並讀回私有 operator record，wrapper gate 與對應 offline 模式退出 0；共同 integration/Cargo gates | 本卡本地執行 AC 全部通過；無真實 caller/host、GitHub 或 production | PRD-50 done/complete，進度 107/108；本地 `main` 單卡簽名提交，不推送 |
 
 ## 完成判据
 
