@@ -62,6 +62,8 @@ PRD-39 已完成本地 control manifest integrity fixture：26/26 专属测试�
 
 PRD-40 已完成本地 backup fixture manifest integrity：26/26 专属测试、22 项 command-contract；RUN_ID `prd-40-final-20261110t0040z` 的 integration 33 组/284 passed/0 failed/0 ignored，evidence checker 通过，1 GiB restore RTO 26.206 秒；bootstrap 42/42、healthcheck 1/1、staging worker 4/4，六组清理与 A/B isolation 通过；workspace fmt/Clippy/test/test-build 全通过。原定 backup runtime scripts 七项缺失，未创建；无 GitHub、registry、production 或远端访问。
 
+PRD-107 已完成本地 staging tool source provenance：16/16 fixture 覆盖 helper/smoke/provenance 模块的 SHA-256、绝对 canonical root、私有 expected/actual record、原子 no-replace 和读回；source 变更、symlink/path escape、错误参数与损坏记录均在 smoke 前拒绝，smoke 失败不生成成功记录。RUN_ID `prd-107-final-20261110t0502z` integration 为 33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB restore RTO 22.717 秒；六组清理与 A/B isolation 通过。Cargo fmt/Clippy/workspace tests/test-target build 及 16 项 command-contract 全通过；无 GitHub/Actions、network、registry、production 或远端操作，本地 `main` 单卡签名提交，不推送。
+
 ## 现行任务卡
 
 下列 ID 都属于 `plan-20261027-basic-control-plane.md`。已关闭的 `plan-20260915.md` 里有同名旧卡，那些旧卡禁止派工。
@@ -226,7 +228,7 @@ PRD-40 已完成本地 backup fixture manifest integrity：26/26 专属测试、
 | PRD-94 | plan-20261030-production-rollout | done | complete | PRD-88 |
 | PRD-80 | plan-20261030-production-rollout | done | complete | PRD-79、PRD-88、PRD-94 |
 | PRD-49 | plan-20261030-production-rollout | done | complete | PRD-31、PRD-75、PRD-79、PRD-80 |
-| PRD-107 | plan-20261030-production-rollout | pending | 空 | PRD-49、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
+| PRD-107 | plan-20261030-production-rollout | done | complete | PRD-49 |
 | PRD-15 | plan-20261030-production-rollout | pending | 空 | PRD-107、PRD-59、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
 | PRD-64 | plan-20261030-production-rollout | pending | 空 | PRD-15、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
 | PRD-65 | plan-20261030-production-rollout | pending | 空 | PRD-64、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |

@@ -1,5 +1,17 @@
 # Staging worker smoke
 
+## Local staging tool provenance
+
+This checkout has no deployed staging environment. The original detached-root,
+remote-CI helper contract is therefore implemented as a local source-provenance
+fixture. `scripts/deploy/with-staging-tool.sh` checks an independently created,
+owner-only expected record before running the explicitly selected smoke mode.
+The record binds the RUN_ID, both tool paths, their byte lengths and SHA-256
+digests. Relative paths, symlinks, non-regular files, changed sources and public
+records fail before the smoke is invoked. On success, the wrapper writes and
+reads back a canonical `0600` provenance record in the supplied private RUN_ID
+record root. It does not use GitHub Actions, a registry or a production tool pin.
+
 `staging-worker` is a bounded test client for the existing `orion.v1` protocol.
 It is not a production runner, does not execute Buck2, and does not belong in the
 production image. Its implementation uses only existing contract DTOs and

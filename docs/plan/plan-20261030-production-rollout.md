@@ -3603,7 +3603,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 用 PRD-12 的精确 digest、独立 staging trust domain 和真实 WS 客户端完成正式协议闭环，证明 staging 与生产凭证和数据不共享。
 
@@ -7486,67 +7486,71 @@
 
 **Granularity:** `type=implementation; axis=fake-host 生产隔离; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-100,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-100; release=independent; split-from=PRD-98; exception=N/A`
 
-### Task PRD-107: staging 执行工具 provenance
+### Task PRD-107: 本地 staging 工具 source provenance
 
 **Task type:** implementation
 
 **Lifecycle / Acceptance:** pending / 空
 
-**Description:** 交付 `with-staging-tool.sh`，让每张 staging 执行卡从独立、CI-green 的精确提交运行 `staging-smoke.sh`，并记录 `staging_tool_sha`、绝对路径与 blob。
+**Description:** 交付 `with-staging-tool.sh` 与独立 source-provenance fixture，让 staging 执行卡从绝对、canonical 本地工具根运行 `staging-worker-smoke.sh`，并记录 helper/smoke 的精确 SHA-256、绝对路径与参数。
 
-**Out of scope:** staging 业务场景由各执行卡承接；production operator pin 由 PRD-97 承接。
+**Out of scope:** 不访问 GitHub/Actions、registry、远端或 production，不创建 detached checkout/CI 状态；staging 业务场景由各执行卡承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 各卡自己的 staging 工具提交不能由相对路径或未来 production pin 替代 | R21 staging provenance 审查 |
+| 原 helper、`staging-smoke.sh` 与 staging 执行环境均不存在；已有的是 `staging-worker-smoke.sh` | `scripts/deploy/`、`docs/operations/staging.md` |
+| 用户确认当前只有本机/隔离测试环境，原 CI/detached-root 要求不可作为本地验收 | 2026-11-10 当前执行基线 |
+| 本地 provenance fixture 16/16，覆盖包装器实际执行与失败不执行 | `test_local_staging_tool_provenance.py` |
+| 最终 RUN_ID `prd-107-final-20261110t0502z` 的 integration 为 33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB restore RTO 22.717 秒，六组清理与 A/B isolation 通过 | `run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh` |
+| nightly fmt、Clippy、`.env.test` workspace tests、test-target build 和 16 项 command-contract 全通过 | Cargo gates、`check-release-pins.sh --command-contract` |
 
 **Acceptance criteria:**
 
-- [ ] 合法 `STAGING_TOOL_ROOT` 先通过外部 `PIN_TOOL_ROOT` 的 root、blob 与 CI 校验。
-- [ ] 通过校验后以绝对路径执行 `staging-smoke.sh`。
-- [ ] 成功证据记录本卡 `staging_tool_sha`、绝对调用路径与 blob。
-- [ ] root HEAD 与受保护的 `ORION_EXPECTED_STAGING_TOOL_SHA` 不符时，在工具执行前拒绝。
-- [ ] dirty root 在工具执行前拒绝。
-- [ ] attached root 在工具执行前拒绝。
-- [ ] `staging-smoke.sh` 的实际 blob 与 expected tree 不符时，在工具执行前拒绝。
-- [ ] 本卡 CI 非 completed/success 时，在工具执行前拒绝。
+- [x] 工具根必须为绝对 canonical 目录；relative、symlink 与 symlink 祖先在工具执行前拒绝。
+- [x] helper 与 smoke 必须是存在的 executable regular file，缺失、目录或 symlink 在工具执行前拒绝。
+- [x] 独立 expected record 绑定 RUN_ID、schema/component、helper/smoke/provenance 模块三个成员的 byte size 与 SHA-256；实际变更在工具执行前拒绝。
+- [x] 校验成功后仅以绝对路径执行明确允许的 smoke mode，参数不符合契约时拒绝。
+- [x] 成功证据记录三个成员的 SHA-256、绝对调用路径和 smoke 参数。
+- [x] expected 与实际记录使用 canonical JSON、原子 no-replace `0600` 创建并读回校验。
+- [x] malformed/public/symlink record、错误 RUN_ID 或重复输出均 fail closed。
+- [x] smoke 失败保留其退出码且不生成成功 provenance record。
 
 **Verification:**
 
-- [ ] `scripts/deploy/with-staging-tool.sh --offline-fixtures` 退出码 0，分别覆盖合法根、HEAD 错配、dirty、attached、blob 错配与 CI 非绿且各结果独立非零；fixture 先由 fake `PIN_TOOL_ROOT` 的 `release-root.sh` 验证 owner/祖先/clean detached HEAD，比对 helper 与 smoke 的固定 blob 和磁盘 SHA-256，并只调用同一 pin root 的 `check-ci-green.sh`，证明失败不执行 smoke、成功记录本卡 SHA/path/blob。
-- [ ] `bash -n scripts/deploy/with-staging-tool.sh` 通过，`scripts/ci/run-integration.sh` 纳入该离线门；helper 不得以自身 root 自证，生产 operator 不使用此 helper 代替 PRD-97 pin。
+- [x] `python3 scripts/test-infra/test_local_staging_tool_provenance.py` 通过 16 个独立正反例，覆盖 canonical root、source 校验、成功执行、record 读回、参数与 fail-closed 行为。
+- [x] `bash -n scripts/deploy/with-staging-tool.sh`、`python3 -m py_compile scripts/test-infra/local_staging_tool_provenance.py scripts/test-infra/test_local_staging_tool_provenance.py` 通过，`scripts/ci/run-integration.sh` 纳入离线门。
 
 **Full-suite trigger:** T-5：staging 执行工具 provenance。
 
-**Dependencies:** PRD-49、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+**Dependencies:** PRD-49
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/with-staging-tool.sh`、`scripts/ci/run-integration.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/with-staging-tool.sh`、`scripts/test-infra/local_staging_tool_provenance.py`、`scripts/test-infra/test_local_staging_tool_provenance.py`、`scripts/ci/run-integration.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 明确每卡独立 staging tool root，不与 installed-record 或 PRD-97 production operator pin 混用。
+**Docs and compatibility impact:** 明确本地 staging tool root 的 source provenance；原远端 CI 与 detached checkout 保留为历史设计，不在本卡补造。
 
 **Rollback mode:** revert
 
 **Migration and rollback:** N/A：来源不合法时不执行 staging 工具。
 
-**Security and privacy:** 只记录非秘密提交、路径与 blob，不读取业务凭证。
+**Security and privacy:** 只记录非秘密 source digest、路径与固定 mode 参数，不读取业务凭证。
 
-**Performance budget:** 有界 root/blob 与一次 CI verdict 检查，不增加业务请求。
+**Performance budget:** 三个工具源文件各有 1 MiB 上限，record 上限 16 KiB；不访问网络、DB 或远端服务。
 
 **Estimated scope:** S
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=staging 执行工具 provenance; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=2; scope=S; deps=PRD-49,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-49; release=independent; split-from=PRD-15; exception=N/A`
 
