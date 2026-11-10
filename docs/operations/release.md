@@ -201,6 +201,15 @@ paths are read or changed. Run the fixture with:
 python3 scripts/test-infra/test_local_install_fault_guard.py
 ```
 
+The rejection suite verifies that the checker cannot create a sentinel without
+the explicit variable, and that a variable by itself, a missing marker, bad
+content, a non-regular marker, a symlink, or a marker copied from another
+RUN_ID never authorizes injection or changes the scratch snapshot:
+
+```bash
+python3 scripts/test-infra/test_local_install_fault_guard_rejections.py
+```
+
 ## Historical GitHub release tooling (not used by the current design)
 
 The material below documents tooling created by the superseded production

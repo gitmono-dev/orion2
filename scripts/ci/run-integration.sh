@@ -213,6 +213,7 @@ run_step local-operations-installation-fixtures python3 "${ROOT}/scripts/test-in
 run_step local-operations-install-tool-gate-fixtures python3 "${ROOT}/scripts/test-infra/test_local_operations_install_tool_gate.py"
 run_step local-operations-install-prewrite-fixtures python3 "${ROOT}/scripts/test-infra/test_local_operations_install_prewrite.py"
 run_step local-install-fault-guard-fixtures python3 "${ROOT}/scripts/test-infra/test_local_install_fault_guard.py"
+run_step local-install-fault-guard-rejection-fixtures python3 "${ROOT}/scripts/test-infra/test_local_install_fault_guard_rejections.py"
 run_step local-encrypted-backup-fixtures python3 "${ROOT}/scripts/test-infra/test_local_encrypted_backup.py"
 run_step legacy-rotation-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --legacy-rotation-fixtures "${ROOT}/docs/plan/plan-20261030-production-rollout.md"
 run_step generic-root-fixtures "${ROOT}/scripts/deploy/check-release-pins.sh" --generic-root-fixtures

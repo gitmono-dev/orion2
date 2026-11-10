@@ -142,6 +142,7 @@
 | 2026-11-10 03:40:56 UTC | PRD-85 本地 prewrite rejection 验收完成 | 7/7 拒绝 fixture、PRD-75 source gate 6/6、PRD-79 安装回归 10/10、20 项 command-contract 与最终 RUN_ID integration/evidence、workspace fmt/Clippy/tests/test-build 均通过 | PRD-85 in-progress → done/complete | PRD-85、实施证据汇总、plan-status |
 | 2026-11-10 03:44:15 UTC | PRD-88 本地 fault guard 重基线 | 原 installer、staging/production 目标和宿主 fault hook 均不存在；改为测试专用 helper，仅在 private temp RUN_ID root 且变量与 checker sentinel 同时有效时授权，模拟 staging/production 与 `/opt/orion2`、`/etc/orion2` 的路径必须零访问/零写入拒绝 | PRD-88 限定为 local-only fixture，依赖仅 PRD-85 | PRD-88、粒度矩阵、状态视图、release 文档与本地 integration runner |
 | 2026-11-10 03:58:51 UTC | PRD-88 本地 fault guard 验收完成 | 2 个专属测试通过（含四类目标路径拒绝子例）、Python compile、shell syntax、20 项 command-contract、完整 RUN_ID integration/evidence/cleanup 均通过 | PRD-88 in-progress → done/complete | PRD-88、实施证据汇总、plan-status |
+| 2026-11-10 04:00:34 UTC | PRD-94 本地 fault guard rejection 重基线 | 原 host installer 与生产 sentinel 路径不存在；改测 PRD-88 local helper 的未授权创建、变量/marker 缺失、内容/RUN_ID 错配、非 regular 与 symlink marker，并要求 temp RUN_ID snapshot 不变 | PRD-94 限定为 local-only sentinel negative fixture，依赖仅 PRD-88 | PRD-94、粒度矩阵、状态视图、release 文档与本地 integration runner |
 
 ## 执行期指令（2026-11-09）
 
@@ -468,7 +469,7 @@
 | PRD-75 | implementation | 本地 installation tool 来源与写入前守门 | revert | yes | yes | 5/8 | 3/8 | 1/0 | M | PRD-79 | local-operations-install-tool-gate | independent | N/A | N/A |
 | PRD-85 | implementation | 本地 installer 写入前拒绝与状态不变 | revert | yes | yes | 4/8 | 3/8 | 2/0 | M | PRD-75 | local-operations-install-prewrite | independent | PRD-75 | N/A |
 | PRD-88 | implementation | 本地 fixture fault guard 与目标 root 拒绝 | revert | yes | yes | 5/8 | 3/8 | 2/0 | M | PRD-85 | local-install-fault-guard | independent | PRD-80 | N/A |
-| PRD-94 | implementation | fault sentinel 负例 | revert | yes | yes | 6/8 | 2/8 | 2/3 | M | PRD-88、DEP-02、DEP-PRD-01 | 序列化 | independent | PRD-88 | N/A |
+| PRD-94 | implementation | 本地 fault guard sentinel 负例与状态不变 | revert | yes | yes | 6/8 | 3/8 | 1/0 | S | PRD-88 | local-install-fault-guard-negative | independent | PRD-88 | N/A |
 | PRD-80 | implementation | installer 拒绝与失败恢复 | compensating | yes | yes | 7/8 | 3/8 | 2/5 | M | PRD-94、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-75 | N/A |
 | PRD-49 | release | staging 与生产安装执行 | immutable-release | yes | yes | 3/12 | 3/12 | 2/0 | M | PRD-31、PRD-75、PRD-80、PRD-96、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
 | PRD-107 | implementation | staging 执行工具 provenance | revert | yes | yes | 8/8 | 2/8 | 2/2 | S | PRD-49、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 | 序列化 | independent | PRD-15 | N/A |
@@ -6669,53 +6670,56 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 独立验证 ambient 启用与 sentinel 缺失、错配、错误 RUN_ID 均在任何安装写入前拒绝。
+**Description:** 为 PRD-88 的本地 fault guard helper 覆盖负例：未授权创建、变量单独启用、缺失/错配/非 regular/symlink sentinel 与错误 RUN_ID sentinel 均拒绝，且拒绝不改变临时 RUN_ID scratch state。
 
-**Out of scope:** 临时根正例与 staging/生产/默认根由 PRD-88 承接；失败恢复由 PRD-80 承接。
+**Out of scope:** 不执行 host installer 或访问 staging、production、host、GitHub/Actions、registry 或远端。PRD-88 承接本地正例与目标根拒绝；PRD-80 承接安装失败恢复。负例仅在本机 private temp scratch root 操作。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| sentinel 的存在、内容与命名空间是不同失败结果 | R19 G-03 审查 |
+| PRD-88 提供本地 fault guard helper，要求显式测试变量与 checker-created marker | `scripts/test-infra/local_install_fault_guard.py` |
+| 缺少/错误 marker 的拒绝路径已有独立无状态变化回归 | `scripts/test-infra/test_local_install_fault_guard_rejections.py` 8/8 |
+| production installer/checker 在当前 checkout 缺失 | `scripts/deploy/install-operations.sh`、`scripts/deploy/check-installer-install.sh` |
 
 **Acceptance criteria:**
 
-- [ ] 只有 ambient `ORION_TEST_FAULT_INJECTION=1` 时拒绝且安装状态不变。
-- [ ] sentinel 缺失时拒绝且安装状态不变。
-- [ ] sentinel 内容错配时拒绝且安装状态不变。
-- [ ] sentinel 非 regular file 时拒绝且安装状态不变。
-- [ ] sentinel 为 symlink 时拒绝且安装状态不变。
-- [ ] sentinel 属于其他 RUN_ID root 时拒绝且安装状态不变。
+- [x] checker 未显式启用时不得创建 sentinel；在 scratch tree snapshot 前后相同的情况下拒绝创建请求。
+- [x] 测试变量存在但目标 RUN_ID root 缺少 sentinel 时拒绝授权，且 snapshot 不变。
+- [x] 有效 sentinel 存在但未设置精确测试变量时拒绝授权，且 snapshot 不变。
+- [x] sentinel 内容错误或内容绑定其它 RUN_ID 时拒绝授权，且 snapshot 不变。
+- [x] sentinel 为 directory/FIFO 等非 regular object 或为 symlink 时拒绝授权，且 snapshot 不变。
+- [x] 所有负例都只访问测试 temp root；不会触碰安装、staging、production 或默认宿主路径。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-installer-install.sh --fault-sentinel-fixtures` 退出码 0，六类结果分别非零，逐项比较安装根、ops.env、current 与 record 前后快照，installer 不自动创建 sentinel。
-- [ ] `bash -n scripts/deploy/install-operations.sh scripts/deploy/check-installer-install.sh` 通过，`scripts/ci/run-integration.sh` 包含此非 root fixture 门。
+- [x] `python3 scripts/test-infra/test_local_install_fault_guard_rejections.py` 全部 sentinel/ambient 负例通过，并逐项比较 RUN_ID scratch snapshot（8/8）。
+- [x] `python3 -m py_compile scripts/test-infra/local_install_fault_guard.py scripts/test-infra/test_local_install_fault_guard_rejections.py`、`bash -n scripts/ci/run-integration.sh`、20 项 plan command-contract 与 `libra diff --check` 通过；integration runner 只注册一次新 fixture。
+- [x] 本地 RUN_ID integration/evidence、A/B isolation、cleanup 通过；本卡不修改 Rust 源码。
 
-**Full-suite trigger:** T-2：fault sentinel 负例。
+**Full-suite trigger:** 本地 fault guard rejection fixture 接入 `scripts/ci/run-integration.sh`。
 
-**Dependencies:** PRD-88、DEP-02、DEP-PRD-01
+**Dependencies:** PRD-88
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/install-operations.sh`、`scripts/deploy/check-installer-install.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/test_local_install_fault_guard_rejections.py`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 逐项列出 sentinel 失败语义，不扩大故障注入范围。
+**Docs and compatibility impact:** 说明各 sentinel 负例仅属于本地测试 helper，不是 host installer 开关，也不扩大运行时故障注入范围。
 
 **Rollback mode:** revert
 
 **Migration and rollback:** N/A：拒绝不改变旧安装。
 
-**Security and privacy:** ambient 环境不能制造写入或伪造测试授权。
+**Security and privacy:** ambient 环境不能创建 marker 或单独获得授权；仅在测试 temp root 验证固定内容，不读凭证。
 
-**Performance budget:** 只做本地 sentinel 与 RUN_ID 校验。
+**Performance budget:** 仅对一个小于 128 byte 的 sentinel 做 bounded readback，并扫描当前测试 scratch root 快照。
 
 **Estimated scope:** M
 
@@ -6725,7 +6729,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=fault sentinel 负例; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=3; scope=M; deps=PRD-88,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-88; release=independent; split-from=PRD-88; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 fault guard sentinel 负例与状态不变; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=3/8; landing=1/0; prod-files=0; scope=S; deps=PRD-88; writeset=local-install-fault-guard-negative; release=independent; split-from=PRD-88; exception=N/A`
 
 ### Task PRD-95: 本地 image-record resolver root 权限拒绝
 
@@ -7663,7 +7667,7 @@
 | PRD-91 | pin root 路径与权限拒绝未验证 | 相对/symlink/caller root、owner/mode、父目录 | `operations/release.md` | `check-release-pins.sh --pin-root-path-fixtures` 与 GH 前 canary |
 | PRD-92 | pin root checkout 与 expected SHA 拒绝未验证 | dirty/attached、missing/malformed/mismatch、Environment 交叉核对 | `operations/release.md` | `check-release-pins.sh --pin-root-checkout-fixtures` |
 | PRD-93 | 冒名工具与最终 pin 轮换未验证 | hostile CWD、说谎工具、外部 rotation、命令契约 | `operations/release.md` | `--pin-impersonation-fixtures`、`--command-contract`、`--legacy-rotation-fixtures`、旧 root 轮换 |
-| PRD-94 | fault sentinel 负例未验证 | ambient、missing/mismatched/wrong-RUN_ID sentinel | `operations/release.md` | `check-installer-install.sh --fault-sentinel-fixtures` 与零写入快照 |
+| PRD-94 | local-only fault guard 对 ambient、missing/mismatched/non-regular/symlink/foreign-RUN_ID sentinel 的拒绝未验证 | 临时 RUN_ID scratch tree snapshot | `operations/release.md`：local-only negative fixtures | `test_local_install_fault_guard_rejections.py`、本地 integration runner |
 | PRD-95 | 本地 resolver 文件系统 root 权限未验证 | canonical 祖先目录、owner/mode、symlink 与 hostile CWD | `operations/release.md` | image-record fixtures 验证安全 root 接受与不可信路径早期拒绝 |
 | PRD-96 | 本地 operations fixture root 与 source identity 未验证 | canonical root、固定源码集合、SHA-256 读回、hostile CWD | N/A：fixture-only，不修改发布文档 | `test_local_operations_fixed_root.py` 与本地 operations aggregate |
 | PRD-98 | online rehearsal 实现未验证 | A→B、health/ready、单 active 与失败停止 | `operations/cutover.md` | fake proxy/host 主流程 fixture，回滚由 PRD-104 验收 |
@@ -8013,6 +8017,7 @@
 | 2026-11-10 02:57:45 UTC | PRD-75 本地 installation tool source/prewrite gate | `test_local_operations_install_tool_gate.py` 6/6；PRD-79 installation regression 10/10；20 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-75-final-20261110t0234z` 完整 local integration/evidence/cleanup；workspace fmt、Clippy、`.env.test` tests、test-target build | expected SHA-256、canonical regular non-symlink source、check-only no-write、安装前 gate 顺序及 record readback 均通过；33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB restore RTO 35.132 秒；A/B isolation 与 RUN_ID 清理通过；Cargo gates 均退出 0 | PRD-75 五项 AC 与三项 Verification 完成并设为 done/complete；只运行本机、RUN_ID 临时目录与隔离测试服务，无 GitHub/Actions、registry、production、host 或远端操作；临时 evidence、Compose 资源、空 RUN_ID 目录与 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-10 03:40:56 UTC | PRD-85 本地 installation prewrite rejection | `test_local_operations_install_prewrite.py` 7/7、PRD-75 source gate 6/6、PRD-79 installation regression 10/10；20 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-85-final2-20261110t0330z` 最终完整 integration/evidence/cleanup；workspace fmt、Clippy、`.env.test` workspace tests、test-target build | 错误 expected tool SHA、invalid manifest envelope、摘要不匹配、RUN_ID 不匹配、source 内容变更、missing member 与 symlink member 均在既有 RUN_ID installation 前拒绝，scratch tree 快照（mode/类型/文件字节/symlink target）逐项相同。33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB restore RTO 35.833 秒；with-run 2 success/1 failure、A/B isolation 与 cleanup 通过；Cargo gates 均退出 0 | PRD-85 四项 AC 与三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、host 或远端操作；RUN_ID/Compose 资源及 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-10 03:58:51 UTC | PRD-88 local-only installation fault guard | `test_local_install_fault_guard.py` 2 tests（四类目标 root subcases）、`py_compile`、`bash -n`、20 项 command-contract、`libra diff --check`；RUN_ID `prd-88-final-20261110t0350z` 完整 integration/evidence/cleanup | Private canonical temp scratch 与 matching RUN_ID 正例允许测试 hook；模拟 staging/production 与 `/opt/orion2`、`/etc/orion2` 在任何目标读写前拒绝且 scratch snapshot 不变；33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB restore RTO 34.289 秒；with-run 2 success/1 failure、A/B isolation 与 cleanup 通过 | PRD-88 五项 AC、三项 Verification 完成并设为 done/complete；仅本机临时 fixture 与隔离测试服务，无 GitHub/Actions、host、staging、production 或远端操作；临时 evidence、RUN_ID/Compose 资源与 Python cache 已清理；未改 Rust 源码；本地 `main` 单卡签名提交，不推送 |
+| 2026-11-10 04:14:43 UTC | PRD-94 fault sentinel 本地负例 | `test_local_install_fault_guard_rejections.py` 8/8；`py_compile`、`bash -n`、20 项 plan command-contract、`libra diff --check`；RUN_ID `prd-94-final-20261110t0405z` integration/evidence/cleanup | 未显式启用时创建、ambient 变量单独启用、缺失/错内容/外来 RUN_ID、非 regular 与 symlink sentinel 均拒绝；逐项 scratch snapshot 不变。33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB local restore RTO 36.893 秒；with-run 成功/故障清理及 A/B isolation 通过 | PRD-94 六项 AC、三项 Verification 完成并设为 done/complete；仅本机 temp fixture 与隔离测试服务，无 host、staging、production、GitHub/Actions、registry 或远端操作；artifacts、RUN_ID/Compose 资源与 Python cache 已清理；未改 Rust 源码；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 
