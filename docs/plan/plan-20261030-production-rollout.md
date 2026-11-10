@@ -143,6 +143,8 @@
 | 2026-11-10 03:44:15 UTC | PRD-88 本地 fault guard 重基线 | 原 installer、staging/production 目标和宿主 fault hook 均不存在；改为测试专用 helper，仅在 private temp RUN_ID root 且变量与 checker sentinel 同时有效时授权，模拟 staging/production 与 `/opt/orion2`、`/etc/orion2` 的路径必须零访问/零写入拒绝 | PRD-88 限定为 local-only fixture，依赖仅 PRD-85 | PRD-88、粒度矩阵、状态视图、release 文档与本地 integration runner |
 | 2026-11-10 03:58:51 UTC | PRD-88 本地 fault guard 验收完成 | 2 个专属测试通过（含四类目标路径拒绝子例）、Python compile、shell syntax、20 项 command-contract、完整 RUN_ID integration/evidence/cleanup 均通过 | PRD-88 in-progress → done/complete | PRD-88、实施证据汇总、plan-status |
 | 2026-11-10 04:00:34 UTC | PRD-94 本地 fault guard rejection 重基线 | 原 host installer 与生产 sentinel 路径不存在；改测 PRD-88 local helper 的未授权创建、变量/marker 缺失、内容/RUN_ID 错配、非 regular 与 symlink marker，并要求 temp RUN_ID snapshot 不变 | PRD-94 限定为 local-only sentinel negative fixture，依赖仅 PRD-88 | PRD-94、粒度矩阵、状态视图、release 文档与本地 integration runner |
+| 2026-11-10 04:17:00 UTC | PRD-80 本地安装 record-failure fixture 重基线 | 原 host installer/checker、detached checkout、CI、Environment 与最终 installer blob pin 不属于当前仓库与用户授权范围；改为在 PRD-79 本地安装 helper 上测试已存在 current/record 的记录写入失败补偿，注入必须通过 PRD-88/94 双 guard；PRD-75/85 已覆盖本地来源与写入前拒绝 | PRD-80 限定为 local-only record-failure fixture，依赖 PRD-79、PRD-88、PRD-94 | PRD-80、粒度矩阵、状态视图、release 文档与本地 integration runner |
+| 2026-11-10 04:34:51 UTC | PRD-80 local operations record-failure fixture 验收完成 | 3/3 fixture、PRD-79 10/10、PRD-85 7/7、PRD-88 2/2、PRD-94 8/8、19 项 command-contract、`py_compile`、`bash -n`、完整 integration/evidence/cleanup | RUN_ID `prd-80-final-20261110t0423z`：33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB local restore RTO 35.509 秒；with-run 2 success/1 failure、A/B isolation 与 cleanup 通过 | PRD-80 五项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 host/production/GitHub/Actions/registry/远端操作；本地 `main` 单卡签名提交，不推送 |
 
 ## 执行期指令（2026-11-09）
 
@@ -470,7 +472,7 @@
 | PRD-85 | implementation | 本地 installer 写入前拒绝与状态不变 | revert | yes | yes | 4/8 | 3/8 | 2/0 | M | PRD-75 | local-operations-install-prewrite | independent | PRD-75 | N/A |
 | PRD-88 | implementation | 本地 fixture fault guard 与目标 root 拒绝 | revert | yes | yes | 5/8 | 3/8 | 2/0 | M | PRD-85 | local-install-fault-guard | independent | PRD-80 | N/A |
 | PRD-94 | implementation | 本地 fault guard sentinel 负例与状态不变 | revert | yes | yes | 6/8 | 3/8 | 1/0 | S | PRD-88 | local-install-fault-guard-negative | independent | PRD-88 | N/A |
-| PRD-80 | implementation | installer 拒绝与失败恢复 | compensating | yes | yes | 7/8 | 3/8 | 2/5 | M | PRD-94、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 | 序列化 | independent | PRD-75 | N/A |
+| PRD-80 | implementation | 本地 operations 安装记录失败补偿 fixture | compensating | yes | yes | 5/8 | 3/8 | 1/0 | S | PRD-79、PRD-88、PRD-94 | local-operations-install-record-failure | independent | PRD-79 | N/A |
 | PRD-49 | release | staging 与生产安装执行 | immutable-release | yes | yes | 3/12 | 3/12 | 2/0 | M | PRD-31、PRD-75、PRD-80、PRD-96、DEP-PRD-01、DEP-PRD-04 | 序列化 | independent | PRD-31 | N/A |
 | PRD-107 | implementation | staging 执行工具 provenance | revert | yes | yes | 8/8 | 2/8 | 2/2 | S | PRD-49、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 | 序列化 | independent | PRD-15 | N/A |
 | PRD-15 | implementation | staging 核心验收 | revert | yes | yes | 8/8 | 2/8 | 1/1 | M | PRD-107、PRD-59、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 | 序列化 | independent | N/A | N/A |
@@ -5633,51 +5635,50 @@
 
 **Granularity:** `type=implementation; axis=本地 installer 写入前拒绝与状态不变; recovery=revert; complete=yes; self-contained=yes; AC=4/8; VER=3/8; landing=2; prod-files=0; scope=M; deps=PRD-75; writeset=local-operations-install-prewrite; release=independent; split-from=PRD-75; exception=N/A`
 
-### Task PRD-80: installer 拒绝与失败恢复
+### Task PRD-80: 本地 operations 安装记录失败补偿 fixture
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 实现 installer 的独立拒绝与 record 写入失败恢复，成为最后允许修改 `install-operations.sh` 的卡；全部测试通过后才登记最终 `ORION_INSTALLER_BLOB_ID`。fixture-only fault guard 已由 PRD-88 交付。
+**Description:** 为 PRD-79 的本地 operations 安装 helper 覆盖记录写入失败补偿。仅在 PRD-88/94 sentinel guard 授权的私有临时目录中注入 record 写入错误，证明既有安装、record 与 `current` 完整保留且无新部署残留。
 
-**Out of scope:** 原子安装与成功记录由 PRD-79 承接；来源守门由 PRD-75/85 承接；fault guard 由 PRD-88 承接；两个 host 执行由 PRD-49 承接。
+**Out of scope:** 不实现或执行 host installer，不登记 `ORION_INSTALLER_BLOB_ID`，不访问 staging、production、host、GitHub/Actions、registry 或远端。原子安装与成功记录由 PRD-79 承接；安装前来源拒绝由 PRD-75/85 承接；fault guard 正负例由 PRD-88/94 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 拒绝与 record 失败恢复必须由可修改 installer 的卡拥有，不能提前固定 blob 或只补测试 | PRD-79/75/88 的安装、来源与 fault guard 契约 |
+| 本地 helper 已覆盖成功安装和 current 切换失败；record 写入失败的全树补偿已有独立回归 | `scripts/test-infra/test_local_operations_install_record_failure.py` 3/3 |
+| 原 host installer 与检查器不在当前 checkout，无法验证宿主级 staged 状态或最终 blob pin | `scripts/deploy/install-operations.sh`、`scripts/deploy/check-installer-install.sh` 缺失；本地建设范围不含固定 production blob |
 
 **Acceptance criteria:**
 
-- [ ] staged 变更被拒绝，安装根、ops.env、current 与 record 完全不变。
-- [ ] unstaged 变更被拒绝，安装根、ops.env、current 与 record 完全不变。
-- [ ] untracked 变更被拒绝，安装根、ops.env、current 与 record 完全不变。
-- [ ] attached HEAD 被拒绝，安装根、ops.env、current 与 record 完全不变。
-- [ ] symlink 调用路径被拒绝，安装根、ops.env、current 与 record 完全不变。
-- [ ] `--installed` 发现 HEAD 与 install_tool_sha 不一致时失败，current 与 record 完全不变。
-- [ ] record 写入失败时恢复原 current 与原 record，不留下新 record 或指向新 deployment 的 current；注入只能通过 PRD-88/94 guard。
+- [x] 先建立一个有效的本地 RUN_ID 安装，并保存完整 scratch snapshot、既有 `current` target 与 record 字节。
+- [x] 记录写入故障只能在 PRD-88 checker 创建、PRD-94 所定义的双重 guard 授权后注入。
+- [x] 第二个有效 manifest 的 record 写入失败会返回失败结果，且 `current` 仍指向旧版本。
+- [x] 失败后旧 record 字节不变，scratch snapshot 完全相同；无新版本、残留 stage 或临时 record。
+- [x] 所有 fixture 仅访问 private temp RUN_ID 目录，不触碰宿主安装、staging、production 或默认路径。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-installer-gate.sh && scripts/deploy/check-installer-gate.sh --prewrite-rejection-fixtures && scripts/deploy/check-installer-gate.sh --rejection-fixtures` 全部退出码 0，分别覆盖 staged、unstaged、untracked、attached HEAD、symlink 和 installed HEAD 错配。
-- [ ] `scripts/deploy/check-installer-install.sh --fault-guard-fixtures && scripts/deploy/check-installer-install.sh --fault-sentinel-fixtures && scripts/deploy/check-installer-install.sh && scripts/deploy/check-installer-install.sh --failure-fixtures` 全部退出码 0，先重验 PRD-88 五种与 PRD-94 六种 guard 结果及 PRD-79 成功模式，再注入 record 写入失败并验证恢复；CI 包含全部非 root fixture。
-- [ ] 在本卡精确实现提交且 CI 成功后，执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && INSTALL_TOOL_SHA="$(libra rev-parse HEAD)" && export INSTALL_TOOL_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${INSTALL_TOOL_SHA}" && INSTALLER_BLOB_ID="$(libra ls-tree --format "%(objectname)" HEAD scripts/deploy/install-operations.sh)" && export INSTALLER_BLOB_ID && test "$(libra cat-file -p "${INSTALLER_BLOB_ID}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "$(pwd -P)/scripts/deploy/install-operations.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" variable -- variable set ORION_INSTALLER_BLOB_ID --env production --body "${INSTALLER_BLOB_ID}" && test "$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_INSTALLER_BLOB_ID --env production)" = "${INSTALLER_BLOB_ID}"'`，登记最终固定 blob 供 PRD-49 的 `--expected-blob-id` 比对。
+- [x] `python3 scripts/test-infra/test_local_operations_install_record_failure.py` 覆盖受 guard 保护的 record 写入故障、旧安装 readback 与全 scratch snapshot 不变（3/3）。
+- [x] `python3 -m py_compile scripts/test-infra/local_operations_installation.py scripts/test-infra/local_install_fault_guard.py scripts/test-infra/test_local_operations_install_record_failure.py`、`bash -n scripts/ci/run-integration.sh`、19 项 plan command-contract 与 `libra diff --check` 通过；runner 只注册该 fixture 一次。
+- [x] 本地 RUN_ID integration/evidence、A/B isolation 与 cleanup 通过；本卡不修改 Rust 源码。
 
-**Full-suite trigger:** T-2：installer 拒绝与失败恢复。
+**Full-suite trigger:** 本地 operations installation record-failure fixture 接入 `scripts/ci/run-integration.sh`。
 
-**Dependencies:** PRD-94、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+**Dependencies:** PRD-79、PRD-88、PRD-94
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/install-operations.sh`、`scripts/deploy/verify-operations.sh`、`scripts/deploy/check-installer-gate.sh`、`scripts/deploy/check-installer-install.sh`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/test-infra/test_local_operations_install_record_failure.py`、`scripts/ci/run-integration.sh`、`docs/operations/release.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
 **Files likely touched:** 上列写集
 
-**Docs and compatibility impact:** 发布说明分别列出六类拒绝、record 失败恢复与最终 blob 登记；fault guard 由 PRD-88/94 文档化。
+**Docs and compatibility impact:** 发布说明记录此 fixture 验证的是本地 RUN_ID 安装 helper 的 record 失败补偿，不代表 host installer、production blob 或生产回滚。
 
 **Rollback mode:** compensating
 
@@ -5695,7 +5696,7 @@
 
 **C/D coverage from:** self
 
-**Granularity:** `type=implementation; axis=installer 拒绝与失败恢复; recovery=compensating; complete=yes; self-contained=yes; AC=7/8; VER=3/8; landing=2; prod-files=5; scope=M; deps=PRD-94,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-94; release=independent; split-from=PRD-75; exception=N/A`
+**Granularity:** `type=implementation; axis=本地 operations 安装 record 写入失败补偿; recovery=compensating; complete=yes; self-contained=yes; AC=5/8; VER=3/8; landing=1; prod-files=0; scope=S; deps=PRD-79,PRD-88,PRD-94; writeset=local-operations-install-record-failure; release=independent; split-from=PRD-75; exception=N/A`
 
 ### Task PRD-49: staging 与生产安装执行
 
@@ -7681,7 +7682,7 @@
 | PRD-106 | fake-host 生产隔离未验证 | 真实 caller/host 零访问、方法集合相等 | `operations/cutover.md` | `check-cutover.sh isolation --offline` 与全模式重验 |
 | PRD-107 | staging 执行工具 provenance 未验证 | 每卡 STAGING_TOOL_ROOT/SHA/path/blob | `operations/staging.md` | `with-staging-tool.sh --offline-fixtures` 与 CI 非绿拒绝 |
 | PRD-97 | 生产操作工具 provenance 未验证 | 最终线上脚本、operator root、共享 production pin | `operations/cutover.md`、`operations/release.md` | operator offline fixtures、单一 pin 轮换与三卡 operator gate |
-| PRD-80 | installer 拒绝恢复与最终 blob 登记未验证 | staged/unstaged/untracked、attached/symlink、record 失败、`ORION_INSTALLER_BLOB_ID` | `operations/release.md` | `check-installer-gate.sh --rejection-fixtures`、`check-installer-install.sh --failure-fixtures`、PRD-88/94 guard 重验与最终 blob 登记 |
+| PRD-80 | 本地 operations 安装 record 写入失败补偿未验证 | 旧版本、旧 record、current 与 scratch snapshot | `operations/release.md`：local-only record-failure fixture | `test_local_operations_install_record_failure.py`、本地 integration runner |
 | PRD-49 | staging 与生产安装执行未验证 | install-operations、两个目标 host | `operations/release.md` | `--check-only --expected-blob-id`、固定 resolver checker、watch、completed-success ID 比对、staging/生产默认根安装、`verify-operations.sh --final --installed` |
 | PRD-64 | staging retry/token/targets 未验证 | staging retry | `operations/staging.md` | `staging-smoke.sh retry-targets` |
 | PRD-65 | staging SSE 断线续读未验证 | staging SSE | `operations/staging.md` | `staging-smoke.sh sse` |
@@ -8018,6 +8019,7 @@
 | 2026-11-10 03:40:56 UTC | PRD-85 本地 installation prewrite rejection | `test_local_operations_install_prewrite.py` 7/7、PRD-75 source gate 6/6、PRD-79 installation regression 10/10；20 项 command-contract、`py_compile`、`bash -n`、`libra diff --check`；RUN_ID `prd-85-final2-20261110t0330z` 最终完整 integration/evidence/cleanup；workspace fmt、Clippy、`.env.test` workspace tests、test-target build | 错误 expected tool SHA、invalid manifest envelope、摘要不匹配、RUN_ID 不匹配、source 内容变更、missing member 与 symlink member 均在既有 RUN_ID installation 前拒绝，scratch tree 快照（mode/类型/文件字节/symlink target）逐项相同。33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB restore RTO 35.833 秒；with-run 2 success/1 failure、A/B isolation 与 cleanup 通过；Cargo gates 均退出 0 | PRD-85 四项 AC 与三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、host 或远端操作；RUN_ID/Compose 资源及 Python cache 已清理；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-10 03:58:51 UTC | PRD-88 local-only installation fault guard | `test_local_install_fault_guard.py` 2 tests（四类目标 root subcases）、`py_compile`、`bash -n`、20 项 command-contract、`libra diff --check`；RUN_ID `prd-88-final-20261110t0350z` 完整 integration/evidence/cleanup | Private canonical temp scratch 与 matching RUN_ID 正例允许测试 hook；模拟 staging/production 与 `/opt/orion2`、`/etc/orion2` 在任何目标读写前拒绝且 scratch snapshot 不变；33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB restore RTO 34.289 秒；with-run 2 success/1 failure、A/B isolation 与 cleanup 通过 | PRD-88 五项 AC、三项 Verification 完成并设为 done/complete；仅本机临时 fixture 与隔离测试服务，无 GitHub/Actions、host、staging、production 或远端操作；临时 evidence、RUN_ID/Compose 资源与 Python cache 已清理；未改 Rust 源码；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-10 04:14:43 UTC | PRD-94 fault sentinel 本地负例 | `test_local_install_fault_guard_rejections.py` 8/8；`py_compile`、`bash -n`、20 项 plan command-contract、`libra diff --check`；RUN_ID `prd-94-final-20261110t0405z` integration/evidence/cleanup | 未显式启用时创建、ambient 变量单独启用、缺失/错内容/外来 RUN_ID、非 regular 与 symlink sentinel 均拒绝；逐项 scratch snapshot 不变。33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB local restore RTO 36.893 秒；with-run 成功/故障清理及 A/B isolation 通过 | PRD-94 六项 AC、三项 Verification 完成并设为 done/complete；仅本机 temp fixture 与隔离测试服务，无 host、staging、production、GitHub/Actions、registry 或远端操作；artifacts、RUN_ID/Compose 资源与 Python cache 已清理；未改 Rust 源码；本地 `main` 单卡签名提交，不推送 |
+| 2026-11-10 04:34:51 UTC | PRD-80 local operations record-write failure compensation | `test_local_operations_install_record_failure.py` 3/3；PRD-79 installation 10/10、PRD-85 prewrite 7/7、PRD-88 guard 2/2、PRD-94 guard rejection 8/8；`py_compile`、`bash -n`、19 项 command-contract、`libra diff --check`；RUN_ID `prd-80-final-20261110t0423z` integration/evidence/cleanup | Guard 授权后分别注入首次安装及替换安装的 record 写入失败；无半成品 deployment，既有 record、`current` 与 scratch snapshot 不变。33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB local restore RTO 35.509 秒；with-run 2 success/1 failure、A/B isolation 通过 | PRD-80 五项 AC、三项 Verification 完成并设为 done/complete；仅本机 fixture 与隔离测试服务，无 host、staging、production、GitHub/Actions、registry 或远端操作；artifacts、RUN_ID/Compose 资源与 Python cache 已清理；未改 Rust 源码；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 

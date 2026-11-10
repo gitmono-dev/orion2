@@ -210,6 +210,16 @@ RUN_ID never authorizes injection or changes the scratch snapshot:
 python3 scripts/test-infra/test_local_install_fault_guard_rejections.py
 ```
 
+The local installation record failure fixture authorizes its injected record
+write error through that same RUN_ID scoped sentinel guard. It verifies both
+first install and replacement failure paths: the existing version, record,
+`current` link, and scratch snapshot stay intact, and no staged version is left
+behind. The fixture does not run a host installer or register a release blob.
+
+```bash
+python3 scripts/test-infra/test_local_operations_install_record_failure.py
+```
+
 ## Historical GitHub release tooling (not used by the current design)
 
 The material below documents tooling created by the superseded production
