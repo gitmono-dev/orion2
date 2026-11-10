@@ -135,6 +135,11 @@ if [[ "${1:-}" == "--offline-fixtures" ]]; then
   offline_fixtures
   exit 0
 fi
+if [[ "${1:-}" == "--operator-root" && "$#" -eq 2 ]]; then
+  [[ "${ORION_EXPECTED_OPERATOR_TOOL_SHA:-}" =~ ${SHA_PATTERN} ]] || fail
+  "${SCRIPT_DIR}/check-operator-provenance.sh" --operator-root "$2" || fail
+  exit 0
+fi
 (( $# == 0 )) || fail
 [[ -n "${PIN_TOOL_ROOT:-}" && "${PIN_TOOL_ROOT}" == /* && "${PIN_TOOL_ROOT}" != "/" ]] || fail
 [[ -d "${PIN_TOOL_ROOT}" && ! -L "${PIN_TOOL_ROOT}" ]] || fail

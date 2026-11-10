@@ -6903,7 +6903,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 記錄 PRD-106 最終本地 cutover 工具的 HEAD、worktree blob 與 SHA-256，交付 `check-operator-provenance.sh` 與 `--operator-root` 守門；不執行遠端變量寫。
 
@@ -6931,7 +6931,7 @@
 
 - [x] 四種 `check-cutover.sh ... --offline` 模式、`check-operator-provenance.sh --offline-fixtures` 與 `check-deployment-artifacts.sh` 退出碼 0。
 - [x] `bash -n scripts/deploy/with-release-pins.sh scripts/deploy/check-operator-provenance.sh` 通過；wrapper `--operator-root` 與 plan command-contract 通過。
-- [ ] 最終 integration/evidence/cleanup 與 workspace gates 全通過；不讀寫遠端 pin 或 token。
+- [x] 最終 integration/evidence/cleanup 與 workspace gates 全通過；不讀寫遠端 pin 或 token。；共同 RUN_ID `prd-66-final2-20261110t104703z` integration 33 組/288 passed、`evidence ok`，Cargo gates 全通過。
 
 **Full-suite trigger:** T-5：生产操作工具 provenance。
 
@@ -6963,7 +6963,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=生产操作工具 provenance 与 pin; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=3; scope=M; deps=PRD-106,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-106; release=independent; split-from=PRD-24; exception=N/A`
+**Granularity:** `type=implementation; axis=生产操作工具 provenance 与 pin; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=3; scope=M; deps=PRD-106; writeset=local-prd-97; release=independent; split-from=PRD-24; exception=N/A`
 
 ### Task PRD-98: online rehearsal 实现
 
@@ -8094,6 +8094,8 @@
 | 2026-11-10 11:10:23 UTC | PRD-100 本地觀察窗口驗收 | 對應 focused tests、offline modes、artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-100 done/complete，進度 102/108；僅本地測試，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
 
 | 2026-11-10 11:10:23 UTC | PRD-106 fake-host 隔離驗收 | 對應 focused tests、offline modes、artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-106 done/complete，進度 103/108；僅本地測試，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
+
+| 2026-11-10 11:10:23 UTC | PRD-97 本地 operator provenance驗收 | 對應 focused tests、offline modes、artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-97 done/complete，進度 104/108；僅本地測試，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
 
 ## 完成判据
 
