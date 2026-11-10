@@ -82,6 +82,8 @@ PRD-106 已完成，本计划 103/108 张卡 done/complete。fake-host 隔離的
 
 PRD-97 已完成，本计划 104/108 张卡 done/complete。本地 operator provenance的独立断言通过，完整 integration/evidence/cleanup 与 Cargo gates 通过。
 
+PRD-24 已完成，本计划 105/108 张卡 done/complete。使用 PRD-97 本地 HEAD 的实际 provenance record 执行本地首次回滾演練并通过；无真实 host/caller、GitHub 或 production。
+
 ## 现行任务卡
 
 下列 ID 都属于 `plan-20261027-basic-control-plane.md`。已关闭的 `plan-20260915.md` 里有同名旧卡，那些旧卡禁止派工。
@@ -261,7 +263,7 @@ PRD-97 已完成，本计划 104/108 张卡 done/complete。本地 operator prov
 | PRD-100 | plan-20261030-production-rollout | done | complete | PRD-105 |
 | PRD-106 | plan-20261030-production-rollout | done | complete | PRD-100 |
 | PRD-97 | plan-20261030-production-rollout | done | complete | PRD-106 |
-| PRD-24 | plan-20261030-production-rollout | in-progress | 空 | PRD-97 |
+| PRD-24 | plan-20261030-production-rollout | done | complete | PRD-97 |
 | PRD-17 | plan-20261030-production-rollout | in-progress | 空 | PRD-24 |
 | PRD-50 | plan-20261030-production-rollout | in-progress | 空 | PRD-17 |
 | PRD-18 | plan-20261030-production-rollout | in-progress | 空 | PRD-50 |

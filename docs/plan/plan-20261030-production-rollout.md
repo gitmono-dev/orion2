@@ -3740,7 +3740,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在純本地隔離 fixture 中執行本地首次回滾演練；當前無 production，完成僅表示測試環境驗收。
 
@@ -3767,7 +3767,7 @@
 **Verification:**
 
 - [x] 以本地 expected SHA 與私有 operator record 執行 `check-cutover.sh rehearse --offline`，完成 A→B→A、health/ready、回滾與 namespace 保留。
-- [ ] 最終 integration/evidence/cleanup 與 workspace gates 全通過。
+- [x] 最終 integration/evidence/cleanup 與 workspace gates 全通過。；PRD-97 本地 HEAD `e3d0338055d3fcda8d5caf3ce64aa03d28d68aab` record 實際建立並讀回，共同 integration/Cargo gates 全通過。
 
 **Full-suite trigger:** T-5：生产首次回滚演练。
 
@@ -3799,7 +3799,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=首次回滚演练; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=1/8; landing=1; prod-files=0; scope=M; deps=PRD-97,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-97; release=independent; split-from=PRD-17; exception=N/A`
+**Granularity:** `type=implementation; axis=首次回滚演练; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=1/8; landing=1; prod-files=0; scope=M; deps=PRD-97; writeset=local-prd-24; release=independent; split-from=PRD-17; exception=N/A`
 
 ### Task PRD-17: 生产正式切换
 
@@ -8096,6 +8096,8 @@
 | 2026-11-10 11:10:23 UTC | PRD-106 fake-host 隔離驗收 | 對應 focused tests、offline modes、artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-106 done/complete，進度 103/108；僅本地測試，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
 
 | 2026-11-10 11:10:23 UTC | PRD-97 本地 operator provenance驗收 | 對應 focused tests、offline modes、artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-97 done/complete，進度 104/108；僅本地測試，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
+
+| 2026-11-10 11:10:23 UTC | PRD-24 本地首次回滾演練 | 使用 PRD-97 HEAD `e3d0338055d3fcda8d5caf3ce64aa03d28d68aab` 建立並讀回私有 operator record，wrapper gate 與對應 offline 模式退出 0；共同 integration/Cargo gates | 本卡本地執行 AC 全部通過；無真實 caller/host、GitHub 或 production | PRD-24 done/complete，進度 105/108；本地 `main` 單卡簽名提交，不推送 |
 
 ## 完成判据
 
