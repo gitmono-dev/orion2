@@ -200,6 +200,8 @@
 | 2026-11-10 00:37:17 UTC | PRD-40 开工前按本地测试范围重基线 | 原定八个 backup runtime paths 七个缺失，剩余 `bootstrap-storage.sh` 为共用存储引导；release workflow/verifier/artifact checker 不在 checkout。改为校验十个现存本地 backup fixture/test source 的 RUN_ID 私有 canonical manifest、SHA-256、原子 no-replace 写入与读回；不创建运行脚本、不发布 | PRD-40 从 release/immutable-release 改为 implementation/revert，依赖只保留 PRD-39 | PRD-40、PRD-39 跨卡范围、粒度审计、runner、plan-status |
 | 2026-11-10 01:01:33 UTC | PRD-40 本地 backup fixture manifest integrity 验收 | 26/26 专属 fixture、22 项 command-contract、Python/shell syntax、`libra diff --check`；RUN_ID `prd-40-final-20261110t0040z` 完整 integration/evidence/cleanup；workspace fmt、Clippy、`.env.test` tests、test-target build | 十个 tracked backup fixture/test source 的 exact canonical manifest、size/SHA-256/readback 通过；缺失/额外/重复/path traversal/错误 component/摘要/symlink/损坏 JSON/公开权限拒绝；33 组/284 passed/0 failed/0 ignored，`evidence ok`；1 GiB restore RTO 26.206 秒；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；主及五个派生 RUN_ID cleanup 与 A/B isolation 通过 | PRD-40 五条 AC 与三项 Verification 完成并设为 done/complete；仅本机与隔离测试依赖，无 GitHub/Actions、network、registry、production、远端或外部服务；不创建缺失 runtime scripts；临时 evidence、空 RUN_ID 目录与 Python cache 清理；本地 `main` 单卡签名提交，不推送 |
 
+| 2026-11-10 01:08:19 UTC | PRD-37 状态索引与任务卡收口一致性修正 | 已提交实现 `0fe2f50889bb1fc15c46749fe71b478ed8b23bb8`，五项 AC、三项 Verification 及本地 integration/Cargo 证据均完成；原任务卡正文 Lifecycle 误留 in-progress，状态索引与证据表早已为 done/complete。现据既有验收证据将正文改为 done/complete，不重跑或扩展行为范围 | PRD-37 in-progress/空 → done/complete | PRD-37 卡、执行证据记录、plan-status 同步时间 |
+
 ## 已决议设计决策
 
 ### ADR-PRD-01: 依赖就绪和单实例先于监听
@@ -3259,7 +3261,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 只读 checkout 中六个 core deployment assets，生成并验证 RUN_ID 隔离的 canonical `orion2.core-manifest-fixture.v1` 本地临时记录。验证精确成员集合、成员字节数与 SHA-256、确定性、manifest digest、原子 `0600` 写入及读回；拒绝损坏、缺失、额外、重复、symlink 与越界输入。不发布、不安装、不改变源文件。
 
@@ -3270,6 +3272,7 @@
 | 事实 | 证据 |
 |---|---|
 | 当前 core source set 固定为六个已跟踪部署资产；manifest producer/validator 仅存在于本地 test-infra，没有 production release 工具 | `libra ls-tree HEAD deploy`；`scripts/test-infra/local_core_manifests.py`；checkout 中缺少 `scripts/deploy/verify-operations.sh` 与 `scripts/ci/check-deployment-artifacts.sh` |
+| 最终本地验收 | RUN_ID `prd-37-final-20261109t2316z`；26/26 fixture、28 项 command-contract；integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`；1 GiB restore RTO 35.172 秒；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；六组 RUN_ID cleanup 与 A/B isolation 通过 | 本地 runner、collect/check evidence、Cargo gates |
 
 **Acceptance criteria:**
 
