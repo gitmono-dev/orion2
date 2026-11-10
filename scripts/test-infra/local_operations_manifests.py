@@ -16,6 +16,8 @@ SCHEMA = "orion2.operations-fixture-manifest.v1"
 RUN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 OPERATIONS_MEMBERS = (
+    "scripts/test-infra/local_backup_repository.py",
+    "scripts/test-infra/local_installed_backup.py",
     "scripts/test-infra/local_operations_aggregate.py",
     "scripts/test-infra/local_operations_fixed_root.py",
     "scripts/test-infra/local_operations_record.py",

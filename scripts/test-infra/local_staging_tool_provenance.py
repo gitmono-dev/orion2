@@ -73,6 +73,8 @@ def _read_source(
             "scripts/deploy/local-staging-sse.py",
             "scripts/deploy/local-staging-recovery.py",
             "scripts/deploy/local-staging-lease.py",
+            "scripts/deploy/staging-smoke.sh",
+            "scripts/test-infra/local_installed_backup.py",
         )
     ):
         _reject("invalid-staging-tool-member")
@@ -269,7 +271,14 @@ def write_actual_record(
     body.update(
         {
             "invocation_path": str(root / SOURCE_MEMBERS[1]),
-            "smoke_path": str(root / SOURCE_MEMBERS[0]),
+            "smoke_path": str(
+                root
+                / (
+                    "scripts/deploy/staging-smoke.sh"
+                    if args == ["installed-ops"]
+                    else SOURCE_MEMBERS[0]
+                )
+            ),
             "smoke_arguments": args,
         }
     )

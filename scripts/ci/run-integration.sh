@@ -216,6 +216,12 @@ run_step local-install-fault-guard-fixtures python3 "${ROOT}/scripts/test-infra/
 run_step local-install-fault-guard-rejection-fixtures python3 "${ROOT}/scripts/test-infra/test_local_install_fault_guard_rejections.py"
 run_step local-operations-install-record-failure-fixtures python3 "${ROOT}/scripts/test-infra/test_local_operations_install_record_failure.py"
 run_step local-operations-target-parity-fixtures python3 "${ROOT}/scripts/test-infra/test_local_operations_target_parity.py"
+run_step local-installed-backup-fixtures python3 "${ROOT}/scripts/test-infra/test_local_installed_backup.py"
+run_step local-installed-ops-smoke env ORION_LOCAL_TEST_ONLY=1 ORION_EXPECTED_STAGING_TOOL_SHA="$(libra rev-parse HEAD)" "${ROOT}/scripts/deploy/staging-smoke.sh" installed-ops
+run_step local-cutover-contract-fixtures python3 "${ROOT}/scripts/deploy/test-local-cutover-contract.py"
+run_step local-cutover-runtime-fixtures python3 "${ROOT}/scripts/deploy/test-local-cutover-runtime.py"
+run_step local-cutover-isolation "${ROOT}/scripts/deploy/check-cutover.sh" isolation --offline
+run_step local-operator-provenance-fixtures "${ROOT}/scripts/deploy/check-operator-provenance.sh" --offline-fixtures
 run_step local-staging-tool-provenance-fixtures python3 "${ROOT}/scripts/test-infra/test_local_staging_tool_provenance.py"
 run_step local-staging-core-fixtures python3 "${ROOT}/scripts/deploy/test-local-staging-core.py"
 run_step local-staging-retry-fixtures python3 "${ROOT}/scripts/deploy/test-local-staging-retry.py"

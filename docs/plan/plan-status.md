@@ -64,6 +64,8 @@ PRD-40 已完成本地 backup fixture manifest integrity：26/26 专属测试、
 
 PRD-107 已完成本地 staging tool source provenance：16/16 fixture 覆盖 helper/smoke/provenance 模块的 SHA-256、绝对 canonical root、私有 expected/actual record、原子 no-replace 和读回；source 变更、symlink/path escape、错误参数与损坏记录均在 smoke 前拒绝，smoke 失败不生成成功记录。RUN_ID `prd-107-final-20261110t0502z` integration 为 33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB restore RTO 22.717 秒；六组清理与 A/B isolation 通过。Cargo fmt/Clippy/workspace tests/test-target build 及 16 项 command-contract 全通过；无 GitHub/Actions、network、registry、production 或远端操作，本地 `main` 单卡签名提交，不推送。
 
+截至 2026-11-10 11:10:23 UTC，PRD-66 已完成，本计划 96/108 张卡 done/complete。只读安装路径的手动备份、恢复、timer 备份与恢复全部通过，代表数据 12,288 bytes；本地 HEAD 与 worktree blob/SHA-256/readback 分开记录。installed backup 4/4、manifests 27/27、installation 10/10、target parity 3/3、provenance 16/16；RUN_ID `prd-66-final2-20261110t104703z` integration 33 组/288 passed/0 failed/0 ignored、`evidence ok`，bootstrap 42/42、healthcheck 1/1、staging worker 8/8，1 GiB RTO 28.855 秒，六组清理与 A/B isolation 通过。Cargo nightly fmt/Clippy/workspace tests/test-target build 全通过。无 GitHub/Actions、registry、production 或远端操作。
+
 ## 现行任务卡
 
 下列 ID 都属于 `plan-20261027-basic-control-plane.md`。已关闭的 `plan-20260915.md` 里有同名旧卡，那些旧卡禁止派工。
@@ -234,19 +236,19 @@ PRD-107 已完成本地 staging tool source provenance：16/16 fixture 覆盖 he
 | PRD-65 | plan-20261030-production-rollout | done | complete | PRD-64、PRD-107 |
 | PRD-16 | plan-20261030-production-rollout | done | complete | PRD-65、PRD-107、PRD-57 |
 | PRD-67 | plan-20261030-production-rollout | done | complete | PRD-16、PRD-107、PRD-74 |
-| PRD-66 | plan-20261030-production-rollout | pending | 空 | PRD-67、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
-| PRD-68 | plan-20261030-production-rollout | pending | 空 | PRD-66、DEP-PRD-01、DEP-PRD-02 |
-| PRD-98 | plan-20261030-production-rollout | pending | 空 | PRD-68、DEP-PRD-01、DEP-PRD-02 |
-| PRD-104 | plan-20261030-production-rollout | pending | 空 | PRD-98、DEP-PRD-01、DEP-PRD-02 |
-| PRD-99 | plan-20261030-production-rollout | pending | 空 | PRD-104、DEP-PRD-01、DEP-PRD-02 |
-| PRD-105 | plan-20261030-production-rollout | pending | 空 | PRD-99、DEP-PRD-01、DEP-PRD-02 |
-| PRD-100 | plan-20261030-production-rollout | pending | 空 | PRD-105、DEP-PRD-01、DEP-PRD-02 |
-| PRD-106 | plan-20261030-production-rollout | pending | 空 | PRD-100、DEP-PRD-01、DEP-PRD-02 |
-| PRD-97 | plan-20261030-production-rollout | pending | 空 | PRD-106、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-03、DEP-PRD-04 |
-| PRD-24 | plan-20261030-production-rollout | pending | 空 | PRD-97、DEP-PRD-01、DEP-PRD-02 |
-| PRD-17 | plan-20261030-production-rollout | pending | 空 | PRD-24、DEP-PRD-01、DEP-PRD-02 |
-| PRD-50 | plan-20261030-production-rollout | pending | 空 | PRD-17、DEP-PRD-01、DEP-PRD-02 |
-| PRD-18 | plan-20261030-production-rollout | pending | 空 | PRD-50、DEP-02、DEP-PRD-04 |
+| PRD-66 | plan-20261030-production-rollout | done | complete | PRD-67、PRD-107 |
+| PRD-68 | plan-20261030-production-rollout | in-progress | 空 | PRD-66 |
+| PRD-98 | plan-20261030-production-rollout | in-progress | 空 | PRD-68 |
+| PRD-104 | plan-20261030-production-rollout | in-progress | 空 | PRD-98 |
+| PRD-99 | plan-20261030-production-rollout | in-progress | 空 | PRD-104 |
+| PRD-105 | plan-20261030-production-rollout | in-progress | 空 | PRD-99 |
+| PRD-100 | plan-20261030-production-rollout | in-progress | 空 | PRD-105 |
+| PRD-106 | plan-20261030-production-rollout | in-progress | 空 | PRD-100 |
+| PRD-97 | plan-20261030-production-rollout | in-progress | 空 | PRD-106 |
+| PRD-24 | plan-20261030-production-rollout | in-progress | 空 | PRD-97 |
+| PRD-17 | plan-20261030-production-rollout | in-progress | 空 | PRD-24 |
+| PRD-50 | plan-20261030-production-rollout | in-progress | 空 | PRD-17 |
+| PRD-18 | plan-20261030-production-rollout | in-progress | 空 | PRD-50 |
 
 ## 延后项
 

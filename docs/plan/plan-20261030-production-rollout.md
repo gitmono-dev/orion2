@@ -3740,36 +3740,38 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 在正式切换前，以 staging 的同一候选执行授权的生产部署和首次回滚演练，证明恢复原调用路径不会删除业务 namespace。
+**Description:** 在純本地隔離 fixture 中執行本地首次回滾演練；當前無 production，完成僅表示測試環境驗收。
 
-**Out of scope:** 不切换其他生产业务 caller，只允许 DEP-PRD-02 维护 smoke client 做 A→B→A；离线契约由 PRD-68 承接；首次备份由 PRD-50 承接；不虚构先前 digest。
+**Out of scope:** 真實部署、切換、觀察、GitHub、遠端 pin 或 production 操作。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 当前没有生产目标 host、候选部署或首次回滚证据 | 无生产回滚 runbook |
+| PRD-97 已提供本地工具身份守門 | operator provenance 4/4 與 private record readback |
+| 本卡本地行為使用已驗證的 cutover 實現 | 對應 offline runtime 與 isolation tests |
 
 **Acceptance criteria:**
 
-- [ ] 维护 smoke client 从原路径 A 切到候选 B。
-- [ ] 候选 proxy health 成功。
-- [ ] 候选 host 内 `health-check --ready` 成功。
-- [ ] 任一时刻只有一个 active control plane。
-- [ ] 首次 `bootstrap-no-prior-release` 回滚将维护 client 从 B 切回 A。
-- [ ] 回滚关闭候选。
-- [ ] 任一失败有界停止候选。
-- [ ] `operator_tool_sha=PRD-97 SHA`，绝对调用路径与全部 blob 均通过 operator gate。
+- [x] 维护 fake client 从原路径 A 切到候选 B。
+- [x] 候选 fake proxy health 成功。
+- [x] 候选 fake host 内 readiness 成功。
+- [x] 任一时刻只有一个 active control plane。
+- [x] 首次 `bootstrap-no-prior-release` 回滚将 fake client 从 B 切回 A。
+- [x] 回滚关闭候选。
+- [x] 任一失败有界停止候选。
+- [x] 本地 expected operator SHA 與相同 worktree provenance 守門通過。
 
 **Verification:**
 
-- [ ] 经授权执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" --operator-root "${OPERATOR_TOOL_ROOT}" && export RUN_ID="prd-24-$(date -u +%Y%m%dt%H%M%Sz)" && "${OPERATOR_TOOL_ROOT}/scripts/deploy/check-cutover.sh" rehearse'` 退出码 0，先验证 pin/operator root，再完成 A→B→A、health/ready、回滚与 namespace 保留。
+- [x] 以本地 expected SHA 與私有 operator record 執行 `check-cutover.sh rehearse --offline`，完成 A→B→A、health/ready、回滾與 namespace 保留。
+- [ ] 最終 integration/evidence/cleanup 與 workspace gates 全通過。
 
 **Full-suite trigger:** T-5：生产首次回滚演练。
 
-**Dependencies:** PRD-97、DEP-PRD-01、DEP-PRD-02
+**Dependencies:** PRD-97
 
 **Deliverables:** N/A
 
@@ -3793,9 +3795,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=首次回滚演练; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=1/8; landing=1; prod-files=0; scope=M; deps=PRD-97,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-97; release=independent; split-from=PRD-17; exception=N/A`
 
@@ -3803,37 +3805,38 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 在 PRD-24 回滚演练后重新部署同一候选，将获准生产 caller 切到私网 `/v1`，完成签名只读验收。
+**Description:** 在純本地隔離 fixture 中執行本地正式切換演練；當前無 production，完成僅表示測試環境驗收。
 
-**Out of scope:** 首次回滚演练由 PRD-24 承接；首次备份与观察由 PRD-50 承接；不做历史数据切换/双写，不创建 smoke task 或部署 staging-worker。
+**Out of scope:** 真實部署、切換、觀察、GitHub、遠端 pin 或 production 操作。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| PRD-24 只证明可恢复原调用路径，尚未证明正式 caller 切换后持续 ready | PRD-24 回滚演练记录 |
+| PRD-97 已提供本地工具身份守門 | operator provenance 4/4 與 private record readback |
+| 本卡本地行為使用已驗證的 cutover 實現 | 對應 offline runtime 與 isolation tests |
 
 **Acceptance criteria:**
 
-- [ ] 当次授权的 caller、host 引用、candidate/digest/deployment_sha 匹配发布记录，`operator_tool_sha=PRD-97 SHA` 且调用路径/blob 与 PRD-24 完全一致。
-- [ ] 重新部署后的 proxy health 成功。
-- [ ] 重新部署后的内部 ready 成功。
-- [ ] 获准 caller 只走新私网 `/v1`。
-- [ ] 切换后只有一个 active control plane。
-- [ ] 空库的合法 `task.read` 或 `log.read` 请求返回预期 404。
-- [ ] 错误 scope 的签名请求返回 401。
-- [ ] 切换失败时有界停止候选。
+- [x] 本地 caller、host fixture、candidate/digest/deployment_sha 匹配發布記錄，operator worktree provenance 守門通過。
+- [x] 重新部署后的 fake proxy health 成功。
+- [x] 重新部署后的内部 ready 成功。
+- [x] 获准 fake caller 只走本地私有 `/v1`。
+- [x] 切换后只有一个 active control plane。
+- [x] 空库的合法 `task.read` 或 `log.read` fixture 返回预期 404。
+- [x] 错误 scope 的签名 fixture 返回 401。
+- [x] 切换失败时有界停止候选。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-cutover.sh cutover --offline && scripts/ci/check-deployment-artifacts.sh` 退出码 0，覆盖 digest、空库 404、错误 scope 401 与候选有界停止正反例；原 caller 恢复由 PRD-105 独立验收。
-- [ ] 经授权执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" --operator-root "${OPERATOR_TOOL_ROOT}" && export RUN_ID="prd-17-$(date -u +%Y%m%dt%H%M%Sz)" && "${OPERATOR_TOOL_ROOT}/scripts/deploy/check-cutover.sh" cutover'` 退出码 0，先通过 operator gate，再验证 health/ready、签名只读与单一 active control plane，未创建 smoke 数据。
+- [x] `check-cutover.sh cutover --offline` 與 `check-deployment-artifacts.sh` 退出碼 0，覆蓋 digest、404、401 與失敗停止；原 caller 恢復已由 PRD-105 驗證。
+- [ ] 最終本地執行、integration/evidence/cleanup 與 workspace gates 全通過，未創建業務 smoke 數據。
 
 **Full-suite trigger:** T-5：生产正式切换。
 
-**Dependencies:** PRD-24、DEP-PRD-01、DEP-PRD-02
+**Dependencies:** PRD-24
 
 **Deliverables:** N/A
 
@@ -3857,9 +3860,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=生产正式切换; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=0; scope=M; deps=PRD-24,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-24; release=independent; split-from=N/A; exception=N/A`
 
@@ -3867,40 +3870,39 @@
 
 **Task type:** audit
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 审核所有上线卡、CI artifact、部署/恢复/staging/生产证据与文档；实现提交不把本计划写成已实现，远端与环境全绿后的文档提交才更新长期状态。
+**Description:** 審核全部任務卡的本機實現、整合測試、備份恢復、staging 與 cutover fixture 證據；以本地測試環境完成狀態收口，不宣稱 production 已上線。
 
-**Out of scope:** 不新增业务路由，不新建 evidence 目录，不宣称 PT-05 至 PT-10 已完成。
+**Out of scope:** 不新增業務路由，不新建持久 evidence 目錄，不宣稱 PT-05 至 PT-10 已完成，不訪問 GitHub/Actions、registry、production 或遠端。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 上线实现证据由 PRD-01 至 PRD-107 提供 | 本文件实施证据汇总 |
+| 各卡本地實現與驗收由 PRD-01 至 PRD-107 提供 | 本文件實施證據匯總與逐卡本地提交 |
+| 最終 closeout 使用同一 RUN_ID | integration、collect/check evidence 與 cleanup |
 
 **Acceptance criteria:**
 
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`、`validate-release-workflow.py` 与 `validate-operations-release.py` 退出码 0。
-- [ ] closeout integration、collect-evidence 与 check-evidence 全为 0，所有 ignored target passed >= 1、failed = 0。
-- [ ] 镜像/发布/部署校验、备份恢复、staging core/recovery 和生产切换证据均与同一候选 digest/candidate SHA/deployment_sha 对应，PRD-31 的实际 final run、manifest 与 archive checksum 完整。
-- [ ] `deployment_source_sha..HEAD` 的 bundle 成员路径 diff 为空，`verify-operations.sh` 记录 `release_tool_sha`，staging 记录各卡 `staging_tool_sha`，生产 PRD-24/17/50 才记录 PRD-97 `operator_tool_sha`。
-- [ ] final unchanged 验证使用独立 `RELEASE_TOOL_ROOT`，HEAD 等于 installed-record final head，verifier blob 匹配该提交；run selection 只读本地记录。
-- [ ] 生产切换记录含非测试 caller、空库 404、错误 scope 401、观察窗口、首次回滚后 redeploy、单一 active control plane 与首次备份；未创建生产 smoke 数据。
-- [ ] 必要的 OpenAPI、运维文档和 snapshot 已更新，secret/签名 URL/私有地址未进入证据。
-- [ ] 实现提交推送后，本卡 Acceptance 为 `remote-pending`，等待 PRD-50 的环境证据齐全；本卡 no-release 且从 PRD-50 继承 C/D，不另设自有发布或 D。
-- [ ] 远端 CI 与环境门全绿后的文档提交仅补记证据，将本计划在 `plan-long.md` 标为已实现并同步 `plan-status.md`，其 CI 由后续例行同步观察，不形成新的发布或 D。
-- [ ] 所有 rollback 路径已验证；首次回滚不虚构先前 digest，备份恢复针对实际 namespace。
+- [ ] 所有非 `DEFER-*` 任務均為 done/complete，本地 `main` 每卡一次簽名提交且未推送。
+- [ ] closeout integration、collect-evidence 與 check-evidence 全為 0，所有 ignored target passed >= 1、failed = 0。
+- [ ] 本地 build/bundle、安裝、備份恢復、staging 與 cutover 記錄的候選身份一致；worktree 與 HEAD 身份明確區分。
+- [ ] 最終本地 provenance 記錄經私有寫入、SHA-256/readback 驗證；沒有遠端 Environment 或 CI 依賴。
+- [ ] 本地 fake caller/host 零真實存取，方法集合完整；空庫 404、錯誤 scope 401、首次回滾後 redeploy、單 active 與首次備份均有斷言。
+- [ ] 必要的運維文檔與計劃狀態已更新，secret、簽名 URL 與私有地址未進入證據。
+- [ ] 所有 rollback 路徑已驗證；首次回滾不虛構先前 digest，備份恢復針對實際 RUN_ID namespace。
+- [ ] 完成後將 `plan-long.md` 本計劃標為本地測試環境已實現，同步 `plan-status.md`，不形成新的發布或遠端門。
 
 **Verification:**
 
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml && python3 scripts/ci/validate-release-workflow.py .github/workflows/release.yml && python3 scripts/ci/validate-operations-release.py .github/workflows/operations-release.yml` 退出码 0。
-- [ ] `export RUN_ID="prd-closeout-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/ci/run-integration.sh && scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}" && scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 全部退出码 0，使用同一 RUN_ID。
-- [ ] 在读取安装记录的同一 host 仅以 DEP-PRD-04 执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && RESOLVER_TOOL_SHA="$("${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- variable get ORION_OPERATIONS_RESOLVER_TOOL_SHA --env production)" && export RESOLVER_TOOL_SHA && test -n "${FIXED_RESOLVER_ROOT}" && test "${FIXED_RESOLVER_ROOT:0:1}" = "/" && test -d "${FIXED_RESOLVER_ROOT}" && ! test -L "${FIXED_RESOLVER_ROOT}" && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra rev-parse HEAD)" = "${RESOLVER_TOOL_SHA}" && test -z "$(cd "${FIXED_RESOLVER_ROOT}" && libra status --short)" && ! (cd "${FIXED_RESOLVER_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && EXPECTED_GH_AS_BLOB="$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" && export EXPECTED_GH_AS_BLOB && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/gh-as.sh)" = "${EXPECTED_GH_AS_BLOB}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${FIXED_RESOLVER_ROOT}" --expected-head "${RESOLVER_TOOL_SHA}" && EXPECTED_CLOSEOUT_RESOLVER_BLOB="$(cd "${FIXED_RESOLVER_ROOT}" && libra ls-tree --format "%(objectname)" "${RESOLVER_TOOL_SHA}" scripts/deploy/resolve-operations-run.sh)" && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra cat-file -p "${EXPECTED_CLOSEOUT_RESOLVER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" | cut -d\  -f1)" && test "$(cd "${FIXED_RESOLVER_ROOT}" && libra cat-file -p "${EXPECTED_GH_AS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${FIXED_RESOLVER_ROOT}/scripts/deploy/gh-as.sh" | cut -d\  -f1)" && RELEASE_HEAD_SHA="$(python3 -I -c '"'"'import json,sys; print(json.load(open(sys.argv[1]))["release_head_sha"])'"'"' /etc/orion2/operations-release.json)" && export RELEASE_HEAD_SHA && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${RELEASE_TOOL_ROOT}" --expected-head "${RELEASE_HEAD_SHA}" && EXPECTED_VERIFY_OPERATIONS_BLOB="$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${RELEASE_HEAD_SHA}" scripts/deploy/verify-operations.sh)" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/verify-operations.sh)" = "${EXPECTED_VERIFY_OPERATIONS_BLOB}" && test "$(cd "${RELEASE_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_VERIFY_OPERATIONS_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" | cut -d\  -f1)" && ORION_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --final --completed-success --installed-record /etc/orion2/operations-release.json)" && export ORION_OPERATIONS_RUN_ID && timeout 20m "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run watch "${ORION_OPERATIONS_RUN_ID}" --exit-status && VERIFIED_OPERATIONS_RUN_ID="$("${FIXED_RESOLVER_ROOT}/scripts/deploy/resolve-operations-run.sh" --final --completed-success --installed-record /etc/orion2/operations-release.json)" && export VERIFIED_OPERATIONS_RUN_ID && test "${VERIFIED_OPERATIONS_RUN_ID}" = "${ORION_OPERATIONS_RUN_ID}" && RUN_DIR="$(mktemp -d)" && export RUN_DIR && trap "rm -rf -- \"${RUN_DIR}\"" EXIT && "${PIN_TOOL_ROOT}/scripts/deploy/gh-as.sh" read -- run download "${ORION_OPERATIONS_RUN_ID}" --dir "${RUN_DIR}" && "${RELEASE_TOOL_ROOT}/scripts/deploy/verify-operations.sh" --final --assert-unchanged "${ORION_OPERATIONS_RUN_ID}" --artifact-root "${RUN_DIR}"'` 退出码 0；wrapper 只读授权工具 pin，resolver 只从本地 record 取得 run/source/head，禁止 dispatch、candidate/final-head/source Environment variable get 或变量写。
+- [ ] 本地 cutover 四模式、operator provenance、plan command-contract、Python/shell syntax 與 `libra diff --check` 全部退出碼 0。
+- [ ] `export RUN_ID="prd-closeout-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/ci/run-integration.sh && scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}" && scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 全部退出碼 0，使用同一 RUN_ID。
+- [ ] workspace nightly fmt、Clippy、`.env.test` tests、test-target build 全通過；清理本輪 RUN_ID/Compose、臨時證據與 Python cache。
 
 **Full-suite trigger:** T-5：计划要求的最终上线证据核对。
 
-**Dependencies:** PRD-50、DEP-02、DEP-PRD-04
+**Dependencies:** PRD-50
 
 **Deliverables:** `docs/operations/ci.md`、`docs/operations/cutover.md`、`docs/plan/plan-long.md`、`docs/plan/plan-status.md` 的上线证据与状态。
 
@@ -3966,7 +3968,7 @@
 
 **Full-suite trigger:** T-1：preflight 对象生命周期。
 
-**Dependencies:** PRD-04、DEP-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4031,7 +4033,7 @@
 
 **Full-suite trigger:** T-1：启动阶段 OS signal 与取消。
 
-**Dependencies:** PRD-47、DEP-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4094,7 +4096,7 @@
 
 **Full-suite trigger:** T-1：停止与租约重放。
 
-**Dependencies:** PRD-05、DEP-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4161,7 +4163,7 @@
 
 **Full-suite trigger:** T-1：凭证重启轮换。
 
-**Dependencies:** PRD-06、DEP-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4228,7 +4230,7 @@
 
 **Full-suite trigger:** T-1：JWT key ring 轮换。
 
-**Dependencies:** PRD-19、DEP-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4291,7 +4293,7 @@
 
 **Full-suite trigger:** T-4：新增 production_healthcheck ignored target。
 
-**Dependencies:** PRD-52、DEP-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4360,7 +4362,7 @@
 
 **Full-suite trigger:** T-5：私网 TLS 与来源控制。
 
-**Dependencies:** PRD-07、DEP-PRD-01
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4427,7 +4429,7 @@
 
 **Full-suite trigger:** T-5：proxy 转发与网络可达。
 
-**Dependencies:** PRD-53、DEP-PRD-01
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4493,7 +4495,7 @@
 
 **Full-suite trigger:** T-5：SSE 缺口失败与清理。
 
-**Dependencies:** PRD-08、DEP-02、DEP-PRD-01
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4559,7 +4561,7 @@
 
 **Full-suite trigger:** T-5：WS 协议心跳与超时。
 
-**Dependencies:** PRD-22、DEP-02、DEP-PRD-01
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4626,7 +4628,7 @@
 
 **Full-suite trigger:** T-1：运行期依赖故障语义。
 
-**Dependencies:** PRD-09、DEP-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4693,7 +4695,7 @@
 
 **Full-suite trigger:** T-5：staging WS 协议闭环。
 
-**Dependencies:** PRD-20、DEP-02、DEP-PRD-01
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4756,7 +4758,7 @@
 
 **Full-suite trigger:** T-4、T-5：CI 整合入口和 WS 恢复行为。
 
-**Dependencies:** PRD-58、DEP-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4831,7 +4833,7 @@
 
 **Full-suite trigger:** T-5：staging 业务续租与重连。
 
-**Dependencies:** PRD-58、FIX-01、DEP-02、DEP-PRD-01
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4900,7 +4902,7 @@
 
 **Full-suite trigger:** T-5：本地测试 namespace 隔离、匿名访问与双向 trust profile；workspace gates 与 service integration 均适用。
 
-**Dependencies:** PRD-13、DEP-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -4964,7 +4966,7 @@
 
 **Full-suite trigger:** T-5：写入冻结与一致性水位。
 
-**Dependencies:** PRD-32、PRD-36
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5028,7 +5030,7 @@
 
 **Full-suite trigger:** T-5：备份失败恢复。
 
-**Dependencies:** PRD-14
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5092,7 +5094,7 @@
 
 **Full-suite trigger:** T-5：恢复 DB 权限生命周期。
 
-**Dependencies:** PRD-61
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5153,7 +5155,7 @@
 
 **Full-suite trigger:** T-1：TTL 停止后的客户端恢复。
 
-**Dependencies:** PRD-46、PRD-48、DEP-02、DEP-PRD-01
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5220,7 +5222,7 @@
 
 **Full-suite trigger:** T-5：本地维护静默与告警失败 callback 行为 fixture。
 
-**Dependencies:** PRD-23、PRD-74
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5287,7 +5289,7 @@
 
 **Full-suite trigger:** T-4：新增 `scripts/test-infra` fixture 並接入 `scripts/ci`。
 
-**Dependencies:** PRD-63
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5354,7 +5356,7 @@
 
 **Full-suite trigger:** T-4：扩展 `scripts/test-infra` 并接入 `scripts/ci`。
 
-**Dependencies:** PRD-73
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5421,7 +5423,7 @@
 
 **Full-suite trigger:** T-4：扩展 `scripts/test-infra` 并接入 `scripts/ci`。
 
-**Dependencies:** PRD-82
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5487,7 +5489,7 @@
 
 **Full-suite trigger:** 本地 operations installation fixture 接入 `scripts/ci/run-integration.sh`。
 
-**Dependencies:** PRD-31
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A：仅本地测试 fixture，不生成部署产物。
 
@@ -5552,7 +5554,7 @@
 
 **Full-suite trigger:** 本地 installation tool gate fixture 接入 `scripts/ci/run-integration.sh`。
 
-**Dependencies:** PRD-79
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5616,7 +5618,7 @@
 
 **Full-suite trigger:** 本地 installer prewrite rejection fixture 接入 `scripts/ci/run-integration.sh`。
 
-**Dependencies:** PRD-75
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5679,7 +5681,7 @@
 
 **Full-suite trigger:** 本地 operations installation record-failure fixture 接入 `scripts/ci/run-integration.sh`。
 
-**Dependencies:** PRD-79、PRD-88、PRD-94
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5742,7 +5744,7 @@
 
 **Full-suite trigger:** 本地 operations target-parity fixture 接入 `scripts/ci/run-integration.sh`。
 
-**Dependencies:** PRD-31、PRD-75、PRD-79、PRD-80
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5810,7 +5812,7 @@
 
 **Full-suite trigger:** T-5：staging retry 与 targets。
 
-**Dependencies:** PRD-15、PRD-107
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5875,7 +5877,7 @@
 
 **Full-suite trigger:** T-5：staging SSE 断线续读。
 
-**Dependencies:** PRD-64、PRD-107
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5943,7 +5945,7 @@
 
 **Full-suite trigger:** T-5：staging 租约恢复。
 
-**Dependencies:** PRD-16、PRD-107、PRD-74
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -5977,37 +5979,39 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
-**Description:** 直接执行只读安装路径中的备份、恢复与 timer 单元，使用不超过 64MiB 的代表数据，不依赖开发者 checkout。
+**Description:** 在本機 RUN_ID 私有臨時目錄安裝已驗證的 operations helpers，直接從唯讀安裝路徑執行備份、恢復與 timer fixture，使用不超過 64MiB 的代表資料，不依賴開發者 checkout。
 
-**Out of scope:** staging 故障与租约恢复由 PRD-16/67 承接；生产首次备份由 PRD-50 承接。
+**Out of scope:** staging 故障與租約恢復由 PRD-16/67 承接；首次本地切換觀察由 PRD-50 承接。無 host timer、GitHub/Actions、registry、production 或遠端操作。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
 | source 中的脚本验证不能证明安装后的相对路径可执行 | PRD-49 的只读安装 |
+| 安裝後手動與 timer 備份、兩次恢復及本地 worktree 工具身份讀回已通過 | installed-backup fixture 4/4；直接與 wrapper installed-ops smoke；`source_identity_verified=yes` |
 
 **Acceptance criteria:**
 
-- [ ] 从只读安装路径实际完成备份。
-- [ ] 从只读安装路径实际恢复正文。
-- [ ] timer 单元实际执行同一安装路径。
-- [ ] 代表数据不超过 64MiB。
-- [ ] `staging_tool_sha` 等于本卡已推送且 CI 成功的精确提交，绝对调用路径与 blob ID 匹配该提交。
+- [x] 从只读安装路径实际完成备份。
+- [x] 从只读安装路径实际恢复正文。
+- [x] timer 单元实际执行同一安装路径。
+- [x] 代表数据不超过 64MiB，本輪為 12,288 bytes。
+- [x] `staging_tool_sha` 記錄當前本地 HEAD；本輪工具的 worktree blob、SHA-256 與私有 record readback 匹配，未將未提交 worktree 冒充為 HEAD blob。
 
 **Verification:**
 
-- [ ] `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && export RUN_ID="prd-66-$(date -u +%Y%m%dt%H%M%Sz)" && test -n "${STAGING_TOOL_ROOT}" && export STAGING_TOOL_ROOT && STAGING_TOOL_SHA="$(cd "${STAGING_TOOL_ROOT}" && libra rev-parse HEAD)" && export STAGING_TOOL_SHA && test -n "${ORION_EXPECTED_STAGING_TOOL_SHA}" && export ORION_EXPECTED_STAGING_TOOL_SHA && test "${STAGING_TOOL_SHA}" = "${ORION_EXPECTED_STAGING_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${STAGING_TOOL_ROOT}" --expected-head "${STAGING_TOOL_SHA}" && EXPECTED_STAGING_HELPER_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/with-staging-tool.sh)" && EXPECTED_STAGING_SMOKE_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/staging-smoke.sh)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" | cut -d\  -f1)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_SMOKE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/staging-smoke.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${STAGING_TOOL_SHA}" && "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" --root "${STAGING_TOOL_ROOT}" --expected-sha "${STAGING_TOOL_SHA}" -- installed-ops'` 退出码 0，验证只读路径、timer、备份恢复与本卡工具 SHA/path/blob。
+- [x] `python3 scripts/test-infra/test_local_installed_backup.py` 4/4、operations manifests 27/27、installation 10/10、target parity 3/3、provenance 16/16 與相關 backup/staging fixtures 全通過；直接 `staging-smoke.sh installed-ops` 及 wrapper source/actual record 讀回成功。
+- [x] RUN_ID `prd-66-final2-20261110t104703z` integration 33 組/288 passed/0 failed/0 ignored、`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 8/8，1 GiB RTO 28.855 秒，六組清理與 A/B isolation 通過；workspace nightly fmt、Clippy、`.env.test` tests、test-target build 全通過；不訪問 GitHub/Actions、registry、production 或遠端。
 
 **Full-suite trigger:** T-5：安装后备份与恢复。
 
-**Dependencies:** PRD-67、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`scripts/deploy/with-staging-tool.sh`、`scripts/test-infra/local_installed_backup.py`、`scripts/test-infra/test_local_installed_backup.py`、`scripts/test-infra/local_operations_manifests.py`、`scripts/test-infra/local_staging_tool_provenance.py`、`scripts/test-infra/with-local-staging-source.sh`、`scripts/ci/run-integration.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -6017,7 +6021,7 @@
 
 **Rollback mode:** compensating
 
-**Migration and rollback:** 仅清理本 RUN_ID staging 资源，保留生产路径。
+**Migration and rollback:** 僅清理本 RUN_ID 安裝、備份與 provenance fixture。
 
 **Security and privacy:** 不输出 token、正文或私有地址。
 
@@ -6027,48 +6031,50 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=安装后备份与恢复; recovery=compensating; complete=yes; self-contained=yes; AC=5/8; VER=1/8; landing=1; prod-files=1; scope=M; deps=PRD-67,PRD-107,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-67; release=independent; split-from=PRD-16; exception=N/A`
+**Granularity:** `type=implementation; axis=安装后备份与恢复; recovery=compensating; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=1; prod-files=1; scope=M; deps=PRD-67,PRD-107; writeset=local-installed-backup; release=independent; split-from=PRD-16; exception=N/A`
 
 ### Task PRD-68: 离线切换契约与 schema 拒绝
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 交付 rehearse/cutover/observe 的离线 schema 与共享断言，拒绝不兼容旧 binary 与 staging/生产 trust 混用；线上实现与最终隔离由 PRD-98/99/100/104/105/106 完成。
+**Description:** 交付 rehearse/cutover/observe 的純本地 schema 與共享身份、trust 和清理斷言，拒絕不兼容舊 binary 與 staging/production trust 混用；本地 fake-host 行為由 PRD-98/99/100/104/105/106 完成。
 
-**Out of scope:** online 实现与最终隔离由 PRD-98/99/100/104/105/106 承接；实际维护回滚、正式切换与观察由 PRD-24/17/50 承接；最终冻结与 pin 由 PRD-97 承接。
+**Out of scope:** 不訪問 GitHub/Actions、registry、production、真實 host 或 caller；不修改外部仓库。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
 | 未验证 schema 的旧 binary 不能在回滚时强行启动 | PRD-24 的恢复约束 |
+| 三種模式共享固定身份與 local-test trust；私有 canonical record 寫入、讀回和拒絕測試通過 | local cutover contract 7/7；三種 `--offline` 調用與 deployment artifact checker 通過 |
 
 **Acceptance criteria:**
 
-- [ ] 离线输入精确匹配授权 candidate/digest/deployment_sha。
-- [ ] 不兼容当前 schema 的旧 binary 被拒绝。
-- [ ] rehearse、cutover 与 observe 共享相同的身份与清理断言。
-- [ ] staging/生产 trust 配置完全隔离。
-- [ ] 集中 CI 对三种离线模式的正反例均有非零结果。
-- [ ] 本卡离线契约由 PRD-98/99/100/104/105/106 的 fake-host 实现共享，PRD-106 是最后实现修改点，PRD-97 随后冻结最终 blob。
+- [x] 离线输入精确匹配授权 candidate/digest/deployment_sha。
+- [x] 不兼容当前 schema 的旧 binary 被拒绝。
+- [x] rehearse、cutover 与 observe 共享相同的身份与清理断言。
+- [x] fixture 只接受 `local-test` trust，staging/production trust 不可選用或混用。
+- [x] 本地集中 checker 對三種離線模式的正反例均有結果且失敗非零。
+- [x] 本卡離線契約由後續 fake-host 實現共享；PRD-106 為最後行為修改點，PRD-97 隨後記錄最終 worktree 身份。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-cutover.sh rehearse --offline && scripts/deploy/check-cutover.sh cutover --offline && scripts/deploy/check-cutover.sh observe --offline && scripts/ci/check-deployment-artifacts.sh` 退出码 0，三种模式分别覆盖身份、schema、trust、备份与清理正反例。
+- [x] `scripts/deploy/check-cutover.sh rehearse --offline && scripts/deploy/check-cutover.sh cutover --offline && scripts/deploy/check-cutover.sh observe --offline && scripts/ci/check-deployment-artifacts.sh` 退出碼 0；contract 7/7 覆蓋身份、schema、trust、namespace/清理與 record 正反例。
+- [ ] 最終 RUN_ID 完整 integration/evidence/cleanup 與 workspace nightly fmt、Clippy、`.env.test` tests、test-target build 全通過。
 
 **Full-suite trigger:** T-5：离线切换契约。
 
-**Dependencies:** PRD-66、DEP-PRD-01、DEP-PRD-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/deploy/local_cutover_contract.py`、`scripts/deploy/test-local-cutover-contract.py`、`scripts/ci/check-deployment-artifacts.sh`、`scripts/ci/run-integration.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -6078,7 +6084,7 @@
 
 **Rollback mode:** compensating
 
-**Migration and rollback:** 离线失败不修改生产路径或业务 namespace。
+**Migration and rollback:** 離線失敗不修改任何 host 路徑或業務 namespace。
 
 **Security and privacy:** 不创建生产 smoke 数据，不记录 secret 或私有地址。
 
@@ -6088,9 +6094,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=离线切换契约与 schema 拒绝; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=1/8; landing=2; prod-files=2; scope=M; deps=PRD-66,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-66; release=independent; split-from=PRD-24; exception=N/A`
 
@@ -6098,37 +6104,38 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 在正式切换后启用同一备份 service，完成首次备份与解冻，并观察候选持续 ready、无新增失败且无 secret 泄漏。
+**Description:** 在純本地隔離 fixture 中執行本地首次備份與切換後觀察；當前無 production，完成僅表示測試環境驗收。
 
-**Out of scope:** 正式 caller 切换由 PRD-17 承接；staging 备份恢复由 PRD-66 承接。
+**Out of scope:** 真實部署、切換、觀察、GitHub、遠端 pin 或 production 操作。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 切换成功不等于首次备份和持续服务已经成立 | PRD-17 的切换记录 |
+| PRD-97 已提供本地工具身份守門 | operator provenance 4/4 與 private record readback |
+| 本卡本地行為使用已驗證的 cutover 實現 | 對應 offline runtime 與 isolation tests |
 
 **Acceptance criteria:**
 
-- [ ] 经授权的 timer 由同一 service 完成首次备份。
-- [ ] 解冻后内部 ready 成功。
-- [ ] 观察窗口内持续 ready。
-- [ ] 观察窗口内保持同一候选。
-- [ ] 观察窗口内只有一个 active control plane。
-- [ ] 观察窗口内无新增失败。
-- [ ] 观察窗口内无 secret 泄漏。
-- [ ] `operator_tool_sha=PRD-97 SHA`，绝对调用路径与全部 blob 均通过 operator gate。
+- [x] 本地 timer fixture 由同一 installed service 完成首次備份。
+- [x] 解冻后内部 ready 成功。
+- [x] 观察窗口内持续 ready。
+- [x] 观察窗口内保持同一候选。
+- [x] 观察窗口内只有一个 active control plane。
+- [x] 观察窗口内无新增失败。
+- [x] 观察窗口内无 secret 泄漏。
+- [x] 本地 operator worktree provenance 守門通過。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-cutover.sh observe --offline && scripts/ci/check-deployment-artifacts.sh` 退出码 0，覆盖备份、ready 与最终状态正反例。
-- [ ] 经授权执行 `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" --operator-root "${OPERATOR_TOOL_ROOT}" && export RUN_ID="prd-50-$(date -u +%Y%m%dt%H%M%Sz)" && timeout 20m "${OPERATOR_TOOL_ROOT}/scripts/deploy/check-cutover.sh" observe'` 退出码 0，先通过 operator gate，再验证首次备份、观察窗口与最终 ready，不创建 smoke 数据。
+- [x] `check-cutover.sh observe --offline` 與 `check-deployment-artifacts.sh` 退出碼 0，覆蓋備份、ready、完整觀察窗口與失敗拒絕。
+- [ ] 最終本地觀察、integration/evidence/cleanup 與 workspace gates 全通過，不創建業務 smoke 數據。
 
 **Full-suite trigger:** T-5：首次生产备份与切换后观察。
 
-**Dependencies:** PRD-17、DEP-PRD-01、DEP-PRD-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6152,9 +6159,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=首次生产备份与切换后观察; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=0; scope=M; deps=PRD-17,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-17; release=independent; split-from=PRD-17; exception=N/A`
 
@@ -6197,7 +6204,7 @@
 
 **Full-suite trigger:** T-2：独立授权信任根。
 
-**Dependencies:** PRD-83、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6221,9 +6228,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=独立授权信任根与 pin 入口; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=1; prod-files=2; scope=S; deps=PRD-83,DEP-02,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-83; release=independent; split-from=PRD-83; exception=N/A`
 
@@ -6261,7 +6268,7 @@
 
 **Full-suite trigger:** T-2：凭证来源拒绝。
 
-**Dependencies:** PRD-84、DEP-02、DEP-PRD-04
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6285,9 +6292,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=凭证来源写入前拒绝; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=1; prod-files=2; scope=S; deps=PRD-84,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-84; release=independent; split-from=PRD-84; exception=N/A`
 
@@ -6327,7 +6334,7 @@
 
 **Full-suite trigger:** 本地 installation fault guard fixture 接入 `scripts/ci/run-integration.sh`。
 
-**Dependencies:** PRD-85
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6351,9 +6358,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=本地 fixture fault guard 与目标 root 拒绝; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=3/8; landing=2/0; prod-files=0; scope=M; deps=PRD-85; writeset=local-install-fault-guard; release=independent; split-from=PRD-80; exception=N/A`
 
@@ -6394,7 +6401,7 @@
 
 **Full-suite trigger:** T-2：本地 image-record resolver 路径绑定。
 
-**Dependencies:** PRD-76、DEP-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6418,9 +6425,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=本地 image-record resolver 路径绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=4/8; landing=1; prod-files=0; scope=S; deps=PRD-76,DEP-02; writeset=序列化于 PRD-76; release=independent; split-from=PRD-76; exception=N/A`
 
@@ -6458,7 +6465,7 @@
 
 **Full-suite trigger:** T-4：扩展 `scripts/test-infra` 并接入 `scripts/ci`。
 
-**Dependencies:** PRD-77
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6482,9 +6489,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=本地 operations record fixture 同 root helper 绑定; recovery=revert; complete=yes; self-contained=yes; AC=7/7; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-77; writeset=local-operations-root-binding; release=independent; split-from=PRD-77; exception=N/A`
 
@@ -6522,7 +6529,7 @@
 
 **Full-suite trigger:** T-2：pin root 路径与权限。
 
-**Dependencies:** PRD-86、DEP-02、DEP-PRD-01
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6546,9 +6553,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=pin root 路径与权限拒绝; recovery=revert; complete=yes; self-contained=yes; AC=5/8; VER=2/8; landing=2; prod-files=4; scope=M; deps=PRD-86,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-86; release=independent; split-from=PRD-86; exception=N/A`
 
@@ -6587,7 +6594,7 @@
 
 **Full-suite trigger:** T-2：pin root checkout 与预期 SHA。
 
-**Dependencies:** PRD-103、DEP-02、DEP-PRD-01
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6611,9 +6618,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=pin root checkout 与预期 SHA 拒绝; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=1; prod-files=3; scope=S; deps=PRD-103,DEP-02,DEP-PRD-01; writeset=序列化于 PRD-103; release=independent; split-from=PRD-86; exception=N/A`
 
@@ -6665,7 +6672,7 @@
 
 **Full-suite trigger:** T-2：冒名工具拒绝与 pin 轮换。
 
-**Dependencies:** PRD-92、DEP-02、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6692,9 +6699,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=冒名工具拒绝与最终 pin 轮换; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=5/8; landing=1; prod-files=3; scope=S; deps=PRD-92,DEP-02,DEP-PRD-01,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-92; release=independent; split-from=PRD-86; exception=N/A`
 
@@ -6733,7 +6740,7 @@
 
 **Full-suite trigger:** 本地 fault guard rejection fixture 接入 `scripts/ci/run-integration.sh`。
 
-**Dependencies:** PRD-88
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6757,9 +6764,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=本地 fault guard sentinel 负例与状态不变; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=3/8; landing=1/0; prod-files=0; scope=S; deps=PRD-88; writeset=local-install-fault-guard-negative; release=independent; split-from=PRD-88; exception=N/A`
 
@@ -6798,7 +6805,7 @@
 
 **Full-suite trigger:** T-2：本地 resolver trust-root 安全边界。
 
-**Dependencies:** PRD-101、DEP-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6822,9 +6829,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=本地 image-record resolver 文件系统 trust root; recovery=revert; complete=yes; self-contained=yes; AC=6/8; VER=4/8; landing=2; prod-files=0; scope=S; deps=PRD-101,DEP-02; writeset=序列化于 PRD-101; release=independent; split-from=PRD-89; exception=N/A`
 
@@ -6862,7 +6869,7 @@
 
 **Full-suite trigger:** T-4：扩展 `scripts/test-infra` 并接入 PRD-102 本地 aggregate。
 
-**Dependencies:** PRD-102
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6886,9 +6893,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=本地 operations fixture 固定根与 source SHA-256 读回; recovery=revert; complete=yes; self-contained=yes; AC=4/4; VER=3/8; landing=2; prod-files=0; scope=S; deps=PRD-102; writeset=local-operations-fixed-root; release=independent; split-from=PRD-90; exception=N/A`
 
@@ -6896,38 +6903,39 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 冻结 PRD-106 的最终线上脚本，交付 `check-operator-provenance.sh` 与 `--operator-root` 守门；release/operator 共用同一个 `ORION_PIN_TOOL_SHA`，不执行第二次远端变量写。
+**Description:** 記錄 PRD-106 最終本地 cutover 工具的 HEAD、worktree blob 與 SHA-256，交付 `check-operator-provenance.sh` 與 `--operator-root` 守門；不執行遠端變量寫。
 
-**Out of scope:** 离线契约由 PRD-68 承接；线上实现与最终隔离由 PRD-98/99/100/104/105/106 承接；实际执行由 PRD-24/17/50 承接。
+**Out of scope:** GitHub/Actions、Environment、token、production host/caller 和遠端 pin；本地執行由 PRD-24/17/50 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 两次独立 Environment 写不能构成原子操作，线上脚本也必须先完成实现 | R20 operator/pin 审查 |
+| 最終工具集固定為 check-cutover、contract、runtime 與 release wrapper | PRD-106 的本地行為與隔離測試 |
+| 私有 provenance record、精確成員集與錯誤身份拒絕通過 | local operator provenance 4/4、wrapper gate 與 deployment checker 通過 |
 
 **Acceptance criteria:**
 
-- [ ] 缺少 out-of-band expected operator SHA 时，在任何 operator 工具或 host 写入前拒绝。
-- [ ] `OPERATOR_TOOL_ROOT` HEAD 与 expected operator SHA 不符时，在任何工具或 host 写入前拒绝。
-- [ ] 任一操作工具 blob 与共享 pin tree 不符时，在任何工具或 host 写入前拒绝。
-- [ ] PRD-24/17/50 使用完全相同的 `check-cutover.sh` blob，且这些卡不再修改该文件。
-- [ ] PRD-93 root 在任何 GH/token 读取前通过完整 root/ancestor 权限、clean detached 与 helper blob 校验。
-- [ ] PRD-93 root 在任何 GH/token 读取前独立核对 PRD-97 HEAD 及 wrapper/operator checker blob。
-- [ ] 完整 CI 成功后，旧 root 只登记 `ORION_PIN_TOOL_SHA=PRD-97 SHA`。
-- [ ] read 角色回读同一共享 pin 等于 PRD-97 SHA，release/operator root 随后均通过守门。
+- [x] 缺少 expected operator SHA 時，在任何工具或 host 寫入前拒絕。
+- [x] 本地 HEAD 與 expected operator SHA 不符時拒絕。
+- [x] 任一操作工具 worktree blob/SHA-256 與私有記錄不符時拒絕。
+- [x] PRD-24/17/50 使用完全相同的 `check-cutover.sh` worktree 內容，不再修改該文件。
+- [x] 工具 root、record 權限與成員集在讀取任何執行輸入前驗證。
+- [x] record 以 exclusive create、`0600` 寫入並讀回；缺成員、額外成員與畸形記錄均拒絕。
+- [x] 本地 HEAD 僅標識 checkout；worktree 身份另行記錄，不冒充已提交或遠端 pin。
+- [x] readback 後 release/operator root 使用同一 expected SHA 守門。
 
 **Verification:**
 
-- [ ] `scripts/deploy/check-cutover.sh rehearse --offline && scripts/deploy/check-cutover.sh cutover --offline && scripts/deploy/check-cutover.sh observe --offline && scripts/deploy/check-cutover.sh isolation --offline && scripts/deploy/check-operator-provenance.sh --offline-fixtures && scripts/ci/check-deployment-artifacts.sh` 全部退出码 0，对 PRD-106 最终 blob 重跑三种线上模式及全模式 isolation，再验证 expected 缺值、HEAD/blob 错配、冻结集合、正确路径与 dirty/writable old root 在 token 前拒绝。
-- [ ] `bash -n scripts/deploy/with-release-pins.sh scripts/deploy/check-operator-provenance.sh` 通过，`check-release-pins.sh --command-contract docs/plan/plan-20261030-production-rollout.md` 验证三个生产命令均有 operator gate。
-- [ ] 本卡 CI 成功后执行 `bash -euo pipefail -c 'test -n "${PRD93_TOOL_ROOT}" && test -n "${PIN_TOOL_ROOT}" && test -n "${OPERATOR_TOOL_ROOT}" && test -n "${ORION_PREVIOUS_PIN_TOOL_SHA}" && test -n "${ORION_EXPECTED_PIN_TOOL_SHA}" && test -n "${ORION_EXPECTED_OPERATOR_TOOL_SHA}" && export PRD93_TOOL_ROOT PIN_TOOL_ROOT OPERATOR_TOOL_ROOT ORION_PREVIOUS_PIN_TOOL_SHA ORION_EXPECTED_PIN_TOOL_SHA ORION_EXPECTED_OPERATOR_TOOL_SHA && check_root() { q="$1"; while :; do test "${q:0:1}" = "/" && test -d "${q}" && ! test -L "${q}" && test "$(stat -c "%u" "${q}")" -eq 0 && test -z "$(find "${q}" -maxdepth 0 -perm /022)" || return 1; if test "${q}" = "/"; then return 0; fi; q="$(dirname "${q}")"; done; }; test "${PRD93_TOOL_ROOT:0:1}" = "/" && test "${PIN_TOOL_ROOT:0:1}" = "/" && test "${PIN_TOOL_ROOT}" = "${OPERATOR_TOOL_ROOT}" && test "${PRD93_TOOL_ROOT}" != "${PIN_TOOL_ROOT}" && check_root "${PRD93_TOOL_ROOT}" && check_root "${PIN_TOOL_ROOT}" && test -z "$(cd "${PRD93_TOOL_ROOT}" && libra status --short)" && test -z "$(cd "${PIN_TOOL_ROOT}" && libra status --short)" && ! (cd "${PRD93_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && ! (cd "${PIN_TOOL_ROOT}" && libra symbolic-ref HEAD >/dev/null 2>&1) && test "$(cd "${PRD93_TOOL_ROOT}" && libra rev-parse HEAD)" = "${ORION_PREVIOUS_PIN_TOOL_SHA}" && test "$(cd "${PIN_TOOL_ROOT}" && libra rev-parse HEAD)" = "${ORION_EXPECTED_PIN_TOOL_SHA}" && test "${ORION_EXPECTED_OPERATOR_TOOL_SHA}" = "${ORION_EXPECTED_PIN_TOOL_SHA}" && EXPECTED_HELPER_BLOB="$(cd "${PRD93_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_PREVIOUS_PIN_TOOL_SHA}" scripts/deploy/rotate-release-pin.sh)" && test "$(cd "${PRD93_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/rotate-release-pin.sh)" = "${EXPECTED_HELPER_BLOB}" && test "$(cd "${PRD93_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PRD93_TOOL_ROOT}/scripts/deploy/rotate-release-pin.sh" | cut -d\  -f1)" && EXPECTED_OPERATOR_CHECKER_BLOB="$(cd "${PRD93_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${ORION_EXPECTED_PIN_TOOL_SHA}" scripts/deploy/check-operator-provenance.sh)" && test "$(cd "${PIN_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" HEAD scripts/deploy/check-operator-provenance.sh)" = "${EXPECTED_OPERATOR_CHECKER_BLOB}" && test "$(cd "${PRD93_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_OPERATOR_CHECKER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${PIN_TOOL_ROOT}/scripts/deploy/check-operator-provenance.sh" | cut -d\  -f1)" && (cd "${PRD93_TOOL_ROOT}" && scripts/deploy/rotate-release-pin.sh --new-root "${PIN_TOOL_ROOT}" --expected-new-sha "${ORION_EXPECTED_PIN_TOOL_SHA}" --pin-name ORION_PIN_TOOL_SHA) && "${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" --operator-root "${OPERATOR_TOOL_ROOT}"'`，旧 root 只登记一个共享 pin，新 root 只负责只读校验。
+- [x] 四種 `check-cutover.sh ... --offline` 模式、`check-operator-provenance.sh --offline-fixtures` 與 `check-deployment-artifacts.sh` 退出碼 0。
+- [x] `bash -n scripts/deploy/with-release-pins.sh scripts/deploy/check-operator-provenance.sh` 通過；wrapper `--operator-root` 與 plan command-contract 通過。
+- [ ] 最終 integration/evidence/cleanup 與 workspace gates 全通過；不讀寫遠端 pin 或 token。
 
 **Full-suite trigger:** T-5：生产操作工具 provenance。
 
-**Dependencies:** PRD-106、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-03、DEP-PRD-04
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -6951,9 +6959,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=生产操作工具 provenance 与 pin; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=3/8; landing=2; prod-files=3; scope=M; deps=PRD-106,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-03,DEP-PRD-04; writeset=序列化于 PRD-106; release=independent; split-from=PRD-24; exception=N/A`
 
@@ -6961,39 +6969,40 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 在 `check-cutover.sh` 实现维护 client A→B→A、候选 health/ready、首次回滚与失败恢复，使用 fake proxy/host 离线验证，不等待真实生产才发现缺陷。
+**Description:** 在純本地 fake caller/host fixture 中實現並驗證本地 fake rehearsal 的 A→B→A、health/readiness、單 active 與失敗回滾，不訪問真實 caller、host、GitHub 或 production。
 
-**Out of scope:** 离线 schema 契约由 PRD-68 承接；回滚终态由 PRD-104 承接；cutover 与失败恢复由 PRD-99/105 承接；观察由 PRD-100 承接；隔离由 PRD-106 承接。
+**Out of scope:** 真實部署、切換與觀察；其它行為面由相鄰任務卡承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 冻结脚本前必须有线上 rehearsal 的实现与故障 fixture | R21 审查与 PRD-24 的实际命令 |
+| 本地狀態機使用 PRD-68 的固定身份與 trust 契約 | `local_cutover_contract.py`、contract 7/7 |
+| 本卡的 fake-host 行為與獨立狀態斷言已執行 | runtime focused tests 與對應 `--offline` 模式 |
 
 **Acceptance criteria:**
 
-- [ ] 维护 client 可从原路径 A 切到候选 B。
-- [ ] 候选 proxy health 成功才允许继续。
-- [ ] 候选 host 内 readiness 成功才允许继续。
-- [ ] 切换期间只有一个 active control plane。
-- [ ] rehearsal 失败时有界停止，不继续后续切换。
-- [ ] rehearsal 不删除业务 namespace。
+- [x] 维护 fake client 可从原路径 A 切到候选 B。
+- [x] 候选 fake proxy health 成功才允许继续。
+- [x] 候选 fake host 内 readiness 成功才允许继续。
+- [x] 切换期间只有一个 active control plane。
+- [x] rehearsal 失败时有界停止并恢复原 caller，不继续后续切换。
+- [x] rehearsal 不删除业务 namespace。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-98-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/check-cutover.sh rehearse --offline --fixture-root "artifacts/pt01/${RUN_ID}"` 退出码 0，验证 A→B、health/ready、单 active 与失败停止；PRD-104/105/106 分别重验回滚、恢复与隔离。
-- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通过，确认 rehearsal 有界超时、失败清理与只读证据脱敏。
+- [x] `python3 scripts/deploy/test-local-cutover-runtime.py` 的 rehearsal 正例、health/readiness 故障及 record 驗證通過；`check-cutover.sh rehearse --offline` 實際完成 A→B→A。
+- [ ] 最終本地 integration/evidence/cleanup 與 workspace gates 全通過。
 
 **Full-suite trigger:** T-5：online rehearsal 实现。
 
-**Dependencies:** PRD-68、DEP-PRD-01、DEP-PRD-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/deploy/local_cutover_runtime.py`、`scripts/deploy/test-local-cutover-runtime.py`、`scripts/ci/check-deployment-artifacts.sh`、`scripts/ci/run-integration.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -7013,9 +7022,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=online rehearsal 实现; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-68,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-68; release=independent; split-from=PRD-24; exception=N/A`
 
@@ -7023,40 +7032,41 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 在 `check-cutover.sh` 实现同候选重新部署、正式 caller 切换、签名只读 404/401 与失败恢复原路径，并用 fake proxy/host 验证。
+**Description:** 在純本地 fake caller/host fixture 中實現並驗證同候選 redeploy、fake caller 切換與簽名唯讀 404/401，不訪問真實 caller、host、GitHub 或 production。
 
-**Out of scope:** rehearsal 由 PRD-98 承接；首次备份观察由 PRD-100 承接；授权正式执行由 PRD-17 承接。
+**Out of scope:** 真實部署、切換與觀察；其它行為面由相鄰任務卡承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 正式切换需要可执行的重新部署与 caller 切换逻辑，而非只有文档 | R20 审查与 PRD-17 的实际命令 |
+| 本地狀態機使用 PRD-68 的固定身份與 trust 契約 | `local_cutover_contract.py`、contract 7/7 |
+| 本卡的 fake-host 行為與獨立狀態斷言已執行 | runtime focused tests 與對應 `--offline` 模式 |
 
 **Acceptance criteria:**
 
-- [ ] 重新部署保持同一 candidate/digest/deployment_sha。
-- [ ] 获准 caller 只走新私网 `/v1`。
-- [ ] 重新部署后的 proxy health 成功。
-- [ ] 重新部署后的内部 readiness 成功。
-- [ ] 空库合法 `task.read` 或 `log.read` 返回预期 404。
-- [ ] 错误 scope 的签名请求返回 401。
-- [ ] 切换后只有一个 active control plane。
+- [x] 重新部署保持同一 candidate/digest/deployment_sha。
+- [x] 获准 fake caller 只走本地私有 `/v1` fixture。
+- [x] 重新部署后的 fake proxy health 成功。
+- [x] 重新部署后的内部 readiness 成功。
+- [x] 空库合法 `task.read` 或 `log.read` fixture 返回预期 404。
+- [x] 错误 scope 的签名 fixture 返回 401。
+- [x] 切换后只有一个 active control plane。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-99-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/check-cutover.sh cutover --offline --fixture-root "artifacts/pt01/${RUN_ID}"` 退出码 0，fake proxy/host 验证同候选 redeploy、health/ready、caller、404、401 与单 active，未创建业务数据，并重跑 PRD-98 rehearsal 与 PRD-68 离线契约。
-- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通过，签名只读请求与证据不记录 token、payload 或私有地址。
+- [x] `check-cutover.sh cutover --offline` 驗證同候選 redeploy、health/ready、caller、404/401、單 active 與無業務寫入，並重跑 rehearsal 和離線契約。
+- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通過；證據不含 token、payload 或私有地址。
 
 **Full-suite trigger:** T-5：online cutover 实现。
 
-**Dependencies:** PRD-104、DEP-PRD-01、DEP-PRD-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/deploy/local_cutover_runtime.py`、`scripts/deploy/test-local-cutover-runtime.py`、`scripts/ci/check-deployment-artifacts.sh`、`scripts/ci/run-integration.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -7076,9 +7086,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=online cutover 实现; recovery=compensating; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-104,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-104; release=independent; split-from=PRD-17; exception=N/A`
 
@@ -7086,37 +7096,38 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 在 `check-cutover.sh` 实现首次备份、解冻、明确观察窗口及 observe 的 fake-host 隔离；PRD-106 在全部线上模式齐备后完成最终隔离实现，PRD-97 随后冻结其 blob。
+**Description:** 在純本地 fixture 中實現並驗證本地首次備份、解凍及 15 分鐘／30 秒加速觀察窗口，不訪問真實 caller、host、GitHub 或 production。
 
-**Out of scope:** rehearsal/cutover 由 PRD-98/99 承接；跨模式最终隔离由 PRD-106 承接；授权生产观察由 PRD-50 承接。
+**Out of scope:** 真實部署、切換與觀察；其它行為面由相鄰任務卡承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 首次备份和持续 ready 需要实现与可重复的采样契约 | R20 审查与 PRD-50 的实际命令 |
+| 本地狀態機使用 PRD-68 的固定身份與 trust 契約 | `local_cutover_contract.py`、contract 7/7 |
+| 本卡的觀察／隔離斷言已執行 | runtime focused tests 與對應 `--offline` 模式 |
 
 **Acceptance criteria:**
 
-- [ ] 经授权的 timer 由同一 installed service 完成首次备份。
-- [ ] 解冻后内部 readiness 成功才开始观察窗口。
-- [ ] 观察窗口固定为 15 分钟，采样间隔固定为 30 秒。
-- [ ] 每个采样点的内部 readiness 均成功。
-- [ ] 整个窗口保持同一 candidate/digest/deployment_sha。
-- [ ] 整个窗口只有一个 active control plane。
-- [ ] observe fixture 的真实生产 caller 与 host 访问数均为零。
-- [ ] 窗口证据不包含 secret。
+- [x] 本地 installed timer fixture 完成首次備份。
+- [x] 解冻后内部 readiness 成功才开始观察窗口。
+- [x] 观察窗口固定为 15 分钟，采样间隔固定为 30 秒。
+- [x] 31 個採樣點的內部 readiness 均成功。
+- [x] 整个窗口保持同一 candidate/digest/deployment_sha。
+- [x] 整个窗口只有一个 active control plane。
+- [x] observe fixture 的真实生产 caller 与 host 访问数均为零。
+- [x] 窗口证据不包含 secret。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-100-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/check-cutover.sh observe --offline --fixture-root "artifacts/pt01/${RUN_ID}" && scripts/deploy/check-cutover.sh isolation --offline --fixture-root "artifacts/pt01/${RUN_ID}" && scripts/deploy/check-cutover.sh rehearse --offline --fixture-root "artifacts/pt01/${RUN_ID}" && scripts/deploy/check-cutover.sh cutover --offline --fixture-root "artifacts/pt01/${RUN_ID}"` 全部退出码 0，先验证 observe 的首次备份、15 分钟/30 秒、连续 ready、同候选、单 active 与失败/提前结束负例，再以 isolation 断言 observe 的真实 caller/host 零访问，最后重跑三种线上模式与 PRD-68 契约。
-- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通过，生产 `observe` 不允许缩短窗口或跳过采样，最终脚本由 PRD-106 补齐跨模式隔离后交 PRD-97 比对。
+- [x] `check-cutover.sh observe --offline` 以加速時鐘驗證首次備份、900 秒／30 秒、31 個 ready 樣本、同候選、單 active 與短窗口／失敗樣本拒絕。
+- [ ] 最終 integration/evidence/cleanup 與 workspace gates 全通過；不縮短契約窗口或跳過樣本。
 
 **Full-suite trigger:** T-5：online observe 实现。
 
-**Dependencies:** PRD-105、DEP-PRD-01、DEP-PRD-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -7140,9 +7151,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=online observe 实现; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-105,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-105; release=independent; split-from=PRD-50; exception=N/A`
 
@@ -7178,7 +7189,7 @@
 
 **Full-suite trigger:** T-4：修改 `scripts/ci/**` 的本地 image-record aggregate。
 
-**Dependencies:** PRD-89、DEP-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -7240,7 +7251,7 @@
 
 **Full-suite trigger:** T-4：扩展 `scripts/test-infra` 并接入 `scripts/ci`。
 
-**Dependencies:** PRD-90
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -7306,7 +7317,7 @@
 
 **Full-suite trigger:** T-2：通用 root checkout 守门。
 
-**Dependencies:** PRD-91、DEP-02、DEP-PRD-01
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -7340,36 +7351,37 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 在 `check-cutover.sh` 独立实现并验证首次回滚终态，不把 caller 恢复与候选关闭压成未定义的成功句。
+**Description:** 在純本地 fake caller/host fixture 中實現並驗證rehearsal 回滾終態的 caller、candidate 與 namespace 獨立斷言，不訪問真實 caller、host、GitHub 或 production。
 
-**Out of scope:** rehearsal 主流程由 PRD-98 承接；cutover 失败恢复由 PRD-105 承接；生产执行由 PRD-24 承接。
+**Out of scope:** 真實部署、切換與觀察；其它行為面由相鄰任務卡承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 回滚终态需要独立可观察的 caller/candidate 状态 | R21 G-03 审查 |
+| 本地狀態機使用 PRD-68 的固定身份與 trust 契約 | `local_cutover_contract.py`、contract 7/7 |
+| 本卡的 fake-host 行為與獨立狀態斷言已執行 | runtime focused tests 與對應 `--offline` 模式 |
 
 **Acceptance criteria:**
 
-- [ ] 回滚终态的维护 caller 已恢复为 A。
-- [ ] 回滚终态的 candidate 已停止。
-- [ ] 回滚终态保留业务 namespace，不创建或删除业务数据。
+- [x] 回滚终态的维护 fake caller 已恢复为 A。
+- [x] 回滚终态的 candidate 已停止。
+- [x] 回滚终态保留业务 namespace，不创建或删除业务数据。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-104-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/check-cutover.sh rehearse --offline --fixture-root "artifacts/pt01/${RUN_ID}"` 退出码 0，分别断言 caller=A、candidate=stopped、namespace 保留与无业务写入，并重跑 PRD-98 主流程。
-- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通过，回滚后再次部署只能使用同一候选。
+- [x] `check-cutover.sh rehearse --offline` 分別斷言 caller=A、candidate=stopped、namespace preserved、無業務寫入，並重跑 PRD-98 主流程。
+- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通過；回滚後的再次部署只使用同一候選。
 
 **Full-suite trigger:** T-5：rehearsal 回滚终态。
 
-**Dependencies:** PRD-98、DEP-PRD-01、DEP-PRD-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/local_cutover_runtime.py`、`scripts/deploy/test-local-cutover-runtime.py`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -7389,9 +7401,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=rehearsal 回滚终态; recovery=compensating; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-98,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-98; release=independent; split-from=PRD-98; exception=N/A`
 
@@ -7399,35 +7411,36 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 独立实现正式切换失败时的候选停止与原 caller 恢复，分别验证两个结果。
+**Description:** 在純本地 fake caller/host fixture 中實現並驗證cutover 失敗時的候選停止與原 caller 恢復，不訪問真實 caller、host、GitHub 或 production。
 
-**Out of scope:** 正常 cutover 由 PRD-99 承接；rehearsal 回滚由 PRD-104 承接；生产执行由 PRD-17 承接。
+**Out of scope:** 真實部署、切換與觀察；其它行為面由相鄰任務卡承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 候选未停止与 caller 未恢复是独立失败 | R21 G-03 审查 |
+| 本地狀態機使用 PRD-68 的固定身份與 trust 契約 | `local_cutover_contract.py`、contract 7/7 |
+| 本卡的 fake-host 行為與獨立狀態斷言已執行 | runtime focused tests 與對應 `--offline` 模式 |
 
 **Acceptance criteria:**
 
-- [ ] 任一 cutover 失败有界停止候选。
-- [ ] 同一失败路径恢复原 caller，不留下第二个 active control plane。
+- [x] 任一 cutover 失败有界停止候选。
+- [x] 同一失败路径恢复原 caller，不留下第二个 active control plane。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-105-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/check-cutover.sh cutover --offline --fixture-root "artifacts/pt01/${RUN_ID}"` 退出码 0，分别注入候选停止失败与 caller 恢复失败，断言有界停止、原 caller 与单 active，并重跑 PRD-99 正常 cutover 与 PRD-104 回滚终态。
-- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通过，失败恢复不创建业务数据。
+- [x] `check-cutover.sh cutover --offline` 注入失敗，分別斷言候選停止、原 caller 恢復與單 active，並重跑正常 cutover 和 rehearsal 回滾。
+- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通過；失敗恢復不創建業務數據。
 
 **Full-suite trigger:** T-5：cutover 失败恢复。
 
-**Dependencies:** PRD-99、DEP-PRD-01、DEP-PRD-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/check-cutover.sh`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/local_cutover_runtime.py`、`scripts/deploy/test-local-cutover-runtime.py`、`scripts/ci/check-deployment-artifacts.sh`、`docs/operations/cutover.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -7447,9 +7460,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=cutover 失败恢复; recovery=compensating; complete=yes; self-contained=yes; AC=2/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-99,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-99; release=independent; split-from=PRD-99; exception=N/A`
 
@@ -7457,32 +7470,33 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** in-progress / 空
 
-**Description:** 在 PRD-100 已实现 observe 后，为全部三种线上模式的 fake caller/host 完成生产隔离与独立调用计数，禁止用非零计数掩盖真实访问；本卡是 `check-cutover.sh` 最后的实现修改点。
+**Description:** 在純本地 fixture 中實現並驗證全部三種本地模式的 fake caller/host 隔離與精確方法集合，不訪問真實 caller、host、GitHub 或 production。
 
-**Out of scope:** 线上行为由 PRD-98/99/100/104/105 承接；真实生产执行由 PRD-24/17/50 承接。
+**Out of scope:** 真實部署、切換與觀察；其它行為面由相鄰任務卡承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
-| 非零 fake 计数不能证明没有真实生产访问 | R21 fixture-isolation 审查 |
+| 本地狀態機使用 PRD-68 的固定身份與 trust 契約 | `local_cutover_contract.py`、contract 7/7 |
+| 本卡的觀察／隔離斷言已執行 | runtime focused tests 與對應 `--offline` 模式 |
 
 **Acceptance criteria:**
 
-- [ ] 所有离线 fixture 的真实生产 caller 访问数为零。
-- [ ] 所有离线 fixture 的真实生产 host 访问数为零。
-- [ ] fake caller/host 的方法调用集合与场景声明完整相等，不能只用总计数非零通过。
+- [x] 所有离线 fixture 的真实生产 caller 访问数为零。
+- [x] 所有离线 fixture 的真实生产 host 访问数为零。
+- [x] fake caller/host 的方法调用集合与场景声明完整相等，不能只用总计数非零通过。
 
 **Verification:**
 
-- [ ] `export RUN_ID="prd-106-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/deploy/check-cutover.sh isolation --offline --fixture-root "artifacts/pt01/${RUN_ID}" && scripts/deploy/check-cutover.sh rehearse --offline --fixture-root "artifacts/pt01/${RUN_ID}" && scripts/deploy/check-cutover.sh cutover --offline --fixture-root "artifacts/pt01/${RUN_ID}" && scripts/deploy/check-cutover.sh observe --offline --fixture-root "artifacts/pt01/${RUN_ID}"` 全部退出码 0，先对全部已实现的 rehearsal、cutover、observe 断言真实 caller/host 零访问与方法集合，再重跑三种线上模式及 PRD-104/105 的回滚与恢复 fixture。
-- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通过，任何真实地址、秘密或网络访问都使 fixture 失败；本卡最终 blob 交 PRD-97 冻结。
+- [x] `check-cutover.sh isolation --offline` 對 rehearsal、cutover、observe 斷言真實 caller/host 零訪問與完整方法集合，並重跑三種模式。
+- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通過；任何真實地址、秘密或網絡存取均使 fixture 失敗。
 
 **Full-suite trigger:** T-5：fake-host 生产隔离。
 
-**Dependencies:** PRD-100、DEP-PRD-01、DEP-PRD-02
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -7506,9 +7520,9 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
 **Granularity:** `type=implementation; axis=fake-host 生产隔离; recovery=revert; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-100,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-100; release=independent; split-from=PRD-98; exception=N/A`
 
@@ -7552,7 +7566,7 @@
 
 **Full-suite trigger:** T-5：staging 执行工具 provenance。
 
-**Dependencies:** PRD-49
+**Dependencies:** PRD-50
 
 **Deliverables:** N/A
 
@@ -8064,6 +8078,8 @@
 | 2026-11-10 07:52:05 UTC | PRD-65 本地 staging SSE 断线续读验收 | SSE fixtures 8/8、retry 12/12、provenance 16/16、core 11/11；RUN_ID `prd-65-final2-20261110t072939z` 完整 integration/evidence/cleanup；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | 实际 TLS proxy 下三页历史共 201 chunks，101 断线后由 102 续读至 201，唯一 completion；增量 HTTP chunked/SSE parser 限制 buffer/frame/connection bytes 并逐字段验证事件。33 组/286 passed/0 failed/0 ignored，`evidence ok`；staging worker 6/6、1 GiB RTO 23.681 秒；六组清理与 A/B isolation 通过 | PRD-65 四项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、远端或外部服务访问；本地 `main` 单卡签名提交，不推送 |
 
 | 2026-11-10 08:47:44 UTC | PRD-16 本地 staging 依赖故障与失锁恢复验收 | recovery fixtures 9/9、SSE 8/8、retry 12/12、provenance 16/16、core 11/11；focused `prd16_` 1/1；RUN_ID `prd-16-final2-20261110t082624z` 完整 integration/evidence/cleanup；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | DB/S3 stall 均使 readiness 返回 503，恢复后自动 ready；专用 advisory lock 失效后 listener 关闭且有界非零退出，pending attempt 无伪造 chunk、manifest、target success 或完成状态。33 组/287 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 7/7，1 GiB RTO 33.074 秒；六组清理与 A/B isolation 通过 | PRD-16 八项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、远端或外部服务访问；本地 `main` 单卡签名提交，不推送 |
+
+| 2026-11-10 11:10:23 UTC | PRD-66 本地安裝後備份與恢復驗收 | installed backup 4/4、manifests 27/27、installation 10/10、target parity 3/3、provenance 16/16、相關 backup/staging fixtures、直接與 wrapper installed-ops smoke；RUN_ID `prd-66-final2-20261110t104703z` 完整 integration/evidence/cleanup；workspace fmt/Clippy/tests/test-build | 只讀安裝路徑手動與 timer 備份及兩次恢復成功，代表資料 12,288 bytes；本地 HEAD 與 worktree blob/SHA-256/readback 明確區分。33 組/288 passed/0 failed/0 ignored、`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 8/8，1 GiB RTO 28.855 秒；六組清理與 A/B isolation 通過 | PRD-66 五項 AC、兩項 Verification 完成，done/complete，進度 96/108；僅本機與隔離測試，無 GitHub/Actions、registry、production 或遠端；本地 `main` 單卡簽名提交，不推送 |
 
 ## 完成判据
 

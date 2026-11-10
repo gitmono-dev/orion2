@@ -181,6 +181,34 @@ object comparison. The complete smoke is also registered as
 `staging_worker` integration target. No remote registry, deployment target or
 GitHub service participates.
 
+## Installed backup and restore
+
+`staging-smoke.sh installed-ops` creates a private RUN_ID fixture, installs the
+verified operations helpers into a read-only directory, and invokes backup,
+restore and a timer fixture from that installed path. The timer invokes the
+same installed helper; it does not use a developer checkout or install a host
+service. The two synthetic input members total 12,288 bytes, below the 64 MiB
+fixture limit.
+
+The local identity record names the checkout's current HEAD as
+`staging_tool_sha`, records each tool's worktree Libra blob and SHA-256, and
+reads the record back before running the helper. The HEAD value identifies the
+checkout; it does not assert that an uncommitted worktree file is present in
+that commit. The separate source-provenance record binds the actual bytes used
+for this run. Both the direct smoke and the `with-staging-tool.sh` wrapper path
+can write and read their records; temporary backup, restore and source files
+are removed after the check.
+
+```bash
+export RUN_ID="installed-ops-$(date -u +%Y%m%dt%H%M%Sz)"
+ORION_LOCAL_TEST_ONLY=1 \
+ORION_EXPECTED_STAGING_TOOL_SHA="$(libra rev-parse HEAD)" \
+scripts/deploy/staging-smoke.sh installed-ops
+```
+
+This is a local fixture. It uses no GitHub service, registry, production
+Environment or remote tool root.
+
 ## SSE disconnect and resume
 
 The `sse` smoke runs a real worker producing 201 bounded output chunks through
