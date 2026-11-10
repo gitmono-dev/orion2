@@ -176,6 +176,17 @@ same expected digest and performs this gate before it creates or changes a
 RUN_ID installation root. This caller-supplied local value is not a remote
 CI result, Libra blob pin, release provenance, or host installation proof.
 
+The local prewrite fixture first installs one valid RUN_ID version, then checks
+that an invalid tool digest, manifest, changed member, missing member, or
+symlinked member is rejected without changing that installation tree, record,
+`ops.env`, or `current`. Run the fixture with:
+
+```bash
+python3 scripts/test-infra/test_local_operations_install_prewrite.py
+```
+
+This exercises the local helper only; it does not execute a host installer.
+
 ## Historical GitHub release tooling (not used by the current design)
 
 The material below documents tooling created by the superseded production
