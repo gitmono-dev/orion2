@@ -141,6 +141,23 @@ The local `scripts/ci/run-integration.sh` aggregate runs the verifier suite as
 Their exit statuses contribute to the aggregate result, so a fixture failure
 fails the integration run.
 
+## Local operations installation fixture
+
+PRD-79's installation fixture verifies the PRD-31 operations manifest using
+only a private RUN_ID directory below the system temporary root. It copies the
+11 explicit fixture sources into a read-only version directory, writes a
+non-sensitive `ops.env` and integrity record, then atomically switches the
+relative `current` symlink. The fixture can select an earlier verified version
+to exercise local rollback. Run its offline cases with:
+
+```bash
+python3 scripts/test-infra/test_local_operations_installation.py
+```
+
+This is test-only filesystem behavior. It does not install an operations
+bundle, write host paths, require root, or contact GitHub, a registry, a
+staging target, or production.
+
 ## Historical GitHub release tooling (not used by the current design)
 
 The material below documents tooling created by the superseded production
