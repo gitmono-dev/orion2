@@ -63,8 +63,13 @@ def _canonical_directory(path: Path, reason: str) -> Path:
     return path
 
 
-def _read_source(root: Path, relative: str) -> dict[str, str | int | bool]:
-    if relative not in SOURCE_MEMBERS:
+def _read_source(
+    root: Path, relative: str, *, staging_retry_source: bool = False
+) -> dict[str, str | int | bool]:
+    if relative not in SOURCE_MEMBERS and not (
+        staging_retry_source
+        and relative == "scripts/deploy/local-staging-retry.py"
+    ):
         _reject("invalid-staging-tool-member")
     path = root
     before: os.stat_result | None = None

@@ -5770,39 +5770,45 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在同一 staging 候选下验证失败 attempt 的 retry、原日志、lease、token 拒绝及 targets 与真实数据库的一致性。
 
-**Out of scope:** 核心 WS 流程由 PRD-15 承接；SSE 由 PRD-65 承接。
+**Out of scope:** 核心 WS 流程由 PRD-15 承接；SSE 由 PRD-65 承接。原 GitHub/Actions、远端 CI、registry、staging/production host 与工具 pin 不作为输入或验收门；不推送远端。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
 | 核心 WS 成功不能证明 retry、授权或 targets 正确 | PRD-15 的 staging 核心场景 |
+| 已按本地测试边界重基线：复用真实 TLS/WS server 与 worker，以隔离 PostgreSQL、RustFS 和 retry API 直接核对 | `staging-worker-smoke.sh retry-targets`、`local-staging-retry.py` |
+| 工具身份改为本地 SHA-256/source record，不读取 CI、远端提交或生产变量 | PRD-107 的 `with-staging-tool.sh` 与本卡 `with-local-staging-source.sh` |
+| 实际 retry 保持原 log cursor、RustFS chunk/manifest 与 SHA-256 不变，新 attempt/lease 与 released 原 lease 分离；过期和错误 scope token 均拒绝且不新增 attempt | RUN_ID `prd-64-final2-20261110t064630z` 的 `retry-targets` 实际 smoke |
+| 两个 attempt 的 `/targets` 响应与 PostgreSQL `target_statuses` 全字段一致；focused 12/12，最终 integration 33 组/285 passed/0 failed/0 ignored，`evidence ok` | `local-staging-retry.py`、最终 integration/evidence |
 
 **Acceptance criteria:**
 
-- [ ] retry 创建新 attempt。
-- [ ] retry 保留原 attempt 日志。
-- [ ] retry 不越过原 lease 边界。
-- [ ] 过期 token 被拒绝。
-- [ ] 错误 scope 的 token 被拒绝。
-- [ ] targets 与真实数据库行一致。
-- [ ] `staging_tool_sha` 等于本卡已推送且 CI 成功的精确提交，绝对调用路径与 blob ID 匹配该提交。
+- [x] retry 创建新 attempt，attempt number 递增且原 attempt 状态不被改写。
+- [x] retry 保留原 attempt 日志。
+- [x] retry 不越过原 lease 边界。
+- [x] 过期 token 被拒绝。
+- [x] 错误 scope 的 token 被拒绝。
+- [x] targets 与真实数据库行一致。
+- [x] 本地 staging helper/smoke 的 source record 与 retry verifier 的 SHA-256、绝对调用路径和私有读回记录一致；不使用 GitHub 或远端 CI。
 
 **Verification:**
 
-- [ ] `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && export RUN_ID="prd-64-$(date -u +%Y%m%dt%H%M%Sz)" && test -n "${STAGING_TOOL_ROOT}" && export STAGING_TOOL_ROOT && STAGING_TOOL_SHA="$(cd "${STAGING_TOOL_ROOT}" && libra rev-parse HEAD)" && export STAGING_TOOL_SHA && test -n "${ORION_EXPECTED_STAGING_TOOL_SHA}" && export ORION_EXPECTED_STAGING_TOOL_SHA && test "${STAGING_TOOL_SHA}" = "${ORION_EXPECTED_STAGING_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${STAGING_TOOL_ROOT}" --expected-head "${STAGING_TOOL_SHA}" && EXPECTED_STAGING_HELPER_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/with-staging-tool.sh)" && EXPECTED_STAGING_SMOKE_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/staging-smoke.sh)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" | cut -d\  -f1)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_SMOKE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/staging-smoke.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${STAGING_TOOL_SHA}" && "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" --root "${STAGING_TOOL_ROOT}" --expected-sha "${STAGING_TOOL_SHA}" -- retry-targets'` 退出码 0，实际验证 retry、token、targets 与本卡工具 SHA/path/blob。
+- [x] `python3 scripts/deploy/test-local-staging-retry.py` 12/12 与既有 staging provenance 16/16/core 11/11 fixtures 通过；`prd64_retry_preserves_original_logs_and_matches_target_rows` 在本地隔离基础设施中实际运行。
+- [x] 实际 `retry-targets` smoke 核对原 attempt 的 log cursor、RustFS chunk/manifest 内容摘要、两个 attempt/lease、token 拒绝与 API/数据库 target rows；成功和失败均清理 RUN_ID 资源。
+- [x] 最终 RUN_ID `prd-64-final2-20261110t064630z` 的 integration、collect/check evidence 及 workspace nightly fmt、Clippy、`.env.test` tests、test-target build 全通过；不访问 GitHub/Actions、registry、production 或远端。
 
 **Full-suite trigger:** T-5：staging retry 与 targets。
 
-**Dependencies:** PRD-15、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+**Dependencies:** PRD-15、PRD-107
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/staging-worker-smoke.sh`、`scripts/deploy/local-staging-retry.py`、`scripts/deploy/test-local-staging-retry.py`、`scripts/deploy/with-staging-tool.sh`、`scripts/test-infra/with-local-staging-source.sh`、`scripts/test-infra/local_staging_tool_provenance.py`、`crates/orion-test-support/src/bin/staging-worker.rs`、`crates/orion-test-support/tests/staging_worker.rs`、`scripts/ci/run-integration.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -5822,11 +5828,11 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=staging retry、token 与 targets; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=1/8; landing=1; prod-files=1; scope=M; deps=PRD-15,PRD-107,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-15; release=independent; split-from=PRD-15; exception=N/A`
+**Granularity:** `type=implementation; axis=staging retry、token 与 targets; recovery=revert; complete=yes; self-contained=yes; AC=7/8; VER=3/8; landing=1/0; prod-files=3; scope=M; deps=PRD-15,PRD-107; writeset=local-staging-retry; release=independent; split-from=PRD-15; exception=N/A`
 
 ### Task PRD-65: staging SSE 断线续读
 
@@ -7698,7 +7704,7 @@
 | PRD-97 | 生产操作工具 provenance 未验证 | 最终线上脚本、operator root、共享 production pin | `operations/cutover.md`、`operations/release.md` | operator offline fixtures、单一 pin 轮换与三卡 operator gate |
 | PRD-80 | 本地 operations 安装 record 写入失败补偿未验证 | 旧版本、旧 record、current 与 scratch snapshot | `operations/release.md`：local-only record-failure fixture | `test_local_operations_install_record_failure.py`、本地 integration runner |
 | PRD-49 | 两个本地目标使用同一 operations manifest 的安装一致性未验证 | 两份 RUN_ID 临时安装根、record、成员、current 与 ops.env | `operations/release.md`：local-only target-parity fixture | `test_local_operations_target_parity.py`、本地 integration runner |
-| PRD-64 | staging retry/token/targets 未验证 | staging retry | `operations/staging.md` | `staging-smoke.sh retry-targets` |
+| PRD-64 | 本地 staging retry/token/targets 已验证 | retry attempt/lease、原日志、token 拒绝与 target rows | `operations/staging.md` | `staging-worker-smoke.sh retry-targets`、本地 integration aggregate |
 | PRD-65 | staging SSE 断线续读未验证 | staging SSE | `operations/staging.md` | `staging-smoke.sh sse` |
 | PRD-67 | staging 租约恢复未验证 | staging lease recovery | `operations/staging.md` | `staging-smoke.sh lease-recovery` |
 | PRD-66 | 安装后备份恢复未验证 | installed operations | `operations/staging.md` | `staging-smoke.sh installed-ops` |
@@ -8035,6 +8041,8 @@
 | 2026-11-10 04:14:43 UTC | PRD-94 fault sentinel 本地负例 | `test_local_install_fault_guard_rejections.py` 8/8；`py_compile`、`bash -n`、20 项 plan command-contract、`libra diff --check`；RUN_ID `prd-94-final-20261110t0405z` integration/evidence/cleanup | 未显式启用时创建、ambient 变量单独启用、缺失/错内容/外来 RUN_ID、非 regular 与 symlink sentinel 均拒绝；逐项 scratch snapshot 不变。33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB local restore RTO 36.893 秒；with-run 成功/故障清理及 A/B isolation 通过 | PRD-94 六项 AC、三项 Verification 完成并设为 done/complete；仅本机 temp fixture 与隔离测试服务，无 host、staging、production、GitHub/Actions、registry 或远端操作；artifacts、RUN_ID/Compose 资源与 Python cache 已清理；未改 Rust 源码；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-10 04:34:51 UTC | PRD-80 local operations record-write failure compensation | `test_local_operations_install_record_failure.py` 3/3；PRD-79 installation 10/10、PRD-85 prewrite 7/7、PRD-88 guard 2/2、PRD-94 guard rejection 8/8；`py_compile`、`bash -n`、19 项 command-contract、`libra diff --check`；RUN_ID `prd-80-final-20261110t0423z` integration/evidence/cleanup | Guard 授权后分别注入首次安装及替换安装的 record 写入失败；无半成品 deployment，既有 record、`current` 与 scratch snapshot 不变。33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB local restore RTO 35.509 秒；with-run 2 success/1 failure、A/B isolation 通过 | PRD-80 五项 AC、三项 Verification 完成并设为 done/complete；仅本机 fixture 与隔离测试服务，无 host、staging、production、GitHub/Actions、registry 或远端操作；artifacts、RUN_ID/Compose 资源与 Python cache 已清理；未改 Rust 源码；本地 `main` 单卡签名提交，不推送 |
 | 2026-11-10 04:54:22 UTC | PRD-49 local operations target parity | `test_local_operations_target_parity.py` 3/3；PRD-79 installation 10/10、PRD-80 record-failure 3/3；`py_compile`、`bash -n`、16 项 command-contract、`libra diff --check`；RUN_ID `prd-49-final-20261110t0443z` integration/evidence/cleanup | 一个 RUN_ID manifest 在两个私有临时 target 安装后 record 字节、manifest/install ID 与成员完全一致；current 和 ops.env 分别局限于各自 root，重装 A 不改变 B。33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB local restore RTO 35.518 秒；with-run 2 success/1 failure、A/B isolation 通过 | PRD-49 五项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 host、staging、production、GitHub/Actions、registry 或远端操作；artifacts、RUN_ID/Compose 资源与 Python cache 已清理；未改 Rust 源码；本地 `main` 单卡签名提交，不推送 |
+
+| 2026-11-10 07:03:14 UTC | PRD-64 本地 staging retry、token 与 targets 验收 | retry fixtures 12/12、provenance 16/16、core 11/11；RUN_ID `prd-64-final2-20261110t064630z` 完整 integration/evidence/cleanup；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | 原失败 attempt 的 log cursor、RustFS chunk/manifest 内容和 SHA-256 在 retry 前后不变；新 attempt/lease 建立且原 lease 保持 released；过期和错误 scope token 均返回 401 且不新增 attempt；两个 attempt 的 targets API 与 PostgreSQL 行一致。33 组/285 passed/0 failed/0 ignored，`evidence ok`；staging worker 5/5、1 GiB restore RTO 34.984 秒；主与五个派生 RUN_ID cleanup、A/B isolation 通过 | PRD-64 七项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、远端或外部服务访问；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 

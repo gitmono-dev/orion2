@@ -309,6 +309,49 @@ fn prd58_protocol_completes_task_with_bounded_frames_and_cleanup() {
 
 #[test]
 #[ignore = "requires test infrastructure"]
+fn prd64_retry_preserves_original_logs_and_matches_target_rows() {
+    let _guard = SMOKE_LOCK.lock().expect("staging smoke lock");
+    let session = InfraSession::from_env().expect("test infra");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    let server = PathBuf::from(std::env::var("ORION_SERVER_BIN").expect("explicit server binary"));
+    let worker = PathBuf::from(env!("CARGO_BIN_EXE_staging-worker"));
+    assert!(executable(&server), "explicit server binary is invalid");
+    assert!(executable(&worker), "own staging-worker binary is invalid");
+    let record_root = root.join(".tmp/test-infra").join(session.run_id());
+    std::fs::create_dir_all(&record_root).expect("create run-scoped source record root");
+
+    let output = Command::new(root.join("scripts/deploy/staging-worker-smoke.sh"))
+        .arg("retry-targets")
+        .env("ORION_SERVER_BIN", &server)
+        .env("ORION_STAGING_WORKER_BIN", &worker)
+        .env("ORION_STAGING_RECORD_ROOT", record_root)
+        .output()
+        .expect("run staging-worker retry-targets smoke");
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "staging-worker retry-targets smoke failed: {text}"
+    );
+    for expected in [
+        "local staging retry source: sha256 verified and read back",
+        "local staging retry: original-failed log-sequence=1 cursor=complete",
+        "local staging retry: original-log=preserved retry-attempt=new lease=distinct targets=database-match",
+        "staging worker retry-targets smoke ok",
+    ] {
+        assert!(text.contains(expected), "missing {expected}");
+    }
+    assert!(!text.contains("orion2 staging protocol output"));
+    assert!(!text.contains("192.168.1.30"));
+    assert!(!text.contains("Bearer "));
+    assert!(!text.contains(session.jwt_hmac_secret()));
+}
+
+#[test]
+#[ignore = "requires test infrastructure"]
 fn prd48_direct_start_failure_hides_server_log() {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};

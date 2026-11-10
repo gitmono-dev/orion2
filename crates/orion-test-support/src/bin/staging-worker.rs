@@ -388,6 +388,11 @@ async fn websocket_protocol(
     tls: Arc<ClientConfig>,
     token: &str,
 ) -> io::Result<()> {
+    let failed = match std::env::var("ORION_STAGING_TEST_RESULT").as_deref() {
+        Ok("success") | Err(std::env::VarError::NotPresent) => false,
+        Ok("failed") => true,
+        _ => return Err(fail("staging test result is invalid")),
+    };
     let mut socket = websocket_connect(config, tls, token).await?;
     register(config, &mut socket).await?;
     let (task_id, attempt_id, lease_id, target_path) = next_task(config, &mut socket).await?;
@@ -439,7 +444,7 @@ async fn websocket_protocol(
             category: "build".to_owned(),
             identifier: "default".to_owned(),
             action: "run".to_owned(),
-            status: "success".to_owned(),
+            status: if failed { "failed" } else { "success" }.to_owned(),
         },
     )
     .await?;
@@ -452,8 +457,8 @@ async fn websocket_protocol(
             task_id,
             attempt_id,
             lease_id,
-            success: true,
-            exit_code: Some(0),
+            success: !failed,
+            exit_code: Some(i32::from(failed)),
         },
     )
     .await?;

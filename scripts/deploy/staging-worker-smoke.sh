@@ -4,7 +4,7 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-[[ "${MODE}" == "secure" || "${MODE}" == "protocol" || "${MODE}" == "reconnect" || "${MODE}" == "recovery" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol|reconnect|recovery\n' >&2; exit 2; }
+[[ "${MODE}" == "secure" || "${MODE}" == "protocol" || "${MODE}" == "retry-targets" || "${MODE}" == "reconnect" || "${MODE}" == "recovery" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol|retry-targets|reconnect|recovery\n' >&2; exit 2; }
 [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]] || { printf 'RUN_ID is required and must be valid\n' >&2; exit 1; }
 source "${ROOT}/scripts/test-infra/common.sh"
 load_manifest
@@ -28,6 +28,18 @@ cleanup() {
     wait "${UPSTREAM_PID}" >/dev/null 2>&1
   fi
   rm -rf -- "${WORK}"
+  if [[ "${MODE}" == "retry-targets" && -n "${ORION_STAGING_RECORD_ROOT:-}" ]]; then
+    if [[ -n "${ORION_STAGING_EXPECTED_RECORD:-}" ]]; then
+      rm -f -- "${ORION_STAGING_EXPECTED_RECORD}"
+    fi
+    rm -f -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}/retry-source-provenance.json"
+    if [[ -d "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}" ]]; then
+      rmdir -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}"
+    fi
+    if [[ -d "${ORION_STAGING_RECORD_ROOT}" ]]; then
+      rmdir -- "${ORION_STAGING_RECORD_ROOT}"
+    fi
+  fi
   exit "${result}"
 }
 trap cleanup EXIT
@@ -83,8 +95,9 @@ for binary in "${SERVER_BIN}" "${WORKER_BIN}"; do
   [[ "${binary}" == /* && -f "${binary}" && ! -L "${binary}" && -x "${binary}" ]] || fail "staging binaries must be explicit executable regular files"
 done
 
-STAGING_ROLE="orion2_staging_${MODE}"
-STAGING_DB="ors_${MODE}_${RUN_ID//-/_}"
+MODE_ID="${MODE//-/_}"
+STAGING_ROLE="orion2_staging_${MODE_ID}"
+STAGING_DB="ors_${MODE_ID}_${RUN_ID//-/_}"
 STAGING_BUCKET="or2-${MODE}-${RUN_ID}"
 STAGING_ROLE="${STAGING_ROLE}" STAGING_MODE="${MODE}" python3 - "${WORK}" "${POSTGRES_PORT}" "${STAGING_DB}" <<'PY'
 import os
@@ -241,6 +254,14 @@ if [[ "${MODE}" == "secure" ]]; then
     --name orion2.internal --ip "${LISTEN_IP}" >/dev/null
 else
   issue_token task-write task.write https://orion2.internal/issuer orion.v1.server 300
+  if [[ "${MODE}" == "retry-targets" ]]; then
+    issue_token task-read task.read https://orion2.internal/issuer orion.v1.server 300
+    issue_token log-read log.read https://orion2.internal/issuer orion.v1.server 300
+  fi
+  if [[ "${MODE}" == "retry-targets" ]]; then
+    issue_token wrong-scope task.read https://orion2.internal/issuer orion.v1.server 300
+    issue_token expired task.write https://orion2.internal/issuer orion.v1.server 1 "$(( $(date +%s) - 30 ))"
+  fi
 fi
 
 export ORION_STAGING_CONNECT_ADDR="${LISTEN}"
@@ -396,6 +417,35 @@ PY
   check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
   printf 'staging worker protocol verified\n'
   printf 'staging worker protocol smoke ok\n'
+  exit 0
+fi
+
+if [[ "${MODE}" == "retry-targets" ]]; then
+  create_task
+  TASK_ID="$(cat "${WORK}/task-id")"
+  ORIGINAL_ATTEMPT_ID="$(cat "${WORK}/attempt-id")"
+  "${ROOT}/scripts/test-infra/with-local-staging-source.sh" \
+    --root "${ROOT}" --member scripts/deploy/local-staging-retry.py
+  ORION_STAGING_TEST_RESULT=failed run_client \
+    "${WORK}/secrets/valid.token" "${WORK}/ca/ca.crt" "${WORK}/retry-original.log" 3 protocol
+  [[ "${CLIENT_RC}" == "0" ]] || fail "staging original failed-attempt client failed"
+  "${ROOT}/scripts/deploy/local-staging-retry.py" verify-original \
+    --work "${WORK}" --database "${STAGING_DB}" --bucket "${STAGING_BUCKET}" \
+    --task "${TASK_ID}" --attempt "${ORIGINAL_ATTEMPT_ID}"
+  ORION_STAGING_TEST_RESULT=success run_client \
+    "${WORK}/secrets/valid.token" "${WORK}/ca/ca.crt" "${WORK}/retry-success.log" 3 protocol &
+  CLIENT_PID=$!
+  "${ROOT}/scripts/deploy/local-staging-retry.py" retry-and-verify \
+    --work "${WORK}" --database "${STAGING_DB}" --bucket "${STAGING_BUCKET}" \
+    --task "${TASK_ID}" --attempt "${ORIGINAL_ATTEMPT_ID}" \
+    --host "${LISTEN_IP}" --port "${LISTEN_PORT}"
+  wait "${CLIENT_PID}"
+  CLIENT_RC=$?
+  CLIENT_PID=""
+  [[ "${CLIENT_RC}" == "0" ]] || fail "staging retry client failed"
+  check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
+  printf 'staging worker retry=new-attempt original-log=preserved lease=distinct token-rejections=bounded targets=database-match\n'
+  printf 'staging worker retry-targets smoke ok\n'
   exit 0
 fi
 

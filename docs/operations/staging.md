@@ -141,6 +141,46 @@ export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
 scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh protocol
 ```
 
+## Retry, tokens and target rows
+
+The `retry-targets` smoke uses the same TLS proxy, dedicated database, bucket
+and WS client as the protocol smoke. It first completes one attempt as failed
+after writing a bounded output chunk and a failed target status. It then rejects
+expired and wrong-scope retry credentials without creating another attempt,
+retries with `task.write`, and completes a distinct attempt with a distinct
+lease. The original lease remains released and bound to the original attempt.
+
+Before and after retry, `local-staging-retry.py` reads the original log chunk
+and finalized manifest from the run-scoped RustFS bucket, checks their content
+and SHA-256, and compares their digests and the committed log cursor with the
+snapshot taken before retry. It also reads `/v1/attempts/{attempt_id}/targets`
+through the TLS proxy and compares all persisted fields and normalized
+timestamps with the actual `target_statuses` rows for both attempts.
+
+`with-local-staging-source.sh` verifies and privately records the retry helper's
+SHA-256 before it is called. `with-staging-tool.sh retry-targets` additionally
+checks the existing staging source-provenance record and writes its actual
+record after a successful smoke. Direct smoke execution uses a caller-created
+`ORION_STAGING_RECORD_ROOT`; its temporary source record is removed by the smoke.
+
+```bash
+export RUN_ID="prd-64-$(date -u +%Y%m%dt%H%M%Sz)"
+cargo build -p orion-server --bin orion-server
+cargo build -p orion-test-support --bin staging-worker
+export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
+export ORION_STAGING_WORKER_BIN="${PWD}/target/debug/staging-worker"
+export ORION_STAGING_RECORD_ROOT="${PWD}/.tmp/test-infra/${RUN_ID}"
+mkdir -p "${ORION_STAGING_RECORD_ROOT}"
+scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh retry-targets
+```
+
+`python3 scripts/deploy/test-local-staging-retry.py` covers credential-file
+checks, bounded database calls, target JSON/timestamp normalization and log
+object comparison. The complete smoke is also registered as
+`prd64_retry_preserves_original_logs_and_matches_target_rows` in the
+`staging_worker` integration target. No remote registry, deployment target or
+GitHub service participates.
+
 ## Business heartbeat and reconnect
 
 The `reconnect` mode acknowledges one task and keeps it open for 45 seconds. It
