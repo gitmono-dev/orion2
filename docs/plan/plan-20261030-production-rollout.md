@@ -7351,7 +7351,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在純本地 fake caller/host fixture 中實現並驗證rehearsal 回滾終態的 caller、candidate 與 namespace 獨立斷言，不訪問真實 caller、host、GitHub 或 production。
 
@@ -7373,7 +7373,7 @@
 **Verification:**
 
 - [x] `check-cutover.sh rehearse --offline` 分別斷言 caller=A、candidate=stopped、namespace preserved、無業務寫入，並重跑 PRD-98 主流程。
-- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通過；回滚後的再次部署只使用同一候選。
+- [x] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通過；回滚後的再次部署只使用同一候選。；共同 RUN_ID `prd-66-final2-20261110t104703z` integration 33 組/288 passed、`evidence ok`，Cargo gates 全通過。
 
 **Full-suite trigger:** T-5：rehearsal 回滚终态。
 
@@ -7405,7 +7405,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=rehearsal 回滚终态; recovery=compensating; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-98,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-98; release=independent; split-from=PRD-98; exception=N/A`
+**Granularity:** `type=implementation; axis=rehearsal 回滚终态; recovery=compensating; complete=yes; self-contained=yes; AC=3/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-98; writeset=local-prd-104; release=independent; split-from=PRD-98; exception=N/A`
 
 ### Task PRD-105: cutover 失败恢复
 
@@ -8084,6 +8084,8 @@
 | 2026-11-10 11:10:23 UTC | PRD-68 本地 cutover 契約與 schema 拒絕 | contract 7/7、三種 offline 模式、deployment artifact checker；RUN_ID `prd-66-final2-20261110t104703z` integration/evidence/cleanup 與 Cargo gates | 三種模式共享精確 candidate/digest/deployment_sha、當前 binary schema、local-test trust 與清理斷言；不兼容身份、錯誤模式、公開或畸形記錄均拒絕。33 組/288 passed、`evidence ok` | PRD-68 六項 AC、兩項 Verification 完成，done/complete，進度 97/108；僅本地測試，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
 
 | 2026-11-10 11:10:23 UTC | PRD-98 本地 rehearsal 實現 | runtime rehearsal 正例、health/readiness 故障、record、完整 integration/evidence/cleanup 與 Cargo gates | fake caller 完成 A→B→A，health/ready 與單 active 通過；故障有界停止、原 caller 恢復且 namespace 保留 | PRD-98 六項 AC、兩項 Verification 完成，done/complete，進度 98/108；無真實 host/caller、GitHub 或 production；本地單卡簽名提交 |
+
+| 2026-11-10 11:10:23 UTC | PRD-104 本地rehearsal 回滾終態驗收 | 對應 runtime focused tests、`bash -n`、deployment artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；共同 RUN_ID `prd-66-final2-20261110t104703z` 為 33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-104 done/complete，進度 99/108；僅本地 fixture，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
 
 ## 完成判据
 
