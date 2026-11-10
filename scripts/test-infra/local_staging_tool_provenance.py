@@ -71,6 +71,7 @@ def _read_source(
         and relative in (
             "scripts/deploy/local-staging-retry.py",
             "scripts/deploy/local-staging-sse.py",
+            "scripts/deploy/local-staging-recovery.py",
         )
     ):
         _reject("invalid-staging-tool-member")

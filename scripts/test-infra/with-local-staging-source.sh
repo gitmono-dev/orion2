@@ -3,10 +3,12 @@ set -euo pipefail
 umask 077
 
 # A staging card supplies one new executable member to the verified tool set.
-if [[ "$#" -ne 4 || "${1:-}" != "--root" || "${3:-}" != "--member" \
-    || ( "${4:-}" != "scripts/deploy/local-staging-retry.py" \
-    && "${4:-}" != "scripts/deploy/local-staging-sse.py" ) ]]; then
-  printf 'usage: with-local-staging-source.sh --root ROOT --member scripts/deploy/local-staging-{retry,sse}.py\n' >&2
+case "${4:-}" in
+  scripts/deploy/local-staging-retry.py|scripts/deploy/local-staging-sse.py|scripts/deploy/local-staging-recovery.py) valid_member=1 ;;
+  *) valid_member=0 ;;
+esac
+if [[ "$#" -ne 4 || "${1:-}" != "--root" || "${3:-}" != "--member" || "${valid_member}" != "1" ]]; then
+  printf 'usage: with-local-staging-source.sh --root ROOT --member scripts/deploy/local-staging-{retry,sse,recovery}.py\n' >&2
   exit 2
 fi
 ROOT="$2"
@@ -32,14 +34,18 @@ else:
     record_root = Path(os.environ["ORION_STAGING_RECORD_ROOT"]) / os.environ["RUN_ID"]
     record_root.mkdir(mode=0o700, exist_ok=True)
 record_root = _canonical_directory(record_root, "invalid-staging-record-root")
-if member == "scripts/deploy/local-staging-retry.py":
-    component = "staging-retry-source"
-    schema = "orion2.local-staging-retry-source.v1"
-    filename = "retry-source-provenance.json"
-else:
-    component = "staging-sse-source"
-    schema = "orion2.local-staging-sse-source.v1"
-    filename = "sse-source-provenance.json"
+components = {
+    "scripts/deploy/local-staging-retry.py": (
+        "staging-retry-source", "orion2.local-staging-retry-source.v1", "retry-source-provenance.json",
+    ),
+    "scripts/deploy/local-staging-sse.py": (
+        "staging-sse-source", "orion2.local-staging-sse-source.v1", "sse-source-provenance.json",
+    ),
+    "scripts/deploy/local-staging-recovery.py": (
+        "staging-recovery-source", "orion2.local-staging-recovery-source.v1", "recovery-source-provenance.json",
+    ),
+}
+component, schema, filename = components[member]
 expected = record_root / filename
 source = _read_source(
     _canonical_directory(root, "invalid-staging-tool-root"), member,

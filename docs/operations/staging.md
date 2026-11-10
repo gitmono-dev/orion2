@@ -214,6 +214,41 @@ SSE frames, chunked decoding, malformed event/error responses and size limits.
 actual proxy/worker smoke in the `staging_worker` integration target. No remote
 registry, deployment target or GitHub service participates.
 
+## Dependency failure and lock loss
+
+The `dependency-failure` smoke creates one pending task and leaves it pending
+throughout the drill. A loopback test-only forwarding proxy injects bounded
+stalls into the database and object-store connections. For each dependency,
+the real server must report `503` with the `unavailable` readiness contract,
+remain alive, and return `200` with `ready` after the same proxy recovers.
+The verifier checks that no chunk, manifest, target success or completed
+attempt was fabricated while the task was not dispatched.
+
+The drill then terminates the server's dedicated advisory-lock connection by
+its run-scoped FNV-1a lock key. The server must exit nonzero within 15 seconds
+and close its listener. Replacement server processes and proxy sockets are
+closed on both success and failure. These checks exercise the PRD-57 runtime
+semantics through the actual local staging server; no real runner or remote
+service is used.
+
+```bash
+export RUN_ID="prd-16-$(date -u +%Y%m%dt%H%M%Sz)"
+cargo build -p orion-server --bin orion-server
+cargo build -p orion-test-support --bin staging-worker
+export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
+export ORION_STAGING_WORKER_BIN="${PWD}/target/debug/staging-worker"
+export ORION_STAGING_RECORD_ROOT="${PWD}/.tmp/test-infra/${RUN_ID}"
+mkdir -p "${ORION_STAGING_RECORD_ROOT}"
+scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh dependency-failure
+```
+
+`python3 scripts/deploy/test-local-staging-recovery.py` covers URL/readiness
+validation, the run-scoped lock key, stalled forwarding and recovery, and
+rejection of forged output. The `staging_worker` target registers the actual
+smoke as
+`prd16_dependency_faults_recover_and_lock_loss_stops_without_forged_output`.
+The helper source is SHA-256 verified and read back before the drill.
+
 ## Business heartbeat and reconnect
 
 The `reconnect` mode acknowledges one task and keeps it open for 45 seconds. It

@@ -4,7 +4,7 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-[[ "${MODE}" == "secure" || "${MODE}" == "protocol" || "${MODE}" == "retry-targets" || "${MODE}" == "sse" || "${MODE}" == "reconnect" || "${MODE}" == "recovery" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol|retry-targets|sse|reconnect|recovery\n' >&2; exit 2; }
+[[ "${MODE}" == "secure" || "${MODE}" == "protocol" || "${MODE}" == "retry-targets" || "${MODE}" == "sse" || "${MODE}" == "dependency-failure" || "${MODE}" == "reconnect" || "${MODE}" == "recovery" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol|retry-targets|sse|dependency-failure|reconnect|recovery\n' >&2; exit 2; }
 [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]] || { printf 'RUN_ID is required and must be valid\n' >&2; exit 1; }
 source "${ROOT}/scripts/test-infra/common.sh"
 load_manifest
@@ -28,12 +28,13 @@ cleanup() {
     wait "${UPSTREAM_PID}" >/dev/null 2>&1
   fi
   rm -rf -- "${WORK}"
-  if [[ ( "${MODE}" == "retry-targets" || "${MODE}" == "sse" ) && -n "${ORION_STAGING_RECORD_ROOT:-}" ]]; then
+  if [[ ( "${MODE}" == "retry-targets" || "${MODE}" == "sse" || "${MODE}" == "dependency-failure" ) && -n "${ORION_STAGING_RECORD_ROOT:-}" ]]; then
     if [[ -n "${ORION_STAGING_EXPECTED_RECORD:-}" ]]; then
       rm -f -- "${ORION_STAGING_EXPECTED_RECORD}"
     fi
     rm -f -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}/retry-source-provenance.json"
     rm -f -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}/sse-source-provenance.json"
+    rm -f -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}/recovery-source-provenance.json"
     if [[ -d "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}" ]]; then
       rmdir -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}"
     fi
@@ -153,6 +154,11 @@ timeout 30 docker exec --user 0 "${STORAGE_CONTAINER}" /bin/sh -c \
   'rm -f /tmp/staging-admin-id /tmp/staging-admin-secret /tmp/staging-server-id /tmp/staging-server-secret /tmp/staging-bootstrap.sh'
 chmod 0600 "${WORK}/secrets/s3-access" "${WORK}/secrets/s3-secret"
 
+export ORION_STAGING_RECOVERY_REEXEC=1 ORION_STAGING_RECOVERY_BUCKET="${STAGING_BUCKET}"
+export ORION_STAGING_RECOVERY_JWT_ISSUER=https://orion2.internal/issuer
+export ORION_STAGING_RECOVERY_JWT_AUDIENCE=orion.v1.server
+export ORION_STAGING_RECOVERY_JWT_KEY_ID=orion2-current
+export ORION_STAGING_RECOVERY_LOCK_KEY="staging-worker-${RUN_ID}"
 env \
   ORION_LISTEN=127.0.0.1:8080 \
   ORION_DATABASE_URL_FILE="${WORK}/secrets/database-url" \
@@ -562,6 +568,23 @@ if [[ "${MODE}" == "reconnect" ]]; then
   check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
   printf 'staging worker reconnect lease=unique\n'
   printf 'staging worker reconnect smoke ok\n'
+  exit 0
+fi
+
+if [[ "${MODE}" == "dependency-failure" ]]; then
+  create_task
+  ATTEMPT_ID="$(cat "${WORK}/attempt-id")"
+  "${ROOT}/scripts/test-infra/with-local-staging-source.sh" \
+    --root "${ROOT}" --member scripts/deploy/local-staging-recovery.py
+  "${ROOT}/scripts/deploy/local-staging-recovery.py" \
+    --work "${WORK}" --attempt "${ATTEMPT_ID}" --database "${STAGING_DB}" \
+    --bucket "${STAGING_BUCKET}" --server-pid "${UPSTREAM_PID}" \
+    --postgres-port "${POSTGRES_PORT}" --s3-endpoint "${RUSTFS_ENDPOINT}"
+  if [[ -f "${WORK}/replacement-server.pid" ]]; then
+    UPSTREAM_PID="$(cat "${WORK}/replacement-server.pid")"
+  fi
+  check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
+  printf 'staging worker dependency-failure smoke ok\n'
   exit 0
 fi
 

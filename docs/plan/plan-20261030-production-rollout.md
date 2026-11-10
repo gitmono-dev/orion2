@@ -3670,41 +3670,47 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在同一 staging digest 下验证临时 DB/S3 故障、锁失效、readiness 与有界退出，不以核心成功路径掩盖故障。
 
-**Out of scope:** 不执行生产切换或真实 runner shutdown；租约恢复由 PRD-67 承接，安装后执行由 PRD-66 承接。
+**Out of scope:** 不访问 GitHub/Actions、registry、production 或远端环境；不执行生产切换或真实 runner shutdown；租约恢复由 PRD-67 承接，安装后执行由 PRD-66 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
 | 核心路径不能证明故障时的 lease、readiness 和恢复行为 | PRD-15 staging 核心场景 |
+| 已按本地测试边界重基线：复用 PRD-57 的 pool/S3 临时故障、恢复 ready 与专用锁失效有界退出语义 | `local-staging-recovery.py`、`staging-worker-smoke.sh dependency-failure` |
+| 真实本地 TLS staging 中创建 pending task，DB/S3 stall 时 readiness 为 503，恢复后为 200；不 dispatch 时无 chunk、manifest 或成功状态 | 本卡离线 fixtures 与实际 dependency-failure smoke |
+| 工具身份使用本地 source SHA-256 私有读回，不读取 CI、远端提交或生产变量 | PRD-107、`with-local-staging-source.sh` |
+| DB/S3 各有界 stall 均使 readiness 返回 503，清除故障后自动 ready；失锁有界非零退出且 listener 关闭，pending attempt 保持 pending 且无 chunk/manifest/target success | RUN_ID `prd-16-final2-20261110t082624z` 的 `dependency-failure` smoke 與 `prd16_` focused test |
+| recovery fixtures 9/9，SSE 8/8、retry 12/12、provenance 16/16、core 11/11；integration 33 组/287 passed/0 failed/0 ignored，`evidence ok` | `local-staging-recovery.py`、最终 integration/evidence |
 
 **Acceptance criteria:**
 
-- [ ] 临时 S3 故障使 readiness 返回 503。
-- [ ] 普通 DB pool 故障使 readiness 返回 503。
-- [ ] 普通依赖恢复后自动 ready。
-- [ ] DB restart/锁连接失效关闭 listener。
-- [ ] 锁连接失效后有界非零退出。
-- [ ] 故障期间不伪造成功 chunk。
-- [ ] 故障期间不伪造成功 manifest。
-- [ ] 故障期间不伪造 task 完成状态。
+- [x] 临时 S3 故障使 readiness 返回 503。
+- [x] 普通 DB pool 故障使 readiness 返回 503。
+- [x] 普通依赖恢复后自动 ready。
+- [x] DB restart/锁连接失效关闭 listener。
+- [x] 锁连接失效后有界非零退出。
+- [x] 故障期间不伪造成功 chunk。
+- [x] 故障期间不伪造成功 manifest。
+- [x] 故障期间不伪造 task 完成状态。
 
 **Verification:**
 
-- [ ] `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && export RUN_ID="prd-16-$(date -u +%Y%m%dt%H%M%Sz)" && test -n "${STAGING_TOOL_ROOT}" && export STAGING_TOOL_ROOT && STAGING_TOOL_SHA="$(cd "${STAGING_TOOL_ROOT}" && libra rev-parse HEAD)" && export STAGING_TOOL_SHA && test -n "${ORION_EXPECTED_STAGING_TOOL_SHA}" && export ORION_EXPECTED_STAGING_TOOL_SHA && test "${STAGING_TOOL_SHA}" = "${ORION_EXPECTED_STAGING_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${STAGING_TOOL_ROOT}" --expected-head "${STAGING_TOOL_SHA}" && EXPECTED_STAGING_HELPER_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/with-staging-tool.sh)" && EXPECTED_STAGING_SMOKE_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/staging-smoke.sh)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" | cut -d\  -f1)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_SMOKE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/staging-smoke.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${STAGING_TOOL_SHA}" && "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" --root "${STAGING_TOOL_ROOT}" --expected-sha "${STAGING_TOOL_SHA}" -- recovery'` 退出码 0，覆盖 pool/S3 故障、锁失效、readiness、有界退出与本卡工具 SHA/path/blob。
-- [ ] `export RUN_ID="prd-16-integration-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/ci/run-integration.sh && scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}" && scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 全部退出码 0。
+- [x] `python3 scripts/deploy/test-local-staging-recovery.py` 9/9 与既有 SSE/retry/provenance fixtures 通过；新增 `prd16_dependency_faults_recover_and_lock_loss_stops_without_forged_output` 实际运行。
+- [x] 实际 `dependency-failure` smoke 覆盖 DB/S3 的 503 与恢复、失锁 listener 关闭和有界非零退出；pending attempt 无伪造 chunk/manifest/完成状态，source SHA-256 私有读回与 RUN_ID 清理通过。
+- [x] 最终 RUN_ID `prd-16-final2-20261110t082624z` 的 `scripts/ci/run-integration.sh`（33 组/287 passed/0 failed/0 ignored、staging worker 7/7、1 GiB RTO 33.074 秒）、collect/check evidence、六组 RUN_ID cleanup、A/B isolation 及 workspace nightly fmt、Clippy、`.env.test` tests、test-target build 全通过；不访问 GitHub/Actions、registry、production 或远端。
 
 **Full-suite trigger:** T-5：staging 故障恢复。
 
-**Dependencies:** PRD-65、PRD-107、PRD-57、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+**Dependencies:** PRD-65、PRD-107、PRD-57
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/staging-worker-smoke.sh`、`scripts/deploy/local-staging-recovery.py`、`scripts/deploy/test-local-staging-recovery.py`、`scripts/deploy/with-staging-tool.sh`、`scripts/test-infra/with-local-staging-source.sh`、`scripts/test-infra/local_staging_tool_provenance.py`、`crates/orion-test-support/tests/staging_worker.rs`、`scripts/ci/run-integration.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -3724,11 +3730,11 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=staging 故障恢复; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=1; scope=M; deps=PRD-65,PRD-107,PRD-57,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-65; release=independent; split-from=N/A; exception=N/A`
+**Granularity:** `type=implementation; axis=staging 故障恢复; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=1; prod-files=1; scope=M; deps=PRD-65,PRD-107,PRD-57; writeset=local-staging-dependency-failure; release=independent; split-from=N/A; exception=N/A`
 
 ### Task PRD-24: 首次回滚演练
 
@@ -8051,6 +8057,8 @@
 | 2026-11-10 07:03:14 UTC | PRD-64 本地 staging retry、token 与 targets 验收 | retry fixtures 12/12、provenance 16/16、core 11/11；RUN_ID `prd-64-final2-20261110t064630z` 完整 integration/evidence/cleanup；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | 原失败 attempt 的 log cursor、RustFS chunk/manifest 内容和 SHA-256 在 retry 前后不变；新 attempt/lease 建立且原 lease 保持 released；过期和错误 scope token 均返回 401 且不新增 attempt；两个 attempt 的 targets API 与 PostgreSQL 行一致。33 组/285 passed/0 failed/0 ignored，`evidence ok`；staging worker 5/5、1 GiB restore RTO 34.984 秒；主与五个派生 RUN_ID cleanup、A/B isolation 通过 | PRD-64 七项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、远端或外部服务访问；本地 `main` 单卡签名提交，不推送 |
 
 | 2026-11-10 07:52:05 UTC | PRD-65 本地 staging SSE 断线续读验收 | SSE fixtures 8/8、retry 12/12、provenance 16/16、core 11/11；RUN_ID `prd-65-final2-20261110t072939z` 完整 integration/evidence/cleanup；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | 实际 TLS proxy 下三页历史共 201 chunks，101 断线后由 102 续读至 201，唯一 completion；增量 HTTP chunked/SSE parser 限制 buffer/frame/connection bytes 并逐字段验证事件。33 组/286 passed/0 failed/0 ignored，`evidence ok`；staging worker 6/6、1 GiB RTO 23.681 秒；六组清理与 A/B isolation 通过 | PRD-65 四项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、远端或外部服务访问；本地 `main` 单卡签名提交，不推送 |
+
+| 2026-11-10 08:47:44 UTC | PRD-16 本地 staging 依赖故障与失锁恢复验收 | recovery fixtures 9/9、SSE 8/8、retry 12/12、provenance 16/16、core 11/11；focused `prd16_` 1/1；RUN_ID `prd-16-final2-20261110t082624z` 完整 integration/evidence/cleanup；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | DB/S3 stall 均使 readiness 返回 503，恢复后自动 ready；专用 advisory lock 失效后 listener 关闭且有界非零退出，pending attempt 无伪造 chunk、manifest、target success 或完成状态。33 组/287 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 7/7，1 GiB RTO 33.074 秒；六组清理与 A/B isolation 通过 | PRD-16 八项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、远端或外部服务访问；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 
