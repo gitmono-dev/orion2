@@ -6969,7 +6969,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在純本地 fake caller/host fixture 中實現並驗證本地 fake rehearsal 的 A→B→A、health/readiness、單 active 與失敗回滾，不訪問真實 caller、host、GitHub 或 production。
 
@@ -6994,7 +6994,7 @@
 **Verification:**
 
 - [x] `python3 scripts/deploy/test-local-cutover-runtime.py` 的 rehearsal 正例、health/readiness 故障及 record 驗證通過；`check-cutover.sh rehearse --offline` 實際完成 A→B→A。
-- [ ] 最終本地 integration/evidence/cleanup 與 workspace gates 全通過。
+- [x] RUN_ID `prd-66-final2-20261110t104703z` integration 33 組/288 passed/0 failed/0 ignored、`evidence ok`、清理與 A/B isolation 通過；workspace gates 全通過。
 
 **Full-suite trigger:** T-5：online rehearsal 实现。
 
@@ -7026,7 +7026,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=online rehearsal 实现; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-68,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-68; release=independent; split-from=PRD-24; exception=N/A`
+**Granularity:** `type=implementation; axis=online rehearsal 实现; recovery=compensating; complete=yes; self-contained=yes; AC=6/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-68; writeset=local-cutover-rehearsal; release=independent; split-from=PRD-24; exception=N/A`
 
 ### Task PRD-99: online cutover 实现
 
@@ -8082,6 +8082,8 @@
 | 2026-11-10 11:10:23 UTC | PRD-66 本地安裝後備份與恢復驗收 | installed backup 4/4、manifests 27/27、installation 10/10、target parity 3/3、provenance 16/16、相關 backup/staging fixtures、直接與 wrapper installed-ops smoke；RUN_ID `prd-66-final2-20261110t104703z` 完整 integration/evidence/cleanup；workspace fmt/Clippy/tests/test-build | 只讀安裝路徑手動與 timer 備份及兩次恢復成功，代表資料 12,288 bytes；本地 HEAD 與 worktree blob/SHA-256/readback 明確區分。33 組/288 passed/0 failed/0 ignored、`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 8/8，1 GiB RTO 28.855 秒；六組清理與 A/B isolation 通過 | PRD-66 五項 AC、兩項 Verification 完成，done/complete，進度 96/108；僅本機與隔離測試，無 GitHub/Actions、registry、production 或遠端；本地 `main` 單卡簽名提交，不推送 |
 
 | 2026-11-10 11:10:23 UTC | PRD-68 本地 cutover 契約與 schema 拒絕 | contract 7/7、三種 offline 模式、deployment artifact checker；RUN_ID `prd-66-final2-20261110t104703z` integration/evidence/cleanup 與 Cargo gates | 三種模式共享精確 candidate/digest/deployment_sha、當前 binary schema、local-test trust 與清理斷言；不兼容身份、錯誤模式、公開或畸形記錄均拒絕。33 組/288 passed、`evidence ok` | PRD-68 六項 AC、兩項 Verification 完成，done/complete，進度 97/108；僅本地測試，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
+
+| 2026-11-10 11:10:23 UTC | PRD-98 本地 rehearsal 實現 | runtime rehearsal 正例、health/readiness 故障、record、完整 integration/evidence/cleanup 與 Cargo gates | fake caller 完成 A→B→A，health/ready 與單 active 通過；故障有界停止、原 caller 恢復且 namespace 保留 | PRD-98 六項 AC、兩項 Verification 完成，done/complete，進度 98/108；無真實 host/caller、GitHub 或 production；本地單卡簽名提交 |
 
 ## 完成判据
 

@@ -68,6 +68,8 @@ PRD-107 已完成本地 staging tool source provenance：16/16 fixture 覆盖 he
 
 PRD-68 已完成，本计划 97/108 张卡 done/complete。三种离线 cutover 模式共享精确候选身份、当前 binary schema、local-test trust 与私有记录清理断言；contract 7/7 和 deployment checker 通过，完整 integration/evidence/cleanup 与 Cargo gates 通过。
 
+PRD-98 已完成，本计划 98/108 张卡 done/complete。本地 rehearsal 完成 A→B→A、health/readiness、单 active 与失败恢复；完整 integration/evidence/cleanup 和 Cargo gates 通过。
+
 ## 现行任务卡
 
 下列 ID 都属于 `plan-20261027-basic-control-plane.md`。已关闭的 `plan-20260915.md` 里有同名旧卡，那些旧卡禁止派工。
@@ -240,7 +242,7 @@ PRD-68 已完成，本计划 97/108 张卡 done/complete。三种离线 cutover 
 | PRD-67 | plan-20261030-production-rollout | done | complete | PRD-16、PRD-107、PRD-74 |
 | PRD-66 | plan-20261030-production-rollout | done | complete | PRD-67、PRD-107 |
 | PRD-68 | plan-20261030-production-rollout | done | complete | PRD-66 |
-| PRD-98 | plan-20261030-production-rollout | in-progress | 空 | PRD-68 |
+| PRD-98 | plan-20261030-production-rollout | done | complete | PRD-68 |
 | PRD-104 | plan-20261030-production-rollout | in-progress | 空 | PRD-98 |
 | PRD-99 | plan-20261030-production-rollout | in-progress | 空 | PRD-104 |
 | PRD-105 | plan-20261030-production-rollout | in-progress | 空 | PRD-99 |
