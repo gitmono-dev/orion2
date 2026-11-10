@@ -220,6 +220,16 @@ behind. The fixture does not run a host installer or register a release blob.
 python3 scripts/test-infra/test_local_operations_install_record_failure.py
 ```
 
+The target parity fixture installs one verified operations manifest into two
+private temporary roots. It compares immutable record bytes and source member
+bytes, checks that each `current` and `ops.env` point only inside their own
+root, and confirms reinstalling one target leaves the other unchanged. These
+are local fixture roots, not staging or production hosts.
+
+```bash
+python3 scripts/test-infra/test_local_operations_target_parity.py
+```
+
 ## Historical GitHub release tooling (not used by the current design)
 
 The material below documents tooling created by the superseded production

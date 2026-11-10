@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-10 04:34:51 UTC。
+最新同步：2026-11-10 04:54:22 UTC。
 
 ## 计划一览
 
@@ -17,7 +17,7 @@
 
 用户于 2026-11-09 取消本计划后续 Codex/Claude review；历史记录保留。后续只执行本地验收和本地 Libra 提交，不推送远端，也不使用 GitHub Actions。
 
-截至 2026-11-10 04:34 UTC，PRD-80 已完成，本计划 88/108 张卡 done/complete。PRD-80 local record-failure fixture 3/3；RUN_ID `prd-80-final-20261110t0423z` 的 integration 为 33 组、284 passed、0 failed、0 ignored，`evidence ok`，1 GiB 合成本地恢复 RTO 35.509 秒，with-run 2 success/1 failure、A/B isolation 与 cleanup 均通过。注入仅由 PRD-88/94 sentinel guard 授权；首次与替换安装记录失败均未留下半成品，既有 current、record 与 scratch snapshot 不变。PRD-94 也已完成：sentinel rejection fixture 8/8；RUN_ID `prd-94-final-20261110t0405z` integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，RTO 36.893 秒；仅本机 fixture 与隔离测试服务，无 host/production/GitHub/远端操作。
+截至 2026-11-10 04:54 UTC，PRD-49 已完成，本计划 89/108 张卡 done/complete。target-parity fixture 3/3；RUN_ID `prd-49-final-20261110t0443z` integration 33 组、284 passed、0 failed、0 ignored，`evidence ok`，1 GiB 合成本地恢复 RTO 35.518 秒；with-run 2 success/1 failure、A/B isolation 与 cleanup 通过。同一 RUN_ID manifest 在两个隔离临时根生成相同安装 record 与成员；current/ops.env 均只指向各自本地 root。PRD-80 也已完成：record-failure fixture 3/3；RUN_ID `prd-80-final-20261110t0423z` integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，RTO 35.509 秒；首次和替换安装写 record 失败都保留原状态。PRD-94 已完成 sentinel rejection fixture 8/8；其 integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`、RTO 36.893 秒。后续只做本地 fixture 与隔离测试服务，不触碰 host/production/GitHub/远端。
 
 PRD-76 已按本地测试环境完成：`resolve-image-record.py` 验证 `orion2.image-run.v1` 记录；23/23 专属 fixture、plan command-contract 37 项、workspace fmt/Clippy/test/test-build 均通过。RUN_ID `prd-76-test-20261109060849-1577381` 的 integration 证据为 33 组、284 passed、0 failed、0 ignored，证据检查和资源清理通过。此前 Actions run `42504305943` 仅保留历史记录，不作后续门槛或访问依据。PRD-89 已按本地测试环境完成：runner 只从自身 canonical 脚本目录加载 regular、非 symlink resolver，hostile CWD decoy 不生效，runner/resolver symlink 与 argv/source 不匹配会拒绝。31/31 专属 fixture、command-contract 37 项、Python AST 与 Libra whitespace 检查通过；无远端访问或测试残留。PRD-101 已把该 31/31 suite 以 `image-record-fixtures` 接入本地 `run-integration.sh`；fmt/clippy/workspace test/build 均通过，RUN_ID `prd-101-test-20261109t074540z` 的 integration、证据检查、资源清理通过（33 组、284 passed、0 failed、0 ignored）。PRD-95 已加固 canonical resolver 祖先目录与工具文件的属主/写权限；39/39 fixture、36 项命令契约、fmt/Clippy/workspace test/build 以及 RUN_ID `prd-95-test-20261109t083835z` 的完整本地 integration 通过，证据与 test-infra 资源已清理。PRD-11 已改为本地构建与 record producer 并完成：固定 offline/locked Cargo 构建成功，record 通过 PRD-76 resolver；producer 7/7、resolver 39/39、command-contract 35 项、Cargo 全量门及 RUN_ID `prd-11-test-20261109t093456z` 的 33 组 integration（284 passed、0 failed、0 ignored）均通过，资源已清理。无 OCI 镜像、GH/Actions、registry、production 或远端操作。PRD-12 已重基线并完成为本地 content-addressed USTAR bundle：18/18 fixture、command-contract 33 项、workspace fmt/Clippy/test/test-build 和 RUN_ID `prd-12-test-20261109t102022z` 的 integration（33 组、284 passed、0 failed、0 ignored）均通过，`evidence ok` 与资源清理通过；实际 PRD-11 binary 的 build ID 为 `sha256-4675406062b2e37d5cf48217a4edbae21a138573029f2bdf152e945fee94c6d7`。无 GitHub/Actions、registry、production 或远端操作。其后 PRD-13 已重基线并完成本地 runtime smoke。
 
@@ -225,7 +225,7 @@ PRD-40 已完成本地 backup fixture manifest integrity：26/26 专属测试、
 | PRD-88 | plan-20261030-production-rollout | done | complete | PRD-85 |
 | PRD-94 | plan-20261030-production-rollout | done | complete | PRD-88 |
 | PRD-80 | plan-20261030-production-rollout | done | complete | PRD-79、PRD-88、PRD-94 |
-| PRD-49 | plan-20261030-production-rollout | pending | 空 | PRD-31、PRD-75、PRD-80、PRD-96、DEP-PRD-01、DEP-PRD-04 |
+| PRD-49 | plan-20261030-production-rollout | done | complete | PRD-31、PRD-75、PRD-79、PRD-80 |
 | PRD-107 | plan-20261030-production-rollout | pending | 空 | PRD-49、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
 | PRD-15 | plan-20261030-production-rollout | pending | 空 | PRD-107、PRD-59、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
 | PRD-64 | plan-20261030-production-rollout | pending | 空 | PRD-15、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04 |
