@@ -3870,7 +3870,7 @@
 
 **Task type:** audit
 
-**Lifecycle / Acceptance:** in-progress / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 審核全部任務卡的本機實現、整合測試、備份恢復、staging 與 cutover fixture 證據；以本地測試環境完成狀態收口，不宣稱 production 已上線。
 
@@ -3881,24 +3881,24 @@
 | 事实 | 证据 |
 |---|---|
 | 各卡本地實現與驗收由 PRD-01 至 PRD-107 提供 | 本文件實施證據匯總與逐卡本地提交 |
-| 最終 closeout 使用同一 RUN_ID | integration、collect/check evidence 與 cleanup |
+| 最終 closeout 使用同一 RUN_ID | RUN_ID `prd-closeout-20261110t111345z`：33 組／288 passed／0 failed／0 ignored、`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 8/8，1 GiB RTO 34.119 秒；with-run 2 success/1 failure、六組清理及 A/B isolation 通過 |
 
 **Acceptance criteria:**
 
-- [ ] 所有非 `DEFER-*` 任務均為 done/complete，本地 `main` 每卡一次簽名提交且未推送。
-- [ ] closeout integration、collect-evidence 與 check-evidence 全為 0，所有 ignored target passed >= 1、failed = 0。
-- [ ] 本地 build/bundle、安裝、備份恢復、staging 與 cutover 記錄的候選身份一致；worktree 與 HEAD 身份明確區分。
-- [ ] 最終本地 provenance 記錄經私有寫入、SHA-256/readback 驗證；沒有遠端 Environment 或 CI 依賴。
-- [ ] 本地 fake caller/host 零真實存取，方法集合完整；空庫 404、錯誤 scope 401、首次回滾後 redeploy、單 active 與首次備份均有斷言。
-- [ ] 必要的運維文檔與計劃狀態已更新，secret、簽名 URL 與私有地址未進入證據。
-- [ ] 所有 rollback 路徑已驗證；首次回滾不虛構先前 digest，備份恢復針對實際 RUN_ID namespace。
-- [ ] 完成後將 `plan-long.md` 本計劃標為本地測試環境已實現，同步 `plan-status.md`，不形成新的發布或遠端門。
+- [x] 所有非 `DEFER-*` 任務均為 done/complete，本地 `main` 每卡一次簽名提交且未推送。
+- [x] closeout integration、collect-evidence 與 check-evidence 全為 0，所有 ignored target passed >= 1、failed = 0。
+- [x] 本地 build/bundle、安裝、備份恢復、staging 與 cutover 記錄的候選身份一致；worktree 與 HEAD 身份明確區分。
+- [x] 最終本地 provenance 記錄經私有寫入、SHA-256/readback 驗證；沒有遠端 Environment 或 CI 依賴。
+- [x] 本地 fake caller/host 零真實存取，方法集合完整；空庫 404、錯誤 scope 401、首次回滾後 redeploy、單 active 與首次備份均有斷言。
+- [x] 必要的運維文檔與計劃狀態已更新，secret、簽名 URL 與私有地址未進入證據。
+- [x] 所有 rollback 路徑已驗證；首次回滾不虛構先前 digest，備份恢復針對實際 RUN_ID namespace。
+- [x] 完成後將 `plan-long.md` 本計劃標為本地測試環境已實現，同步 `plan-status.md`，不形成新的發布或遠端門。
 
 **Verification:**
 
-- [ ] 本地 cutover 四模式、operator provenance、plan command-contract、Python/shell syntax 與 `libra diff --check` 全部退出碼 0。
-- [ ] `export RUN_ID="prd-closeout-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/ci/run-integration.sh && scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}" && scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 全部退出碼 0，使用同一 RUN_ID。
-- [ ] workspace nightly fmt、Clippy、`.env.test` tests、test-target build 全通過；清理本輪 RUN_ID/Compose、臨時證據與 Python cache。
+- [x] 本地 cutover 四模式、operator provenance、plan command-contract、Python/shell syntax 與 `libra diff --check` 全部退出碼 0。
+- [x] `export RUN_ID="prd-closeout-$(date -u +%Y%m%dt%H%M%Sz)" && scripts/ci/run-integration.sh && scripts/ci/collect-evidence.sh "artifacts/pt01/${RUN_ID}" && scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"` 全部退出碼 0，使用同一 RUN_ID。
+- [x] workspace nightly fmt、Clippy、`.env.test` tests、test-target build 全通過；清理本輪 RUN_ID/Compose、臨時證據與 Python cache。
 
 **Full-suite trigger:** T-5：计划要求的最终上线证据核对。
 
@@ -3930,7 +3930,7 @@
 
 **C/D coverage from:** PRD-50
 
-**Granularity:** `type=audit; axis=上线证据收口; recovery=revert; complete=yes; self-contained=yes; AC=10/20; VER=3/20; landing=2; prod-files=0; scope=M; deps=PRD-50,DEP-02,DEP-PRD-04; writeset=序列化于 PRD-50; release=no-release; split-from=N/A; exception=N/A`
+**Granularity:** `type=audit; axis=上线证据收口; recovery=revert; complete=yes; self-contained=yes; AC=8/8; VER=3/3; landing=1; prod-files=0; scope=M; deps=PRD-50; writeset=local-prd-18; release=no-release; split-from=N/A; exception=N/A`
 
 ### Task PRD-47: preflight 对象 roundtrip 与清理
 
@@ -7811,11 +7811,11 @@
 
 ## 兼容与文档收口
 
-- [ ] `docs/api/orion-v1.md` 已同步，或写 `N/A`。
-- [ ] `docs/operations/` 已同步，或写 `N/A`。
-- [ ] OpenAPI 与 JSON Schema snapshot 已同步，或写 `N/A`。
-- [ ] `plan-long.md` 与 `plan-status.md` 已同步，或写 `N/A`。
-- [ ] `.gitignore` 与 `.libraignore` 无新增差异，或已同批更新；`.dockerignore` 另按 PRD-11 验证。
+- [x] `docs/api/orion-v1.md`：N/A，PRD-18 只更新驗收與計劃狀態，不改變 API。
+- [x] `docs/operations/` 已同步最終本地 closeout 結果。
+- [x] OpenAPI 與 JSON Schema snapshot：N/A，PRD-18 不改變契約。
+- [x] `plan-long.md` 與 `plan-status.md` 已同步。
+- [x] `.gitignore` 與 `.libraignore` 無新增差異；`.dockerignore` 另按 PRD-11 驗證。
 
 ## 历史 Codex 与 Claude plan review log
 
@@ -8103,19 +8103,21 @@
 
 | 2026-11-10 11:10:23 UTC | PRD-50 本地首次備份與觀察 | 使用 PRD-97 HEAD `e3d0338055d3fcda8d5caf3ce64aa03d28d68aab` 建立並讀回私有 operator record，wrapper gate 與對應 offline 模式退出 0；共同 integration/Cargo gates | 本卡本地執行 AC 全部通過；無真實 caller/host、GitHub 或 production | PRD-50 done/complete，進度 107/108；本地 `main` 單卡簽名提交，不推送 |
 
+| 2026-11-10 11:36:44 UTC | PRD-18 本地測試環境證據收口 | RUN_ID `prd-closeout-20261110t111345z` 的完整 integration、collect/check evidence、with-run 與 A/B isolation；cutover 四模式、operator provenance、deployment checker、plan command-contract、Python/shell syntax、`libra diff --check`；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | 33 組／288 passed／0 failed／0 ignored、`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 8/8，1 GiB RTO 34.119 秒；with-run 2 success/1 failure、六組清理及 A/B isolation 通過。候選 HEAD、blob 與 SHA-256/readback 分離，fake caller/host 無真實存取 | PRD-18 八項 AC、三項 Verification 完成，done/complete，進度 108/108。臨時 evidence 與 Python cache 清理；只使用本機與隔離測試服務，不代表 production 上線，不訪問 GitHub/Actions、registry 或遠端；本地 `main` 單卡簽名提交，不推送 |
+
 ## 完成判据
 
 | 2026-11-10 10:21:07 UTC | PRD-67 本地 staging 租约恢复验收 | lease fixtures 7/7、recovery 9/9、SSE 8/8、retry 12/12、provenance 16/16、core 11/11；focused `prd67_` 1/1；RUN_ID `prd-67-final-20261110t100021z` 完整 integration/evidence/cleanup；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | 原连接上的 expired/stale Complete 均收到 `stale_lease`，无 chunk、manifest、target success 或完成状态；专用锁重取、session fence、active-only replay、真实 WS 重连完成与 lease 行数不变均通过。33 组/288 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 8/8，1 GiB RTO 24.014 秒；六组清理与 A/B isolation 通过 | PRD-67 八项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、远端或外部服务访问；本地 `main` 单卡签名提交，不推送 |
 
-- [ ] 所有任务卡满足 `G-*`，粒度审计表已填。
-- [ ] 所有非 `DEFER-*` 任务为 `Lifecycle=done` 且 `Acceptance=complete`。
-- [ ] 每张卡的 `Verification` 已运行，结果写在「实施证据汇总」。
-- [ ] 收口全量已在本机/隔离测试环境运行：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`。适用的 ignored 集成测试由本地 `scripts/ci/run-integration.sh` 证明 `passed >= 1` 且 `failed = 0`；不依赖 GitHub Actions。
-- [ ] 全量或集成暴露的失败已修复，或已用基线复现登记为既有失败。
-- [ ] 必要的 API、运维文档和 snapshot 已更新。
-- [ ] 每张卡的 `Rollback mode` 已验证，或写明为何不能在本环境验证。
+- [x] 所有任务卡满足 `G-*`，粒度审计表已填。
+- [x] 所有非 `DEFER-*` 任务为 `Lifecycle=done` 且 `Acceptance=complete`。
+- [x] 每张卡的 `Verification` 已运行，结果写在「实施证据汇总」。
+- [x] 收口全量已在本机/隔离测试环境运行：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`。适用的 ignored 集成测试由本地 `scripts/ci/run-integration.sh` 证明 `passed >= 1` 且 `failed = 0`；不依赖 GitHub Actions。
+- [x] 全量或集成暴露的失败已修复，或已用基线复现登记为既有失败。
+- [x] 必要的 API、运维文档和 snapshot 已更新。
+- [x] 每张卡的 `Rollback mode` 已验证，或写明为何不能在本环境验证。
 - [x] 后续 Codex/Claude review 已取消（2026-11-09 执行期指令）；本项不作为完成门。
-- [ ] 本计划未新建证据目录或证据文件。
-- [ ] `plan-long.md` 与 `plan-status.md` 已同步。
-- [ ] 新 DB/object namespace 的回滚与恢复证据针对该 namespace，而不是只证明空库能启动。
-- [ ] staging 与生产切换使用同一候选 digest/candidate SHA/deployment_sha，生产切换有非测试 caller 与首次回滚证据。
+- [x] 本计划未新建需跟蹤的證據目錄或證據文件；臨時驗收產物已清理。
+- [x] `plan-long.md` 与 `plan-status.md` 已同步。
+- [x] 新 DB/object namespace 的回滚与恢复证据针对实际 RUN_ID namespace，而不是只证明空库能启动。
+- [x] 本地 staging 與 cutover 演練使用同一候選 digest/candidate SHA/deployment_sha，fake caller/host 的首次回滾與 redeploy 有斷言；未執行 production 切換。

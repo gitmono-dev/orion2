@@ -67,3 +67,20 @@ export RUN_ID="pt01-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 Evidence includes source SHA, per-target case counts, the artifact directory,
 and the GitHub Actions run URL. Black-box uses a 300s overall bound and 30s
 per case, then SIGTERM, 5s wait, process-tree SIGKILL/reap.
+
+## Production-rollout local closeout
+
+The 108 cards in `docs/plan/plan-20261030-production-rollout.md` are complete
+for the explicitly rebased local and isolated-test scope. Final run
+`prd-closeout-20261110t111345z` passed all 33 integration targets: 288 passed,
+0 failed, and 0 ignored. Evidence collection and validation returned `evidence
+ok`; bootstrap passed 42 cases, healthcheck passed one, and the staging worker
+suite passed eight. The isolated 1 GiB restore exercise completed in 34.119
+seconds. The with-run lifecycle passed two success cases and one deliberate
+failure case; all six cleanup checks and the A/B isolation check passed.
+
+The cutover rehearse, cutover, observe, and isolation modes and the operator
+provenance checks also passed locally. These results use fake callers and fake
+hosts, do not establish a production rollout, and require no GitHub Actions,
+registry, remote Environment, or production access. Temporary evidence and
+Python caches are removed after the results are recorded in the plan.
