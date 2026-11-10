@@ -72,6 +72,8 @@ PRD-98 已完成，本计划 98/108 张卡 done/complete。本地 rehearsal 完�
 
 PRD-104 已完成，本计划 99/108 张卡 done/complete。rehearsal 回滾終態的本地独立断言通过，完整 integration/evidence/cleanup 与 Cargo gates 通过。
 
+PRD-99 已完成，本计划 100/108 张卡 done/complete。online cutover的本地独立断言通过，完整 integration/evidence/cleanup 与 Cargo gates 通过。
+
 ## 现行任务卡
 
 下列 ID 都属于 `plan-20261027-basic-control-plane.md`。已关闭的 `plan-20260915.md` 里有同名旧卡，那些旧卡禁止派工。
@@ -246,7 +248,7 @@ PRD-104 已完成，本计划 99/108 张卡 done/complete。rehearsal 回滾終�
 | PRD-68 | plan-20261030-production-rollout | done | complete | PRD-66 |
 | PRD-98 | plan-20261030-production-rollout | done | complete | PRD-68 |
 | PRD-104 | plan-20261030-production-rollout | done | complete | PRD-98 |
-| PRD-99 | plan-20261030-production-rollout | in-progress | 空 | PRD-104 |
+| PRD-99 | plan-20261030-production-rollout | done | complete | PRD-104 |
 | PRD-105 | plan-20261030-production-rollout | in-progress | 空 | PRD-99 |
 | PRD-100 | plan-20261030-production-rollout | in-progress | 空 | PRD-105 |
 | PRD-106 | plan-20261030-production-rollout | in-progress | 空 | PRD-100 |

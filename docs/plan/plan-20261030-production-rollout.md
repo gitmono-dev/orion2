@@ -7032,7 +7032,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在純本地 fake caller/host fixture 中實現並驗證同候選 redeploy、fake caller 切換與簽名唯讀 404/401，不訪問真實 caller、host、GitHub 或 production。
 
@@ -7058,7 +7058,7 @@
 **Verification:**
 
 - [x] `check-cutover.sh cutover --offline` 驗證同候選 redeploy、health/ready、caller、404/401、單 active 與無業務寫入，並重跑 rehearsal 和離線契約。
-- [ ] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通過；證據不含 token、payload 或私有地址。
+- [x] `bash -n scripts/deploy/check-cutover.sh && scripts/ci/check-deployment-artifacts.sh` 通過；證據不含 token、payload 或私有地址。；共同 RUN_ID `prd-66-final2-20261110t104703z` integration 33 組/288 passed、`evidence ok`，Cargo gates 全通過。
 
 **Full-suite trigger:** T-5：online cutover 实现。
 
@@ -7090,7 +7090,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=online cutover 实现; recovery=compensating; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-104,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-104; release=independent; split-from=PRD-17; exception=N/A`
+**Granularity:** `type=implementation; axis=online cutover 实现; recovery=compensating; complete=yes; self-contained=yes; AC=7/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-104; writeset=local-prd-99; release=independent; split-from=PRD-17; exception=N/A`
 
 ### Task PRD-100: online observe 实现
 
@@ -8086,6 +8086,8 @@
 | 2026-11-10 11:10:23 UTC | PRD-98 本地 rehearsal 實現 | runtime rehearsal 正例、health/readiness 故障、record、完整 integration/evidence/cleanup 與 Cargo gates | fake caller 完成 A→B→A，health/ready 與單 active 通過；故障有界停止、原 caller 恢復且 namespace 保留 | PRD-98 六項 AC、兩項 Verification 完成，done/complete，進度 98/108；無真實 host/caller、GitHub 或 production；本地單卡簽名提交 |
 
 | 2026-11-10 11:10:23 UTC | PRD-104 本地rehearsal 回滾終態驗收 | 對應 runtime focused tests、`bash -n`、deployment artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；共同 RUN_ID `prd-66-final2-20261110t104703z` 為 33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-104 done/complete，進度 99/108；僅本地 fixture，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
+
+| 2026-11-10 11:10:23 UTC | PRD-99 本地online cutover驗收 | 對應 runtime focused tests、`bash -n`、deployment artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；共同 RUN_ID `prd-66-final2-20261110t104703z` 為 33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-99 done/complete，進度 100/108；僅本地 fixture，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
 
 ## 完成判据
 
