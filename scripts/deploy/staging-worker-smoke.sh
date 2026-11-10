@@ -4,7 +4,7 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-[[ "${MODE}" == "secure" || "${MODE}" == "protocol" || "${MODE}" == "retry-targets" || "${MODE}" == "reconnect" || "${MODE}" == "recovery" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol|retry-targets|reconnect|recovery\n' >&2; exit 2; }
+[[ "${MODE}" == "secure" || "${MODE}" == "protocol" || "${MODE}" == "retry-targets" || "${MODE}" == "sse" || "${MODE}" == "reconnect" || "${MODE}" == "recovery" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol|retry-targets|sse|reconnect|recovery\n' >&2; exit 2; }
 [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]] || { printf 'RUN_ID is required and must be valid\n' >&2; exit 1; }
 source "${ROOT}/scripts/test-infra/common.sh"
 load_manifest
@@ -28,15 +28,16 @@ cleanup() {
     wait "${UPSTREAM_PID}" >/dev/null 2>&1
   fi
   rm -rf -- "${WORK}"
-  if [[ "${MODE}" == "retry-targets" && -n "${ORION_STAGING_RECORD_ROOT:-}" ]]; then
+  if [[ ( "${MODE}" == "retry-targets" || "${MODE}" == "sse" ) && -n "${ORION_STAGING_RECORD_ROOT:-}" ]]; then
     if [[ -n "${ORION_STAGING_EXPECTED_RECORD:-}" ]]; then
       rm -f -- "${ORION_STAGING_EXPECTED_RECORD}"
     fi
     rm -f -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}/retry-source-provenance.json"
+    rm -f -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}/sse-source-provenance.json"
     if [[ -d "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}" ]]; then
       rmdir -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}"
     fi
-    if [[ -d "${ORION_STAGING_RECORD_ROOT}" ]]; then
+    if [[ "${ORION_STAGING_RECORD_ROOT}" != "${MANIFEST_DIR}" && -d "${ORION_STAGING_RECORD_ROOT}" ]]; then
       rmdir -- "${ORION_STAGING_RECORD_ROOT}"
     fi
   fi
@@ -254,7 +255,7 @@ if [[ "${MODE}" == "secure" ]]; then
     --name orion2.internal --ip "${LISTEN_IP}" >/dev/null
 else
   issue_token task-write task.write https://orion2.internal/issuer orion.v1.server 300
-  if [[ "${MODE}" == "retry-targets" ]]; then
+  if [[ "${MODE}" == "retry-targets" || "${MODE}" == "sse" ]]; then
     issue_token task-read task.read https://orion2.internal/issuer orion.v1.server 300
     issue_token log-read log.read https://orion2.internal/issuer orion.v1.server 300
   fi
@@ -446,6 +447,39 @@ if [[ "${MODE}" == "retry-targets" ]]; then
   check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
   printf 'staging worker retry=new-attempt original-log=preserved lease=distinct token-rejections=bounded targets=database-match\n'
   printf 'staging worker retry-targets smoke ok\n'
+  exit 0
+fi
+
+if [[ "${MODE}" == "sse" ]]; then
+  create_task
+  ATTEMPT_ID="$(cat "${WORK}/attempt-id")"
+  "${ROOT}/scripts/test-infra/with-local-staging-source.sh" \
+    --root "${ROOT}" --member scripts/deploy/local-staging-sse.py
+  ORION_STAGING_OUTPUT_COUNT=201 run_client \
+    "${WORK}/secrets/valid.token" "${WORK}/ca/ca.crt" "${WORK}/sse.log" 3 protocol &
+  CLIENT_PID=$!
+  cursor_ready=""
+  for _ in $(seq 1 80); do
+    if [[ "$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+      psql -U orion2 -d "${STAGING_DB}" -tAc \
+      "SELECT count(*) FROM build_log_cursors WHERE attempt_id = '${ATTEMPT_ID}'")" == "1" ]]; then
+      cursor_ready=1
+      break
+    fi
+    kill -0 "${CLIENT_PID}" >/dev/null 2>&1 || break
+    sleep 0.1
+  done
+  [[ "${cursor_ready}" == "1" ]] || fail "staging SSE log cursor was not initialized"
+  "${ROOT}/scripts/deploy/local-staging-sse.py" \
+    --work "${WORK}" --attempt "${ATTEMPT_ID}" \
+    --host "${LISTEN_IP}" --port "${LISTEN_PORT}"
+  wait "${CLIENT_PID}"
+  CLIENT_RC=$?
+  CLIENT_PID=""
+  [[ "${CLIENT_RC}" == "0" ]] || fail "staging SSE producer failed"
+  check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
+  printf 'staging worker sse pages=3 disconnect-resume=exact bounded=ok\n'
+  printf 'staging worker sse smoke ok\n'
   exit 0
 fi
 

@@ -181,6 +181,39 @@ object comparison. The complete smoke is also registered as
 `staging_worker` integration target. No remote registry, deployment target or
 GitHub service participates.
 
+## SSE disconnect and resume
+
+The `sse` smoke runs a real worker producing 201 bounded output chunks through
+the same run-scoped TLS proxy. It waits for the attempt's log cursor to exist,
+then reads without a resume cursor until chunk 101 and disconnects. A second
+connection supplies both `after=101` and `Last-Event-ID: 101`; zero is not a
+valid explicit resume cursor. The reader requires chunk 102 through chunk 201
+and exactly one completion at sequence 201 before returning.
+
+The three history pages cross the server's 100-item page limit. The client
+decodes HTTP chunked transfer encoding and SSE frames incrementally, including
+fragments split at arbitrary byte boundaries. Each event must match the
+`orion.v1` event type, attempt, sequence, cursor and SSE ID. Buffer, frame,
+single-connection byte and socket timeout limits fail closed; it does not retain
+the complete HTTP response or an unbounded history page.
+
+```bash
+export RUN_ID="prd-65-$(date -u +%Y%m%dt%H%M%Sz)"
+cargo build -p orion-server --bin orion-server
+cargo build -p orion-test-support --bin staging-worker
+export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
+export ORION_STAGING_WORKER_BIN="${PWD}/target/debug/staging-worker"
+export ORION_STAGING_RECORD_ROOT="${PWD}/.tmp/test-infra/${RUN_ID}"
+mkdir -p "${ORION_STAGING_RECORD_ROOT}"
+scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh sse
+```
+
+`python3 scripts/deploy/test-local-staging-sse.py` covers fragmented HTTP and
+SSE frames, chunked decoding, malformed event/error responses and size limits.
+`prd65_sse_resumes_three_history_pages_without_duplicates_or_gaps` registers the
+actual proxy/worker smoke in the `staging_worker` integration target. No remote
+registry, deployment target or GitHub service participates.
+
 ## Business heartbeat and reconnect
 
 The `reconnect` mode acknowledges one task and keeps it open for 45 seconds. It

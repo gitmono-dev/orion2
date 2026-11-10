@@ -5838,36 +5838,42 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在同一 staging 候选下验证 SSE 断线续读不重不漏，多页历史不造成无界缓冲。
 
-**Out of scope:** retry/targets 由 PRD-64 承接；SSE 实现由 PRD-25/08/55 承接。
+**Out of scope:** retry/targets 由 PRD-64 承接；SSE 实现由 PRD-25/08/55 承接。原 GitHub/Actions、远端 CI、registry、staging/production host 与工具 pin 不作为输入或验收门；不推送远端。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
 | 真实反代后的断线续读需要独立证明 | PRD-15 的 staging 核心场景 |
+| 已按本地测试边界重基线：实际 TLS proxy 下读取 201 笔 chunk，于 101 断线并以 101 续读至 completion | `staging-worker-smoke.sh sse`、`local-staging-sse.py` |
+| 首次请求省略 cursor；显式 `after=0`/`Last-Event-ID: 0` 按现有 contract 拒绝，resume 两个值必须一致 | `crates/orion-contracts/src/sse.rs` |
+| 实际三页历史、101 断线及 102 续读至 201 完成，201 个 chunk 均唯一且 completion 恰好一次；source SHA-256 私有读回通过 | RUN_ID `prd-65-final2-20261110t072939z` 的 `sse` smoke |
+| focused SSE 8/8、retry 12/12、provenance 16/16、core 11/11；最终 integration 33 组/286 passed/0 failed/0 ignored，`evidence ok`，staging worker 6/6，1 GiB RTO 23.681 秒 | `local-staging-sse.py`、`test-local-staging-sse.py`、最终 integration/evidence |
 
 **Acceptance criteria:**
 
-- [ ] SSE 断线续读不重复事件。
-- [ ] SSE 断线续读不遗漏事件。
-- [ ] 多页历史读取的内存有界。
-- [ ] `staging_tool_sha` 等于本卡已推送且 CI 成功的精确提交，绝对调用路径与 blob ID 匹配该提交。
+- [x] SSE 断线续读不重复事件。
+- [x] SSE 断线续读不遗漏事件。
+- [x] 多页历史读取的内存有界。
+- [x] 本地 staging helper/smoke 的 source record 与 SSE verifier 的 SHA-256、绝对 canonical 路径及私有读回记录一致；不使用 GitHub 或远端 CI。
 
 **Verification:**
 
-- [ ] `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && export RUN_ID="prd-65-$(date -u +%Y%m%dt%H%M%Sz)" && test -n "${STAGING_TOOL_ROOT}" && export STAGING_TOOL_ROOT && STAGING_TOOL_SHA="$(cd "${STAGING_TOOL_ROOT}" && libra rev-parse HEAD)" && export STAGING_TOOL_SHA && test -n "${ORION_EXPECTED_STAGING_TOOL_SHA}" && export ORION_EXPECTED_STAGING_TOOL_SHA && test "${STAGING_TOOL_SHA}" = "${ORION_EXPECTED_STAGING_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${STAGING_TOOL_ROOT}" --expected-head "${STAGING_TOOL_SHA}" && EXPECTED_STAGING_HELPER_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/with-staging-tool.sh)" && EXPECTED_STAGING_SMOKE_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/staging-smoke.sh)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" | cut -d\  -f1)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_SMOKE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/staging-smoke.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${STAGING_TOOL_SHA}" && "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" --root "${STAGING_TOOL_ROOT}" --expected-sha "${STAGING_TOOL_SHA}" -- sse'` 退出码 0，实际验证断线续读、历史上限与本卡工具 SHA/path/blob。
+- [x] `python3 scripts/deploy/test-local-staging-sse.py` 与既有 retry/provenance/core fixtures 通过；新增 `prd65_sse_resumes_three_history_pages_without_duplicates_or_gaps` 实际运行。
+- [x] 实际 `sse` smoke 通过三个 history page、101 断线与 102 续读至 201，事件不重不漏、恰好一次 completion，source SHA-256 私有读回及 RUN_ID 清理通过。
+- [x] RUN_ID `prd-65-final2-20261110t072939z` 的 integration、collect/check evidence、六组 RUN_ID 清理及 A/B isolation 全通过：33 组/286 passed/0 failed/0 ignored、`evidence ok`、1 GiB RTO 23.681 秒；workspace nightly fmt、Clippy、`.env.test` tests、test-target build 全通过；不访问 GitHub/Actions、registry、production 或远端。
 
 **Full-suite trigger:** T-5：staging SSE 断线续读。
 
-**Dependencies:** PRD-64、PRD-107、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+**Dependencies:** PRD-64、PRD-107
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/staging-worker-smoke.sh`、`scripts/deploy/local-staging-sse.py`、`scripts/deploy/test-local-staging-sse.py`、`scripts/deploy/with-staging-tool.sh`、`scripts/test-infra/with-local-staging-source.sh`、`scripts/test-infra/local_staging_tool_provenance.py`、`crates/orion-test-support/src/bin/staging-worker.rs`、`crates/orion-test-support/tests/staging_worker.rs`、`scripts/ci/run-integration.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -5887,11 +5893,11 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=staging SSE 断线续读; recovery=revert; complete=yes; self-contained=yes; AC=4/8; VER=1/8; landing=1; prod-files=1; scope=M; deps=PRD-64,PRD-107,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-64; release=independent; split-from=PRD-15; exception=N/A`
+**Granularity:** `type=implementation; axis=staging SSE 断线续读; recovery=revert; complete=yes; self-contained=yes; AC=4/8; VER=3/8; landing=1/0; prod-files=3; scope=M; deps=PRD-64,PRD-107; writeset=local-staging-sse; release=independent; split-from=PRD-15; exception=N/A`
 
 ### Task PRD-67: staging 租约恢复
 
@@ -8043,6 +8049,8 @@
 | 2026-11-10 04:54:22 UTC | PRD-49 local operations target parity | `test_local_operations_target_parity.py` 3/3；PRD-79 installation 10/10、PRD-80 record-failure 3/3；`py_compile`、`bash -n`、16 项 command-contract、`libra diff --check`；RUN_ID `prd-49-final-20261110t0443z` integration/evidence/cleanup | 一个 RUN_ID manifest 在两个私有临时 target 安装后 record 字节、manifest/install ID 与成员完全一致；current 和 ops.env 分别局限于各自 root，重装 A 不改变 B。33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4；1 GiB local restore RTO 35.518 秒；with-run 2 success/1 failure、A/B isolation 通过 | PRD-49 五项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 host、staging、production、GitHub/Actions、registry 或远端操作；artifacts、RUN_ID/Compose 资源与 Python cache 已清理；未改 Rust 源码；本地 `main` 单卡签名提交，不推送 |
 
 | 2026-11-10 07:03:14 UTC | PRD-64 本地 staging retry、token 与 targets 验收 | retry fixtures 12/12、provenance 16/16、core 11/11；RUN_ID `prd-64-final2-20261110t064630z` 完整 integration/evidence/cleanup；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | 原失败 attempt 的 log cursor、RustFS chunk/manifest 内容和 SHA-256 在 retry 前后不变；新 attempt/lease 建立且原 lease 保持 released；过期和错误 scope token 均返回 401 且不新增 attempt；两个 attempt 的 targets API 与 PostgreSQL 行一致。33 组/285 passed/0 failed/0 ignored，`evidence ok`；staging worker 5/5、1 GiB restore RTO 34.984 秒；主与五个派生 RUN_ID cleanup、A/B isolation 通过 | PRD-64 七项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、远端或外部服务访问；本地 `main` 单卡签名提交，不推送 |
+
+| 2026-11-10 07:52:05 UTC | PRD-65 本地 staging SSE 断线续读验收 | SSE fixtures 8/8、retry 12/12、provenance 16/16、core 11/11；RUN_ID `prd-65-final2-20261110t072939z` 完整 integration/evidence/cleanup；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | 实际 TLS proxy 下三页历史共 201 chunks，101 断线后由 102 续读至 201，唯一 completion；增量 HTTP chunked/SSE parser 限制 buffer/frame/connection bytes 并逐字段验证事件。33 组/286 passed/0 failed/0 ignored，`evidence ok`；staging worker 6/6、1 GiB RTO 23.681 秒；六组清理与 A/B isolation 通过 | PRD-65 四项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、远端或外部服务访问；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
 

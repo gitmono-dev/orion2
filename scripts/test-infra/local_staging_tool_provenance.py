@@ -68,7 +68,10 @@ def _read_source(
 ) -> dict[str, str | int | bool]:
     if relative not in SOURCE_MEMBERS and not (
         staging_retry_source
-        and relative == "scripts/deploy/local-staging-retry.py"
+        and relative in (
+            "scripts/deploy/local-staging-retry.py",
+            "scripts/deploy/local-staging-sse.py",
+        )
     ):
         _reject("invalid-staging-tool-member")
     path = root

@@ -4,8 +4,9 @@ umask 077
 
 # A staging card supplies one new executable member to the verified tool set.
 if [[ "$#" -ne 4 || "${1:-}" != "--root" || "${3:-}" != "--member" \
-    || "${4:-}" != "scripts/deploy/local-staging-retry.py" ]]; then
-  printf 'usage: with-local-staging-source.sh --root ROOT --member scripts/deploy/local-staging-retry.py\n' >&2
+    || ( "${4:-}" != "scripts/deploy/local-staging-retry.py" \
+    && "${4:-}" != "scripts/deploy/local-staging-sse.py" ) ]]; then
+  printf 'usage: with-local-staging-source.sh --root ROOT --member scripts/deploy/local-staging-{retry,sse}.py\n' >&2
   exit 2
 fi
 ROOT="$2"
@@ -31,16 +32,21 @@ else:
     record_root = Path(os.environ["ORION_STAGING_RECORD_ROOT"]) / os.environ["RUN_ID"]
     record_root.mkdir(mode=0o700, exist_ok=True)
 record_root = _canonical_directory(record_root, "invalid-staging-record-root")
-component = "staging-retry-source"
-schema = "orion2.local-staging-retry-source.v1"
-filename = "retry-source-provenance.json"
+if member == "scripts/deploy/local-staging-retry.py":
+    component = "staging-retry-source"
+    schema = "orion2.local-staging-retry-source.v1"
+    filename = "retry-source-provenance.json"
+else:
+    component = "staging-sse-source"
+    schema = "orion2.local-staging-sse-source.v1"
+    filename = "sse-source-provenance.json"
 expected = record_root / filename
 source = _read_source(
     _canonical_directory(root, "invalid-staging-tool-root"), member,
     staging_retry_source=True,
 )
 if not source["executable"]:
-    raise SystemExit("local staging retry source is not executable")
+    raise SystemExit(f"{component} is not executable")
 body = {
     "component": component,
     "run_id": os.environ["RUN_ID"],
@@ -64,6 +70,6 @@ with os.fdopen(descriptor, "wb") as destination:
     destination.flush()
     os.fsync(destination.fileno())
 if expected.read_bytes() != content:
-    raise SystemExit("local staging retry source readback failed")
+    raise SystemExit(f"{component} readback failed")
 print(f"{component}: sha256 verified and read back")
 PY

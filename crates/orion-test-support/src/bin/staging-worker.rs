@@ -393,6 +393,17 @@ async fn websocket_protocol(
         Ok("failed") => true,
         _ => return Err(fail("staging test result is invalid")),
     };
+    let output_count = std::env::var("ORION_STAGING_OUTPUT_COUNT")
+        .ok()
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .ok()
+                .filter(|count| (1..=256).contains(count))
+                .ok_or_else(|| fail("staging output count is invalid"))
+        })
+        .transpose()?
+        .unwrap_or(1);
     let mut socket = websocket_connect(config, tls, token).await?;
     register(config, &mut socket).await?;
     let (task_id, attempt_id, lease_id, target_path) = next_task(config, &mut socket).await?;
@@ -409,20 +420,22 @@ async fn websocket_protocol(
         },
     )
     .await?;
-    send_ws(
-        &mut socket,
-        WsMessage::Output {
-            namespace: "orion.v1".to_owned(),
-            version: 1,
-            worker_id: config.worker_id.clone(),
-            task_id: task_id.clone(),
-            attempt_id: attempt_id.clone(),
-            lease_id: lease_id.clone(),
-            sequence: 1,
-            chunk: "orion2 staging protocol output\n".to_owned(),
-        },
-    )
-    .await?;
+    for sequence in 1..=output_count {
+        send_ws(
+            &mut socket,
+            WsMessage::Output {
+                namespace: "orion.v1".to_owned(),
+                version: 1,
+                worker_id: config.worker_id.clone(),
+                task_id: task_id.clone(),
+                attempt_id: attempt_id.clone(),
+                lease_id: lease_id.clone(),
+                sequence,
+                chunk: "orion2 staging protocol output\n".to_owned(),
+            },
+        )
+        .await?;
+    }
     let (target_package, target_name) = target_path
         .rsplit_once(':')
         .ok_or_else(|| fail("staging target path is invalid"))?;
