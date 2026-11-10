@@ -3603,7 +3603,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 用 PRD-12 的精确 build bundle digest、独立本地 staging trust profile 和真实 WS 客户端完成协议闭环，验证 RUN_ID 隔离凭证与数据；将原发布输入快照重基线为本地 bundle/worker 身份快照。
 
