@@ -202,6 +202,7 @@ run_step local-build-bundle-smoke-fixtures python3 "${ROOT}/scripts/deploy/test-
 run_step local-core-manifest-fixtures python3 "${ROOT}/scripts/test-infra/test_local_core_manifests.py"
 run_step local-monitoring-manifest-fixtures python3 "${ROOT}/scripts/test-infra/test_local_monitoring_manifests.py"
 run_step local-control-manifest-fixtures python3 "${ROOT}/scripts/test-infra/test_local_control_manifests.py"
+run_step local-backup-manifest-fixtures python3 "${ROOT}/scripts/test-infra/test_local_backup_manifests.py"
 run_step local-backup-repository-fixtures python3 "${ROOT}/scripts/test-infra/test_local_backup_repository.py"
 run_step local-backup-freeze-fixtures python3 "${ROOT}/scripts/test-infra/test_local_backup_freeze.py"
 run_step local-backup-maintenance-fixtures python3 "${ROOT}/scripts/test-infra/test_local_backup_maintenance.py"

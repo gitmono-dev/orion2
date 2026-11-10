@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-10 00:30:29 UTC。
+最新同步：2026-11-10 01:01:33 UTC。
 
 ## 计划一览
 
@@ -13,7 +13,7 @@
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
-| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 测试环境交付 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。用户确认无 production 环境、Orion2 是 Mega2 构建系统；当前只做本机/隔离测试环境工作，在本地 `main` 逐卡签名提交，不推送，也不访问 GitHub Actions、远端 registry 或 production。原生产上线与远端 CI 内容仅留作历史；每张剩余卡执行前重基线。PRD-102 已完成本地 operations fixtures aggregate（4/4），PRD-96 已完成 fixed-root/source SHA-256 本地记录读回（13/13），PRD-28 已完成 fake-clock 本地备份调度/RPO/age/failure fixtures（12/12），不创建 host timer。RUN_ID `prd-37-final-20261109t2316z` 的 integration 为 33 组、284 passed、0 failed、0 ignored，`evidence ok`；PRD-37 manifest fixture 26/26、bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB 本地恢复 RTO 35.172 秒，test-infra 资源已清理；workspace fmt/Clippy/tests/test-build 均通过。后续 Codex/Claude review 已按用户要求取消。PRD-38 本地 monitoring manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 33.820 秒；原列 backup deployment files 不在 checkout，未创建。PRD-39 control manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 36.011 秒；installer source 缺失，未创建。 |
+| [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 测试环境交付 | 执行中，未实现 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。用户确认无 production 环境、Orion2 是 Mega2 构建系统；当前只做本机/隔离测试环境工作，在本地 `main` 逐卡签名提交，不推送，也不访问 GitHub Actions、远端 registry 或 production。原生产上线与远端 CI 内容仅留作历史；每张剩余卡执行前重基线。PRD-102 已完成本地 operations fixtures aggregate（4/4），PRD-96 已完成 fixed-root/source SHA-256 本地记录读回（13/13），PRD-28 已完成 fake-clock 本地备份调度/RPO/age/failure fixtures（12/12），不创建 host timer。RUN_ID `prd-37-final-20261109t2316z` 的 integration 为 33 组、284 passed、0 failed、0 ignored，`evidence ok`；PRD-37 manifest fixture 26/26、bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB 本地恢复 RTO 35.172 秒，test-infra 资源已清理；workspace fmt/Clippy/tests/test-build 均通过。后续 Codex/Claude review 已按用户要求取消。PRD-38 本地 monitoring manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 33.820 秒；原列 backup deployment files 不在 checkout，未创建。PRD-39 control manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 36.011 秒；installer source 缺失，未创建。 PRD-40 本地 backup fixture manifest 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB restore RTO 26.206 秒；原定七个 backup runtime scripts 缺失，未创建；workspace 本地 gates 全通过。 |
 
 用户于 2026-11-09 取消本计划后续 Codex/Claude review；历史记录保留。后续只执行本地验收和本地 Libra 提交，不推送远端，也不使用 GitHub Actions。
 
@@ -57,6 +57,8 @@ PRD-37 已完成本地 core manifest integrity fixture：26/26 tests 验证六�
 
 PRD-38 已完成本地 monitoring manifest integrity fixture：26/26 专属测试验证三个 tracked deploy source 的精确成员、字节数/SHA-256、canonical digest、RUN_ID 私有临时目录、原子 no-replace `0600` 写入及 readback，并拒绝缺失/额外/重复/path traversal/错误 component/摘要/symlink/损坏 JSON/公开权限。RUN_ID `prd-38-final-20261109t2346z` integration 为 33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB 本地 restore RTO 33.820 秒；主与五个派生 RUN_ID cleanup、A/B isolation、Cargo 全量门均通过。原卡所列 backup deployment files 在 checkout 缺失，未创建；其备份语义由前序本地 fixture 覆盖。
 PRD-39 已完成本地 control manifest integrity fixture：26/26 专属测试验证两个 tracked source 的精确成员、字节数/SHA-256、canonical digest、RUN_ID 私有临时目录、原子 no-replace `0600` 写入及 readback，并拒绝缺失/额外/重复/path traversal/错误 component/摘要/symlink/损坏 JSON/公开权限。RUN_ID `prd-39-final-20261110t0017z` integration 为 33 组/284 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB 本地 restore RTO 36.011 秒；主与五个派生 RUN_ID cleanup、A/B isolation、Cargo 全量门均通过。原卡所列 `install-control-plane.sh` 在 checkout 缺失，未创建。
+
+PRD-40 已完成本地 backup fixture manifest integrity：26/26 专属测试、22 项 command-contract；RUN_ID `prd-40-final-20261110t0040z` 的 integration 33 组/284 passed/0 failed/0 ignored，evidence checker 通过，1 GiB restore RTO 26.206 秒；bootstrap 42/42、healthcheck 1/1、staging worker 4/4，六组清理与 A/B isolation 通过；workspace fmt/Clippy/test/test-build 全通过。原定 backup runtime scripts 七项缺失，未创建；无 GitHub、registry、production 或远端访问。
 
 ## 现行任务卡
 
@@ -213,7 +215,7 @@ PRD-39 已完成本地 control manifest integrity fixture：26/26 专属测试�
 | PRD-37 | plan-20261030-production-rollout | done | complete | 无 |
 | PRD-38 | plan-20261030-production-rollout | done | complete | PRD-37 |
 | PRD-39 | plan-20261030-production-rollout | done | complete | PRD-38 |
-| PRD-40 | plan-20261030-production-rollout | pending | 空 | PRD-39、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
+| PRD-40 | plan-20261030-production-rollout | done | complete | PRD-39 |
 | PRD-31 | plan-20261030-production-rollout | pending | 空 | PRD-40、DEP-PRD-01、DEP-PRD-03、DEP-PRD-04 |
 | PRD-79 | plan-20261030-production-rollout | pending | 空 | PRD-31、DEP-PRD-01 |
 | PRD-75 | plan-20261030-production-rollout | pending | 空 | PRD-79、DEP-PRD-01、DEP-PRD-04 |
