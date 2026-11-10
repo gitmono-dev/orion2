@@ -7096,7 +7096,7 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** in-progress / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在純本地 fixture 中實現並驗證本地首次備份、解凍及 15 分鐘／30 秒加速觀察窗口，不訪問真實 caller、host、GitHub 或 production。
 
@@ -7123,7 +7123,7 @@
 **Verification:**
 
 - [x] `check-cutover.sh observe --offline` 以加速時鐘驗證首次備份、900 秒／30 秒、31 個 ready 樣本、同候選、單 active 與短窗口／失敗樣本拒絕。
-- [ ] 最終 integration/evidence/cleanup 與 workspace gates 全通過；不縮短契約窗口或跳過樣本。
+- [x] 最終 integration/evidence/cleanup 與 workspace gates 全通過；不縮短契約窗口或跳過樣本。；共同 RUN_ID `prd-66-final2-20261110t104703z` integration 33 組/288 passed、`evidence ok`，Cargo gates 全通過。
 
 **Full-suite trigger:** T-5：online observe 实现。
 
@@ -7155,7 +7155,7 @@
 
 **C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=online observe 实现; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-105,DEP-PRD-01,DEP-PRD-02; writeset=序列化于 PRD-105; release=independent; split-from=PRD-50; exception=N/A`
+**Granularity:** `type=implementation; axis=online observe 实现; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=2/8; landing=2; prod-files=2; scope=M; deps=PRD-105; writeset=local-prd-100; release=independent; split-from=PRD-50; exception=N/A`
 
 ### Task PRD-101: 本地 image record integration aggregate
 
@@ -8090,6 +8090,8 @@
 | 2026-11-10 11:10:23 UTC | PRD-99 本地online cutover驗收 | 對應 runtime focused tests、`bash -n`、deployment artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；共同 RUN_ID `prd-66-final2-20261110t104703z` 為 33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-99 done/complete，進度 100/108；僅本地 fixture，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
 
 | 2026-11-10 11:10:23 UTC | PRD-105 本地cutover 失敗恢復驗收 | 對應 runtime focused tests、`bash -n`、deployment artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；共同 RUN_ID `prd-66-final2-20261110t104703z` 為 33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-105 done/complete，進度 101/108；僅本地 fixture，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
+
+| 2026-11-10 11:10:23 UTC | PRD-100 本地觀察窗口驗收 | 對應 focused tests、offline modes、artifact checker、完整 integration/evidence/cleanup 與 Cargo gates | 本卡獨立 AC 均通過；33 組/288 passed/0 failed/0 ignored、`evidence ok`，A/B isolation 通過 | PRD-100 done/complete，進度 102/108；僅本地測試，無 GitHub/production；本地 `main` 單卡簽名提交，不推送 |
 
 ## 完成判据
 
