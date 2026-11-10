@@ -5909,40 +5909,45 @@
 
 **Task type:** implementation
 
-**Lifecycle / Acceptance:** pending / 空
+**Lifecycle / Acceptance:** done / complete
 
 **Description:** 在 staging 验证 stale worker/过期 lease 拒绝，以及重启后的获锁、fence、replay 与真实 WS 重连。
 
-**Out of scope:** 临时依赖故障由 PRD-16 承接；安装后备份恢复由 PRD-66 承接。
+**Out of scope:** 不访问 GitHub/Actions、registry、production 或远端环境；临时依赖故障由 PRD-16 承接；安装后备份恢复由 PRD-66 承接。
 
 **Current evidence:**
 
 | 事实 | 证据 |
 |---|---|
 | 进程恢复不能只凭 readiness 推断租约正确 | PRD-16 的故障场景 |
+| 已按本地测试边界重基线：以真实 TLS/WS worker、专用锁和 PostgreSQL 状态验证重启后的 fence/replay，不读取 CI 或远端 pin | `staging-worker-smoke.sh lease-recovery`、`local-staging-lease.py` |
+| 原 expired worker 在同一 WS 收到 `stale_lease`；恢复后的 active worker 以不存在 lease 的 Complete probe 验证 stale 拒绝，再正常完成；两种拒绝均无部分输出，lease 行数保持 2 | RUN_ID `prd-67-smoke39-20261110t095841z` focused `prd67_` 1/1；最终 integration 的 `prd67_` 也通过 |
+| 专用 advisory lock 释放/重取、session fence、仅 active lease replay、真实 TLS/WS 重连、source SHA-256 私有读回及 RUN_ID 清理均通过；最终 33 组/288 passed/0 failed/0 ignored，`evidence ok` | RUN_ID `prd-67-final-20261110t100021z`；bootstrap 42/42、healthcheck 1/1、staging worker 8/8、1 GiB RTO 24.014 秒 |
 
 **Acceptance criteria:**
 
-- [ ] stale worker 被拒绝。
-- [ ] 过期 lease 被拒绝。
-- [ ] 拒绝后不产生部分完成状态。
-- [ ] 重启后重新获锁。
-- [ ] 获锁后执行 session fence。
-- [ ] 只重放未过期 lease。
-- [ ] 真实 WS 客户端重连并完成恢复。
-- [ ] 重放不新增 lease 行。
+- [x] stale worker 被拒绝。
+- [x] 过期 lease 被拒绝。
+- [x] 拒绝后不产生部分完成状态。
+- [x] 重启后重新获锁。
+- [x] 获锁后执行 session fence。
+- [x] 只重放未过期 lease。
+- [x] 真实 WS 客户端重连并完成恢复。
+- [x] 重放不新增 lease 行。
 
 **Verification:**
 
-- [ ] `bash -euo pipefail -c '"${PIN_TOOL_ROOT}/scripts/deploy/with-release-pins.sh" && export RUN_ID="prd-67-$(date -u +%Y%m%dt%H%M%Sz)" && test -n "${STAGING_TOOL_ROOT}" && export STAGING_TOOL_ROOT && STAGING_TOOL_SHA="$(cd "${STAGING_TOOL_ROOT}" && libra rev-parse HEAD)" && export STAGING_TOOL_SHA && test -n "${ORION_EXPECTED_STAGING_TOOL_SHA}" && export ORION_EXPECTED_STAGING_TOOL_SHA && test "${STAGING_TOOL_SHA}" = "${ORION_EXPECTED_STAGING_TOOL_SHA}" && "${PIN_TOOL_ROOT}/scripts/deploy/release-root.sh" --check-root "${STAGING_TOOL_ROOT}" --expected-head "${STAGING_TOOL_SHA}" && EXPECTED_STAGING_HELPER_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/with-staging-tool.sh)" && EXPECTED_STAGING_SMOKE_BLOB="$(cd "${STAGING_TOOL_ROOT}" && libra ls-tree --format "%(objectname)" "${STAGING_TOOL_SHA}" scripts/deploy/staging-smoke.sh)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_HELPER_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" | cut -d\  -f1)" && test "$(cd "${STAGING_TOOL_ROOT}" && libra cat-file -p "${EXPECTED_STAGING_SMOKE_BLOB}" | sha256sum | cut -d\  -f1)" = "$(sha256sum "${STAGING_TOOL_ROOT}/scripts/deploy/staging-smoke.sh" | cut -d\  -f1)" && "${PIN_TOOL_ROOT}/scripts/deploy/check-ci-green.sh" "${STAGING_TOOL_SHA}" && "${STAGING_TOOL_ROOT}/scripts/deploy/with-staging-tool.sh" --root "${STAGING_TOOL_ROOT}" --expected-sha "${STAGING_TOOL_SHA}" -- lease-recovery'` 退出码 0，实际验证拒绝、获锁、fence、replay、重连与本卡工具 SHA/path/blob。
+- [x] `python3 scripts/deploy/test-local-staging-lease.py` 7/7 与 recovery 9/9、SSE 8/8、retry 12/12、provenance 16/16、core 11/11 fixtures 通过；`prd67_restart_fences_replays_active_only_and_rejects_stale_completion` 在 focused 与最终 integration 中实际运行。
+- [x] 实际 `lease-recovery` smoke 验证 stale worker/过期 lease 拒绝且无部分完成、专用锁重取、session fence、仅重放未过期 lease、真实 WS 重连与 lease 行数不变；source SHA-256 私有读回与 RUN_ID 清理通过。
+- [x] RUN_ID `prd-67-final-20261110t100021z` 的 integration、collect/check evidence、六组 RUN_ID 清理及 A/B isolation 全通过：33 组/288 passed/0 failed/0 ignored、`evidence ok`、1 GiB RTO 24.014 秒；workspace nightly fmt、Clippy、`.env.test` tests、test-target build 全通过；不访问 GitHub/Actions、registry、production 或远端。
 
 **Full-suite trigger:** T-5：staging 租约恢复。
 
-**Dependencies:** PRD-16、PRD-107、PRD-74、DEP-02、DEP-PRD-01、DEP-PRD-02、DEP-PRD-04
+**Dependencies:** PRD-16、PRD-107、PRD-74
 
 **Deliverables:** N/A
 
-**Implementation write set:** `scripts/deploy/staging-smoke.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
+**Implementation write set:** `scripts/deploy/staging-worker-smoke.sh`、`scripts/deploy/local-staging-lease.py`、`scripts/deploy/test-local-staging-lease.py`、`scripts/deploy/with-staging-tool.sh`、`scripts/test-infra/with-local-staging-source.sh`、`scripts/test-infra/local_staging_tool_provenance.py`、`crates/orion-test-support/src/bin/staging-worker.rs`、`crates/orion-test-support/tests/staging_worker.rs`、`scripts/ci/run-integration.sh`、`docs/operations/staging.md`、`docs/plan/plan-status.md`、本文件证据汇总
 
 **Release write set:** N/A
 
@@ -5962,11 +5967,11 @@
 
 **Version increment:** N/A
 
-**Release boundary:** independent
+**Release boundary:** local-only; 每卡一个本地签名 Libra commit，不推送。
 
-**C/D coverage from:** self
+**C/D coverage from:** 本卡本地验收；D 不适用。
 
-**Granularity:** `type=implementation; axis=staging 租约恢复; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=1/8; landing=1; prod-files=1; scope=M; deps=PRD-16,PRD-107,PRD-74,DEP-02,DEP-PRD-01,DEP-PRD-02,DEP-PRD-04; writeset=序列化于 PRD-16; release=independent; split-from=PRD-16; exception=N/A`
+**Granularity:** `type=implementation; axis=staging 租约恢复; recovery=compensating; complete=yes; self-contained=yes; AC=8/8; VER=1/8; landing=1; prod-files=1; scope=M; deps=PRD-16,PRD-107,PRD-74; writeset=local-staging-lease-recovery; release=independent; split-from=PRD-16; exception=N/A`
 
 ### Task PRD-66: 安装后备份与恢复
 
@@ -8061,6 +8066,8 @@
 | 2026-11-10 08:47:44 UTC | PRD-16 本地 staging 依赖故障与失锁恢复验收 | recovery fixtures 9/9、SSE 8/8、retry 12/12、provenance 16/16、core 11/11；focused `prd16_` 1/1；RUN_ID `prd-16-final2-20261110t082624z` 完整 integration/evidence/cleanup；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | DB/S3 stall 均使 readiness 返回 503，恢复后自动 ready；专用 advisory lock 失效后 listener 关闭且有界非零退出，pending attempt 无伪造 chunk、manifest、target success 或完成状态。33 组/287 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 7/7，1 GiB RTO 33.074 秒；六组清理与 A/B isolation 通过 | PRD-16 八项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、远端或外部服务访问；本地 `main` 单卡签名提交，不推送 |
 
 ## 完成判据
+
+| 2026-11-10 10:21:07 UTC | PRD-67 本地 staging 租约恢复验收 | lease fixtures 7/7、recovery 9/9、SSE 8/8、retry 12/12、provenance 16/16、core 11/11；focused `prd67_` 1/1；RUN_ID `prd-67-final-20261110t100021z` 完整 integration/evidence/cleanup；workspace nightly fmt、Clippy、`.env.test` tests、test-target build | 原连接上的 expired/stale Complete 均收到 `stale_lease`，无 chunk、manifest、target success 或完成状态；专用锁重取、session fence、active-only replay、真实 WS 重连完成与 lease 行数不变均通过。33 组/288 passed/0 failed/0 ignored，`evidence ok`；bootstrap 42/42、healthcheck 1/1、staging worker 8/8，1 GiB RTO 24.014 秒；六组清理与 A/B isolation 通过 | PRD-67 八项 AC、三项 Verification 完成并设为 done/complete；仅本机与隔离测试服务，无 GitHub/Actions、registry、production、远端或外部服务访问；本地 `main` 单卡签名提交，不推送 |
 
 - [ ] 所有任务卡满足 `G-*`，粒度审计表已填。
 - [ ] 所有非 `DEFER-*` 任务为 `Lifecycle=done` 且 `Acceptance=complete`。

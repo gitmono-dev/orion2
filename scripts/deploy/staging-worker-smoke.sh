@@ -4,7 +4,7 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-}"
-[[ "${MODE}" == "secure" || "${MODE}" == "protocol" || "${MODE}" == "retry-targets" || "${MODE}" == "sse" || "${MODE}" == "dependency-failure" || "${MODE}" == "reconnect" || "${MODE}" == "recovery" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol|retry-targets|sse|dependency-failure|reconnect|recovery\n' >&2; exit 2; }
+[[ "${MODE}" == "secure" || "${MODE}" == "protocol" || "${MODE}" == "retry-targets" || "${MODE}" == "sse" || "${MODE}" == "dependency-failure" || "${MODE}" == "lease-recovery" || "${MODE}" == "reconnect" || "${MODE}" == "recovery" ]] || { printf 'usage: staging-worker-smoke.sh secure|protocol|retry-targets|sse|dependency-failure|lease-recovery|reconnect|recovery\n' >&2; exit 2; }
 [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]] || { printf 'RUN_ID is required and must be valid\n' >&2; exit 1; }
 source "${ROOT}/scripts/test-infra/common.sh"
 load_manifest
@@ -28,13 +28,14 @@ cleanup() {
     wait "${UPSTREAM_PID}" >/dev/null 2>&1
   fi
   rm -rf -- "${WORK}"
-  if [[ ( "${MODE}" == "retry-targets" || "${MODE}" == "sse" || "${MODE}" == "dependency-failure" ) && -n "${ORION_STAGING_RECORD_ROOT:-}" ]]; then
+  if [[ ( "${MODE}" == "retry-targets" || "${MODE}" == "sse" || "${MODE}" == "dependency-failure" || "${MODE}" == "lease-recovery" ) && -n "${ORION_STAGING_RECORD_ROOT:-}" ]]; then
     if [[ -n "${ORION_STAGING_EXPECTED_RECORD:-}" ]]; then
       rm -f -- "${ORION_STAGING_EXPECTED_RECORD}"
     fi
     rm -f -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}/retry-source-provenance.json"
     rm -f -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}/sse-source-provenance.json"
     rm -f -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}/recovery-source-provenance.json"
+    rm -f -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}/lease-source-provenance.json"
     if [[ -d "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}" ]]; then
       rmdir -- "${ORION_STAGING_RECORD_ROOT}/${RUN_ID}"
     fi
@@ -247,7 +248,7 @@ issue_token() {
     "${ROOT}/scripts/deploy/issue-token.py" \
       --secret-file "${WORK}/secrets/jwt-hmac" \
       --issuer "${issuer}" --audience "${audience}" \
-      --subject "${WORKER_ID}" --environment-id env01 --scope "${scope}" \
+      --subject "${ORION_STAGING_WORKER_ID:-${WORKER_ID}}" --environment-id env01 --scope "${scope}" \
       --ttl-seconds "${ttl}" --key-id orion2-current --output-fd 3 "${extra[@]}"
   )
 }
@@ -319,8 +320,9 @@ PY
 }
 
 run_client() {
-  local token="$1" ca="$2" log="$3" fd="${4:-3}" mode="${5:-${MODE}}" client_timeout=30
-  if [[ "${mode}" == "protocol" ]]; then
+  local token="$1" ca="$2" log="$3" fd="${4:-3}" mode="${5:-${MODE}}" client_timeout="${6:-30}"
+  [[ "${client_timeout}" =~ ^[0-9]+$ && "${client_timeout}" -ge 1 && "${client_timeout}" -le 120 ]] || fail "staging client timeout is invalid"
+  if [[ "${mode}" == "protocol" && "$#" -lt 6 ]]; then
     client_timeout=90
   fi
   CLIENT_RC=0
@@ -347,6 +349,7 @@ expect_reject() {
 create_task() {
   python3 - "${WORK}" "${LISTEN_IP}" "${LISTEN_PORT}" "${RUN_ID}" <<'PY'
 import json
+import os
 from pathlib import Path
 import re
 import socket
@@ -364,8 +367,8 @@ token = (work / "secrets" / "task-write.token").read_text(encoding="utf-8").stri
 headers = {
     "Host": "orion2.internal",
     "Authorization": f"Bearer {token}",
-    "X-Request-Id": f"req-create-{run_id}",
-    "Idempotency-Key": f"idem-{run_id}",
+    "X-Request-Id": os.environ["ORION_STAGING_REQUEST_ID"],
+    "Idempotency-Key": f"idem-{os.environ['ORION_STAGING_REQUEST_ID']}",
     "Content-Type": "application/json",
     "Content-Length": str(len(body)),
     "Connection": "close",
@@ -585,6 +588,154 @@ if [[ "${MODE}" == "dependency-failure" ]]; then
   fi
   check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
   printf 'staging worker dependency-failure smoke ok\n'
+  exit 0
+fi
+
+if [[ "${MODE}" == "lease-recovery" ]]; then
+  export ORION_STAGING_COMPLETION_GATE_FILE="${WORK}/complete-active"
+  export ORION_STAGING_STALE_LEASE_ID="stale-lease-${RUN_ID}"
+  export ORION_STAGING_REQUEST_ID="req-active-${RUN_ID}"
+  create_task
+  ACTIVE_ATTEMPT_ID="$(cat "${WORK}/attempt-id")"
+  export ORION_STAGING_WORKER_ID="${WORKER_ID}"
+  ORION_STAGING_RECONNECT_MAX=5 ORION_STAGING_RECONNECT_DELAY_MS=200 \
+    run_client "${WORK}/secrets/valid.token" "${WORK}/ca/ca.crt" \
+    "${WORK}/active-reconnect.log" 3 reconnect 120 &
+  CLIENT_PID=$!
+  ACTIVE_CLIENT_PID="${CLIENT_PID}"
+  ACTIVE_LEASE_ID=""
+  for _ in $(seq 1 200); do
+    ACTIVE_LEASE_ID="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+      psql -U orion2 -d "${STAGING_DB}" -tAc \
+      "SELECT (SELECT status || '|' || lease_id FROM dispatch_leases WHERE attempt_id = '${ACTIVE_ATTEMPT_ID}') || '|' || (SELECT count(*) FROM build_log_cursors WHERE attempt_id = '${ACTIVE_ATTEMPT_ID}')")"
+    [[ "${ACTIVE_LEASE_ID}" == claimed\|*\|1 || "${ACTIVE_LEASE_ID}" == acked\|*\|1 ]] && break
+    sleep 0.25
+  done
+  [[ "${ACTIVE_LEASE_ID}" == claimed\|*\|1 || "${ACTIVE_LEASE_ID}" == acked\|*\|1 ]] || fail "lease recovery did not claim and initialize the active attempt"
+  ACTIVE_LEASE_ID="${ACTIVE_LEASE_ID#*|}"
+  ACTIVE_LEASE_ID="${ACTIVE_LEASE_ID%|*}"
+  export ORION_STAGING_WORKER_ID="worker-expired-${RUN_ID}"
+  export ORION_STAGING_REQUEST_ID="req-expired-${RUN_ID}"
+  export ORION_STAGING_EXPIRED_COMPLETION_GATE_FILE="${WORK}/reject-expired"
+  export ORION_STAGING_REJECT_EXPIRED=1
+  issue_token expired-claim runner.connect https://orion2.internal/issuer orion.v1.server 300
+  create_task
+  EXPIRED_ATTEMPT_ID="$(cat "${WORK}/attempt-id")"
+  run_client "${WORK}/secrets/expired-claim.token" "${WORK}/ca/ca.crt" \
+    "${WORK}/expired-claim.log" 3 reconnect &
+  EXPIRED_CLIENT_PID=$!
+  CLIENT_PID="${EXPIRED_CLIENT_PID}"
+  EXPIRED_LEASE_ID=""
+  for _ in $(seq 1 200); do
+    EXPIRED_LEASE_ID="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+      psql -U orion2 -d "${STAGING_DB}" -tAc \
+      "SELECT (SELECT status || '|' || lease_id FROM dispatch_leases WHERE attempt_id = '${EXPIRED_ATTEMPT_ID}') || '|' || (SELECT count(*) FROM build_log_cursors WHERE attempt_id = '${EXPIRED_ATTEMPT_ID}')")"
+    [[ "${EXPIRED_LEASE_ID}" == claimed\|*\|1 || "${EXPIRED_LEASE_ID}" == acked\|*\|1 ]] && break
+    if ! kill -0 "${EXPIRED_CLIENT_PID}" >/dev/null 2>&1; then
+      wait "${EXPIRED_CLIENT_PID}" || true
+      print_reconnect_diagnostics "${WORK}/expired-claim.log"
+      check_log "${WORK}/secrets/expired-claim.token" "${WORK}/expired-claim.log"
+      check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
+      fail "lease recovery expiring client exited before claim"
+    fi
+    sleep 0.25
+  done
+  [[ "${EXPIRED_LEASE_ID}" == claimed\|*\|1 || "${EXPIRED_LEASE_ID}" == acked\|*\|1 ]] || fail "lease recovery did not claim and initialize the expiring attempt"
+  EXPIRED_LEASE_ID="${EXPIRED_LEASE_ID#*|}"
+  EXPIRED_LEASE_ID="${EXPIRED_LEASE_ID%|*}"
+  timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+    psql -U orion2 -d "${STAGING_DB}" -v ON_ERROR_STOP=1 -c \
+    "UPDATE dispatch_leases SET expires_at = now() - interval '1 second' WHERE lease_id = '${EXPIRED_LEASE_ID}'; \
+     INSERT INTO worker_sessions (session_id, environment_id, worker_id, hostname, credential_id, status, last_seen_at, connected_at) \
+     VALUES ('sess-fence-${RUN_ID}', 'env01', 'worker-fence', 'fixture-fence', 'credential-fence', 'connected', now(), now())" >/dev/null
+  for _ in $(seq 1 100); do
+    EXPIRED_STATE="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+      psql -U orion2 -d "${STAGING_DB}" -tAc \
+      "SELECT status FROM dispatch_leases WHERE lease_id = '${EXPIRED_LEASE_ID}'")"
+    [[ "${EXPIRED_STATE}" == "expired" ]] && break
+    sleep 0.1
+  done
+  [[ "${EXPIRED_STATE}" == "expired" ]] || fail "lease recovery did not expire the expiring attempt"
+  install -m 0600 /dev/null "${ORION_STAGING_EXPIRED_COMPLETION_GATE_FILE}"
+  expired_rejected=""
+  for _ in $(seq 1 200); do
+    if python3 - "${WORK}/expired-claim.log" <<'PY'
+from pathlib import Path
+import sys
+try:
+    text = Path(sys.argv[1]).read_text(encoding="utf-8")
+except OSError:
+    raise SystemExit(1)
+if "staging expired lease rejected" not in text:
+    raise SystemExit(1)
+PY
+    then
+      expired_rejected=1
+      break
+    fi
+    if ! kill -0 "${EXPIRED_CLIENT_PID}" >/dev/null 2>&1; then
+      wait "${EXPIRED_CLIENT_PID}" || true
+      print_reconnect_diagnostics "${WORK}/expired-claim.log"
+      check_log "${WORK}/secrets/expired-claim.token" "${WORK}/expired-claim.log"
+      fail "lease recovery expired completion was not rejected"
+    fi
+    sleep 0.1
+  done
+  [[ "${expired_rejected}" == "1" ]] || fail "lease recovery expired completion rejection timed out"
+  wait "${EXPIRED_CLIENT_PID}"
+  CLIENT_PID=""
+  unset ORION_STAGING_EXPIRED_COMPLETION_GATE_FILE ORION_STAGING_REJECT_EXPIRED
+  printf 'local staging lease: expired-worker=stale_lease no-partial-completion\n'
+  export ORION_STAGING_WORKER_ID="${WORKER_ID}"
+  export ORION_STAGING_SHUTDOWN_TIMEOUT_SECONDS=2
+  "${ROOT}/scripts/test-infra/with-local-staging-source.sh" \
+    --root "${ROOT}" --member scripts/deploy/local-staging-lease.py
+  "${ROOT}/scripts/deploy/local-staging-lease.py" restart \
+    --work "${WORK}" --run-id "${RUN_ID}" --database "${STAGING_DB}" \
+    --bucket "${STAGING_BUCKET}" --active-attempt "${ACTIVE_ATTEMPT_ID}" \
+    --active-lease "${ACTIVE_LEASE_ID}" --expired-attempt "${EXPIRED_ATTEMPT_ID}" \
+    --expired-lease "${EXPIRED_LEASE_ID}" --fence-session "sess-fence-${RUN_ID}" \
+    --server-pid "${UPSTREAM_PID}" --server-bin "${SERVER_BIN}" \
+    --s3-endpoint "${RUSTFS_ENDPOINT}" &
+  RESTART_PID=$!
+  wait "${RESTART_PID}"
+  [[ -f "${WORK}/replacement-server.pid" ]] || fail "lease recovery replacement pid is missing"
+  UPSTREAM_PID="$(cat "${WORK}/replacement-server.pid")"
+  "${ROOT}/scripts/deploy/local-staging-lease.py" verify-stale \
+    --work "${WORK}" --run-id "${RUN_ID}" --database "${STAGING_DB}" \
+    --bucket "${STAGING_BUCKET}" --active-attempt "${ACTIVE_ATTEMPT_ID}" \
+    --active-lease "${ACTIVE_LEASE_ID}" --expired-attempt "${EXPIRED_ATTEMPT_ID}" \
+    --expired-lease "${EXPIRED_LEASE_ID}" --fence-session "sess-fence-${RUN_ID}" \
+    --server-pid "${UPSTREAM_PID}" --server-bin "${SERVER_BIN}" \
+    --s3-endpoint "${RUSTFS_ENDPOINT}"
+  install -m 0600 /dev/null "${ORION_STAGING_COMPLETION_GATE_FILE}"
+  set +e
+  wait "${ACTIVE_CLIENT_PID}"
+  CLIENT_RC=$?
+  set -e
+  CLIENT_PID=""
+  [[ "${CLIENT_RC}" == "0" ]] || fail "lease recovery real WS client did not reconnect and complete"
+  python3 - "${WORK}/active-reconnect.log" <<'PY'
+from pathlib import Path
+import sys
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+assert "staging stale lease rejected" in text
+assert "staging-worker reconnect ok version=" in text
+PY
+  completed=""
+  for _ in $(seq 1 80); do
+    state="$(timeout 10 docker exec "orion2-${RUN_ID}-postgres-1" \
+      psql -U orion2 -d "${STAGING_DB}" -tAc \
+      "SELECT (SELECT status || '|' || (completed_at IS NOT NULL) FROM build_attempts WHERE attempt_id = '${ACTIVE_ATTEMPT_ID}') || '|' || (SELECT status || '|' || (completed_at IS NULL) FROM build_attempts WHERE attempt_id = '${EXPIRED_ATTEMPT_ID}') || '|' || (SELECT status FROM dispatch_leases WHERE lease_id = '${ACTIVE_LEASE_ID}') || '|' || (SELECT status FROM dispatch_leases WHERE lease_id = '${EXPIRED_LEASE_ID}') || '|' || (SELECT count(*) FROM dispatch_leases) || '|' || (SELECT status || '|' || latest_committed_sequence FROM build_log_cursors WHERE attempt_id = '${ACTIVE_ATTEMPT_ID}') || '|' || (SELECT count(*) FROM target_statuses WHERE attempt_id = '${ACTIVE_ATTEMPT_ID}' AND status = 'success')")"
+    [[ "${state}" == "succeeded|true|pending|true|released|expired|2|complete|1|1" || "${state}" == "succeeded|true|failed|true|released|expired|2|complete|1|1" ]] && completed=1 && break
+    sleep 0.25
+  done
+  [[ "${completed}" == "1" ]] || { printf 'lease recovery final state mismatch: %s\n' "${state:-unavailable}" >&2; fail "lease recovery final active/expired states are incorrect"; }
+  printf 'local staging lease: active=recovered-complete expired=incomplete lease-rows=2\n'
+  check_log "${WORK}/secrets/valid.token" "${WORK}/active-reconnect.log"
+  check_log "${WORK}/secrets/expired-claim.token" "${WORK}/expired-claim.log"
+  check_log "${WORK}/secrets/task-write.token" "${WORK}/server.log"
+  printf 'staging worker lease-recovery smoke ok\n'
   exit 0
 fi
 

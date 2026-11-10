@@ -301,3 +301,36 @@ scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh reconnect
 ```
 
 This is test-client recovery, not a production runner or a server TTL change.
+
+## Lease recovery after a server restart
+
+The `lease-recovery` smoke holds two acknowledged tasks with separate workers.
+It expires one lease while its original WebSocket remains connected and verifies
+that its `Complete` receives `stale_lease` without writing a chunk, manifest,
+target success or attempt completion. The other worker reconnects through the
+real TLS/WebSocket path after the server restarts. It sends a `Complete` with a
+well-formed but unknown lease ID, verifies `stale_lease`, then completes the
+replayed assignment normally. Both checks use existing worker connections, so
+testing a stale completion cannot create another dispatch lease.
+
+The restart helper uses the run-scoped database URL and storage credentials
+through protected file descriptors. It verifies that the dedicated advisory
+lock is released before the original listener stops and is reacquired by the
+replacement. The replacement fences the inserted stale session, replays only
+the unexpired lease, and leaves the expired attempt incomplete. The final
+database checks require exactly the original two lease rows, one recovered
+active completion, and no output or target success for the expired attempt.
+The helper source is SHA-256 verified and privately read back before execution;
+all Compose resources and source records are scoped to the same `RUN_ID` and
+removed on both success and failure.
+
+```bash
+export RUN_ID="prd-67-$(date -u +%Y%m%dt%H%M%Sz)"
+cargo build -p orion-server --bin orion-server
+export ORION_SERVER_BIN="${PWD}/target/debug/orion-server"
+scripts/test-infra/with-run.sh cargo test -p orion-test-support \
+  --test staging_worker prd67_ -- --ignored --test-threads=1
+```
+
+This is an isolated local staging drill. It does not contact a registry, a
+remote runner, GitHub or a production environment.

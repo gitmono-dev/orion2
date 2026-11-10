@@ -339,6 +339,57 @@ async fn websocket_register(
     close_ws(&mut socket).await
 }
 
+async fn reject_stale_completion(
+    config: &Config,
+    socket: &mut ClientSocket,
+    assignment: &(String, String, String, String),
+    lease_id: &str,
+    success_message: &'static str,
+) -> io::Result<()> {
+    let (task_id, attempt_id, _, _) = assignment;
+    send_ws(
+        socket,
+        WsMessage::Complete {
+            namespace: "orion.v1".to_owned(),
+            version: 1,
+            worker_id: config.worker_id.clone(),
+            task_id: task_id.clone(),
+            attempt_id: attempt_id.clone(),
+            lease_id: lease_id.to_owned(),
+            success: true,
+            exit_code: Some(0),
+        },
+    )
+    .await?;
+    for _ in 0..4 {
+        let frame = tokio::time::timeout(TIMEOUT, socket.next())
+            .await
+            .map_err(|_| fail("stale lease response timed out"))?
+            .ok_or_else(|| fail("stale lease connection closed"))?
+            .map_err(|_| fail("stale lease response failed"))?;
+        match frame {
+            Message::Text(text) if text.as_str() == "stale_lease" => {
+                println!("{success_message}");
+                return Ok(());
+            }
+            Message::Ping(_) | Message::Pong(_) => {}
+            Message::Text(text) if text.as_str() == "invalid_jwt" => {
+                return Err(fail("stale worker token rejected"));
+            }
+            Message::Text(text) if text.as_str() == "unavailable" => {
+                return Err(fail("stale worker service unavailable"));
+            }
+            Message::Text(text) if text.as_str() == "conflict" => {
+                return Err(fail("stale worker registration conflict"));
+            }
+            Message::Text(_) => return Err(fail("stale lease response was unexpected")),
+            Message::Close(_) => return Err(fail("stale lease connection closed")),
+            _ => return Err(fail("stale lease response frame is unsupported")),
+        }
+    }
+    Err(fail("stale lease was not rejected"))
+}
+
 fn decode_task(config: &Config, text: &str) -> io::Result<(String, String, String, String)> {
     let value = serde_json::from_str(text).map_err(|_| fail("staging task frame is not JSON"))?;
     let message = decode_ws_message(&value).map_err(|_| fail("staging task frame is invalid"))?;
@@ -559,6 +610,23 @@ async fn reconnect_with_limit(
     Err(fail("staging reconnect limit exceeded"))
 }
 
+async fn await_private_gate(variable: &str) -> io::Result<()> {
+    let Some(path) = std::env::var_os(variable) else {
+        return Ok(());
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let path = PathBuf::from(path);
+    for _ in 0..1600 {
+        if std::fs::symlink_metadata(&path).is_ok_and(|metadata| {
+            metadata.file_type().is_file() && metadata.permissions().mode() & 0o077 == 0
+        }) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Err(fail("staging private gate timed out"))
+}
+
 async fn websocket_reconnect(
     config: &Config,
     tls: Arc<ClientConfig>,
@@ -581,6 +649,18 @@ async fn websocket_reconnect(
         },
     )
     .await?;
+    await_private_gate("ORION_STAGING_EXPIRED_COMPLETION_GATE_FILE").await?;
+    if std::env::var_os("ORION_STAGING_REJECT_EXPIRED").is_some() {
+        reject_stale_completion(
+            config,
+            &mut socket,
+            &assignment,
+            &lease_id,
+            "staging expired lease rejected",
+        )
+        .await?;
+        return close_ws(&mut socket).await;
+    }
     let started = tokio::time::Instant::now();
     let deadline = started + Duration::from_secs(45);
     let mut next_heartbeat = started + Duration::from_secs(20);
@@ -598,6 +678,22 @@ async fn websocket_reconnect(
             None => {
                 if heartbeat(config, &mut socket).await.is_err() {
                     socket = reconnect_with_limit(config, tls.clone(), token, &assignment).await?;
+                    if let Some(stale_lease) = std::env::var_os("ORION_STAGING_STALE_LEASE_ID") {
+                        let stale_lease = stale_lease
+                            .into_string()
+                            .map_err(|_| fail("stale lease ID is invalid"))?;
+                        orion_contracts::ids::validate_id("stale_lease_id", &stale_lease)
+                            .map_err(|_| fail("stale lease ID is invalid"))?;
+                        reject_stale_completion(
+                            config,
+                            &mut socket,
+                            &assignment,
+                            &stale_lease,
+                            "staging stale lease rejected",
+                        )
+                        .await?;
+                    }
+                    await_private_gate("ORION_STAGING_COMPLETION_GATE_FILE").await?;
                     heartbeat(config, &mut socket).await?;
                 }
                 next_heartbeat += Duration::from_secs(20);
@@ -605,6 +701,22 @@ async fn websocket_reconnect(
             Some(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {}
             Some(Some(Ok(Message::Close(_)))) | Some(None) | Some(Some(Err(_))) => {
                 socket = reconnect_with_limit(config, tls.clone(), token, &assignment).await?;
+                if let Some(stale_lease) = std::env::var_os("ORION_STAGING_STALE_LEASE_ID") {
+                    let stale_lease = stale_lease
+                        .into_string()
+                        .map_err(|_| fail("stale lease ID is invalid"))?;
+                    orion_contracts::ids::validate_id("stale_lease_id", &stale_lease)
+                        .map_err(|_| fail("stale lease ID is invalid"))?;
+                    reject_stale_completion(
+                        config,
+                        &mut socket,
+                        &assignment,
+                        &stale_lease,
+                        "staging stale lease rejected",
+                    )
+                    .await?;
+                }
+                await_private_gate("ORION_STAGING_COMPLETION_GATE_FILE").await?;
                 heartbeat(config, &mut socket).await?;
             }
             Some(Some(Ok(Message::Text(text)))) => {

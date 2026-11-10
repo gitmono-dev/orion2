@@ -4,11 +4,11 @@ umask 077
 
 # A staging card supplies one new executable member to the verified tool set.
 case "${4:-}" in
-  scripts/deploy/local-staging-retry.py|scripts/deploy/local-staging-sse.py|scripts/deploy/local-staging-recovery.py) valid_member=1 ;;
+  scripts/deploy/local-staging-retry.py|scripts/deploy/local-staging-sse.py|scripts/deploy/local-staging-recovery.py|scripts/deploy/local-staging-lease.py) valid_member=1 ;;
   *) valid_member=0 ;;
 esac
 if [[ "$#" -ne 4 || "${1:-}" != "--root" || "${3:-}" != "--member" || "${valid_member}" != "1" ]]; then
-  printf 'usage: with-local-staging-source.sh --root ROOT --member scripts/deploy/local-staging-{retry,sse,recovery}.py\n' >&2
+  printf 'usage: with-local-staging-source.sh --root ROOT --member scripts/deploy/local-staging-{retry,sse,recovery,lease}.py\n' >&2
   exit 2
 fi
 ROOT="$2"
@@ -43,6 +43,9 @@ components = {
     ),
     "scripts/deploy/local-staging-recovery.py": (
         "staging-recovery-source", "orion2.local-staging-recovery-source.v1", "recovery-source-provenance.json",
+    ),
+    "scripts/deploy/local-staging-lease.py": (
+        "staging-lease-source", "orion2.local-staging-lease-source.v1", "lease-source-provenance.json",
     ),
 }
 component, schema, filename = components[member]

@@ -11,7 +11,7 @@ TOOL_ROOT="$2"
 EXPECTED_RECORD="$4"
 shift 5
 [[ "${RUN_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,47}$ ]] || { printf 'RUN_ID is required and must be valid\n' >&2; exit 2; }
-[[ "$#" -eq 1 && ( "$1" == secure || "$1" == protocol || "$1" == retry-targets || "$1" == sse || "$1" == dependency-failure || "$1" == reconnect || "$1" == recovery ) ]] || {
+[[ "$#" -eq 1 && ( "$1" == secure || "$1" == protocol || "$1" == retry-targets || "$1" == sse || "$1" == dependency-failure || "$1" == lease-recovery || "$1" == reconnect || "$1" == recovery ) ]] || {
   printf 'a single staging-worker smoke mode is required\n' >&2
   exit 2
 }

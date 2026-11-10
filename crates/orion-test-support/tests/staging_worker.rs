@@ -395,6 +395,49 @@ fn prd65_sse_resumes_three_history_pages_without_duplicates_or_gaps() {
 
 #[test]
 #[ignore = "requires test infrastructure"]
+fn prd67_restart_fences_replays_active_only_and_rejects_stale_completion() {
+    let _guard = SMOKE_LOCK.lock().expect("staging smoke lock");
+    let session = InfraSession::from_env().expect("test infra");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    let server = PathBuf::from(std::env::var("ORION_SERVER_BIN").expect("explicit server binary"));
+    let worker = PathBuf::from(env!("CARGO_BIN_EXE_staging-worker"));
+    assert!(executable(&server), "explicit server binary is invalid");
+    assert!(executable(&worker), "own staging-worker binary is invalid");
+    let record_root = root.join(".tmp/test-infra").join(session.run_id());
+    std::fs::create_dir_all(&record_root).expect("create run-scoped source record root");
+
+    let output = Command::new(root.join("scripts/deploy/staging-worker-smoke.sh"))
+        .arg("lease-recovery")
+        .env("ORION_SERVER_BIN", &server)
+        .env("ORION_STAGING_WORKER_BIN", &worker)
+        .env("ORION_STAGING_RECORD_ROOT", record_root)
+        .output()
+        .expect("run staging-worker lease-recovery smoke");
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "staging-worker lease-recovery smoke failed: {text}"
+    );
+    for expected in [
+        "staging-lease-source: sha256 verified and read back",
+        "local staging lease: stop released dedicated advisory lock",
+        "local staging lease: lock=reacquired session=fenced replay=active-only expired=not-replayed leases=2",
+        "local staging lease: expired-worker=stale_lease no-partial-completion",
+        "local staging lease: stale-worker=stale_lease no-partial-completion leases=2",
+        "staging worker lease-recovery smoke ok",
+    ] {
+        assert!(text.contains(expected), "missing {expected}");
+    }
+    assert!(!text.contains("Bearer "));
+    assert!(!text.contains(session.jwt_hmac_secret()));
+}
+
+#[test]
+#[ignore = "requires test infrastructure"]
 fn prd16_dependency_faults_recover_and_lock_loss_stops_without_forged_output() {
     let _guard = SMOKE_LOCK.lock().expect("staging smoke lock");
     let session = InfraSession::from_env().expect("test infra");

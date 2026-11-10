@@ -72,6 +72,7 @@ def _read_source(
             "scripts/deploy/local-staging-retry.py",
             "scripts/deploy/local-staging-sse.py",
             "scripts/deploy/local-staging-recovery.py",
+            "scripts/deploy/local-staging-lease.py",
         )
     ):
         _reject("invalid-staging-tool-member")
