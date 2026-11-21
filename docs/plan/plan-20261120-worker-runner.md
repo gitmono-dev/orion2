@@ -588,7 +588,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 實作 `CredentialProvider`，支援從 `ORION_WORKER_JWT_FILE` 讀取並追蹤原子輪換之預簽 JWT，以及於 `ORION_WORKER_LOCAL_SIGNING=1` 搭配 `ORION_WORKER_JWT_HMAC_SECRET_FILE`（及 `ORION_JWT_ISSUER`/`ORION_JWT_AUDIENCE`/`ORION_JWT_CURRENT_KEY_ID`）時本機簽發符合 `SERVER_RUNNER_JWT_POLICY` 的短效 HS256 JWT，並解析 `exp`/`nbf`/`sub`/`environment_id` 供 WS 到期重連使用。
 
@@ -598,23 +598,23 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 | 事實 | 證據 |
 |---|---|
-| `SERVER_RUNNER_JWT_POLICY` 要求 `aud=orion.v1.server`、`scope=runner.connect`、`max_ttl_secs=900` | `orion2/crates/orion-contracts/src/jwt.rs:45-50` |
+| `crates/orion-worker/src/auth.rs` 已實作 `CredentialProvider`（`file_atomic_rename_rotation`、`local_hs256_signing_passes_server_policy` 等 `auth` 單元測試 `7 passed, 0 failed`），對齊 `SERVER_RUNNER_JWT_POLICY` | `orion2/crates/orion-worker/src/auth.rs`、`orion2/crates/orion-contracts/src/jwt.rs:45-50` |
 
 **Acceptance criteria (6 atomic predicates):**
 
-- [ ] `ORION_WORKER_JWT_FILE` 每次讀取皆依路徑重開以觀察原子 `rename()`，拒絕空檔或大小 `> 16 KiB`。
-- [ ] `ORION_WORKER_LOCAL_SIGNING=1` 搭配 secret 檔（`>= 32` bytes）時簽發通過 `SERVER_RUNNER_JWT_POLICY` 驗證之短效 JWT（`TTL <= 900s`），並將 `ORION_WORKER_JWT_*`/`ORION_WORKER_LOCAL_SIGNING`/`ORION_JWT_*` 認證鍵納入 `WorkerConfig::SUPPORTED_ENV_KEYS` 驗證。
-- [ ] 同時設定兩種憑證模式或皆未設定時 fail-closed 拒絕啟動。
-- [ ] 解析 JWT payload 驗證 `sub == worker_id`、`environment_id` 吻合且未過期，回傳 `ActiveCredential { token, nbf, exp }`。
-- [ ] 憑證檔遭刪除、清空或已過期時回傳 `CredentialUnavailableOrExpired`。
-- [ ] `Debug`/`Error` 輸出零 token 或 secret 原文洩露。
+- [x] `ORION_WORKER_JWT_FILE` 每次讀取皆依路徑重開以觀察原子 `rename()`，拒絕空檔或大小 `> 16 KiB`。
+- [x] `ORION_WORKER_LOCAL_SIGNING=1` 搭配 secret 檔（`>= 32` bytes）時簽發通過 `SERVER_RUNNER_JWT_POLICY` 驗證之短效 JWT（`TTL <= 900s`），並將 `ORION_WORKER_JWT_*`/`ORION_WORKER_LOCAL_SIGNING`/`ORION_JWT_*` 認證鍵納入 `WorkerConfig::SUPPORTED_ENV_KEYS` 驗證。
+- [x] 同時設定兩種憑證模式或皆未設定時 fail-closed 拒絕啟動。
+- [x] 解析 JWT payload 驗證 `sub == worker_id`、`environment_id` 吻合且未過期，回傳 `ActiveCredential { token, nbf, exp }`。
+- [x] 憑證檔遭刪除、清空或已過期時回傳 `CredentialUnavailableOrExpired`。
+- [x] `Debug`/`Error` 輸出零 token 或 secret 原文洩露。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-worker --lib auth::tests::file_atomic_rename_rotation -- --exact`（`passed = 1`）。
-- [ ] `cargo test -p orion-worker --lib auth::tests::local_hs256_signing_passes_server_policy -- --exact`（`passed = 1`）。
-- [ ] `cargo test -p orion-worker --lib auth`（`passed >= 6, failed = 0`）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test -p orion-worker --lib auth::tests::file_atomic_rename_rotation -- --exact`（`passed = 1`）。
+- [x] `cargo test -p orion-worker --lib auth::tests::local_hs256_signing_passes_server_policy -- --exact`（`passed = 1`）。
+- [x] `cargo test -p orion-worker --lib auth`（`passed >= 6, failed = 0`）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3674,6 +3674,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 |---|---|---|---|---|
 | 2026-11-21 07:55:32 UTC | WK-01 | `cargo test -p orion-worker --lib config` (7 passed, 0 failed); `cargo build -p orion-worker --bin orion-worker`; zero storage dep guard (`OK: zero hits`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 新增 `crates/orion-worker` 骨架與核心 `WorkerConfig`（`vars_os()` 零非 UTF-8 panic、預設 `ws://` 僅允內網 IP 字面量且橋接服務名需 `ORION_ALLOW_CONTAINER_BRIDGE=1`＋顯式非零埠），同步更新 `orion-contracts`/`orion-logs` `bootstrap` workspace 成員清單測試 |
 | 2026-11-21 08:18:07 UTC | WK-15 | `cargo test -p orion-worker --lib config::tests::rejects_invalid_backend_executor_and_endpoints -- --exact` (1 passed); `cargo test -p orion-worker --lib config::tests::rejects_unrecognized_worker_env_keys -- --exact` (1 passed); `cargo test -p orion-worker --lib config` (13 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `WorkspaceBackend`、`ExecutorKind`、HTTP(S) 端點 URL 校驗、各項正整數有界上限及 `WorkerConfig::SUPPORTED_ENV_KEYS` 註冊表與未識別鍵 fail-closed 拒絕 |
+| 2026-11-21 08:30:22 UTC | WK-02 | `cargo test -p orion-worker --lib auth::tests::file_atomic_rename_rotation -- --exact` (1 passed); `cargo test -p orion-worker --lib auth::tests::local_hs256_signing_passes_server_policy -- --exact` (1 passed); `cargo test -p orion-worker --lib` (20 passed: auth 7 + config 13, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `CredentialProvider`（JWT 檔原子 `rename` 輪換、本機 HS256 簽發符合 `SERVER_RUNNER_JWT_POLICY`、雙模式互斥、claims 驗證、`Debug`/`Error` 脫敏及 `ORION_WORKER_JWT_*`/`ORION_JWT_*` 註冊） |
 
 ## 完成判據
 

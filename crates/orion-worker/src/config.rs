@@ -4,6 +4,7 @@ use std::fmt;
 use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
 
+use orion_contracts::SERVER_RUNNER_JWT_POLICY;
 use orion_contracts::ids::validate_id;
 use thiserror::Error;
 use url::{Host, Url};
@@ -13,6 +14,8 @@ pub const DEFAULT_CACHE_ROOT: &str = "/var/cache/orion-worker";
 pub const DEFAULT_SCORPIO_STORE_ROOT: &str = "/var/lib/scorpiofs/store";
 pub const DEFAULT_SCORPIO_ENDPOINT: &str = "http://scorpiofs:2725";
 pub const DEFAULT_BUCK2_AGENT_URL: &str = "http://buck2:2730";
+pub const DEFAULT_JWT_TTL_SECS: u64 = 300;
+pub const MAX_JWT_TTL_SECS: u64 = 900;
 
 pub const DEFAULT_HEARTBEAT_INTERVAL_SECS: u64 = 5;
 pub const MAX_HEARTBEAT_INTERVAL_SECS: u64 = 60;
@@ -113,7 +116,12 @@ pub struct WorkerConfig {
     pub upload_artifacts: bool,
     pub limits: WorkerLimits,
     pub jwt_file: Option<PathBuf>,
+    pub local_signing: bool,
     pub jwt_hmac_secret_file: Option<PathBuf>,
+    pub jwt_ttl_secs: u64,
+    pub jwt_issuer: String,
+    pub jwt_audience: String,
+    pub jwt_current_key_id: Option<String>,
     pub ca_file: Option<PathBuf>,
 }
 
@@ -143,10 +151,15 @@ impl fmt::Debug for WorkerConfig {
             .field("upload_artifacts", &self.upload_artifacts)
             .field("limits", &self.limits)
             .field("jwt_file", &self.jwt_file.as_ref().map(|_| "[REDACTED]"))
+            .field("local_signing", &self.local_signing)
             .field(
                 "jwt_hmac_secret_file",
                 &self.jwt_hmac_secret_file.as_ref().map(|_| "[REDACTED]"),
             )
+            .field("jwt_ttl_secs", &self.jwt_ttl_secs)
+            .field("jwt_issuer", &self.jwt_issuer)
+            .field("jwt_audience", &self.jwt_audience)
+            .field("jwt_current_key_id", &self.jwt_current_key_id)
             .field("ca_file", &self.ca_file.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
@@ -156,6 +169,9 @@ impl WorkerConfig {
     /// Authoritative registry of all supported worker configuration environment keys.
     pub const SUPPORTED_ENV_KEYS: &'static [&'static str] = &[
         "ORION_ALLOW_CONTAINER_BRIDGE",
+        "ORION_JWT_ISSUER",
+        "ORION_JWT_AUDIENCE",
+        "ORION_JWT_CURRENT_KEY_ID",
         "ORION_WORKER_SERVER_WS_URL",
         "ORION_WORKER_ID",
         "ORION_WORKER_ENVIRONMENT_ID",
@@ -180,13 +196,16 @@ impl WorkerConfig {
         "ORION_WORKER_OUTPUT_MAX_BYTES",
         "ORION_WORKER_MIN_FREE_SPACE_BYTES",
         "ORION_WORKER_JWT_FILE",
+        "ORION_WORKER_LOCAL_SIGNING",
         "ORION_WORKER_JWT_HMAC_SECRET_FILE",
+        "ORION_WORKER_JWT_TTL_SECS",
         "ORION_WORKER_CA_FILE",
     ];
 
     pub fn validate_env_keys(env: &BTreeMap<String, String>) -> Result<(), ConfigError> {
         for key in env.keys() {
-            if key.starts_with("ORION_WORKER_") && !Self::SUPPORTED_ENV_KEYS.contains(&key.as_str())
+            if (key.starts_with("ORION_WORKER_") || key.starts_with("ORION_JWT_"))
+                && !Self::SUPPORTED_ENV_KEYS.contains(&key.as_str())
             {
                 return Err(ConfigError::UnrecognizedEnvKey(key.clone()));
             }
@@ -362,9 +381,43 @@ impl WorkerConfig {
         };
 
         let jwt_file = optional_credential_path(env, "ORION_WORKER_JWT_FILE")?;
+        let local_signing = parse_bool_flag(env, "ORION_WORKER_LOCAL_SIGNING", false)?;
         let jwt_hmac_secret_file =
             optional_credential_path(env, "ORION_WORKER_JWT_HMAC_SECRET_FILE")?;
+        let jwt_ttl_secs = parse_bounded_u64(
+            env,
+            "ORION_WORKER_JWT_TTL_SECS",
+            DEFAULT_JWT_TTL_SECS,
+            1,
+            MAX_JWT_TTL_SECS,
+        )?;
+        let jwt_issuer =
+            parse_optional_non_empty_string(env, "ORION_JWT_ISSUER", SERVER_RUNNER_JWT_POLICY.iss)?;
+        let jwt_audience = parse_optional_non_empty_string(
+            env,
+            "ORION_JWT_AUDIENCE",
+            SERVER_RUNNER_JWT_POLICY.aud,
+        )?;
+        let jwt_current_key_id = match env.get("ORION_JWT_CURRENT_KEY_ID") {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                validate_id("ORION_JWT_CURRENT_KEY_ID", trimmed).map_err(|err| {
+                    ConfigError::InvalidValue {
+                        key: "ORION_JWT_CURRENT_KEY_ID".to_owned(),
+                        reason: err.error.message,
+                    }
+                })?;
+                Some(trimmed.to_owned())
+            }
+            None => None,
+        };
         let ca_file = optional_credential_path(env, "ORION_WORKER_CA_FILE")?;
+
+        validate_credential_mode(
+            jwt_file.is_some(),
+            local_signing,
+            jwt_hmac_secret_file.is_some(),
+        )?;
 
         Ok(Self {
             server_ws_url,
@@ -384,9 +437,34 @@ impl WorkerConfig {
             upload_artifacts,
             limits,
             jwt_file,
+            local_signing,
             jwt_hmac_secret_file,
+            jwt_ttl_secs,
+            jwt_issuer,
+            jwt_audience,
+            jwt_current_key_id,
             ca_file,
         })
+    }
+}
+
+fn validate_credential_mode(
+    has_jwt_file: bool,
+    local_signing: bool,
+    has_secret_file: bool,
+) -> Result<(), ConfigError> {
+    match (has_jwt_file, local_signing, has_secret_file) {
+        (true, false, false) | (false, true, true) => Ok(()),
+        (true, true, _) | (true, _, true) => Err(ConfigError::InvalidValue {
+            key: "ORION_WORKER_JWT_FILE".to_owned(),
+            reason: "cannot configure both JWT file mode and local signing mode".to_owned(),
+        }),
+        (false, true, false) => Err(ConfigError::MissingEnv("ORION_WORKER_JWT_HMAC_SECRET_FILE")),
+        (false, false, true) => Err(ConfigError::InvalidValue {
+            key: "ORION_WORKER_JWT_HMAC_SECRET_FILE".to_owned(),
+            reason: "requires ORION_WORKER_LOCAL_SIGNING=1".to_owned(),
+        }),
+        (false, false, false) => Err(ConfigError::MissingEnv("ORION_WORKER_JWT_FILE")),
     }
 }
 
@@ -550,6 +628,24 @@ fn required_non_empty(
     Ok(value)
 }
 
+fn parse_optional_non_empty_string(
+    env: &BTreeMap<String, String>,
+    key: &'static str,
+    default: &str,
+) -> Result<String, ConfigError> {
+    let Some(raw) = env.get(key) else {
+        return Ok(default.to_owned());
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(ConfigError::InvalidValue {
+            key: key.to_owned(),
+            reason: "must not be empty when set".to_owned(),
+        });
+    }
+    Ok(trimmed.to_owned())
+}
+
 fn optional_credential_path(
     env: &BTreeMap<String, String>,
     key: &'static str,
@@ -557,11 +653,7 @@ fn optional_credential_path(
     let Some(raw) = env.get(key) else {
         return Ok(None);
     };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    let path = parse_root_path(trimmed, key)?;
+    let path = parse_root_path(raw.trim(), key)?;
     Ok(Some(path))
 }
 
@@ -738,6 +830,10 @@ mod tests {
             ("ORION_WORKER_ID".to_owned(), "worker-01".to_owned()),
             ("ORION_WORKER_ENVIRONMENT_ID".to_owned(), "env01".to_owned()),
             ("ORION_WORKER_HOSTNAME".to_owned(), "node-01".to_owned()),
+            (
+                "ORION_WORKER_JWT_FILE".to_owned(),
+                "/run/secrets/worker.jwt".to_owned(),
+            ),
         ])
     }
 
@@ -874,30 +970,42 @@ mod tests {
 
     #[test]
     fn debug_output_redacts_credential_paths() {
-        let mut env = base_env();
-        env.insert(
+        let mut file_env = base_env();
+        file_env.insert(
             "ORION_WORKER_JWT_FILE".to_owned(),
             "/run/secrets/worker-jwt-super-secret.jwt".to_owned(),
         );
-        env.insert(
-            "ORION_WORKER_JWT_HMAC_SECRET_FILE".to_owned(),
-            "/run/secrets/hmac-key-top-secret.key".to_owned(),
-        );
-        env.insert(
+        file_env.insert(
             "ORION_WORKER_CA_FILE".to_owned(),
             "/run/secrets/internal-ca-cert.pem".to_owned(),
         );
-        env.insert(
+        file_env.insert(
             "ORION_WORKER_MEGA2_TOKEN_FILE".to_owned(),
             "/run/secrets/mega2-token-secret.txt".to_owned(),
         );
-        let cfg = WorkerConfig::from_env_map(&env).expect("valid config with secret paths");
-        let rendered = format!("{cfg:?}");
-        assert!(!rendered.contains("worker-jwt-super-secret.jwt"));
-        assert!(!rendered.contains("hmac-key-top-secret.key"));
-        assert!(!rendered.contains("internal-ca-cert.pem"));
-        assert!(!rendered.contains("mega2-token-secret.txt"));
-        assert!(rendered.contains("[REDACTED]"));
+        let cfg_file = WorkerConfig::from_env_map(&file_env).expect("valid file mode config");
+        let rendered_file = format!("{cfg_file:?}");
+        assert!(!rendered_file.contains("worker-jwt-super-secret.jwt"));
+        assert!(!rendered_file.contains("internal-ca-cert.pem"));
+        assert!(!rendered_file.contains("mega2-token-secret.txt"));
+        assert!(rendered_file.contains("[REDACTED]"));
+
+        let mut local_env = base_env();
+        local_env.remove("ORION_WORKER_JWT_FILE");
+        local_env.insert("ORION_WORKER_LOCAL_SIGNING".to_owned(), "1".to_owned());
+        local_env.insert(
+            "ORION_WORKER_JWT_HMAC_SECRET_FILE".to_owned(),
+            "/run/secrets/hmac-key-top-secret.key".to_owned(),
+        );
+        local_env.insert(
+            "ORION_WORKER_CA_FILE".to_owned(),
+            "/run/secrets/internal-ca-cert.pem".to_owned(),
+        );
+        let cfg_local = WorkerConfig::from_env_map(&local_env).expect("valid local signing config");
+        let rendered_local = format!("{cfg_local:?}");
+        assert!(!rendered_local.contains("hmac-key-top-secret.key"));
+        assert!(!rendered_local.contains("internal-ca-cert.pem"));
+        assert!(rendered_local.contains("[REDACTED]"));
     }
 
     #[test]
