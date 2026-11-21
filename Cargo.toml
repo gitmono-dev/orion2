@@ -6,6 +6,7 @@ members = [
     "crates/orion-logs",
     "crates/orion-server",
     "crates/orion-test-support",
+    "crates/orion-worker",
 ]
 
 [workspace.package]

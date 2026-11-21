@@ -99,7 +99,8 @@ fn cargo_metadata_lists_workspace_packages() {
             "orion-db",
             "orion-logs",
             "orion-server",
-            "orion-test-support"
+            "orion-test-support",
+            "orion-worker",
         ]
     );
     assert_workspace_server_dependencies(&read(&root.join("Cargo.toml")));

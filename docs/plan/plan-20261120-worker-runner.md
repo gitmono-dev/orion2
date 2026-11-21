@@ -447,7 +447,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion2` workspace 新增 `crates/orion-worker`（庫 + `orion-worker` 二進位，於 `Cargo.toml` 一次宣告本計劃所需之非 DB/S3 基礎依賴以固定後續卡之 `Cargo.lock`），並實作 `WorkerConfig::from_env()` 之伺服器 WS URL、身份識別碼、三大根目錄絕對路徑校驗與 `Debug` 脫敏。
 
@@ -457,22 +457,22 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 | 事實 | 證據 |
 |---|---|
-| `orion2/Cargo.toml` 尚無 `crates/orion-worker` 成員 | `orion2/Cargo.toml:3-9` |
+| `orion2/Cargo.toml` 已納入 `crates/orion-worker`，核心 `WorkerConfig` 單元測試 `7 passed, 0 failed`（原基線 `Cargo.toml:3-9` 尚無該成員） | `orion2/Cargo.toml:3-10`、`orion2/crates/orion-worker/src/config.rs` |
 
 **Acceptance criteria (6 atomic predicates):**
 
-- [ ] 根 `Cargo.toml` 納入 `crates/orion-worker` 並可編譯產出 `orion-worker` 二進位。
-- [ ] `crates/orion-worker/Cargo.toml` 不依賴 `orion-db`、`orion-logs` 或 `sqlx`（`GC-WK-01`）。
-- [ ] `WorkerConfig::from_env()` 校驗 `ORION_WORKER_SERVER_WS_URL` 僅允許 `wss://` 或測試內網 `ws://` 且路徑必為 `/v1/workers`。
-- [ ] `WorkerConfig::from_env()` 以 `orion_contracts::ids::validate_id` 驗證 `worker_id`、`environment_id` 與 `hostname`。
-- [ ] `WorkerConfig::from_env()` 校驗 `work_root`、`cache_root` 與 `scorpio_store_root` 皆為不含 `..` 且不指向 `/` 之絕對路徑。
-- [ ] `WorkerConfig` 的 `Debug` 實作對憑證路徑欄位脫敏（輸出不含明文憑證路徑內容）。
+- [x] 根 `Cargo.toml` 納入 `crates/orion-worker` 並可編譯產出 `orion-worker` 二進位。
+- [x] `crates/orion-worker/Cargo.toml` 不依賴 `orion-db`、`orion-logs` 或 `sqlx`（`GC-WK-01`）。
+- [x] `WorkerConfig::from_env()` 校驗 `ORION_WORKER_SERVER_WS_URL` 僅允許 `wss://` 或測試內網 `ws://` 且路徑必為 `/v1/workers`。
+- [x] `WorkerConfig::from_env()` 以 `orion_contracts::ids::validate_id` 驗證 `worker_id`、`environment_id` 與 `hostname`。
+- [x] `WorkerConfig::from_env()` 校驗 `work_root`、`cache_root` 與 `scorpio_store_root` 皆為不含 `..` 且不指向 `/` 之絕對路徑。
+- [x] `WorkerConfig` 的 `Debug` 實作對憑證路徑欄位脫敏（輸出不含明文憑證路徑內容）。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-worker --lib config`（`passed >= 6, failed = 0`）。
-- [ ] `cargo build -p orion-worker --bin orion-worker` 退出碼 0。
-- [ ] 零控制面儲存依賴守衛：
+- [x] `cargo test -p orion-worker --lib config`（`passed >= 6, failed = 0`）。
+- [x] `cargo build -p orion-worker --bin orion-worker` 退出碼 0。
+- [x] 零控制面儲存依賴守衛：
   ```bash
   if rg -n "orion-db|orion-logs|sqlx" crates/orion-worker/Cargo.toml; then
     echo "FAIL: forbidden control-plane storage dependency in orion-worker"; exit 1
@@ -482,7 +482,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
     echo "OK: zero hits"
   fi
   ```
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` 退出碼 0。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` 退出碼 0。
 
 **Full-suite trigger:** `T-1: 修改 workspace Cargo.toml（刷新 Cargo.lock）`
 
@@ -3672,6 +3672,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 
 | 時間 | 任務 | 命令或 CI | 结果 | 備註 |
 |---|---|---|---|---|
+| 2026-11-21 07:55:32 UTC | WK-01 | `cargo test -p orion-worker --lib config` (7 passed, 0 failed); `cargo build -p orion-worker --bin orion-worker`; zero storage dep guard (`OK: zero hits`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 新增 `crates/orion-worker` 骨架與核心 `WorkerConfig`（`vars_os()` 零非 UTF-8 panic、預設 `ws://` 僅允內網 IP 字面量且橋接服務名需 `ORION_ALLOW_CONTAINER_BRIDGE=1`＋顯式非零埠），同步更新 `orion-contracts`/`orion-logs` `bootstrap` workspace 成員清單測試 |
 
 ## 完成判據
 

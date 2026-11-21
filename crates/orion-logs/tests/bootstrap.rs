@@ -142,7 +142,8 @@ fn cargo_metadata_lists_orion_logs_without_mega() {
             "orion-db",
             "orion-logs",
             "orion-server",
-            "orion-test-support"
+            "orion-test-support",
+            "orion-worker",
         ]
     );
     let workspace = fs::read_to_string(root.join("Cargo.toml")).expect("workspace Cargo.toml");
