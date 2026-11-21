@@ -522,7 +522,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 補齊 `WorkerConfig::from_env()` / `from_env_map()` 的運行模式與端點校驗：`workspace_backend`（`scorpiofs` 預設／`libra`）、`executor`（`buck2` 預設／`fake`）、`scorpiofs` 與 `buck2-agent` 內網 HTTP(S) 端點 URL 校驗、逾時／分片／容量上限正整數校驗，並於 `config.rs` 匯出權威環境變數註冊表 `SUPPORTED_ENV_KEYS` 且對任何未識別 `ORION_WORKER_*` 鍵名 fail-closed 拒絕。
 
@@ -532,23 +532,23 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 | 事實 | 證據 |
 |---|---|
-| 本計劃拆出 `WK-15` 以確保 `WK-01` 與本卡逐獨立謂詞均符合 `G-03`；設定範例須依權威註冊表驗證 | `ADR-WK-01`、`ADR-WK-06`、`WK-01` |
+| `crates/orion-worker/src/config.rs` 已實作後端／執行器／端點 URL／上限校驗與 `WorkerConfig::SUPPORTED_ENV_KEYS`（`config` 單元測試 `13 passed, 0 failed`） | `orion2/crates/orion-worker/src/config.rs`、`ADR-WK-01`、`ADR-WK-06`、`WK-01` |
 
 **Acceptance criteria (6 atomic predicates):**
 
-- [ ] `ORION_WORKER_WORKSPACE_BACKEND` 僅接受 `scorpiofs`（預設）或 `libra`，未知值 fail-closed。
-- [ ] `ORION_WORKER_EXECUTOR` 僅接受 `buck2`（預設）或 `fake`，未知值 fail-closed。
-- [ ] `ORION_WORKER_SCORPIO_ENDPOINT`（預設 `http://scorpiofs:2725`）校驗為無 userinfo／query／fragment 之合法 HTTP(S) URL。
-- [ ] `ORION_WORKER_BUCK2_AGENT_URL`（預設 `http://buck2:2730`）校驗為無 userinfo／query／fragment 之合法 HTTP(S) URL。
-- [ ] 各項逾時、分片大小、輸出上限與最小剩餘空間參數均校驗為合法正整數（拒絕 0、負值或超界）。
-- [ ] 匯出權威常數 `WorkerConfig::SUPPORTED_ENV_KEYS` 涵蓋全部設定與後續註冊鍵，且 `from_env_map()`／`validate_env_keys()` 對任何未識別 `ORION_WORKER_*` 鍵名 fail-closed 拒絕。
+- [x] `ORION_WORKER_WORKSPACE_BACKEND` 僅接受 `scorpiofs`（預設）或 `libra`，未知值 fail-closed。
+- [x] `ORION_WORKER_EXECUTOR` 僅接受 `buck2`（預設）或 `fake`，未知值 fail-closed。
+- [x] `ORION_WORKER_SCORPIO_ENDPOINT`（預設 `http://scorpiofs:2725`）校驗為無 userinfo／query／fragment 之合法 HTTP(S) URL。
+- [x] `ORION_WORKER_BUCK2_AGENT_URL`（預設 `http://buck2:2730`）校驗為無 userinfo／query／fragment 之合法 HTTP(S) URL。
+- [x] 各項逾時、分片大小、輸出上限與最小剩餘空間參數均校驗為合法正整數（拒絕 0、負值或超界）。
+- [x] 匯出權威常數 `WorkerConfig::SUPPORTED_ENV_KEYS` 涵蓋全部設定與後續註冊鍵，且 `from_env_map()`／`validate_env_keys()` 對任何未識別 `ORION_WORKER_*` 鍵名 fail-closed 拒絕。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-worker --lib config::tests::rejects_invalid_backend_executor_and_endpoints -- --exact`（`passed = 1`）。
-- [ ] `cargo test -p orion-worker --lib config::tests::rejects_unrecognized_worker_env_keys -- --exact`（`passed = 1`）。
-- [ ] `cargo test -p orion-worker --lib config`（`passed >= 12, failed = 0`）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test -p orion-worker --lib config::tests::rejects_invalid_backend_executor_and_endpoints -- --exact`（`passed = 1`）。
+- [x] `cargo test -p orion-worker --lib config::tests::rejects_unrecognized_worker_env_keys -- --exact`（`passed = 1`）。
+- [x] `cargo test -p orion-worker --lib config`（`passed >= 12, failed = 0`）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3673,6 +3673,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 時間 | 任務 | 命令或 CI | 结果 | 備註 |
 |---|---|---|---|---|
 | 2026-11-21 07:55:32 UTC | WK-01 | `cargo test -p orion-worker --lib config` (7 passed, 0 failed); `cargo build -p orion-worker --bin orion-worker`; zero storage dep guard (`OK: zero hits`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 新增 `crates/orion-worker` 骨架與核心 `WorkerConfig`（`vars_os()` 零非 UTF-8 panic、預設 `ws://` 僅允內網 IP 字面量且橋接服務名需 `ORION_ALLOW_CONTAINER_BRIDGE=1`＋顯式非零埠），同步更新 `orion-contracts`/`orion-logs` `bootstrap` workspace 成員清單測試 |
+| 2026-11-21 08:18:07 UTC | WK-15 | `cargo test -p orion-worker --lib config::tests::rejects_invalid_backend_executor_and_endpoints -- --exact` (1 passed); `cargo test -p orion-worker --lib config::tests::rejects_unrecognized_worker_env_keys -- --exact` (1 passed); `cargo test -p orion-worker --lib config` (13 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `WorkspaceBackend`、`ExecutorKind`、HTTP(S) 端點 URL 校驗、各項正整數有界上限及 `WorkerConfig::SUPPORTED_ENV_KEYS` 註冊表與未識別鍵 fail-closed 拒絕 |
 
 ## 完成判據
 
