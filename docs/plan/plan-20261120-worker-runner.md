@@ -654,7 +654,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 實作對接 `orion-server` `GET /v1/workers` 的 WebSocket 客戶端（支援 TLS `wss://` 與 Compose 測試內網 `ws://`），正確區分伺服器純文字錯誤碼幀與 JSON `WsMessage` 幀，實作 `Register`、`Heartbeat`、協議 Ping/Pong、有界指數退避重連與抵達 `renewal_deadline` 時主動斷開舊 WS 以新 token 重連。
 
@@ -664,23 +664,23 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 | 事實 | 證據 |
 |---|---|
-| 伺服器僅在 WS 升級時驗證 `JwtClaims`，升級後以純文字幀送出 `invalid_jwt`/`conflict`/`stale_lease`/`unavailable` | `orion2/crates/orion-server/src/ws.rs:284-285,318-347,932-940` |
+| `crates/orion-worker/src/{ws,tls}.rs` 已實作 Rustls `wss://`（含自訂 CA 雙向驗證測試）＋內網 IP 核驗 `ws://`、64 KiB 幀/訊息限制、6 種純文字錯誤碼與 JSON 雙解碼、Ping/Pong、Heartbeat、`start_managed` 自動退避重連＋`invalid_jwt` 重載憑證、非丟棄 `ActiveManagedSession` watch、亞秒精度與不受滿佇列阻塞之 `renewal_deadline` <=100ms 關閉柵欄（`ws_session` `10 passed, 0 failed`） | `orion2/crates/orion-worker/src/{ws,tls}.rs`、`orion2/crates/orion-worker/tests/ws_session.rs`、`orion2/crates/orion-server/src/ws.rs:284-285,318-347,932-940` |
 
 **Acceptance criteria (6 atomic predicates):**
 
-- [ ] 支援 Rustls `wss://`（可選自訂 CA PEM）與 Compose 測試內網 `ws://`，限制單幀與訊息 `<= 64 KiB`。
-- [ ] 每次連線注入最新 `ActiveCredential` Bearer header 與新 `X-Request-Id`，升級後 5s 內送出通過 `WsMessage::validate()` 之 `Register` 幀。
-- [ ] 入站文字幀先精確比對 6 種伺服器純文字錯誤碼（`invalid_jwt`/`conflict`/`stale_lease`/`unavailable`/`not_found`/`invalid_request`）轉為 `IncomingFrame::ServerError(code)`，其餘以 `orion_contracts::decode_ws_message` 解碼。
-- [ ] 週期發送 `Heartbeat` 並回應協議 `Ping`。
-- [ ] 遇 `conflict`、`unavailable`、HTTP `401`、`invalid_jwt`（先重載憑證）或斷線時執行帶 jitter 的有界指數退避重連。
-- [ ] 抵達 `renewal_deadline = exp - renewal_margin` 時立即柵欄業務幀、於 `<= 100ms` 內關閉舊 WS 並通知協調層重連。
+- [x] 支援 Rustls `wss://`（可選自訂 CA PEM）與 Compose 測試內網 `ws://`，限制單幀與訊息 `<= 64 KiB`。
+- [x] 每次連線注入最新 `ActiveCredential` Bearer header 與新 `X-Request-Id`，升級後 5s 內送出通過 `WsMessage::validate()` 之 `Register` 幀。
+- [x] 入站文字幀先精確比對 6 種伺服器純文字錯誤碼（`invalid_jwt`/`conflict`/`stale_lease`/`unavailable`/`not_found`/`invalid_request`）轉為 `IncomingFrame::ServerError(code)`，其餘以 `orion_contracts::decode_ws_message` 解碼。
+- [x] 週期發送 `Heartbeat` 並回應協議 `Ping`。
+- [x] 遇 `conflict`、`unavailable`、HTTP `401`、`invalid_jwt`（先重載憑證）或斷線時執行帶 jitter 的有界指數退避重連。
+- [x] 抵達 `renewal_deadline = exp - renewal_margin` 時立即柵欄業務幀、於 `<= 100ms` 內關閉舊 WS 並通知協調層重連。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-worker --test ws_session ws_plaintext_error_codes_and_register_conflict -- --exact`（`passed = 1`）。
-- [ ] `cargo test -p orion-worker --test ws_session ws_deadline_closes_old_socket_and_reconnects -- --exact`（`passed = 1`）。
-- [ ] `cargo test -p orion-worker --test ws_session`（`passed >= 6, failed = 0`）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test -p orion-worker --test ws_session ws_plaintext_error_codes_and_register_conflict -- --exact`（`passed = 1`）。
+- [x] `cargo test -p orion-worker --test ws_session ws_deadline_closes_old_socket_and_reconnects -- --exact`（`passed = 1`）。
+- [x] `cargo test -p orion-worker --test ws_session`（`passed >= 6, failed = 0`）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3675,6 +3675,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-21 07:55:32 UTC | WK-01 | `cargo test -p orion-worker --lib config` (7 passed, 0 failed); `cargo build -p orion-worker --bin orion-worker`; zero storage dep guard (`OK: zero hits`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 新增 `crates/orion-worker` 骨架與核心 `WorkerConfig`（`vars_os()` 零非 UTF-8 panic、預設 `ws://` 僅允內網 IP 字面量且橋接服務名需 `ORION_ALLOW_CONTAINER_BRIDGE=1`＋顯式非零埠），同步更新 `orion-contracts`/`orion-logs` `bootstrap` workspace 成員清單測試 |
 | 2026-11-21 08:18:07 UTC | WK-15 | `cargo test -p orion-worker --lib config::tests::rejects_invalid_backend_executor_and_endpoints -- --exact` (1 passed); `cargo test -p orion-worker --lib config::tests::rejects_unrecognized_worker_env_keys -- --exact` (1 passed); `cargo test -p orion-worker --lib config` (13 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `WorkspaceBackend`、`ExecutorKind`、HTTP(S) 端點 URL 校驗、各項正整數有界上限及 `WorkerConfig::SUPPORTED_ENV_KEYS` 註冊表與未識別鍵 fail-closed 拒絕 |
 | 2026-11-21 08:30:22 UTC | WK-02 | `cargo test -p orion-worker --lib auth::tests::file_atomic_rename_rotation -- --exact` (1 passed); `cargo test -p orion-worker --lib auth::tests::local_hs256_signing_passes_server_policy -- --exact` (1 passed); `cargo test -p orion-worker --lib` (20 passed: auth 7 + config 13, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `CredentialProvider`（JWT 檔原子 `rename` 輪換、本機 HS256 簽發符合 `SERVER_RUNNER_JWT_POLICY`、雙模式互斥、claims 驗證、`Debug`/`Error` 脫敏及 `ORION_WORKER_JWT_*`/`ORION_JWT_*` 註冊） |
+| 2026-11-21 09:51:58 UTC | WK-03 | `cargo test -p orion-worker --test ws_session ws_plaintext_error_codes_and_register_conflict -- --exact` (1 passed); `cargo test -p orion-worker --test ws_session ws_deadline_closes_old_socket_and_reconnects -- --exact` (1 passed); `cargo test -p orion-worker --test ws_session` (10 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `WsClient`/`start_managed`/`ActiveManagedSession`/`tls.rs`（真實 `wss://` 自訂 CA 握手與拒絕、`ws://` 內網 IP 核驗、64 KiB 幀限、6 種純文字錯誤碼與 JSON 雙解碼、Heartbeat/Ping-Pong、`conflict`/`unavailable`/`invalid_jwt`/HTTP 401 自動退避重連＋憑證重載、滿載佇列不阻塞錯誤/期限重連且透過 `watch` 暴露新連線 handle、亞秒精度 `renewal_deadline` `>= deadline && <= 100ms` 關閉柵欄） |
 
 ## 完成判據
 
