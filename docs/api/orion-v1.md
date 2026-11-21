@@ -68,7 +68,19 @@ runner scope is `runner.connect`. `TEST_JWT_POLICY` remains audience
 `ReadyResponse` fields: `namespace`, `version`, `status`; `status` is `ready`
 or `unavailable` and is used for the loopback 200 and 503 responses.
 
-`TaskGetResponse` fields: `namespace`, `version`, `task_id`, `attempt_id`, `status`, `targets`, `created_at`, `updated_at`.
+`TaskGetResponse` fields: `namespace`, `version`, `task_id`, `attempt_id`, `status`, `targets`, `source` (optional `TaskSourceRef`, omitted when absent), `created_at`, `updated_at`.
+
+`TaskSourceRef` fields (`#[serde(deny_unknown_fields)]`, optional on `TaskCreateRequest`, `TaskGetResponse`, and `WsMessage::Task` with `#[serde(default, skip_serializing_if = "Option::is_none")]`):
+- `repo_path`: JSON Schema enforces `minLength=1`, `maxLength=512`, `pattern=^/[A-Za-z0-9._/-]{0,511}$`; runtime `validate()` additionally rejects `..` traversal (as well as `\`, `\0`, whitespace, `@`, `?`, `#`).
+- `commit_sha`: JSON Schema & runtime enforce `pattern=^([0-9a-f]{40}|[0-9a-f]{64})$` (40-char SHA-1 or 64-char SHA-256 lowercase hex).
+- `cl_link` (optional): JSON Schema enforces `minLength=1`, `maxLength=128`, `pattern=^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; runtime `validate_id` additionally rejects `..`.
+- `ref_name` (optional): JSON Schema enforces `minLength=1`, `maxLength=256`, `pattern=^[^-\s\\][^\s\\]{0,255}$`; runtime `validate()` additionally enforces UTF-8 byte length `<= 256` (JSON Schema `maxLength` counts Unicode code points), rejects `..` traversal, rejects `\u{FEFF}` (matching ECMAScript `\s`), and rejects all control characters.
+
+Rollout note (`INT-05` -> `INT-07`): until `INT-06` (`0003_source_binding.sql`) and `INT-07` wire database persistence and WebSocket dispatch, `orion-server` `POST /v1/tasks` fails closed with `400 invalid_request` whenever a non-empty `source` is provided rather than silently dropping it.
+
+`#[serde(deny_unknown_fields)]` lockstep compatibility matrix:
+- When `source` is `None`, the `"source"` key is omitted on serialization, preserving 100% wire compatibility with clients and fixtures that do not send `source`.
+- Within the `orion2` workspace, `orion-server` and all worker implementations share `orion-contracts` and upgrade in lockstep; any unupgraded WS peer encountering a frame containing `"source"` fails decoding cleanly and closes its connection without crashing.
 
 `RetryRequest` fields: `namespace`, `version`.
 

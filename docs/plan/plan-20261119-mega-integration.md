@@ -731,7 +731,7 @@ Phase 5 (隔離橋接雙模式三倉聯調、單一存活生命週期煙霧＋E2
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion-contracts` 凍結 `TaskSourceRef` 欄位與校驗規則（對齊 `plan-20261120-worker-runner.md` `WK-06`/`WK-07`），並以 `#[serde(default, skip_serializing_if = "Option::is_none")]` 加入 `TaskCreateRequest`、`TaskGetResponse` 及 `WsMessage::Task`，同步 OpenAPI 3.1 / JSON Schema snapshots 與正負向 wire fixtures。
 
@@ -746,21 +746,21 @@ Phase 5 (隔離橋接雙模式三倉聯調、單一存活生命週期煙霧＋E2
 
 **Acceptance criteria (6 atomic predicates + ER-06 doc gate):**
 
-- [ ] 凍結並實作 `TaskSourceRef`（`repo_path` `^/[A-Za-z0-9._/-]{0,511}$` 禁 `..`/`\`/`\0`/空白/`@`/`?`/`#`；`commit_sha` 40/64 小寫 hex；`cl_link: Option<String>` 過 `validate_id`；`ref_name: Option<String>` 1..=256 bytes 禁空白/`..`/`\`/控制字元且不以 `-` 開頭；`#[serde(deny_unknown_fields)]`）。
-- [ ] 將 `source: Option<TaskSourceRef>`（`#[serde(default, skip_serializing_if = "Option::is_none")]`）加入 `TaskCreateRequest`、`TaskGetResponse` 與 `WsMessage::Task`。
-- [ ] `source = None` 時序列化結果完全省略 `"source"` 鍵，維持舊無 `source` 線格式 100% 相容。
-- [ ] 同步更新 `crates/orion-contracts/snapshots/openapi-orion-v1.json` 與對應 JSON Schema snapshots 並通過 `schema_snapshot`。
-- [ ] 新增正例 wire fixtures（`source = None` 與 `source = Some(...)`）並通過 `wire_fixtures`。
-- [ ] 新增負例拒絕 fixtures（非法 `repo_path`、`commit_sha`、`ref_name` 與未知欄位）並通過 `rejection_cases`。
-- [ ] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 同步更新 `orion2/docs/api/orion-v1.md` 記錄 `TaskSourceRef` 與 `deny_unknown_fields` 鎖步升級相容矩陣。
+- [x] 凍結並實作 `TaskSourceRef`（`repo_path` `^/[A-Za-z0-9._/-]{0,511}$` 禁 `..`/`\`/`\0`/空白/`@`/`?`/`#`；`commit_sha` 40/64 小寫 hex；`cl_link: Option<String>` 過 `validate_id`；`ref_name: Option<String>` 1..=256 bytes 禁空白/`..`/`\`/控制字元且不以 `-` 開頭；`#[serde(deny_unknown_fields)]`）。
+- [x] 將 `source: Option<TaskSourceRef>`（`#[serde(default, skip_serializing_if = "Option::is_none")]`）加入 `TaskCreateRequest`、`TaskGetResponse` 與 `WsMessage::Task`。
+- [x] `source = None` 時序列化結果完全省略 `"source"` 鍵，維持舊無 `source` 線格式 100% 相容。
+- [x] 同步更新 `crates/orion-contracts/snapshots/openapi-orion-v1.json` 與對應 JSON Schema snapshots 並通過 `schema_snapshot`。
+- [x] 新增正例 wire fixtures（`source = None` 與 `source = Some(...)`）並通過 `wire_fixtures`。
+- [x] 新增負例拒絕 fixtures（非法 `repo_path`、`commit_sha`、`ref_name` 與未知欄位）並通過 `rejection_cases`。
+- [x] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 同步更新 `orion2/docs/api/orion-v1.md` 記錄 `TaskSourceRef` 與 `deny_unknown_fields` 鎖步升級相容矩陣。
 
 **Verification:**
 
-- [ ] `cargo test --manifest-path Cargo.toml -p orion-contracts --test wire_fixtures`（`passed >= 1, failed = 0`）。
-- [ ] `cargo test --manifest-path Cargo.toml -p orion-contracts --test schema_snapshot`（`passed >= 1, failed = 0`）。
-- [ ] `cargo test --manifest-path Cargo.toml -p orion-contracts --test rejection_cases`（`passed >= 1, failed = 0`）。
-- [ ] `cargo test --manifest-path Cargo.toml --workspace && cargo build --manifest-path Cargo.toml --workspace --tests` 退出碼 0（命中 `T-1`）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --manifest-path Cargo.toml --all --check && cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test --manifest-path Cargo.toml -p orion-contracts --test wire_fixtures`（`passed >= 1, failed = 0`）。
+- [x] `cargo test --manifest-path Cargo.toml -p orion-contracts --test schema_snapshot`（`passed >= 1, failed = 0`）。
+- [x] `cargo test --manifest-path Cargo.toml -p orion-contracts --test rejection_cases`（`passed >= 1, failed = 0`）。
+- [x] `cargo test --manifest-path Cargo.toml --workspace && cargo build --manifest-path Cargo.toml --workspace --tests` 退出碼 0（命中 `T-1`）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --manifest-path Cargo.toml --all --check && cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `T-1: 變更共享 crate `orion-contracts` 公開型別`
 
@@ -4007,6 +4007,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 
 | 時間 | 任務 | 命令或 CI | 結果 | 備註 |
 |---|---|---|---|---|
+| 2026-11-21 10:03:35 UTC | INT-05 | `cargo test -p orion-contracts --test wire_fixtures` (5 passed); `--test schema_snapshot` (7 passed); `--test rejection_cases` (15 passed); `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 凍結並實作 `TaskSourceRef`、`source: Option<TaskSourceRef>` 於 `TaskCreateRequest`/`TaskGetResponse`/`WsMessage::Task`（`None` 省略鍵值）、更新 OpenAPI/JSON Schema snapshots、正負向 fixtures 與 `docs/api/orion-v1.md`（為 `DEP-WK-01` 6 卡之第 1 卡） |
 
 ## 完成判據
 

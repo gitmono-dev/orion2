@@ -97,6 +97,7 @@ fn create_request(suffix: &str, environment_id: &str) -> (TaskCreateRequest, Str
             version: 1,
             environment_id: environment_id.to_owned(),
             targets: vec!["//app:server".to_owned()],
+            source: None,
         },
         format!("req-{suffix}"),
         format!("idem-{suffix}"),
@@ -411,6 +412,7 @@ async fn create_inserts_task_attempt_and_audit() {
         version: 1,
         environment_id: environment_id.clone(),
         targets: vec!["//app:server".to_owned()],
+        source: None,
     };
     let body = serde_json::to_string(&create).expect("request JSON");
     let headers = format!(
@@ -490,6 +492,7 @@ async fn create_rejects_oversized_body_without_inserting_task() {
         version: 1,
         environment_id,
         targets: vec!["//app:server".to_owned()],
+        source: None,
     };
     let body = format!(
         "{}{}",

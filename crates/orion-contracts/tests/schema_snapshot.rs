@@ -6,7 +6,7 @@ use orion_contracts::{
     ErrorEnvelope, HealthResponse, INVENTORY, ImageObjectKey, JwtClaims, LogManifest,
     LogManifestObjectKey, LogObjectKey, ReadyResponse, RetryRequest, RetryResponse, SseEvent,
     TargetStatusItem, TargetStatusListResponse, TaskCreateRequest, TaskCreateResponse,
-    TaskGetResponse, WsMessage, openapi_v1, snapshot_path,
+    TaskGetResponse, TaskSourceRef, WsMessage, openapi_v1, snapshot_path,
 };
 use serde_json::Value;
 
@@ -38,6 +38,10 @@ fn assert_snapshot(name: &str, value: Value) {
 
 #[test]
 fn json_schema_snapshots_match_generated_types() {
+    assert_snapshot(
+        "schema.http.task-source-ref.json",
+        schema_for::<TaskSourceRef>(),
+    );
     assert_snapshot(
         "schema.http.task-create-request.json",
         schema_for::<TaskCreateRequest>(),
@@ -102,11 +106,40 @@ fn http_dto_schema_field_sets_match_adr() {
         &["namespace", "status", "version"],
     );
     assert_fields(
+        "schema.http.task-source-ref.json",
+        &["cl_link", "commit_sha", "ref_name", "repo_path"],
+    );
+    let source_schema: Value = serde_json::from_str(
+        &fs::read_to_string(snapshot_path("schema.http.task-source-ref.json"))
+            .expect("read task-source-ref schema"),
+    )
+    .expect("parse task-source-ref schema");
+    let props = source_schema["properties"]
+        .as_object()
+        .expect("task-source-ref properties");
+    assert_eq!(props["repo_path"]["minLength"], 1);
+    assert_eq!(props["repo_path"]["maxLength"], 512);
+    assert_eq!(props["repo_path"]["pattern"], r"^/[A-Za-z0-9._/-]{0,511}$");
+    assert_eq!(
+        props["commit_sha"]["pattern"],
+        r"^([0-9a-f]{40}|[0-9a-f]{64})$"
+    );
+    assert_eq!(props["cl_link"]["minLength"], 1);
+    assert_eq!(props["cl_link"]["maxLength"], 128);
+    assert_eq!(
+        props["cl_link"]["pattern"],
+        r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    );
+    assert_eq!(props["ref_name"]["minLength"], 1);
+    assert_eq!(props["ref_name"]["maxLength"], 256);
+    assert_eq!(props["ref_name"]["pattern"], r"^[^-\s\\][^\s\\]{0,255}$");
+    assert_fields(
         "schema.http.task-get-response.json",
         &[
             "attempt_id",
             "created_at",
             "namespace",
+            "source",
             "status",
             "targets",
             "task_id",

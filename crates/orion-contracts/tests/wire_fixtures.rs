@@ -4,8 +4,8 @@ mod support;
 use orion_contracts::{
     ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogManifest, LogManifestObjectKey,
     LogObjectKey, ReadyResponse, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, TEST_JWT_POLICY,
-    TaskCreateRequest, TaskCreateResponse, decode_sse_event, decode_ws_message, encode_sse_event,
-    parse_resume_cursor,
+    TaskCreateRequest, TaskCreateResponse, TaskGetResponse, WsMessage, decode_sse_event,
+    decode_ws_message, encode_sse_event, parse_resume_cursor,
 };
 use serde_json::Value;
 
@@ -150,4 +150,73 @@ fn sse_resume_success_cursor_parses() {
     let value: Value = fixture_json("sse/resume.success.json");
     let cursor = value["cursor"].as_str().expect("cursor");
     assert_eq!(parse_resume_cursor(cursor).expect("resume"), 3);
+}
+
+#[test]
+fn task_source_ref_roundtrips_and_omits_source_key_when_none() {
+    // 1. Legacy fixtures without `source` remain 100% compatible and omit `"source"` on serialize.
+    let create_none: TaskCreateRequest = fixture_value("http/task.create.success.json");
+    create_none.validate().expect("create without source");
+    assert!(create_none.source.is_none());
+    let create_none_val = serde_json::to_value(&create_none).expect("encode create none");
+    assert!(
+        !create_none_val
+            .as_object()
+            .expect("obj")
+            .contains_key("source"),
+        "source=None must omit 'source' key in TaskCreateRequest"
+    );
+
+    let ws_none_val = fixture_json("ws/task.success.json");
+    let ws_none = decode_ws_message(&ws_none_val).expect("ws task without source");
+    assert!(matches!(ws_none, WsMessage::Task { source: None, .. }));
+    let ws_none_enc = serde_json::to_value(&ws_none).expect("encode ws task none");
+    assert!(
+        !ws_none_enc.as_object().expect("obj").contains_key("source"),
+        "source=None must omit 'source' key in WsMessage::Task"
+    );
+
+    let get_none = TaskGetResponse {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        task_id: "task01".to_owned(),
+        attempt_id: "att01".to_owned(),
+        status: "accepted".to_owned(),
+        targets: vec!["//app:server".to_owned()],
+        source: None,
+        created_at: "2026-11-21T00:00:00Z".to_owned(),
+        updated_at: "2026-11-21T00:00:01Z".to_owned(),
+    };
+    get_none.validate().expect("get without source");
+    let get_none_val = serde_json::to_value(&get_none).expect("encode get none");
+    assert!(
+        !get_none_val
+            .as_object()
+            .expect("obj")
+            .contains_key("source"),
+        "source=None must omit 'source' key in TaskGetResponse"
+    );
+
+    // 2. Positive fixtures with `source = Some(...)` validate and roundtrip cleanly.
+    let create_some: TaskCreateRequest = fixture_value("http/task.create.with-source.success.json");
+    create_some.validate().expect("create with source");
+    let src = create_some.source.as_ref().expect("source present");
+    assert_eq!(src.repo_path, "/project/orion2");
+    assert_eq!(src.commit_sha.len(), 40);
+    assert_eq!(src.cl_link.as_deref(), Some("cl01"));
+    assert_eq!(src.ref_name.as_deref(), Some("refs/heads/main"));
+
+    let get_some: TaskGetResponse = fixture_value("http/task.get.with-source.success.json");
+    get_some.validate().expect("get with source (64-char sha)");
+    assert_eq!(get_some.source.as_ref().expect("src").commit_sha.len(), 64);
+
+    let ws_some_val = fixture_json("ws/task.with-source.success.json");
+    let ws_some = decode_ws_message(&ws_some_val).expect("ws task with source");
+    assert!(matches!(
+        ws_some,
+        WsMessage::Task {
+            source: Some(_),
+            ..
+        }
+    ));
 }

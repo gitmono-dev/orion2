@@ -1,0 +1,10 @@
+{
+  "namespace": "orion.v1",
+  "version": 1,
+  "environment_id": "env01",
+  "targets": ["//app:server"],
+  "source": {
+    "repo_path": "/project/orion2",
+    "commit_sha": "0123456789ABCDEF0123456789ABCDEF01234567"
+  }
+}

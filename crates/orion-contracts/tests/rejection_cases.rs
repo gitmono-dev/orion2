@@ -243,3 +243,125 @@ fn encode_sse_event_writes_id_event_data_frame() {
     let err = decode_sse_event(&zero).expect_err("zero");
     assert_eq!(err.code(), ErrorEnvelope::INVALID_REQUEST);
 }
+
+#[test]
+fn rejects_invalid_task_source_ref_fixtures_and_edge_cases() {
+    // Rejection fixtures
+    let bad_repo: TaskCreateRequest =
+        fixture_value("http/task.create.rejection.invalid-repo-path.json");
+    assert_eq!(
+        bad_repo.validate().expect_err("bad repo_path").code(),
+        ErrorEnvelope::INVALID_REQUEST
+    );
+
+    let bad_sha: TaskCreateRequest =
+        fixture_value("http/task.create.rejection.invalid-commit-sha.json");
+    assert_eq!(
+        bad_sha.validate().expect_err("uppercase sha").code(),
+        ErrorEnvelope::INVALID_REQUEST
+    );
+
+    let bad_ref: TaskCreateRequest =
+        fixture_value("http/task.create.rejection.invalid-ref-name.json");
+    assert_eq!(
+        bad_ref.validate().expect_err("leading dash ref").code(),
+        ErrorEnvelope::INVALID_REQUEST
+    );
+
+    let unknown_field = fixture_json("http/task.create.rejection.unknown-source-field.json");
+    assert!(
+        serde_json::from_value::<TaskCreateRequest>(unknown_field).is_err(),
+        "deny_unknown_fields must reject unknown keys in TaskSourceRef"
+    );
+
+    // Additional edge cases on repo_path, commit_sha, cl_link, ref_name, and WsMessage::Task
+    use orion_contracts::TaskSourceRef;
+    let valid_sha40 = "a".repeat(40);
+    let valid_root = TaskSourceRef {
+        repo_path: "/".to_owned(),
+        commit_sha: valid_sha40.clone(),
+        cl_link: None,
+        ref_name: None,
+    };
+    valid_root.validate().expect("root '/' repo_path is valid");
+
+    for bad_path in [
+        "",
+        "relative/path",
+        "/foo/../bar",
+        "/foo\\bar",
+        "/foo bar",
+        "/foo@bar",
+        "/foo?bar",
+        "/foo#bar",
+        "/foo\0bar",
+        &format!("/{}", "a".repeat(512)),
+    ] {
+        let s = TaskSourceRef {
+            repo_path: bad_path.to_owned(),
+            commit_sha: valid_sha40.clone(),
+            cl_link: None,
+            ref_name: None,
+        };
+        assert_eq!(
+            s.validate().expect_err(bad_path).code(),
+            ErrorEnvelope::INVALID_REQUEST
+        );
+    }
+
+    for bad_commit in ["", "abc", &"a".repeat(39), &"a".repeat(41), &"g".repeat(40)] {
+        let s = TaskSourceRef {
+            repo_path: "/repo".to_owned(),
+            commit_sha: bad_commit.to_owned(),
+            cl_link: None,
+            ref_name: None,
+        };
+        assert_eq!(
+            s.validate().expect_err(bad_commit).code(),
+            ErrorEnvelope::INVALID_REQUEST
+        );
+    }
+
+    for bad_ref_name in [
+        "",
+        "-flag",
+        "refs/heads/a..b",
+        "refs/heads/a\\b",
+        "refs/heads/a b",
+        "refs/heads/a\nb",
+        "refs/heads/\u{FEFF}main",
+        &"r".repeat(257),
+    ] {
+        let s = TaskSourceRef {
+            repo_path: "/repo".to_owned(),
+            commit_sha: valid_sha40.clone(),
+            cl_link: None,
+            ref_name: Some(bad_ref_name.to_owned()),
+        };
+        assert_eq!(
+            s.validate().expect_err(bad_ref_name).code(),
+            ErrorEnvelope::INVALID_REQUEST
+        );
+    }
+
+    let bad_cl = TaskSourceRef {
+        repo_path: "/repo".to_owned(),
+        commit_sha: valid_sha40.clone(),
+        cl_link: Some("../bad".to_owned()),
+        ref_name: None,
+    };
+    assert_eq!(
+        bad_cl.validate().expect_err("bad cl_link").code(),
+        ErrorEnvelope::INVALID_REQUEST
+    );
+
+    // WsMessage::Task with invalid source is rejected by decode_ws_message
+    let mut bad_ws = fixture_json("ws/task.with-source.success.json");
+    bad_ws["source"]["commit_sha"] = Value::String("not-hex".to_owned());
+    assert_eq!(
+        decode_ws_message(&bad_ws)
+            .expect_err("ws bad source")
+            .code(),
+        ErrorEnvelope::INVALID_REQUEST
+    );
+}

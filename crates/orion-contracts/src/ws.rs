@@ -2,6 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ErrorEnvelope, Result};
+use crate::http::TaskSourceRef;
 use crate::ids::validate_id;
 use crate::schema::{SchemaVersion, validate_schema_version};
 use crate::sse::validate_sequence;
@@ -31,6 +32,8 @@ pub enum WsMessage {
         attempt_id: String,
         lease_id: String,
         targets: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<TaskSourceRef>,
     },
     Ack {
         namespace: String,
@@ -142,6 +145,7 @@ impl WsMessage {
                 attempt_id,
                 lease_id,
                 targets,
+                source,
                 ..
             } => {
                 validate_id("worker_id", worker_id)?;
@@ -154,6 +158,9 @@ impl WsMessage {
                         ErrorEnvelope::INVALID_REQUEST,
                         "task targets must not be empty",
                     ));
+                }
+                if let Some(source) = source {
+                    source.validate()?;
                 }
             }
             Self::Ack {

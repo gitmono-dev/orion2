@@ -2,11 +2,56 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ErrorEnvelope, Result};
-use crate::ids::{validate_id, validate_target};
+use crate::ids::{
+    validate_commit_sha, validate_id, validate_ref_name, validate_repo_path, validate_target,
+};
 use crate::schema::{
     ORION_V1_NAMESPACE, ORION_V1_SCHEMA_VERSION, SchemaVersion, schema_version,
     validate_schema_version,
 };
+
+/// Frozen source coordinate bound to a task (`orion.v1`).
+///
+/// Runtime `validate()` additionally enforces UTF-8 byte length `<= 256` on `ref_name`,
+/// forbids `..` traversal in `repo_path`/`cl_link`/`ref_name`, and forbids whitespace,
+/// control characters, `\\`, or a leading `-` in `ref_name`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSourceRef {
+    #[schemars(
+        length(min = 1, max = 512),
+        regex(pattern = r"^/[A-Za-z0-9._/-]{0,511}$")
+    )]
+    pub repo_path: String,
+    #[schemars(regex(pattern = r"^([0-9a-f]{40}|[0-9a-f]{64})$"))]
+    pub commit_sha: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        length(min = 1, max = 128),
+        regex(pattern = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+    )]
+    pub cl_link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        length(min = 1, max = 256),
+        regex(pattern = r"^[^-\s\\][^\s\\]{0,255}$")
+    )]
+    pub ref_name: Option<String>,
+}
+
+impl TaskSourceRef {
+    pub fn validate(&self) -> Result<()> {
+        validate_repo_path(&self.repo_path)?;
+        validate_commit_sha(&self.commit_sha)?;
+        if let Some(cl_link) = &self.cl_link {
+            validate_id("cl_link", cl_link)?;
+        }
+        if let Some(ref_name) = &self.ref_name {
+            validate_ref_name(ref_name)?;
+        }
+        Ok(())
+    }
+}
 
 /// `POST /v1/tasks` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -17,6 +62,8 @@ pub struct TaskCreateRequest {
     pub environment_id: String,
     #[schemars(length(min = 1))]
     pub targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<TaskSourceRef>,
 }
 
 impl TaskCreateRequest {
@@ -26,6 +73,7 @@ impl TaskCreateRequest {
             version: ORION_V1_SCHEMA_VERSION,
             environment_id: "env01".to_owned(),
             targets: vec!["//app:server".to_owned()],
+            source: None,
         }
     }
 
@@ -43,6 +91,9 @@ impl TaskCreateRequest {
         }
         for target in &self.targets {
             validate_target(target)?;
+        }
+        if let Some(source) = &self.source {
+            source.validate()?;
         }
         Ok(())
     }
@@ -185,6 +236,8 @@ pub struct TaskGetResponse {
     pub attempt_id: String,
     pub status: String,
     pub targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<TaskSourceRef>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -208,6 +261,9 @@ impl TaskGetResponse {
         }
         for target in &self.targets {
             validate_target(target)?;
+        }
+        if let Some(source) = &self.source {
+            source.validate()?;
         }
         require_timestamp("created_at", &self.created_at)?;
         require_timestamp("updated_at", &self.updated_at)?;

@@ -4,6 +4,7 @@ use crate::error::ErrorEnvelope;
 use crate::http::{
     HealthResponse, ReadyResponse, RetryRequest, RetryResponse, TargetStatusItem,
     TargetStatusListResponse, TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
+    TaskSourceRef,
 };
 use crate::jwt::JwtClaims;
 use crate::object_key::{ImageObjectKey, LogManifest, LogManifestObjectKey, LogObjectKey};
@@ -12,6 +13,41 @@ use crate::ws::WsMessage;
 
 fn schema_for<T: schemars::JsonSchema>() -> Value {
     serde_json::to_value(schemars::schema_for!(T)).expect("json schema value")
+}
+
+fn rewrite_task_source_refs(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::String(reference)) = map.get_mut("$ref")
+                && reference == "#/definitions/TaskSourceRef"
+            {
+                *reference = "#/components/schemas/TaskSourceRef".to_owned();
+            }
+            for child in map.values_mut() {
+                rewrite_task_source_refs(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                rewrite_task_source_refs(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn schema_with_task_source_ref<T: schemars::JsonSchema>() -> Value {
+    let mut schema = schema_for::<T>();
+    rewrite_task_source_refs(&mut schema);
+    if let Some(defs) = schema.get_mut("definitions").and_then(Value::as_object_mut) {
+        defs.remove("TaskSourceRef");
+        if defs.is_empty()
+            && let Some(root) = schema.as_object_mut()
+        {
+            root.remove("definitions");
+        }
+    }
+    schema
 }
 
 fn target_status_list_schema() -> Value {
@@ -257,17 +293,18 @@ pub fn openapi_v1() -> Value {
                 }
             },
             "schemas": {
-                "TaskCreateRequest": schema_for::<TaskCreateRequest>(),
+                "TaskSourceRef": schema_for::<TaskSourceRef>(),
+                "TaskCreateRequest": schema_with_task_source_ref::<TaskCreateRequest>(),
                 "TaskCreateResponse": schema_for::<TaskCreateResponse>(),
                 "HealthResponse": schema_for::<HealthResponse>(),
                 "ReadyResponse": schema_for::<ReadyResponse>(),
-                "TaskGetResponse": schema_for::<TaskGetResponse>(),
+                "TaskGetResponse": schema_with_task_source_ref::<TaskGetResponse>(),
                 "RetryRequest": schema_for::<RetryRequest>(),
                 "RetryResponse": schema_for::<RetryResponse>(),
                 "TargetStatusListResponse": target_status_list_schema(),
                 "TargetStatusItem": schema_for::<TargetStatusItem>(),
                 "ErrorEnvelope": schema_for::<ErrorEnvelope>(),
-                "WsMessage": schema_for::<WsMessage>(),
+                "WsMessage": schema_with_task_source_ref::<WsMessage>(),
                 "SseEvent": schema_for::<SseEvent>(),
                 "JwtClaims": schema_for::<JwtClaims>(),
                 "LogObjectKey": schema_for::<LogObjectKey>(),

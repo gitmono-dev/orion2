@@ -1,0 +1,16 @@
+{
+  "namespace": "orion.v1",
+  "version": 1,
+  "task_id": "task01",
+  "attempt_id": "att01",
+  "status": "accepted",
+  "targets": ["//app:server"],
+  "source": {
+    "repo_path": "/project/orion2",
+    "commit_sha": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "cl_link": "cl01",
+    "ref_name": "refs/heads/main"
+  },
+  "created_at": "2026-11-21T00:00:00Z",
+  "updated_at": "2026-11-21T00:00:01Z"
+}

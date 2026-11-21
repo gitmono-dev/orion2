@@ -72,6 +72,7 @@ impl Generator {
             version: ORION_V1_SCHEMA_VERSION,
             environment_id: environment_id.clone(),
             targets: vec![format!("//app:{}", self.token(run_id, "tgt"))],
+            source: None,
         };
         let ws_register = WsMessage::Register {
             namespace: ORION_V1_NAMESPACE.to_owned(),

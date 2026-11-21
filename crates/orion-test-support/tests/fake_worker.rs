@@ -225,6 +225,7 @@ fn run_seeded_session(seed: u64) -> Vec<FakeWorkerEvent> {
         attempt_id: "att01".to_owned(),
         lease_id: "lease01".to_owned(),
         targets: vec!["//app:server".to_owned()],
+        source: None,
     };
     let ack = WsMessage::Ack {
         namespace: ORION_V1_NAMESPACE.to_owned(),

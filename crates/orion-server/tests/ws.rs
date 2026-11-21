@@ -698,6 +698,7 @@ async fn create_and_retry_dispatch_to_connected_worker() {
         version: 1,
         environment_id: environment_id.clone(),
         targets: vec!["//app:created".to_owned()],
+        source: None,
     };
     let response = post(
         address,

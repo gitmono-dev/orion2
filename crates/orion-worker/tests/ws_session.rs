@@ -166,6 +166,7 @@ fn decode_all_six_plaintext_error_codes_and_json_frames() {
         attempt_id: "att-01".to_owned(),
         lease_id: "lease-01".to_owned(),
         targets: vec!["//smoke:ok".to_owned()],
+        source: None,
     };
     let json = serde_json::to_string(&task).expect("json");
     assert_eq!(
@@ -252,6 +253,7 @@ async fn ws_plaintext_error_codes_and_register_conflict() {
                     attempt_id: "att-02".to_owned(),
                     lease_id: "lease-02".to_owned(),
                     targets: vec!["//smoke:ok".to_owned()],
+                    source: None,
                 };
                 let _ = socket
                     .send(Message::Text(
@@ -567,6 +569,7 @@ async fn ws_full_managed_queue_reconnects_on_server_error_and_exposes_new_handle
                         attempt_id: format!("att-{i}"),
                         lease_id: format!("lease-{i}"),
                         targets: vec!["//smoke:ok".to_owned()],
+                        source: None,
                     })
                     .expect("json")
                 };
