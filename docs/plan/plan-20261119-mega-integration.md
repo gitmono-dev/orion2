@@ -935,7 +935,7 @@ Phase 5 (隔離橋接雙模式三倉聯調、單一存活生命週期煙霧＋E2
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 消除 `orion-db` 既有行鎖反序隱患（`leases.rs` 鎖 `dispatch_leases -> build_attempts` 而 `target_status.rs` 鎖 `build_attempts -> dispatch_leases`），在全部事務路徑統一鎖偏序 **`environments < worker_sessions < tasks < build_attempts < dispatch_leases < build_log_cursors`**，並實作原子 `cancel_task` 與 `tokio::sync::Barrier` 確定性並發競態測試。
 
@@ -950,19 +950,19 @@ Phase 5 (隔離橋接雙模式三倉聯調、單一存活生命週期煙霧＋E2
 
 **Acceptance criteria (5 atomic predicates + ER-06 doc gate):**
 
-- [ ] 重構 `leases.rs` 與 `target_status.rs`，使全部 `orion-db` 事務嚴守單一全域行鎖偏序 `environments < worker_sessions < tasks < build_attempts < dispatch_leases < build_log_cursors`（無鎖查外鍵後於鎖內重驗狀態）。
-- [ ] 實作 `cancel_task`：以 `tasks FOR UPDATE` 為唯一線性化點，將 `accepted`/`running` task 與最新 attempt 原子轉為 `cancelled`，同事務釋放活躍 lease（回傳 `CancelledLeaseInfo { worker_id, attempt_id, lease_id }`）並寫入 `lifecycle_events`/`audit_events`。
-- [ ] `cancel_task` 對不存在或跨環境任務回傳 `NotFound`，對已終態任務回傳 `Conflict` 且零事件寫入。
-- [ ] `cancel_task` 先提交後，並發或後續之 `complete_attempt`/`upsert_target_status`/`validate_active_lease_for_output` 必回 `StaleLease` 且 `expire_leases` 跳過；反之先完成時 `cancel_task` 回 `Conflict`。
-- [ ] 新增 `#[ignore = "requires test infrastructure"]` 整合測試 `crates/orion-db/tests/cancel_and_lock_order.rs`，以 `tokio::sync::Barrier` 對撞 `cancel` vs `complete`/`target_status`/`output`/`expire_leases`（驗證零 PostgreSQL `40P01` 死鎖），接入 `scripts/ci/run-integration.sh`。
-- [ ] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 同步更新 `orion2/docs/operations/db.md` 記錄全域行鎖偏序與 `cancel_task` 線性化語義。
+- [x] 重構 `leases.rs` 與 `target_status.rs`，使全部 `orion-db` 事務嚴守單一全域行鎖偏序 `environments < worker_sessions < tasks < build_attempts < dispatch_leases < build_log_cursors`（無鎖查外鍵後於鎖內重驗狀態）。
+- [x] 實作 `cancel_task`：以 `tasks FOR UPDATE` 為唯一線性化點，將 `accepted`/`running` task 與最新 attempt 原子轉為 `cancelled`，同事務釋放活躍 lease（回傳 `CancelledLeaseInfo { worker_id, attempt_id, lease_id }`）並寫入 `lifecycle_events`/`audit_events`。
+- [x] `cancel_task` 對不存在或跨環境任務回傳 `NotFound`，對已終態任務回傳 `Conflict` 且零事件寫入。
+- [x] `cancel_task` 先提交後，並發或後續之 `complete_attempt`/`upsert_target_status`/`validate_active_lease_for_output` 必回 `StaleLease` 且 `expire_leases` 跳過；反之先完成時 `cancel_task` 回 `Conflict`。
+- [x] 新增 `#[ignore = "requires test infrastructure"]` 整合測試 `crates/orion-db/tests/cancel_and_lock_order.rs`，以 `tokio::sync::Barrier` 對撞 `cancel` vs `complete`/`target_status`/`output`/`expire_leases`（驗證零 PostgreSQL `40P01` 死鎖），接入 `scripts/ci/run-integration.sh`。
+- [x] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 同步更新 `orion2/docs/operations/db.md` 記錄全域行鎖偏序與 `cancel_task` 線性化語義。
 
 **Verification:**
 
-- [ ] `cargo test --manifest-path Cargo.toml -p orion-db --test cancel_and_lock_order -- --ignored`（`passed >= 4, failed = 0`）。
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出碼 0。
-- [ ] `cargo test --manifest-path Cargo.toml --workspace && cargo build --manifest-path Cargo.toml --workspace --tests` 退出碼 0（命中 `T-4`）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --manifest-path Cargo.toml --all --check && cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test --manifest-path Cargo.toml -p orion-db --test cancel_and_lock_order -- --ignored`（`passed >= 4, failed = 0`）。
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出碼 0。
+- [x] `cargo test --manifest-path Cargo.toml --workspace && cargo build --manifest-path Cargo.toml --workspace --tests` 退出碼 0（命中 `T-4`）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --manifest-path Cargo.toml --all --check && cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `T-4: 更新 `scripts/ci/**``
 
@@ -970,7 +970,7 @@ Phase 5 (隔離橋接雙模式三倉聯調、單一存活生命週期煙霧＋E2
 
 **Deliverables:** N/A
 
-**Implementation write set:** `orion2/crates/orion-db/src/{tasks,leases,target_status,log_cursor,store}.rs`、`orion2/crates/orion-db/tests/cancel_and_lock_order.rs`、`orion2/scripts/ci/{run-integration,collect-evidence,check-evidence}.sh`、`orion2/docs/operations/db.md`、`orion2/docs/plan/plan-status.md`、`orion2/docs/plan/plan-20261119-mega-integration.md`
+**Implementation write set:** `orion2/crates/orion-db/src/{tasks,leases,target_status,log_cursor,store,lib}.rs`、`orion2/crates/orion-db/tests/cancel_and_lock_order.rs`、`orion2/scripts/ci/{run-integration,collect-evidence,check-evidence}.sh`、`orion2/docs/operations/db.md`、`orion2/docs/plan/plan-status.md`、`orion2/docs/plan/plan-20261119-mega-integration.md`
 
 **Release write set:** N/A
 
@@ -4010,6 +4010,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-21 10:03:35 UTC | INT-05 | `cargo test -p orion-contracts --test wire_fixtures` (5 passed); `--test schema_snapshot` (7 passed); `--test rejection_cases` (15 passed); `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 凍結並實作 `TaskSourceRef`、`source: Option<TaskSourceRef>` 於 `TaskCreateRequest`/`TaskGetResponse`/`WsMessage::Task`（`None` 省略鍵值）、更新 OpenAPI/JSON Schema snapshots、正負向 fixtures 與 `docs/api/orion-v1.md`（為 `DEP-WK-01` 6 卡之第 1 卡） |
 | 2026-11-21 10:19:32 UTC | INT-25 | `cargo test -p orion-contracts --test wire_fixtures` (6 passed); `--test schema_snapshot` (7 passed); `--test rejection_cases` (16 passed); `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 凍結並實作 `TaskCancelResponse` 與 `WsMessage::Cancel`（`type = "cancel"`）、註冊 `ws.cancel` inventory、更新 OpenAPI (`POST /v1/tasks/{task_id}/cancel`) 與 JSON Schema snapshots、正負向 fixtures 及 `docs/api/orion-v1.md`（為 `DEP-WK-01` 6 卡之第 2 卡） |
 | 2026-11-21 11:10:21 UTC | INT-06 | `RUN_ID=int06-run-3 with-run.sh`: `migrate` (7 passed), `assert-schema.sh` (`schema v1+v2+v3 confirmed`), `source_binding` (4 passed), `tasks` (18 passed), `forward_upgrade` (2 passed); `validate-workflow.py`; `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 新增 forward-only 遷移 `0003_source_binding.sql`（`tasks` 四來源欄、成對非空/格式 CHECK、兩複合索引及 `task.cancelled`/`task.cancel` 約束擴展）、實作 `SubmitTask`/`TaskRecord` `source` 持久化與冪等衝突檢測、接入 `assert-schema.sh` 與 CI 腳本並更新 `docs/operations/db.md`（為 `DEP-WK-01` 6 卡之第 3 卡） |
+| 2026-11-21 11:39:00 UTC | INT-27 | `RUN_ID=int27-run-2 with-run.sh`: `cancel_and_lock_order` (4 passed), `leases` (23 passed), `target_status` (11 passed), `crash_windows` (15 passed), `log_lease` (9 passed), `tasks` (18 passed); `validate-workflow.py`; `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 統一 `orion-db` 全域行鎖偏序 `environments < worker_sessions < tasks < build_attempts < dispatch_leases < build_log_cursors`（含多行批次 PK 升序加鎖）、實作原子 `cancel_task` 與 `validate_active_lease_for_output`、新增確定性 `pg_locks` 阻塞交錯＋`Barrier` 對撞測試驗證零 `40P01` 死鎖、接入 CI 證據腳本並更新 `docs/operations/db.md`（為 `DEP-WK-01` 6 卡之第 4 卡） |
 
 ## 完成判據
 

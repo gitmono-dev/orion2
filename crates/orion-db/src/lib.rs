@@ -30,9 +30,10 @@ pub use constants::{
 pub use ids::{IdGenerator, RandomIdGenerator, SeqIdGenerator};
 pub use migrate::migrate;
 pub use store::{
-    AttemptRecord, ClaimResult, CompleteAttempt, ExpireLeasesQuery, ExpireLeasesResult,
-    FinalizeLogCursor, ImageListQuery, ImageListResult, ImageRecord, LeaseRecord, LogCursorRecord,
-    OrionDb, RegisterImage, RegisterImageResult, RegisterSession, RetryTask, RetryTaskResult,
-    SubmitTask, SubmitTaskResult, TargetStatusListQuery, TargetStatusListResult,
-    TargetStatusRecord, TaskRecord, UpsertTargetStatus,
+    AttemptRecord, CancelTask, CancelTaskResult, CancelledLeaseInfo, ClaimResult, CompleteAttempt,
+    ExpireLeasesQuery, ExpireLeasesResult, FinalizeLogCursor, ImageListQuery, ImageListResult,
+    ImageRecord, LeaseRecord, LogCursorRecord, OrionDb, RegisterImage, RegisterImageResult,
+    RegisterSession, RetryTask, RetryTaskResult, SubmitTask, SubmitTaskResult,
+    TargetStatusListQuery, TargetStatusListResult, TargetStatusRecord, TaskRecord,
+    UpsertTargetStatus,
 };

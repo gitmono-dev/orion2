@@ -39,8 +39,41 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             _ => return Err(invalid_request("target status is not allowed")),
         }
 
+        // Lockless lookup of task_id, then strictly follow global row-lock partial order:
+        // `tasks < build_attempts < dispatch_leases`.
+        let task_id: Option<String> = sqlx::query_scalar(
+            "SELECT task_id FROM build_attempts
+             WHERE attempt_id = $1 AND environment_id = $2",
+        )
+        .bind(&req.attempt_id)
+        .bind(&req.environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(task_id) = task_id else {
+            return Err(stale_lease("attempt was not found for this environment"));
+        };
+
+        let task = sqlx::query(
+            "SELECT status FROM tasks
+             WHERE task_id = $1 AND environment_id = $2
+             FOR UPDATE",
+        )
+        .bind(&task_id)
+        .bind(&req.environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(task) = task else {
+            return Err(stale_lease("task was not found for this environment"));
+        };
+        let task_status: String = task.try_get("status").map_err(persist_error)?;
+        if !matches!(task_status.as_str(), "accepted" | "running") {
+            return Err(stale_lease("task is not active"));
+        }
+
         let attempt = sqlx::query(
-            "SELECT task_id, worker_id, lease_id FROM build_attempts
+            "SELECT task_id, status, worker_id, lease_id FROM build_attempts
              WHERE attempt_id = $1 AND environment_id = $2
              FOR UPDATE",
         )
@@ -53,16 +86,18 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             return Err(stale_lease("attempt was not found for this environment"));
         };
         let task_id: String = attempt.try_get("task_id").map_err(persist_error)?;
+        let attempt_status: String = attempt.try_get("status").map_err(persist_error)?;
         let attempt_worker: Option<String> = attempt.try_get("worker_id").map_err(persist_error)?;
         let attempt_lease: Option<String> = attempt.try_get("lease_id").map_err(persist_error)?;
-        if attempt_lease.as_deref() != Some(req.lease_id.as_str())
+        if !(attempt_status == "leased" || attempt_status == "running")
+            || attempt_lease.as_deref() != Some(req.lease_id.as_str())
             || attempt_worker.as_deref() != Some(req.worker_id.as_str())
         {
             return Err(stale_lease("attempt is not bound to this worker lease"));
         }
 
         let lease = sqlx::query(
-            "SELECT attempt_id, status FROM dispatch_leases
+            "SELECT attempt_id, worker_id, status FROM dispatch_leases
              WHERE lease_id = $1 AND environment_id = $2
              FOR UPDATE",
         )
@@ -75,8 +110,10 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             return Err(stale_lease("lease was not found"));
         };
         let lease_attempt: String = lease.try_get("attempt_id").map_err(persist_error)?;
+        let lease_worker: String = lease.try_get("worker_id").map_err(persist_error)?;
         let lease_status: String = lease.try_get("status").map_err(persist_error)?;
         if lease_attempt != req.attempt_id
+            || lease_worker != req.worker_id
             || !(lease_status == "claimed" || lease_status == "acked")
         {
             return Err(stale_lease("lease is not the current active lease"));

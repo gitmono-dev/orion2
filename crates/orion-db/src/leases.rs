@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, HashMap};
+
 use chrono::{DateTime, TimeDelta, Utc};
 use orion_contracts::Result;
 use orion_contracts::ids::validate_id;
@@ -16,6 +18,25 @@ use crate::store::{
     unique_violation_conflict,
 };
 use crate::tasks::{PgTxn, insert_audit, insert_lifecycle};
+
+struct CandidateLease {
+    lease_id: String,
+    attempt_id: String,
+    task_id: String,
+    environment_id: String,
+}
+
+struct LockedAttempt {
+    lease_id: Option<String>,
+    status: String,
+}
+
+struct LockedLease {
+    worker_id: String,
+    attempt_id: String,
+    status: String,
+    expires_at: DateTime<Utc>,
+}
 
 impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
     pub async fn register_session(&self, req: RegisterSession) -> Result<String> {
@@ -113,6 +134,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
     ) -> Result<()> {
         validate_id("environment_id", environment_id)?;
         validate_id("worker_id", worker_id)?;
+        // Global row-lock order: `worker_sessions < dispatch_leases` (ascending `lease_id`).
         let updated = sqlx::query(
             "UPDATE worker_sessions SET last_seen_at = $3
              WHERE environment_id = $1 AND worker_id = $2 AND status = 'connected'",
@@ -127,18 +149,31 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             return Err(not_found("connected worker session was not found"));
         }
         let expires_at = now + TimeDelta::seconds(LEASE_TTL_SECS);
-        sqlx::query(
-            "UPDATE dispatch_leases SET expires_at = $3
+        let lease_ids: Vec<String> = sqlx::query_scalar(
+            "SELECT lease_id FROM dispatch_leases
              WHERE environment_id = $1 AND worker_id = $2
-               AND status IN ('claimed', 'acked') AND expires_at > $4",
+               AND status IN ('claimed', 'acked') AND expires_at > $3
+             ORDER BY lease_id ASC
+             FOR UPDATE",
         )
         .bind(environment_id)
         .bind(worker_id)
-        .bind(expires_at)
         .bind(now)
-        .execute(&mut **txn)
+        .fetch_all(&mut **txn)
         .await
         .map_err(persist_error)?;
+        for lease_id in lease_ids {
+            sqlx::query(
+                "UPDATE dispatch_leases SET expires_at = $3
+                 WHERE lease_id = $1 AND environment_id = $2",
+            )
+            .bind(&lease_id)
+            .bind(environment_id)
+            .bind(expires_at)
+            .execute(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+        }
         Ok(())
     }
 
@@ -218,6 +253,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         validate_id("worker_id", worker_id)?;
         validate_id("request_id", request_id)?;
         validate_id("actor", actor)?;
+        // Global row-lock order: `worker_sessions < tasks < build_attempts < dispatch_leases`.
         let session = sqlx::query(
             "SELECT session_id FROM worker_sessions
              WHERE environment_id = $1 AND worker_id = $2 AND status = 'connected'
@@ -242,30 +278,90 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         .await
         .map_err(persist_error)?;
 
-        let leases = sqlx::query(
-            "SELECT lease_id, attempt_id FROM dispatch_leases
-             WHERE environment_id = $1 AND worker_id = $2 AND status IN ('claimed', 'acked')
-             FOR UPDATE",
+        // Lockless candidate lookup so all locks below follow ascending (table_rank, pk).
+        let candidate_rows = sqlx::query(
+            "SELECT l.lease_id, l.attempt_id, a.task_id
+             FROM dispatch_leases l
+             JOIN build_attempts a
+               ON a.attempt_id = l.attempt_id AND a.environment_id = l.environment_id
+             WHERE l.environment_id = $1 AND l.worker_id = $2
+               AND l.status IN ('claimed', 'acked')
+             ORDER BY a.task_id ASC, l.attempt_id ASC, l.lease_id ASC",
         )
         .bind(environment_id)
         .bind(worker_id)
         .fetch_all(&mut **txn)
         .await
         .map_err(persist_error)?;
-        for lease in leases {
-            let lease_id: String = lease.try_get("lease_id").map_err(persist_error)?;
-            let attempt_id: String = lease.try_get("attempt_id").map_err(persist_error)?;
-            sqlx::query(
-                "UPDATE dispatch_leases SET status = 'superseded'
-                 WHERE lease_id = $1 AND environment_id = $2",
-            )
-            .bind(&lease_id)
-            .bind(environment_id)
-            .execute(&mut **txn)
-            .await
-            .map_err(persist_error)?;
-            requeue_attempt_if_current(txn, environment_id, &attempt_id, &lease_id, now).await?;
+
+        let mut candidates = Vec::with_capacity(candidate_rows.len());
+        for row in candidate_rows {
+            candidates.push(CandidateLease {
+                lease_id: row.try_get("lease_id").map_err(persist_error)?,
+                attempt_id: row.try_get("attempt_id").map_err(persist_error)?,
+                task_id: row.try_get("task_id").map_err(persist_error)?,
+                environment_id: environment_id.to_owned(),
+            });
         }
+
+        if !candidates.is_empty() {
+            let (locked_tasks, locked_attempts, locked_leases) =
+                lock_candidates_in_order(txn, &candidates).await?;
+            for candidate in &candidates {
+                let Some(lease) = locked_leases.get(&candidate.lease_id) else {
+                    continue;
+                };
+                if lease.worker_id != worker_id
+                    || lease.attempt_id != candidate.attempt_id
+                    || !(lease.status == "claimed" || lease.status == "acked")
+                {
+                    continue;
+                }
+                let Some(task_status) = locked_tasks.get(&candidate.task_id) else {
+                    continue;
+                };
+                if task_status == "cancelled" {
+                    continue;
+                }
+                sqlx::query(
+                    "UPDATE dispatch_leases SET status = 'superseded'
+                     WHERE lease_id = $1 AND environment_id = $2",
+                )
+                .bind(&candidate.lease_id)
+                .bind(environment_id)
+                .execute(&mut **txn)
+                .await
+                .map_err(persist_error)?;
+
+                if let Some(attempt) = locked_attempts.get(&candidate.attempt_id)
+                    && attempt.lease_id.as_deref() == Some(candidate.lease_id.as_str())
+                    && (attempt.status == "leased" || attempt.status == "running")
+                {
+                    sqlx::query(
+                        "UPDATE build_attempts
+                         SET status = 'pending', worker_id = NULL, lease_id = NULL, updated_at = $3
+                         WHERE attempt_id = $1 AND environment_id = $2",
+                    )
+                    .bind(&candidate.attempt_id)
+                    .bind(environment_id)
+                    .bind(now)
+                    .execute(&mut **txn)
+                    .await
+                    .map_err(persist_error)?;
+                    sqlx::query(
+                        "UPDATE tasks SET status = 'accepted', updated_at = $3
+                         WHERE task_id = $1 AND environment_id = $2",
+                    )
+                    .bind(&candidate.task_id)
+                    .bind(environment_id)
+                    .bind(now)
+                    .execute(&mut **txn)
+                    .await
+                    .map_err(persist_error)?;
+                }
+            }
+        }
+
         insert_lifecycle(
             txn,
             &self.next_id("evt"),
@@ -315,6 +411,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
     ) -> Result<Option<ClaimResult>> {
         validate_id("environment_id", environment_id)?;
         validate_id("worker_id", worker_id)?;
+        // Global row-lock order: `worker_sessions < tasks < build_attempts < dispatch_leases`.
         let session = sqlx::query(
             "SELECT session_id FROM worker_sessions
              WHERE environment_id = $1 AND worker_id = $2 AND status = 'connected'
@@ -342,12 +439,19 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         if active >= i64::from(MAX_ACTIVE_LEASES_PER_WORKER) {
             return Ok(None);
         }
+
+        // Lock `tasks` FIRST via `FOR UPDATE OF t SKIP LOCKED`, then lock `build_attempts`.
         let pending = sqlx::query(
-            "SELECT attempt_id, task_id FROM build_attempts
-             WHERE environment_id = $1 AND status = 'pending'
-             ORDER BY created_at ASC, attempt_id ASC
+            "SELECT t.task_id, a.attempt_id
+             FROM tasks t
+             JOIN build_attempts a
+               ON a.task_id = t.task_id AND a.environment_id = t.environment_id
+             WHERE a.environment_id = $1
+               AND a.status = 'pending'
+               AND t.status = 'accepted'
+             ORDER BY a.created_at ASC, a.attempt_id ASC
              LIMIT 1
-             FOR UPDATE SKIP LOCKED",
+             FOR UPDATE OF t SKIP LOCKED",
         )
         .bind(environment_id)
         .fetch_optional(&mut **txn)
@@ -356,8 +460,27 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         let Some(pending) = pending else {
             return Ok(None);
         };
-        let attempt_id: String = pending.try_get("attempt_id").map_err(persist_error)?;
         let task_id: String = pending.try_get("task_id").map_err(persist_error)?;
+        let attempt_id: String = pending.try_get("attempt_id").map_err(persist_error)?;
+
+        let locked_attempt = sqlx::query(
+            "SELECT status FROM build_attempts
+             WHERE attempt_id = $1 AND environment_id = $2
+             FOR UPDATE",
+        )
+        .bind(&attempt_id)
+        .bind(environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(locked_attempt) = locked_attempt else {
+            return Ok(None);
+        };
+        let attempt_status: String = locked_attempt.try_get("status").map_err(persist_error)?;
+        if attempt_status != "pending" {
+            return Ok(None);
+        }
+
         let generation: i32 = sqlx::query_scalar(
             "SELECT COALESCE(MAX(generation), 0) + 1 FROM dispatch_leases WHERE attempt_id = $1",
         )
@@ -450,6 +573,60 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         validate_id("environment_id", environment_id)?;
         validate_id("worker_id", worker_id)?;
         validate_id("lease_id", lease_id)?;
+
+        // Lockless FK lookup, then strictly lock `tasks < build_attempts < dispatch_leases`.
+        let lookup = sqlx::query(
+            "SELECT l.attempt_id, a.task_id
+             FROM dispatch_leases l
+             JOIN build_attempts a
+               ON a.attempt_id = l.attempt_id AND a.environment_id = l.environment_id
+             WHERE l.lease_id = $1 AND l.environment_id = $2",
+        )
+        .bind(lease_id)
+        .bind(environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(lookup) = lookup else {
+            return Err(stale_lease("lease was not found"));
+        };
+        let attempt_id: String = lookup.try_get("attempt_id").map_err(persist_error)?;
+        let task_id: String = lookup.try_get("task_id").map_err(persist_error)?;
+
+        let task = sqlx::query(
+            "SELECT status FROM tasks
+             WHERE task_id = $1 AND environment_id = $2
+             FOR UPDATE",
+        )
+        .bind(&task_id)
+        .bind(environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(task) = task else {
+            return Err(stale_lease("task was not found for this environment"));
+        };
+        let task_status: String = task.try_get("status").map_err(persist_error)?;
+        if task_status == "cancelled" {
+            return Err(stale_lease("task has been cancelled"));
+        }
+
+        let attempt = sqlx::query(
+            "SELECT lease_id, status FROM build_attempts
+             WHERE attempt_id = $1 AND environment_id = $2
+             FOR UPDATE",
+        )
+        .bind(&attempt_id)
+        .bind(environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(attempt) = attempt else {
+            return Err(stale_lease("attempt was not found for this environment"));
+        };
+        let current_lease: Option<String> = attempt.try_get("lease_id").map_err(persist_error)?;
+        let attempt_status: String = attempt.try_get("status").map_err(persist_error)?;
+
         let lease = sqlx::query(
             "SELECT status, worker_id, attempt_id FROM dispatch_leases
              WHERE lease_id = $1 AND environment_id = $2
@@ -465,8 +642,8 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         };
         let lease_status: String = lease.try_get("status").map_err(persist_error)?;
         let lease_worker: String = lease.try_get("worker_id").map_err(persist_error)?;
-        let attempt_id: String = lease.try_get("attempt_id").map_err(persist_error)?;
-        if lease_worker != worker_id {
+        let lease_attempt: String = lease.try_get("attempt_id").map_err(persist_error)?;
+        if lease_worker != worker_id || lease_attempt != attempt_id {
             return Err(stale_lease("lease worker does not match"));
         }
         if lease_status == "acked" {
@@ -478,19 +655,6 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         if lease_status != "claimed" {
             return Err(stale_lease("lease is not claimed"));
         }
-        let attempt = sqlx::query(
-            "SELECT lease_id, status, task_id FROM build_attempts
-             WHERE attempt_id = $1 AND environment_id = $2
-             FOR UPDATE",
-        )
-        .bind(&attempt_id)
-        .bind(environment_id)
-        .fetch_one(&mut **txn)
-        .await
-        .map_err(persist_error)?;
-        let current_lease: Option<String> = attempt.try_get("lease_id").map_err(persist_error)?;
-        let attempt_status: String = attempt.try_get("status").map_err(persist_error)?;
-        let task_id: String = attempt.try_get("task_id").map_err(persist_error)?;
         if current_lease.as_deref() != Some(lease_id) {
             return Err(stale_lease("attempt is not bound to this lease"));
         }
@@ -528,7 +692,17 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         .await
         .map_err(persist_error)?;
         if attempt_status == "leased" {
-            requeue_attempt_if_current(txn, environment_id, &attempt_id, lease_id, now).await?;
+            sqlx::query(
+                "UPDATE build_attempts
+                 SET status = 'pending', worker_id = NULL, lease_id = NULL, updated_at = $3
+                 WHERE attempt_id = $1 AND environment_id = $2",
+            )
+            .bind(&attempt_id)
+            .bind(environment_id)
+            .bind(now)
+            .execute(&mut **txn)
+            .await
+            .map_err(persist_error)?;
         }
         sqlx::query(
             "UPDATE tasks SET status = 'accepted', updated_at = $3
@@ -570,6 +744,67 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         validate_id("lease_id", &req.lease_id)?;
         validate_id("request_id", &req.request_id)?;
         validate_id("actor", &req.actor)?;
+
+        // Lockless FK lookup, then strictly lock `tasks < build_attempts < dispatch_leases`.
+        let lookup = sqlx::query(
+            "SELECT l.attempt_id, a.task_id
+             FROM dispatch_leases l
+             JOIN build_attempts a
+               ON a.attempt_id = l.attempt_id AND a.environment_id = l.environment_id
+             WHERE l.lease_id = $1 AND l.environment_id = $2",
+        )
+        .bind(&req.lease_id)
+        .bind(&req.environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(lookup) = lookup else {
+            return Err(stale_lease("lease was not found"));
+        };
+        let attempt_id: String = lookup.try_get("attempt_id").map_err(persist_error)?;
+        let task_id: String = lookup.try_get("task_id").map_err(persist_error)?;
+
+        let task = sqlx::query(
+            "SELECT status FROM tasks
+             WHERE task_id = $1 AND environment_id = $2
+             FOR UPDATE",
+        )
+        .bind(&task_id)
+        .bind(&req.environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(task) = task else {
+            return Err(stale_lease("task was not found for this environment"));
+        };
+        let task_status: String = task.try_get("status").map_err(persist_error)?;
+        if !matches!(task_status.as_str(), "accepted" | "running") {
+            return Err(stale_lease("task is already in a terminal state"));
+        }
+
+        let attempt = sqlx::query(
+            "SELECT lease_id, status, worker_id FROM build_attempts
+             WHERE attempt_id = $1 AND environment_id = $2
+             FOR UPDATE",
+        )
+        .bind(&attempt_id)
+        .bind(&req.environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(attempt) = attempt else {
+            return Err(stale_lease("attempt was not found for this environment"));
+        };
+        let current_lease: Option<String> = attempt.try_get("lease_id").map_err(persist_error)?;
+        let attempt_status: String = attempt.try_get("status").map_err(persist_error)?;
+        let attempt_worker: Option<String> = attempt.try_get("worker_id").map_err(persist_error)?;
+        if !(attempt_status == "leased" || attempt_status == "running")
+            || current_lease.as_deref() != Some(req.lease_id.as_str())
+            || attempt_worker.as_deref() != Some(req.worker_id.as_str())
+        {
+            return Err(stale_lease("attempt is not bound to this lease"));
+        }
+
         let lease = sqlx::query(
             "SELECT status, worker_id, attempt_id FROM dispatch_leases
              WHERE lease_id = $1 AND environment_id = $2
@@ -585,28 +820,16 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         };
         let lease_status: String = lease.try_get("status").map_err(persist_error)?;
         let lease_worker: String = lease.try_get("worker_id").map_err(persist_error)?;
-        let attempt_id: String = lease.try_get("attempt_id").map_err(persist_error)?;
-        if lease_worker != req.worker_id || !(lease_status == "claimed" || lease_status == "acked")
+        let lease_attempt: String = lease.try_get("attempt_id").map_err(persist_error)?;
+        if lease_worker != req.worker_id
+            || lease_attempt != attempt_id
+            || !(lease_status == "claimed" || lease_status == "acked")
         {
             return Err(stale_lease("lease is not the current active lease"));
         }
-        let attempt = sqlx::query(
-            "SELECT lease_id, task_id FROM build_attempts
-             WHERE attempt_id = $1 AND environment_id = $2
-             FOR UPDATE",
-        )
-        .bind(&attempt_id)
-        .bind(&req.environment_id)
-        .fetch_one(&mut **txn)
-        .await
-        .map_err(persist_error)?;
-        let current_lease: Option<String> = attempt.try_get("lease_id").map_err(persist_error)?;
-        let task_id: String = attempt.try_get("task_id").map_err(persist_error)?;
-        if current_lease.as_deref() != Some(req.lease_id.as_str()) {
-            return Err(stale_lease("attempt is not bound to this lease"));
-        }
-        let attempt_status = if req.success { "succeeded" } else { "failed" };
-        let task_status = if req.success { "succeeded" } else { "failed" };
+
+        let next_attempt_status = if req.success { "succeeded" } else { "failed" };
+        let next_task_status = if req.success { "succeeded" } else { "failed" };
         sqlx::query(
             "UPDATE dispatch_leases SET status = 'released'
              WHERE lease_id = $1 AND environment_id = $2",
@@ -623,7 +846,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         )
         .bind(&attempt_id)
         .bind(&req.environment_id)
-        .bind(attempt_status)
+        .bind(next_attempt_status)
         .bind(req.exit_code)
         .bind(req.now)
         .execute(&mut **txn)
@@ -635,7 +858,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         )
         .bind(&task_id)
         .bind(&req.environment_id)
-        .bind(task_status)
+        .bind(next_task_status)
         .bind(req.now)
         .execute(&mut **txn)
         .await
@@ -688,12 +911,16 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             return Err(invalid_request("expire leases limit must be 1..=100"));
         }
         let fetch_limit = i64::from(limit) + 1;
+        // Lockless candidate scan; actual row locks follow global partial order:
+        // `tasks (PK ASC) < build_attempts (PK ASC) < dispatch_leases (PK ASC) < build_log_cursors (PK ASC)`.
         let rows = sqlx::query(
-            "SELECT lease_id, attempt_id, environment_id FROM dispatch_leases
-             WHERE status IN ('claimed', 'acked') AND expires_at <= $1
-             ORDER BY expires_at ASC, lease_id ASC
-             LIMIT $2
-             FOR UPDATE SKIP LOCKED",
+            "SELECT l.lease_id, l.attempt_id, l.environment_id, a.task_id
+             FROM dispatch_leases l
+             JOIN build_attempts a
+               ON a.attempt_id = l.attempt_id AND a.environment_id = l.environment_id
+             WHERE l.status IN ('claimed', 'acked') AND l.expires_at <= $1
+             ORDER BY l.expires_at ASC, l.lease_id ASC
+             LIMIT $2",
         )
         .bind(now)
         .bind(fetch_limit)
@@ -702,43 +929,60 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         .map_err(persist_error)?;
         let has_more = rows.len() as u32 > limit;
         let take = usize::min(rows.len(), limit as usize);
-        let mut expired = 0u64;
+        let mut candidates = Vec::with_capacity(take);
         for row in rows.into_iter().take(take) {
-            let lease_id: String = row.try_get("lease_id").map_err(persist_error)?;
-            let attempt_id: String = row.try_get("attempt_id").map_err(persist_error)?;
-            let environment_id: String = row.try_get("environment_id").map_err(persist_error)?;
+            candidates.push(CandidateLease {
+                lease_id: row.try_get("lease_id").map_err(persist_error)?,
+                attempt_id: row.try_get("attempt_id").map_err(persist_error)?,
+                task_id: row.try_get("task_id").map_err(persist_error)?,
+                environment_id: row.try_get("environment_id").map_err(persist_error)?,
+            });
+        }
+        if candidates.is_empty() {
+            return Ok(ExpireLeasesResult {
+                expired: 0,
+                has_more: false,
+            });
+        }
+
+        let (locked_tasks, locked_attempts, locked_leases) =
+            lock_candidates_in_order(txn, &candidates).await?;
+
+        let mut expired = 0u64;
+        for candidate in &candidates {
+            let Some(lease) = locked_leases.get(&candidate.lease_id) else {
+                continue;
+            };
+            if !(lease.status == "claimed" || lease.status == "acked") || lease.expires_at > now {
+                continue;
+            }
+            let Some(task_status) = locked_tasks.get(&candidate.task_id) else {
+                continue;
+            };
+            if task_status == "cancelled" {
+                continue;
+            }
+
             sqlx::query(
                 "UPDATE dispatch_leases SET status = 'expired'
                  WHERE lease_id = $1 AND environment_id = $2",
             )
-            .bind(&lease_id)
-            .bind(&environment_id)
+            .bind(&candidate.lease_id)
+            .bind(&candidate.environment_id)
             .execute(&mut **txn)
             .await
             .map_err(persist_error)?;
-            let attempt = sqlx::query(
-                "SELECT lease_id, status, task_id FROM build_attempts
-                 WHERE attempt_id = $1 AND environment_id = $2
-                 FOR UPDATE",
-            )
-            .bind(&attempt_id)
-            .bind(&environment_id)
-            .fetch_one(&mut **txn)
-            .await
-            .map_err(persist_error)?;
-            let current_lease: Option<String> =
-                attempt.try_get("lease_id").map_err(persist_error)?;
-            let attempt_status: String = attempt.try_get("status").map_err(persist_error)?;
-            let task_id: String = attempt.try_get("task_id").map_err(persist_error)?;
-            if current_lease.as_deref() == Some(lease_id.as_str())
-                && (attempt_status == "leased" || attempt_status == "running")
+
+            if let Some(attempt) = locked_attempts.get(&candidate.attempt_id)
+                && attempt.lease_id.as_deref() == Some(candidate.lease_id.as_str())
+                && (attempt.status == "leased" || attempt.status == "running")
             {
                 let cursor_status: Option<String> = sqlx::query_scalar(
                     "SELECT status FROM build_log_cursors
                      WHERE attempt_id = $1 AND environment_id = $2",
                 )
-                .bind(&attempt_id)
-                .bind(&environment_id)
+                .bind(&candidate.attempt_id)
+                .bind(&candidate.environment_id)
                 .fetch_optional(&mut **txn)
                 .await
                 .map_err(persist_error)?;
@@ -750,8 +994,8 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
                      SET status = $3, worker_id = NULL, lease_id = NULL, updated_at = $4
                      WHERE attempt_id = $1 AND environment_id = $2",
                 )
-                .bind(&attempt_id)
-                .bind(&environment_id)
+                .bind(&candidate.attempt_id)
+                .bind(&candidate.environment_id)
                 .bind(next_attempt_status)
                 .bind(now)
                 .execute(&mut **txn)
@@ -761,8 +1005,8 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
                     "UPDATE tasks SET status = $3, updated_at = $4
                      WHERE task_id = $1 AND environment_id = $2",
                 )
-                .bind(&task_id)
-                .bind(&environment_id)
+                .bind(&candidate.task_id)
+                .bind(&candidate.environment_id)
                 .bind(next_task_status)
                 .bind(now)
                 .execute(&mut **txn)
@@ -772,11 +1016,11 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             insert_lifecycle(
                 txn,
                 &self.next_id("evt"),
-                &environment_id,
-                Some(&task_id),
-                Some(&attempt_id),
+                &candidate.environment_id,
+                Some(&candidate.task_id),
+                Some(&candidate.attempt_id),
                 "lease.expired",
-                &json!({ "lease_id": lease_id, "attempt_id": attempt_id }),
+                &json!({ "lease_id": candidate.lease_id, "attempt_id": candidate.attempt_id }),
                 now,
             )
             .await?;
@@ -845,6 +1089,34 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         txn.commit().await.map_err(persist_error)
     }
 
+    /// Validates an active worker lease before accepting build output chunks or log finalization.
+    /// Acquires locks in global partial order (`tasks < build_attempts < dispatch_leases`),
+    /// permitting callers to subsequently lock `build_log_cursors` in the same transaction.
+    pub async fn validate_active_lease_for_output(
+        &self,
+        environment_id: &str,
+        worker_id: &str,
+        lease_id: &str,
+        attempt_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        self.require_active_lease(environment_id, worker_id, lease_id, attempt_id, now)
+            .await
+    }
+
+    pub async fn validate_active_lease_for_output_in_txn(
+        &self,
+        txn: &mut PgTxn<'_>,
+        environment_id: &str,
+        worker_id: &str,
+        lease_id: &str,
+        attempt_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        self.require_active_lease_in_txn(txn, environment_id, worker_id, lease_id, attempt_id, now)
+            .await
+    }
+
     pub async fn require_active_lease_in_txn(
         &self,
         txn: &mut PgTxn<'_>,
@@ -858,6 +1130,62 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         validate_id("worker_id", worker_id)?;
         validate_id("lease_id", lease_id)?;
         validate_id("attempt_id", attempt_id)?;
+
+        // Lockless FK lookup, then strictly lock `tasks < build_attempts < dispatch_leases`.
+        let task_id: Option<String> = sqlx::query_scalar(
+            "SELECT task_id FROM build_attempts
+             WHERE attempt_id = $1 AND environment_id = $2",
+        )
+        .bind(attempt_id)
+        .bind(environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(task_id) = task_id else {
+            return Err(stale_lease("attempt was not found for this environment"));
+        };
+
+        let task = sqlx::query(
+            "SELECT status FROM tasks
+             WHERE task_id = $1 AND environment_id = $2
+             FOR UPDATE",
+        )
+        .bind(&task_id)
+        .bind(environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(task) = task else {
+            return Err(stale_lease("task was not found for this environment"));
+        };
+        let task_status: String = task.try_get("status").map_err(persist_error)?;
+        if !matches!(task_status.as_str(), "accepted" | "running") {
+            return Err(stale_lease("task is not active"));
+        }
+
+        let attempt = sqlx::query(
+            "SELECT lease_id, status, worker_id FROM build_attempts
+             WHERE attempt_id = $1 AND environment_id = $2
+             FOR UPDATE",
+        )
+        .bind(attempt_id)
+        .bind(environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(attempt) = attempt else {
+            return Err(stale_lease("attempt was not found for this environment"));
+        };
+        let current_lease: Option<String> = attempt.try_get("lease_id").map_err(persist_error)?;
+        let attempt_status: String = attempt.try_get("status").map_err(persist_error)?;
+        let attempt_worker: Option<String> = attempt.try_get("worker_id").map_err(persist_error)?;
+        if !(attempt_status == "leased" || attempt_status == "running")
+            || current_lease.as_deref() != Some(lease_id)
+            || attempt_worker.as_deref() != Some(worker_id)
+        {
+            return Err(stale_lease("attempt is not bound to this lease"));
+        }
+
         let lease = sqlx::query(
             "SELECT worker_id, attempt_id, status, expires_at FROM dispatch_leases
              WHERE lease_id = $1 AND environment_id = $2
@@ -887,8 +1215,51 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         if expires_at <= now {
             return Err(stale_lease("lease has expired"));
         }
-        let attempt = sqlx::query(
-            "SELECT lease_id FROM build_attempts
+        Ok(())
+    }
+}
+
+/// Acquires row locks across a batch of lease candidates strictly in total order:
+/// `tasks (task_id ASC) < build_attempts (attempt_id ASC) < dispatch_leases (lease_id ASC)`.
+async fn lock_candidates_in_order(
+    txn: &mut PgTxn<'_>,
+    candidates: &[CandidateLease],
+) -> Result<(
+    HashMap<String, String>,
+    HashMap<String, LockedAttempt>,
+    HashMap<String, LockedLease>,
+)> {
+    let mut task_keys: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut attempt_keys: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut lease_keys: BTreeMap<&str, &str> = BTreeMap::new();
+    for c in candidates {
+        task_keys.insert(c.task_id.as_str(), c.environment_id.as_str());
+        attempt_keys.insert(c.attempt_id.as_str(), c.environment_id.as_str());
+        lease_keys.insert(c.lease_id.as_str(), c.environment_id.as_str());
+    }
+
+    let mut locked_tasks = HashMap::with_capacity(task_keys.len());
+    for (task_id, environment_id) in task_keys {
+        let row = sqlx::query(
+            "SELECT status FROM tasks
+             WHERE task_id = $1 AND environment_id = $2
+             FOR UPDATE",
+        )
+        .bind(task_id)
+        .bind(environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        if let Some(row) = row {
+            let status: String = row.try_get("status").map_err(persist_error)?;
+            locked_tasks.insert(task_id.to_owned(), status);
+        }
+    }
+
+    let mut locked_attempts = HashMap::with_capacity(attempt_keys.len());
+    for (attempt_id, environment_id) in attempt_keys {
+        let row = sqlx::query(
+            "SELECT lease_id, status FROM build_attempts
              WHERE attempt_id = $1 AND environment_id = $2
              FOR UPDATE",
         )
@@ -897,63 +1268,41 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         .fetch_optional(&mut **txn)
         .await
         .map_err(persist_error)?;
-        let Some(attempt) = attempt else {
-            return Err(stale_lease("attempt was not found for this environment"));
-        };
-        let current_lease: Option<String> = attempt.try_get("lease_id").map_err(persist_error)?;
-        if current_lease.as_deref() != Some(lease_id) {
-            return Err(stale_lease("attempt is not bound to this lease"));
+        if let Some(row) = row {
+            locked_attempts.insert(
+                attempt_id.to_owned(),
+                LockedAttempt {
+                    lease_id: row.try_get("lease_id").map_err(persist_error)?,
+                    status: row.try_get("status").map_err(persist_error)?,
+                },
+            );
         }
-        Ok(())
     }
-}
 
-async fn requeue_attempt_if_current(
-    txn: &mut PgTxn<'_>,
-    environment_id: &str,
-    attempt_id: &str,
-    lease_id: &str,
-    now: DateTime<Utc>,
-) -> Result<()> {
-    let attempt = sqlx::query(
-        "SELECT lease_id, status, task_id FROM build_attempts
-         WHERE attempt_id = $1 AND environment_id = $2
-         FOR UPDATE",
-    )
-    .bind(attempt_id)
-    .bind(environment_id)
-    .fetch_one(&mut **txn)
-    .await
-    .map_err(persist_error)?;
-    let current_lease: Option<String> = attempt.try_get("lease_id").map_err(persist_error)?;
-    let attempt_status: String = attempt.try_get("status").map_err(persist_error)?;
-    let task_id: String = attempt.try_get("task_id").map_err(persist_error)?;
-    if current_lease.as_deref() != Some(lease_id) {
-        return Ok(());
+    let mut locked_leases = HashMap::with_capacity(lease_keys.len());
+    for (lease_id, environment_id) in lease_keys {
+        let row = sqlx::query(
+            "SELECT worker_id, attempt_id, status, expires_at FROM dispatch_leases
+             WHERE lease_id = $1 AND environment_id = $2
+             FOR UPDATE",
+        )
+        .bind(lease_id)
+        .bind(environment_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        if let Some(row) = row {
+            locked_leases.insert(
+                lease_id.to_owned(),
+                LockedLease {
+                    worker_id: row.try_get("worker_id").map_err(persist_error)?,
+                    attempt_id: row.try_get("attempt_id").map_err(persist_error)?,
+                    status: row.try_get("status").map_err(persist_error)?,
+                    expires_at: row.try_get("expires_at").map_err(persist_error)?,
+                },
+            );
+        }
     }
-    if attempt_status != "leased" && attempt_status != "running" {
-        return Ok(());
-    }
-    sqlx::query(
-        "UPDATE build_attempts
-         SET status = 'pending', worker_id = NULL, lease_id = NULL, updated_at = $3
-         WHERE attempt_id = $1 AND environment_id = $2",
-    )
-    .bind(attempt_id)
-    .bind(environment_id)
-    .bind(now)
-    .execute(&mut **txn)
-    .await
-    .map_err(persist_error)?;
-    sqlx::query(
-        "UPDATE tasks SET status = 'accepted', updated_at = $3
-         WHERE task_id = $1 AND environment_id = $2",
-    )
-    .bind(&task_id)
-    .bind(environment_id)
-    .bind(now)
-    .execute(&mut **txn)
-    .await
-    .map_err(persist_error)?;
-    Ok(())
+
+    Ok((locked_tasks, locked_attempts, locked_leases))
 }

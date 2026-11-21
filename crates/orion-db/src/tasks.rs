@@ -8,8 +8,9 @@ use crate::Clock;
 use crate::constants::{MAX_PENDING_ATTEMPTS_PER_ENVIRONMENT, MAX_TARGETS_PER_TASK};
 use crate::ids::IdGenerator;
 use crate::store::{
-    AttemptRecord, OrionDb, RetryTask, RetryTaskResult, SubmitTask, SubmitTaskResult, TaskRecord,
-    conflict, invalid_request, not_found, persist_error, unavailable,
+    AttemptRecord, CancelTask, CancelTaskResult, CancelledLeaseInfo, OrionDb, RetryTask,
+    RetryTaskResult, SubmitTask, SubmitTaskResult, TaskRecord, conflict, invalid_request,
+    not_found, persist_error, unavailable,
 };
 
 pub type PgTxn<'a> = Transaction<'a, Postgres>;
@@ -340,6 +341,168 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         Ok(RetryTaskResult {
             task_id: req.task_id,
             attempt_id: new_attempt_id,
+        })
+    }
+
+    /// Atomically cancels an `accepted` or `running` task, strictly following the global row-lock
+    /// partial order: `tasks < build_attempts < dispatch_leases`.
+    pub async fn cancel_task(&self, req: CancelTask) -> Result<CancelTaskResult> {
+        let mut txn = self.pool.begin().await.map_err(persist_error)?;
+        let result = self.cancel_task_in_txn(&mut txn, req).await?;
+        txn.commit().await.map_err(persist_error)?;
+        Ok(result)
+    }
+
+    pub async fn cancel_task_in_txn(
+        &self,
+        txn: &mut PgTxn<'_>,
+        req: CancelTask,
+    ) -> Result<CancelTaskResult> {
+        validate_id("environment_id", &req.environment_id)?;
+        validate_id("task_id", &req.task_id)?;
+        validate_id("request_id", &req.request_id)?;
+        validate_id("actor", &req.actor)?;
+
+        // 1. Lock `tasks` first — unique linearization point for task cancellation.
+        let task = sqlx::query(
+            "SELECT status FROM tasks
+             WHERE environment_id = $1 AND task_id = $2
+             FOR UPDATE",
+        )
+        .bind(&req.environment_id)
+        .bind(&req.task_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let Some(task) = task else {
+            return Err(not_found("task was not found in this environment"));
+        };
+        let task_status: String = task.try_get("status").map_err(persist_error)?;
+        if task_status != "accepted" && task_status != "running" {
+            return Err(conflict("task is already in a terminal state"));
+        }
+
+        // 2. Lock latest `build_attempts` row (strictly after `tasks`).
+        let latest = sqlx::query(
+            "SELECT attempt_id, status, lease_id
+             FROM build_attempts
+             WHERE environment_id = $1 AND task_id = $2
+             ORDER BY attempt_number DESC
+             LIMIT 1
+             FOR UPDATE",
+        )
+        .bind(&req.environment_id)
+        .bind(&req.task_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        let now = self.now();
+        let mut cancelled_attempt_id: Option<String> = None;
+        let mut cancelled_lease: Option<CancelledLeaseInfo> = None;
+
+        if let Some(latest) = latest {
+            let attempt_id: String = latest.try_get("attempt_id").map_err(persist_error)?;
+            let attempt_status: String = latest.try_get("status").map_err(persist_error)?;
+            if !matches!(attempt_status.as_str(), "pending" | "leased" | "running") {
+                return Err(conflict("task attempt is already in a terminal state"));
+            }
+
+            // 3. Lock active `dispatch_leases` in ascending PK order (strictly after `build_attempts`).
+            let active_leases = sqlx::query(
+                "SELECT lease_id, worker_id
+                 FROM dispatch_leases
+                 WHERE environment_id = $1 AND attempt_id = $2 AND status IN ('claimed', 'acked')
+                 ORDER BY lease_id ASC
+                 FOR UPDATE",
+            )
+            .bind(&req.environment_id)
+            .bind(&attempt_id)
+            .fetch_all(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+
+            for lease_row in active_leases {
+                let lease_id: String = lease_row.try_get("lease_id").map_err(persist_error)?;
+                let worker_id: String = lease_row.try_get("worker_id").map_err(persist_error)?;
+                sqlx::query(
+                    "UPDATE dispatch_leases SET status = 'released'
+                     WHERE lease_id = $1 AND environment_id = $2",
+                )
+                .bind(&lease_id)
+                .bind(&req.environment_id)
+                .execute(&mut **txn)
+                .await
+                .map_err(persist_error)?;
+                if cancelled_lease.is_none() {
+                    cancelled_lease = Some(CancelledLeaseInfo {
+                        worker_id,
+                        attempt_id: attempt_id.clone(),
+                        lease_id,
+                    });
+                }
+            }
+
+            sqlx::query(
+                "UPDATE build_attempts
+                 SET status = 'cancelled', worker_id = NULL, lease_id = NULL,
+                     completed_at = $3, updated_at = $3
+                 WHERE attempt_id = $1 AND environment_id = $2",
+            )
+            .bind(&attempt_id)
+            .bind(&req.environment_id)
+            .bind(now)
+            .execute(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+            cancelled_attempt_id = Some(attempt_id);
+        }
+
+        sqlx::query(
+            "UPDATE tasks SET status = 'cancelled', updated_at = $3
+             WHERE environment_id = $1 AND task_id = $2",
+        )
+        .bind(&req.environment_id)
+        .bind(&req.task_id)
+        .bind(now)
+        .execute(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        let lifecycle_payload = json!({
+            "attempt_id": cancelled_attempt_id,
+            "lease_id": cancelled_lease.as_ref().map(|l| &l.lease_id),
+            "worker_id": cancelled_lease.as_ref().map(|l| &l.worker_id),
+        });
+        insert_lifecycle(
+            txn,
+            &self.next_id("evt"),
+            &req.environment_id,
+            Some(&req.task_id),
+            cancelled_attempt_id.as_deref(),
+            "task.cancelled",
+            &lifecycle_payload,
+            now,
+        )
+        .await?;
+        insert_audit(
+            txn,
+            &self.next_id("aud"),
+            &req.environment_id,
+            &req.request_id,
+            &req.actor,
+            "task.cancel",
+            "task",
+            &req.task_id,
+            now,
+        )
+        .await?;
+
+        Ok(CancelTaskResult {
+            task_id: req.task_id,
+            attempt_id: cancelled_attempt_id,
+            status: "cancelled".to_owned(),
+            cancelled_lease,
         })
     }
 

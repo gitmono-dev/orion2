@@ -63,6 +63,7 @@ required_targets = [
     "crash_windows",
     "forward_upgrade",
     "source_binding",
+    "cancel_and_lock_order",
     "log_lease",
     "append",
     "hub",

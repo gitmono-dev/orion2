@@ -60,6 +60,31 @@ pub struct RetryTask {
     pub actor: String,
 }
 
+/// Caller-provided cancel input.
+#[derive(Debug, Clone)]
+pub struct CancelTask {
+    pub environment_id: String,
+    pub task_id: String,
+    pub request_id: String,
+    pub actor: String,
+}
+
+/// Active lease released atomically by `cancel_task`, returned for post-commit WS `Cancel` push.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CancelledLeaseInfo {
+    pub worker_id: String,
+    pub attempt_id: String,
+    pub lease_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CancelTaskResult {
+    pub task_id: String,
+    pub attempt_id: Option<String>,
+    pub status: String,
+    pub cancelled_lease: Option<CancelledLeaseInfo>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubmitTaskResult {
     pub task_id: String,

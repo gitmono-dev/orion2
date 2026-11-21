@@ -60,3 +60,37 @@ Build log bytes are not stored in PostgreSQL. `build_log_cursors` holds only
 sequence and optional manifest object-key metadata. `orion-logs` never issues
 SQL against `build_log_cursors`; chunk and manifest bytes live in object
 storage only.
+
+## Row-Lock Partial Order and Task Cancellation
+
+All multi-table write transactions in `orion-db` (and callers such as `orion-logs`
+that share a transaction across `require_active_lease_in_txn` and
+`lock_log_cursor_in_txn`) strictly obey a single global row-lock partial order:
+
+```text
+environments < worker_sessions < tasks < build_attempts < dispatch_leases < build_log_cursors
+```
+
+Multi-row batches (`expire_leases_in_txn`, `revoke_in_txn`, `heartbeat_in_txn`)
+acquire locks in ascending primary-key order within each table rank after performing
+lockless candidate lookups and re-validating row state under lock. This prevents
+PostgreSQL `40P01` deadlocks across concurrent `cancel_task`, `complete_attempt`,
+`upsert_target_status`, `validate_active_lease_for_output` / `require_active_lease`,
+`finalize_log_cursor`, `claim_next_pending_attempt`, `ack_lease`, `revoke`,
+`heartbeat`, and `expire_leases` transactions.
+
+`cancel_task` uses `SELECT ... FROM tasks ... FOR UPDATE` as its unique
+linearization point:
+
+- Missing or cross-environment tasks return `NotFound`.
+- Already-terminal tasks (`succeeded`, `failed`, `cancelled`) return `Conflict`
+  without writing `lifecycle_events` or `audit_events`.
+- Active (`accepted` or `running`) tasks atomically transition the task and its
+  latest attempt to `cancelled`, release active `dispatch_leases` (returning
+  `CancelledLeaseInfo { worker_id, attempt_id, lease_id }` for post-commit
+  best-effort WS `Cancel` delivery), and append `task.cancelled` / `task.cancel`
+  events.
+- Once `cancel_task` commits, late or concurrent worker writes
+  (`complete_attempt`, `upsert_target_status`, `validate_active_lease_for_output`,
+  `finalize_log_cursor`, `ack_lease`) fail with `StaleLease`, and `expire_leases`
+  skips the cancelled task without emitting `lease.expired`.
