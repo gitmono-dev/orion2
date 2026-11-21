@@ -19,8 +19,8 @@ pub mod ws;
 pub use error::{ErrorBody, ErrorEnvelope, Result};
 pub use http::{
     HealthResponse, ReadyResponse, RetryRequest, RetryResponse, TargetStatusItem,
-    TargetStatusListResponse, TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
-    TaskSourceRef,
+    TargetStatusListResponse, TaskCancelResponse, TaskCreateRequest, TaskCreateResponse,
+    TaskGetResponse, TaskSourceRef,
 };
 pub use inventory::{INVENTORY, InventoryItem, fixture_path, snapshot_path};
 pub use jwt::{

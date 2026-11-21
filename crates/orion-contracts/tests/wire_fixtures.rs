@@ -4,8 +4,8 @@ mod support;
 use orion_contracts::{
     ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogManifest, LogManifestObjectKey,
     LogObjectKey, ReadyResponse, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, TEST_JWT_POLICY,
-    TaskCreateRequest, TaskCreateResponse, TaskGetResponse, WsMessage, decode_sse_event,
-    decode_ws_message, encode_sse_event, parse_resume_cursor,
+    TaskCancelResponse, TaskCreateRequest, TaskCreateResponse, TaskGetResponse, WsMessage,
+    decode_sse_event, decode_ws_message, encode_sse_event, parse_resume_cursor,
 };
 use serde_json::Value;
 
@@ -219,4 +219,42 @@ fn task_source_ref_roundtrips_and_omits_source_key_when_none() {
             ..
         }
     ));
+}
+
+#[test]
+fn task_cancel_response_and_ws_cancel_fixtures_roundtrip() {
+    let cancel_with_attempt: TaskCancelResponse = fixture_value("http/task.cancel.success.json");
+    cancel_with_attempt.validate().expect("cancel with attempt");
+    assert_eq!(cancel_with_attempt.status, "cancelled");
+    assert_eq!(cancel_with_attempt.attempt_id.as_deref(), Some("att01"));
+    let encoded = serde_json::to_value(&cancel_with_attempt).expect("encode");
+    let decoded: TaskCancelResponse = serde_json::from_value(encoded).expect("roundtrip");
+    decoded.validate().expect("roundtrip validate");
+
+    let cancel_without_attempt: TaskCancelResponse =
+        fixture_value("http/task.cancel.without-attempt.success.json");
+    cancel_without_attempt
+        .validate()
+        .expect("cancel without attempt");
+    assert!(cancel_without_attempt.attempt_id.is_none());
+    let encoded_none = serde_json::to_value(&cancel_without_attempt).expect("encode none");
+    assert!(
+        !encoded_none
+            .as_object()
+            .expect("obj")
+            .contains_key("attempt_id"),
+        "attempt_id=None must omit key on serialization"
+    );
+
+    let cancel_ctor = TaskCancelResponse::cancelled("task01", Some("att01".to_owned()));
+    cancel_ctor.validate().expect("ctor validates");
+    assert_eq!(cancel_ctor, cancel_with_attempt);
+
+    let ws_cancel_val = fixture_json("ws/cancel.success.json");
+    let ws_cancel = decode_ws_message(&ws_cancel_val).expect("ws cancel");
+    assert_eq!(ws_cancel.type_name(), "cancel");
+    assert!(matches!(ws_cancel, WsMessage::Cancel { .. }));
+    let ws_cancel_rt = decode_ws_message(&serde_json::to_value(&ws_cancel).expect("encode"))
+        .expect("roundtrip ws cancel");
+    assert_eq!(ws_cancel_rt, ws_cancel);
 }

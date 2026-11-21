@@ -33,6 +33,7 @@ fn lease_id_is_required_on_task_ack_output_complete_and_target_status() {
         "ws/output.success.json",
         "ws/complete.success.json",
         "ws/target-status.success.json",
+        "ws/cancel.success.json",
     ];
     for path in required {
         let mut value = fixture_json(path);
@@ -363,5 +364,95 @@ fn rejects_invalid_task_source_ref_fixtures_and_edge_cases() {
             .expect_err("ws bad source")
             .code(),
         ErrorEnvelope::INVALID_REQUEST
+    );
+}
+
+#[test]
+fn rejects_invalid_task_cancel_response_and_ws_cancel_fixtures() {
+    use orion_contracts::TaskCancelResponse;
+
+    let missing_lease = fixture_json("ws/cancel.rejection.missing-lease-id.json");
+    assert_eq!(
+        decode_ws_message(&missing_lease)
+            .expect_err("ws cancel missing lease_id")
+            .code(),
+        ErrorEnvelope::MALFORMED
+    );
+
+    let mut bad_cancel_id = fixture_json("ws/cancel.success.json");
+    bad_cancel_id["lease_id"] = Value::String("a..b".to_owned());
+    assert_eq!(
+        decode_ws_message(&bad_cancel_id)
+            .expect_err("ws cancel double-dot lease_id")
+            .code(),
+        ErrorEnvelope::INVALID_REQUEST
+    );
+
+    let mut bad_cancel_ns = fixture_json("ws/cancel.success.json");
+    bad_cancel_ns["namespace"] = Value::String("orion.v2".to_owned());
+    assert_eq!(
+        decode_ws_message(&bad_cancel_ns)
+            .expect_err("ws cancel wrong namespace")
+            .code(),
+        ErrorEnvelope::INVALID_NAMESPACE
+    );
+
+    let mut bad_cancel_ver = fixture_json("ws/cancel.success.json");
+    bad_cancel_ver["version"] = Value::from(2);
+    assert_eq!(
+        decode_ws_message(&bad_cancel_ver)
+            .expect_err("ws cancel wrong version")
+            .code(),
+        ErrorEnvelope::INVALID_SCHEMA_VERSION
+    );
+
+    let mut bad_http_cancel: TaskCancelResponse = fixture_value("http/task.cancel.success.json");
+    bad_http_cancel.task_id = "a..b".to_owned();
+    assert_eq!(
+        bad_http_cancel
+            .validate()
+            .expect_err("cancel double-dot task_id")
+            .code(),
+        ErrorEnvelope::INVALID_REQUEST
+    );
+    bad_http_cancel.task_id = "task01".to_owned();
+    bad_http_cancel.namespace = "orion.v2".to_owned();
+    assert_eq!(
+        bad_http_cancel
+            .validate()
+            .expect_err("cancel wrong namespace")
+            .code(),
+        ErrorEnvelope::INVALID_NAMESPACE
+    );
+    bad_http_cancel.namespace = "orion.v1".to_owned();
+    bad_http_cancel.version = 2;
+    assert_eq!(
+        bad_http_cancel
+            .validate()
+            .expect_err("cancel wrong version")
+            .code(),
+        ErrorEnvelope::INVALID_SCHEMA_VERSION
+    );
+
+    let mut unknown_ws_cancel = fixture_json("ws/cancel.success.json");
+    unknown_ws_cancel["extra"] = Value::Bool(true);
+    assert_eq!(
+        decode_ws_message(&unknown_ws_cancel)
+            .expect_err("ws cancel unknown field")
+            .code(),
+        ErrorEnvelope::MALFORMED
+    );
+
+    let bad_status: TaskCancelResponse =
+        fixture_value("http/task.cancel.rejection.invalid-status.json");
+    assert_eq!(
+        bad_status.validate().expect_err("invalid status").code(),
+        ErrorEnvelope::INVALID_REQUEST
+    );
+
+    let unknown_cancel = fixture_json("http/task.cancel.rejection.unknown-field.json");
+    assert!(
+        serde_json::from_value::<TaskCancelResponse>(unknown_cancel).is_err(),
+        "deny_unknown_fields must reject unknown keys in TaskCancelResponse"
     );
 }

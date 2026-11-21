@@ -24,6 +24,7 @@ Servers and MegaUI consume these types; they must not fork wire JSON.
 | ws.output | WS output | `fixtures/ws/output.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
 | ws.complete | WS complete | `fixtures/ws/complete.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
 | ws.target_status | WS target status | `fixtures/ws/target-status.success.json` | `fixtures/ws/unknown-type.rejection.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
+| ws.cancel | WS cancel | `fixtures/ws/cancel.success.json` | `fixtures/ws/cancel.rejection.missing-lease-id.json` | `snapshots/schema.ws-message.json` | `wire_fixtures` |
 | sse.log.chunk | SSE `log.chunk` | `fixtures/sse/log.chunk.success.json` | `fixtures/sse/log.chunk.rejection.sequence-zero.json` | `snapshots/schema.sse-event.json` | `wire_fixtures` |
 | sse.log.complete | SSE `log.complete` | `fixtures/sse/log.complete.success.json` | `fixtures/sse/resume.rejection.illegal-cursor.json` | `snapshots/schema.sse-event.json` | `wire_fixtures` |
 | jwt.claims | JWT claims | `fixtures/jwt/claims.success.json` | `fixtures/jwt/expired.rejection.json` | `snapshots/schema.jwt-claims.json` | `rejection_cases` |
@@ -39,6 +40,7 @@ Servers and MegaUI consume these types; they must not fork wire JSON.
 
 Business paths are `GET /v1/health`, `POST /v1/tasks`,
 `GET /v1/tasks/{task_id}`, `POST /v1/tasks/{task_id}/retry`,
+`POST /v1/tasks/{task_id}/cancel`,
 `GET /v1/attempts/{attempt_id}/logs`, `GET /v1/attempts/{attempt_id}/targets`,
 and `GET /v1/workers` (WebSocket). Health is public. The other business
 operations declare a 401 response and require `X-Request-Id`; create also
@@ -86,6 +88,8 @@ Rollout note (`INT-05` -> `INT-07`): until `INT-06` (`0003_source_binding.sql`) 
 
 `RetryResponse` fields: `namespace`, `version`, `task_id`, `attempt_id`, `status`.
 
+`TaskCancelResponse` (`POST /v1/tasks/{task_id}/cancel`, `#[serde(deny_unknown_fields)]`) fields: `namespace`, `version`, `task_id`, `attempt_id` (optional, omitted when `None`), `status` (`"cancelled"`). Error codes: `400 invalid_request` (invalid `task_id` or missing/invalid `X-Request-Id`), `401 invalid_jwt` (missing/invalid JWT or missing `task.write` scope), `404 not_found` (task missing or in another environment), `409 conflict` (task is already in a terminal state). Rollout note (`INT-25` -> `INT-08`): endpoint handler and WS `Cancel` delivery are wired in `INT-27`/`INT-08`.
+
 `TargetStatusListResponse` fields: `namespace`, `version`, `items`, `next_cursor`.
 
 `TargetStatusItem` fields: `namespace`, `version`, `status_id`, `attempt_id`, `task_id`, `target_path`, `target_package`, `target_name`, `target_configuration`, `category`, `identifier`, `action`, `status`, `created_at`, `updated_at`.
@@ -94,8 +98,10 @@ Timestamps are RFC3339 strings. `orion-contracts` does not depend on `chrono`.
 
 ## WebSocket
 
-`Task`, `Ack`, `Output`, `Complete`, and `TargetStatus` require `lease_id`.
+`Task`, `Ack`, `Output`, `Complete`, `TargetStatus`, and `Cancel` require `lease_id`.
 `Register` and `Heartbeat` do not.
+
+`Cancel` (`type = "cancel"`, server-to-worker) fields: `namespace`, `version`, `worker_id`, `task_id`, `attempt_id`, `lease_id`. All four IDs pass `validate_id`. After a task is cancelled in `orion-db`, any subsequent worker `Output`, `TargetStatus`, or `Complete` frame carrying the revoked `lease_id` is rejected with plaintext `stale_lease`.
 
 `TargetStatus` fields: `namespace`, `version`, `worker_id`, `task_id`,
 `attempt_id`, `lease_id`, `target_path`, `target_package`, `target_name`,

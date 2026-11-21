@@ -105,6 +105,15 @@ pub const INVENTORY: &[InventoryItem] = &[
         test_target: "wire_fixtures",
     },
     InventoryItem {
+        id: "ws.cancel",
+        owner: "orion-contracts",
+        version: 1,
+        success_fixture: "ws/cancel.success.json",
+        rejection_fixture: "ws/cancel.rejection.missing-lease-id.json",
+        snapshot: "schema.ws-message.json",
+        test_target: "wire_fixtures",
+    },
+    InventoryItem {
         id: "sse.log.chunk",
         owner: "orion-contracts",
         version: 1,

@@ -391,6 +391,61 @@
         "worker_id"
       ],
       "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9](?:\\.?[A-Za-z0-9_-])*\\.?$",
+          "type": "string"
+        },
+        "lease_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9](?:\\.?[A-Za-z0-9_-])*\\.?$",
+          "type": "string"
+        },
+        "namespace": {
+          "pattern": "^orion\\.v1$",
+          "type": "string"
+        },
+        "task_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9](?:\\.?[A-Za-z0-9_-])*\\.?$",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "cancel"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "maximum": 1.0,
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "worker_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9](?:\\.?[A-Za-z0-9_-])*\\.?$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "attempt_id",
+        "lease_id",
+        "namespace",
+        "task_id",
+        "type",
+        "version",
+        "worker_id"
+      ],
+      "type": "object"
     }
   ],
   "title": "WsMessage"

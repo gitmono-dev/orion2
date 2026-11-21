@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use orion_contracts::{
     ErrorEnvelope, HealthResponse, INVENTORY, ImageObjectKey, JwtClaims, LogManifest,
     LogManifestObjectKey, LogObjectKey, ReadyResponse, RetryRequest, RetryResponse, SseEvent,
-    TargetStatusItem, TargetStatusListResponse, TaskCreateRequest, TaskCreateResponse,
-    TaskGetResponse, TaskSourceRef, WsMessage, openapi_v1, snapshot_path,
+    TargetStatusItem, TargetStatusListResponse, TaskCancelResponse, TaskCreateRequest,
+    TaskCreateResponse, TaskGetResponse, TaskSourceRef, WsMessage, openapi_v1, snapshot_path,
 };
 use serde_json::Value;
 
@@ -69,6 +69,10 @@ fn json_schema_snapshots_match_generated_types() {
     assert_snapshot(
         "schema.http.retry-response.json",
         schema_for::<RetryResponse>(),
+    );
+    assert_snapshot(
+        "schema.http.task-cancel-response.json",
+        schema_for::<TaskCancelResponse>(),
     );
     assert_snapshot(
         "schema.http.target-status-list-response.json",
@@ -153,6 +157,73 @@ fn http_dto_schema_field_sets_match_adr() {
         &["attempt_id", "namespace", "status", "task_id", "version"],
     );
     assert_fields(
+        "schema.http.task-cancel-response.json",
+        &["attempt_id", "namespace", "status", "task_id", "version"],
+    );
+    let cancel_schema: Value = serde_json::from_str(
+        &fs::read_to_string(snapshot_path("schema.http.task-cancel-response.json"))
+            .expect("read task-cancel-response schema"),
+    )
+    .expect("parse task-cancel-response schema");
+    let id_pattern = r"^[A-Za-z0-9](?:\.?[A-Za-z0-9_-])*\.?$";
+    assert_eq!(
+        cancel_schema["properties"]["namespace"]["pattern"],
+        r"^orion\.v1$"
+    );
+    assert_eq!(
+        cancel_schema["properties"]["version"]["minimum"].as_f64(),
+        Some(1.0)
+    );
+    assert_eq!(
+        cancel_schema["properties"]["version"]["maximum"].as_f64(),
+        Some(1.0)
+    );
+    assert_eq!(cancel_schema["properties"]["task_id"]["minLength"], 1);
+    assert_eq!(cancel_schema["properties"]["task_id"]["maxLength"], 128);
+    assert_eq!(
+        cancel_schema["properties"]["task_id"]["pattern"],
+        id_pattern
+    );
+    assert_eq!(cancel_schema["properties"]["attempt_id"]["minLength"], 1);
+    assert_eq!(cancel_schema["properties"]["attempt_id"]["maxLength"], 128);
+    assert_eq!(
+        cancel_schema["properties"]["attempt_id"]["pattern"],
+        id_pattern
+    );
+    assert_eq!(
+        cancel_schema["properties"]["status"]["pattern"],
+        r"^cancelled$"
+    );
+
+    let ws_schema: Value = serde_json::from_str(
+        &fs::read_to_string(snapshot_path("schema.ws-message.json"))
+            .expect("read ws-message schema"),
+    )
+    .expect("parse ws-message schema");
+    let cancel_variant = ws_schema["oneOf"]
+        .as_array()
+        .expect("ws oneOf")
+        .iter()
+        .find(|v| v["properties"]["type"]["enum"] == serde_json::json!(["cancel"]))
+        .expect("ws cancel variant");
+    assert_eq!(
+        cancel_variant["properties"]["namespace"]["pattern"],
+        r"^orion\.v1$"
+    );
+    assert_eq!(
+        cancel_variant["properties"]["version"]["minimum"].as_f64(),
+        Some(1.0)
+    );
+    assert_eq!(
+        cancel_variant["properties"]["version"]["maximum"].as_f64(),
+        Some(1.0)
+    );
+    for field in ["worker_id", "task_id", "attempt_id", "lease_id"] {
+        assert_eq!(cancel_variant["properties"][field]["minLength"], 1);
+        assert_eq!(cancel_variant["properties"][field]["maxLength"], 128);
+        assert_eq!(cancel_variant["properties"][field]["pattern"], id_pattern);
+    }
+    assert_fields(
         "schema.http.target-status-list-response.json",
         &["items", "namespace", "next_cursor", "version"],
     );
@@ -204,6 +275,7 @@ fn openapi_http_contract_matches_adr() {
         "/v1/tasks",
         "/v1/tasks/{task_id}",
         "/v1/tasks/{task_id}/retry",
+        "/v1/tasks/{task_id}/cancel",
         "/v1/attempts/{attempt_id}/logs",
         "/v1/attempts/{attempt_id}/targets",
         "/v1/workers",
@@ -216,6 +288,7 @@ fn openapi_http_contract_matches_adr() {
         ("/v1/tasks", "post"),
         ("/v1/tasks/{task_id}", "get"),
         ("/v1/tasks/{task_id}/retry", "post"),
+        ("/v1/tasks/{task_id}/cancel", "post"),
         ("/v1/attempts/{attempt_id}/logs", "get"),
         ("/v1/attempts/{attempt_id}/targets", "get"),
         ("/v1/workers", "get"),
@@ -285,6 +358,10 @@ fn openapi_success_dto_references_match_adr() {
             "RetryResponse",
         ),
         (
+            &document["paths"]["/v1/tasks/{task_id}/cancel"]["post"]["responses"]["200"],
+            "TaskCancelResponse",
+        ),
+        (
             &document["paths"]["/v1/attempts/{attempt_id}/targets"]["get"]["responses"]["200"],
             "TargetStatusListResponse",
         ),
@@ -323,6 +400,7 @@ fn openapi_security_matches_adr() {
         ("/v1/tasks", "post"),
         ("/v1/tasks/{task_id}", "get"),
         ("/v1/tasks/{task_id}/retry", "post"),
+        ("/v1/tasks/{task_id}/cancel", "post"),
         ("/v1/attempts/{attempt_id}/logs", "get"),
         ("/v1/attempts/{attempt_id}/targets", "get"),
         ("/v1/workers", "get"),
@@ -349,7 +427,7 @@ fn openapi_security_matches_adr() {
 #[test]
 fn openapi_error_status_sets_match_adr() {
     let document = openapi_v1();
-    let cases: [(&str, &str, &[&str]); 7] = [
+    let cases: [(&str, &str, &[&str]); 8] = [
         ("/v1/health", "get", &[]),
         ("/v1/ready", "get", &["503"]),
         ("/v1/tasks", "post", &["400", "401", "404", "409", "503"]),
@@ -358,6 +436,11 @@ fn openapi_error_status_sets_match_adr() {
             "/v1/tasks/{task_id}/retry",
             "post",
             &["400", "401", "404", "409", "503"],
+        ),
+        (
+            "/v1/tasks/{task_id}/cancel",
+            "post",
+            &["400", "401", "404", "409"],
         ),
         (
             "/v1/attempts/{attempt_id}/logs",

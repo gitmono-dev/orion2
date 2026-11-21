@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 use crate::error::ErrorEnvelope;
 use crate::http::{
     HealthResponse, ReadyResponse, RetryRequest, RetryResponse, TargetStatusItem,
-    TargetStatusListResponse, TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
-    TaskSourceRef,
+    TargetStatusListResponse, TaskCancelResponse, TaskCreateRequest, TaskCreateResponse,
+    TaskGetResponse, TaskSourceRef,
 };
 use crate::jwt::JwtClaims;
 use crate::object_key::{ImageObjectKey, LogManifest, LogManifestObjectKey, LogObjectKey};
@@ -236,6 +236,27 @@ pub fn openapi_v1() -> Value {
                     }
                 }
             },
+            "/v1/tasks/{task_id}/cancel": {
+                "post": {
+                    "operationId": "cancelTask",
+                    "security": bearer_security(),
+                    "parameters": [path_parameter("task_id"), request_id_parameter()],
+                    "responses": {
+                        "200": {
+                            "description": "Task cancelled",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/TaskCancelResponse" }
+                                }
+                            }
+                        },
+                        "400": error_response("Invalid cancel request"),
+                        "401": unauthorized_response(),
+                        "404": error_response("Task was not found in this environment"),
+                        "409": error_response("Task is already in a terminal state")
+                    }
+                }
+            },
             "/v1/attempts/{attempt_id}/logs": {
                 "get": {
                     "operationId": "getAttemptLogs",
@@ -301,6 +322,7 @@ pub fn openapi_v1() -> Value {
                 "TaskGetResponse": schema_with_task_source_ref::<TaskGetResponse>(),
                 "RetryRequest": schema_for::<RetryRequest>(),
                 "RetryResponse": schema_for::<RetryResponse>(),
+                "TaskCancelResponse": schema_for::<TaskCancelResponse>(),
                 "TargetStatusListResponse": target_status_list_schema(),
                 "TargetStatusItem": schema_for::<TargetStatusItem>(),
                 "ErrorEnvelope": schema_for::<ErrorEnvelope>(),

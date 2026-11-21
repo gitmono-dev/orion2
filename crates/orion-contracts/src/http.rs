@@ -329,6 +329,57 @@ impl RetryResponse {
     }
 }
 
+/// `POST /v1/tasks/{task_id}/cancel` success response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaskCancelResponse {
+    #[schemars(regex(pattern = r"^orion\.v1$"))]
+    pub namespace: String,
+    #[schemars(range(min = 1, max = 1))]
+    pub version: u32,
+    #[schemars(
+        length(min = 1, max = 128),
+        regex(pattern = r"^[A-Za-z0-9](?:\.?[A-Za-z0-9_-])*\.?$")
+    )]
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        length(min = 1, max = 128),
+        regex(pattern = r"^[A-Za-z0-9](?:\.?[A-Za-z0-9_-])*\.?$")
+    )]
+    pub attempt_id: Option<String>,
+    #[schemars(regex(pattern = r"^cancelled$"))]
+    pub status: String,
+}
+
+impl TaskCancelResponse {
+    pub fn cancelled(task_id: impl Into<String>, attempt_id: Option<String>) -> Self {
+        let version = schema_version();
+        Self {
+            namespace: version.namespace,
+            version: version.version,
+            task_id: task_id.into(),
+            attempt_id,
+            status: "cancelled".to_owned(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        require_schema(&self.namespace, self.version)?;
+        validate_id("task_id", &self.task_id)?;
+        if let Some(attempt_id) = &self.attempt_id {
+            validate_id("attempt_id", attempt_id)?;
+        }
+        if self.status != "cancelled" {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "task cancel status must be 'cancelled'",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// One row of `GET /v1/attempts/{attempt_id}/targets`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

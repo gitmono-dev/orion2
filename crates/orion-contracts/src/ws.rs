@@ -80,6 +80,32 @@ pub enum WsMessage {
         action: String,
         status: String,
     },
+    Cancel {
+        #[schemars(regex(pattern = r"^orion\.v1$"))]
+        namespace: String,
+        #[schemars(range(min = 1, max = 1))]
+        version: u32,
+        #[schemars(
+            length(min = 1, max = 128),
+            regex(pattern = r"^[A-Za-z0-9](?:\.?[A-Za-z0-9_-])*\.?$")
+        )]
+        worker_id: String,
+        #[schemars(
+            length(min = 1, max = 128),
+            regex(pattern = r"^[A-Za-z0-9](?:\.?[A-Za-z0-9_-])*\.?$")
+        )]
+        task_id: String,
+        #[schemars(
+            length(min = 1, max = 128),
+            regex(pattern = r"^[A-Za-z0-9](?:\.?[A-Za-z0-9_-])*\.?$")
+        )]
+        attempt_id: String,
+        #[schemars(
+            length(min = 1, max = 128),
+            regex(pattern = r"^[A-Za-z0-9](?:\.?[A-Za-z0-9_-])*\.?$")
+        )]
+        lease_id: String,
+    },
 }
 
 impl WsMessage {
@@ -105,6 +131,9 @@ impl WsMessage {
             }
             | Self::TargetStatus {
                 namespace, version, ..
+            }
+            | Self::Cancel {
+                namespace, version, ..
             } => (namespace.clone(), *version),
         };
         SchemaVersion { namespace, version }
@@ -119,6 +148,7 @@ impl WsMessage {
             Self::Output { .. } => "output",
             Self::Complete { .. } => "complete",
             Self::TargetStatus { .. } => "target_status",
+            Self::Cancel { .. } => "cancel",
         }
     }
 
@@ -237,6 +267,18 @@ impl WsMessage {
                     ));
                 }
             }
+            Self::Cancel {
+                worker_id,
+                task_id,
+                attempt_id,
+                lease_id,
+                ..
+            } => {
+                validate_id("worker_id", worker_id)?;
+                validate_id("task_id", task_id)?;
+                validate_id("attempt_id", attempt_id)?;
+                validate_id("lease_id", lease_id)?;
+            }
         }
         Ok(())
     }
@@ -246,7 +288,8 @@ impl WsMessage {
 pub fn decode_ws_message(value: &serde_json::Value) -> Result<WsMessage> {
     let type_name = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
     match type_name {
-        "register" | "heartbeat" | "task" | "ack" | "output" | "complete" | "target_status" => {}
+        "register" | "heartbeat" | "task" | "ack" | "output" | "complete" | "target_status"
+        | "cancel" => {}
         "" => return Err(ErrorEnvelope::malformed("websocket type is required")),
         other => return Err(ErrorEnvelope::unknown_type(other)),
     }

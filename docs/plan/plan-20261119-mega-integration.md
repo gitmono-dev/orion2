@@ -800,7 +800,7 @@ Phase 5 (隔離橋接雙模式三倉聯調、單一存活生命週期煙霧＋E2
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion-contracts` 凍結 `TaskCancelResponse` 與 `WsMessage::Cancel` 契約、校驗規則、錯誤碼與 OpenAPI/Schema snapshots，補齊正負向線格式測試。
 
@@ -815,20 +815,20 @@ Phase 5 (隔離橋接雙模式三倉聯調、單一存活生命週期煙霧＋E2
 
 **Acceptance criteria (5 atomic predicates + ER-06 doc gate):**
 
-- [ ] 凍結並實作 `TaskCancelResponse { namespace, version, task_id, attempt_id: Option<String>, status }`（`status == "cancelled"`，`#[serde(deny_unknown_fields)]`）與 `validate()` 校驗。
-- [ ] 凍結並實作 `WsMessage::Cancel { namespace, version, worker_id, task_id, attempt_id, lease_id }`（`type = "cancel"`，全部 5 ID 過 `validate_id` 與 `orion.v1` v1 校驗）。
-- [ ] 同步更新 `crates/orion-contracts/snapshots/openapi-orion-v1.json` 與 `WsMessage` JSON Schema snapshot。
-- [ ] 新增正例 wire fixtures（合法 `TaskCancelResponse` 與 `WsMessage::Cancel`）並通過 `wire_fixtures`。
-- [ ] 新增負例拒絕 fixtures（缺 `lease_id`、非法 `status`、未知欄位）並通過 `rejection_cases`。
-- [ ] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 同步更新 `orion2/docs/api/orion-v1.md` 記錄 `POST /v1/tasks/{task_id}/cancel`、`WsMessage::Cancel` 與錯誤碼語義。
+- [x] 凍結並實作 `TaskCancelResponse { namespace, version, task_id, attempt_id: Option<String>, status }`（`status == "cancelled"`，`#[serde(deny_unknown_fields)]`）與 `validate()` 校驗。
+- [x] 凍結並實作 `WsMessage::Cancel { namespace, version, worker_id, task_id, attempt_id, lease_id }`（`type = "cancel"`，全部 5 ID 過 `validate_id` 與 `orion.v1` v1 校驗）。
+- [x] 同步更新 `crates/orion-contracts/snapshots/openapi-orion-v1.json` 與 `WsMessage` JSON Schema snapshot。
+- [x] 新增正例 wire fixtures（合法 `TaskCancelResponse` 與 `WsMessage::Cancel`）並通過 `wire_fixtures`。
+- [x] 新增負例拒絕 fixtures（缺 `lease_id`、非法 `status`、未知欄位）並通過 `rejection_cases`。
+- [x] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 同步更新 `orion2/docs/api/orion-v1.md` 記錄 `POST /v1/tasks/{task_id}/cancel`、`WsMessage::Cancel` 與錯誤碼語義。
 
 **Verification:**
 
-- [ ] `cargo test --manifest-path Cargo.toml -p orion-contracts --test wire_fixtures`（`passed >= 1, failed = 0`）。
-- [ ] `cargo test --manifest-path Cargo.toml -p orion-contracts --test schema_snapshot`（`passed >= 1, failed = 0`）。
-- [ ] `cargo test --manifest-path Cargo.toml -p orion-contracts --test rejection_cases`（`passed >= 1, failed = 0`）。
-- [ ] `cargo test --manifest-path Cargo.toml --workspace && cargo build --manifest-path Cargo.toml --workspace --tests` 退出碼 0（命中 `T-1`）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --manifest-path Cargo.toml --all --check && cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test --manifest-path Cargo.toml -p orion-contracts --test wire_fixtures`（`passed >= 1, failed = 0`）。
+- [x] `cargo test --manifest-path Cargo.toml -p orion-contracts --test schema_snapshot`（`passed >= 1, failed = 0`）。
+- [x] `cargo test --manifest-path Cargo.toml -p orion-contracts --test rejection_cases`（`passed >= 1, failed = 0`）。
+- [x] `cargo test --manifest-path Cargo.toml --workspace && cargo build --manifest-path Cargo.toml --workspace --tests` 退出碼 0（命中 `T-1`）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --manifest-path Cargo.toml --all --check && cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `T-1: 變更共享 crate `orion-contracts` 公開型別`
 
@@ -4008,6 +4008,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 時間 | 任務 | 命令或 CI | 結果 | 備註 |
 |---|---|---|---|---|
 | 2026-11-21 10:03:35 UTC | INT-05 | `cargo test -p orion-contracts --test wire_fixtures` (5 passed); `--test schema_snapshot` (7 passed); `--test rejection_cases` (15 passed); `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 凍結並實作 `TaskSourceRef`、`source: Option<TaskSourceRef>` 於 `TaskCreateRequest`/`TaskGetResponse`/`WsMessage::Task`（`None` 省略鍵值）、更新 OpenAPI/JSON Schema snapshots、正負向 fixtures 與 `docs/api/orion-v1.md`（為 `DEP-WK-01` 6 卡之第 1 卡） |
+| 2026-11-21 10:19:32 UTC | INT-25 | `cargo test -p orion-contracts --test wire_fixtures` (6 passed); `--test schema_snapshot` (7 passed); `--test rejection_cases` (16 passed); `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 凍結並實作 `TaskCancelResponse` 與 `WsMessage::Cancel`（`type = "cancel"`）、註冊 `ws.cancel` inventory、更新 OpenAPI (`POST /v1/tasks/{task_id}/cancel`) 與 JSON Schema snapshots、正負向 fixtures 及 `docs/api/orion-v1.md`（為 `DEP-WK-01` 6 卡之第 2 卡） |
 
 ## 完成判據
 

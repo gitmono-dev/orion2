@@ -1,0 +1,8 @@
+{
+  "namespace": "orion.v1",
+  "version": 1,
+  "type": "cancel",
+  "worker_id": "worker01",
+  "task_id": "task01",
+  "attempt_id": "att01"
+}
