@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-10 11:36:44 UTC。
+最新同步：2026-11-21 04:12:12 UTC。
 
 ## 计划一览
 
@@ -14,6 +14,8 @@
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
 | [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 测试环境交付 | 已关闭，本地测试环境已实现；未执行 production 上线 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。用户确认无 production 环境、Orion2 是 Mega2 构建系统；当前只做本机/隔离测试环境工作，在本地 `main` 逐卡签名提交，不推送，也不访问 GitHub Actions、远端 registry 或 production。原生产上线与远端 CI 内容仅留作历史；每张剩余卡执行前重基线。PRD-102 已完成本地 operations fixtures aggregate（4/4），PRD-96 已完成 fixed-root/source SHA-256 本地记录读回（13/13），PRD-28 已完成 fake-clock 本地备份调度/RPO/age/failure fixtures（12/12），不创建 host timer。RUN_ID `prd-37-final-20261109t2316z` 的 integration 为 33 组、284 passed、0 failed、0 ignored，`evidence ok`；PRD-37 manifest fixture 26/26、bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB 本地恢复 RTO 35.172 秒，test-infra 资源已清理；workspace fmt/Clippy/tests/test-build 均通过。后续 Codex/Claude review 已按用户要求取消。PRD-38 本地 monitoring manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 33.820 秒；原列 backup deployment files 不在 checkout，未创建。PRD-39 control manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 36.011 秒；installer source 缺失，未创建。 PRD-40 本地 backup fixture manifest 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB restore RTO 26.206 秒；原定七个 backup runtime scripts 缺失，未创建；workspace 本地 gates 全通过。 |
+| [plan-20261119-mega-integration.md](plan-20261119-mega-integration.md) | DEFER-BCP-01 / DEFER-BCP-06 / PT-09（建置子集） / PT-10（本地三倉聯調） | 已排期（待執行） | 跨 `orion2`、`mega2`、`megaui` 三倉整合與舊版 Orion 殘留清理計劃（50 張卡 `INT-01`～`INT-50`，單串行無環鏈含 `REL-INT-01`/`INT-43` 與 `REL-INT-02`/`INT-44` `G-08` 發布點；Phase 1A 精確 6 卡 `INT-05`/`INT-25`/`INT-06`/`INT-27`/`INT-07`/`INT-08` 解鎖 `plan-20261120-worker-runner.md` `DEP-WK-01`，`INT-21` 起依賴 `DEP-INT-03`=`WK-19`，涵蓋 `tasks.idempotency_namespace` 隔離＋複合鍵 `ci_attempt_intents`＋單調 `lease_epoch` 全轉換 Fencing＋嚴格 `PENDING` 結構化核驗＋跨 head `ci_aborted_generations` 屏障＋`reserved`/`mega2_pending` 協調器＋`INVALIDATED` 高水位＋B3 `enabled`-gated 重驗＋持久 outbox、Review Webhook V2 `60s` 總 deadline＋DNS pinning、瀏覽器穩定 `Idempotency-Key`＋BFF 缺鍵 `400`＋同源 CSRF＋限時 SSE 與父 `RUN_ID <= 42` 雙模式單一編排 E2E，模板 `v2.14-orion`） |
+| [plan-20261120-worker-runner.md](plan-20261120-worker-runner.md) | PT-05 / DEFER-BCP-02 / DEFER-PRD-01 / DEFER-INT-01（容器化測試執行子集） | 已排期（待執行） | `orion2` 新版容器化構建執行端 `orion-worker`（簡潔測試部署版：`orion-server` 含 `ORION_ALLOW_CONTAINER_BRIDGE=1` opt-in、`mst2-fixture`、1:1 獨佔 `scorpiofs v0.4.1`、`orion-worker` 與常駐 `buck2 2026-10-31` 由 `deploy/compose.worker.yaml` 一次性靜態部署、統一 `orion2-${RUN_ID}` 專案名、無動態建容器、無 `docker.sock`；另附含 `mega2`（MST/2）與 `megaui` 之全鏈路調試基礎設施 `deploy/compose.fullstack-debug.yaml`；採每任務即建即毀策略——啟動（`PreLockSpawner` 零鎖繼承＋四角色即關寫端＋含 `test_m_pre_exit_gate`/`test_pre_setpgid_gate` 之確定性兩段握手＋`.boot_epoch.lock`＋`POST /v1/reconcile` 嚴守鎖偏序、`tracked_by_reconcile_gen` 逾時撤銷與有界 `reconcile_outcomes`／`watch` 排空歸零與回 `200` 前重檢降級／全 `Clean`）及斷流（`/cancel`＋`go_pipe`/`err_pipe`）須握手與全組 `ESRCH` 且 `cleanup_ok=true` 方清工作區（否則跨雙方重啟保留，經 `POST /v1/recover/clear-degraded` 熱刷新＋`spawning` 四要素恢復後停機 `clear-dirty-state` 解除）、可選 `libra` 共享 `/attempts`、跨雙後端實機重啟／遲來 `409`／斷流恢復實測，38 張卡 `WK-01`～`WK-38`，宿主機安全加固移入 `DEFER-WK-02`/`06`/`08`，模板 `v2.14-orion`） |
 
 用户于 2026-11-09 取消本计划后续 Codex/Claude review；历史记录保留。后续只执行本地验收和本地 Libra 提交，不推送远端，也不使用 GitHub Actions。
 
@@ -271,31 +273,137 @@ PRD-50 已完成，本计划 107/108 张卡 done/complete。使用 PRD-97 本地
 | PRD-17 | plan-20261030-production-rollout | done | complete | PRD-24 |
 | PRD-50 | plan-20261030-production-rollout | done | complete | PRD-17 |
 | PRD-18 | plan-20261030-production-rollout | in-progress | 空 | PRD-50 |
+| INT-01 | plan-20261119-mega-integration | pending | 空 | DEP-INT-01 |
+| INT-02 | plan-20261119-mega-integration | pending | 空 | INT-01 |
+| INT-03 | plan-20261119-mega-integration | pending | 空 | INT-02, DEP-01 |
+| INT-04 | plan-20261119-mega-integration | pending | 空 | INT-03, DEP-INT-02 |
+| INT-05 | plan-20261119-mega-integration | pending | 空 | INT-04 |
+| INT-25 | plan-20261119-mega-integration | pending | 空 | INT-05 |
+| INT-06 | plan-20261119-mega-integration | pending | 空 | INT-25, DEP-02 |
+| INT-27 | plan-20261119-mega-integration | pending | 空 | INT-06 |
+| INT-07 | plan-20261119-mega-integration | pending | 空 | INT-27 |
+| INT-08 | plan-20261119-mega-integration | pending | 空 | INT-07 |
+| INT-40 | plan-20261119-mega-integration | pending | 空 | INT-08 |
+| INT-41 | plan-20261119-mega-integration | pending | 空 | INT-40 |
+| INT-26 | plan-20261119-mega-integration | pending | 空 | INT-41 |
+| INT-28 | plan-20261119-mega-integration | pending | 空 | INT-26 |
+| INT-29 | plan-20261119-mega-integration | pending | 空 | INT-28, DEP-02 |
+| INT-09 | plan-20261119-mega-integration | pending | 空 | INT-29 |
+| INT-35 | plan-20261119-mega-integration | pending | 空 | INT-09 |
+| INT-37 | plan-20261119-mega-integration | pending | 空 | INT-35 |
+| INT-48 | plan-20261119-mega-integration | pending | 空 | INT-37 |
+| INT-36 | plan-20261119-mega-integration | pending | 空 | INT-48 |
+| INT-12 | plan-20261119-mega-integration | pending | 空 | INT-36 |
+| INT-50 | plan-20261119-mega-integration | pending | 空 | INT-12 |
+| INT-43 | plan-20261119-mega-integration | pending | 空 | INT-50 |
+| INT-10 | plan-20261119-mega-integration | pending | 空 | INT-43 |
+| INT-11 | plan-20261119-mega-integration | pending | 空 | INT-10 |
+| INT-24 | plan-20261119-mega-integration | pending | 空 | INT-11 |
+| INT-38 | plan-20261119-mega-integration | pending | 空 | INT-24 |
+| INT-39 | plan-20261119-mega-integration | pending | 空 | INT-38 |
+| INT-30 | plan-20261119-mega-integration | pending | 空 | INT-39 |
+| INT-44 | plan-20261119-mega-integration | pending | 空 | INT-30 |
+| INT-13 | plan-20261119-mega-integration | pending | 空 | INT-44 |
+| INT-42 | plan-20261119-mega-integration | pending | 空 | INT-13 |
+| INT-14 | plan-20261119-mega-integration | pending | 空 | INT-42 |
+| INT-15 | plan-20261119-mega-integration | pending | 空 | INT-14 |
+| INT-31 | plan-20261119-mega-integration | pending | 空 | INT-15 |
+| INT-16 | plan-20261119-mega-integration | pending | 空 | INT-31 |
+| INT-17 | plan-20261119-mega-integration | pending | 空 | INT-16 |
+| INT-32 | plan-20261119-mega-integration | pending | 空 | INT-17 |
+| INT-18 | plan-20261119-mega-integration | pending | 空 | INT-32 |
+| INT-19 | plan-20261119-mega-integration | pending | 空 | INT-18 |
+| INT-47 | plan-20261119-mega-integration | pending | 空 | INT-19 |
+| INT-20 | plan-20261119-mega-integration | pending | 空 | INT-47 |
+| INT-21 | plan-20261119-mega-integration | pending | 空 | INT-20, DEP-02, DEP-INT-03 |
+| INT-33 | plan-20261119-mega-integration | pending | 空 | INT-21 |
+| INT-22 | plan-20261119-mega-integration | pending | 空 | INT-33 |
+| INT-46 | plan-20261119-mega-integration | pending | 空 | INT-22 |
+| INT-49 | plan-20261119-mega-integration | pending | 空 | INT-46 |
+| INT-45 | plan-20261119-mega-integration | pending | 空 | INT-49 |
+| INT-34 | plan-20261119-mega-integration | pending | 空 | INT-45 |
+| INT-23 | plan-20261119-mega-integration | pending | 空 | INT-34 |
+| WK-01 | plan-20261120-worker-runner | pending | 空 | DEP-01 |
+| WK-15 | plan-20261120-worker-runner | pending | 空 | WK-01 |
+| WK-02 | plan-20261120-worker-runner | pending | 空 | WK-15 |
+| WK-03 | plan-20261120-worker-runner | pending | 空 | WK-02 |
+| WK-04 | plan-20261120-worker-runner | pending | 空 | WK-03, DEP-WK-01, DEP-02 |
+| WK-05 | plan-20261120-worker-runner | pending | 空 | WK-04 |
+| WK-06 | plan-20261120-worker-runner | pending | 空 | WK-05 |
+| WK-16 | plan-20261120-worker-runner | pending | 空 | WK-06 |
+| WK-07 | plan-20261120-worker-runner | pending | 空 | WK-16 |
+| WK-17 | plan-20261120-worker-runner | pending | 空 | WK-07 |
+| WK-08 | plan-20261120-worker-runner | pending | 空 | WK-17, DEP-02 |
+| WK-09 | plan-20261120-worker-runner | pending | 空 | WK-08 |
+| WK-36 | plan-20261120-worker-runner | pending | 空 | WK-09 |
+| WK-18 | plan-20261120-worker-runner | pending | 空 | WK-36 |
+| WK-10 | plan-20261120-worker-runner | pending | 空 | WK-18 |
+| WK-38 | plan-20261120-worker-runner | pending | 空 | WK-10 |
+| WK-19 | plan-20261120-worker-runner | pending | 空 | WK-38 |
+| WK-20 | plan-20261120-worker-runner | pending | 空 | WK-19 |
+| WK-28 | plan-20261120-worker-runner | pending | 空 | WK-20 |
+| WK-22 | plan-20261120-worker-runner | pending | 空 | WK-28 |
+| WK-11 | plan-20261120-worker-runner | pending | 空 | WK-22 |
+| WK-29 | plan-20261120-worker-runner | pending | 空 | WK-11 |
+| WK-32 | plan-20261120-worker-runner | pending | 空 | WK-29 |
+| WK-21 | plan-20261120-worker-runner | pending | 空 | WK-32 |
+| WK-23 | plan-20261120-worker-runner | pending | 空 | WK-21 |
+| WK-12 | plan-20261120-worker-runner | pending | 空 | WK-23, DEP-02, DEP-WK-04 |
+| WK-30 | plan-20261120-worker-runner | pending | 空 | WK-12, DEP-02, DEP-WK-04 |
+| WK-24 | plan-20261120-worker-runner | pending | 空 | WK-30, DEP-02, DEP-WK-04 |
+| WK-13 | plan-20261120-worker-runner | pending | 空 | WK-24 |
+| WK-33 | plan-20261120-worker-runner | pending | 空 | WK-13 |
+| WK-34 | plan-20261120-worker-runner | pending | 空 | WK-33 |
+| WK-31 | plan-20261120-worker-runner | pending | 空 | WK-34 |
+| WK-27 | plan-20261120-worker-runner | pending | 空 | WK-31, DEP-02, DEP-WK-04, DEP-WK-05 |
+| WK-25 | plan-20261120-worker-runner | pending | 空 | WK-27, DEP-02, DEP-WK-04, DEP-WK-05 |
+| WK-26 | plan-20261120-worker-runner | pending | 空 | WK-25, DEP-02, DEP-WK-04, DEP-WK-05 |
+| WK-35 | plan-20261120-worker-runner | pending | 空 | WK-26, DEP-02, DEP-WK-04, DEP-WK-05 |
+| WK-37 | plan-20261120-worker-runner | pending | 空 | WK-35, DEP-02, DEP-WK-04, DEP-WK-05 |
+| WK-14 | plan-20261120-worker-runner | pending | 空 | WK-37 |
 
 ## 延后项
 
 | ID | 计划 | 内容 | 承接 |
 |---|---|---|---|
-| DEFER-BCP-01 | plan-20261027-basic-control-plane | 任务不绑定仓库、commit、CL | 新的日期计划 |
-| DEFER-BCP-02 | plan-20261027-basic-control-plane | 真实 Buck2 runner | PT-05 |
+| DEFER-BCP-01 | plan-20261027-basic-control-plane | 任务不绑定仓库、commit、CL | `plan-20261119-mega-integration.md`（`INT-05`、`INT-25`、`INT-06`、`INT-27`、`INT-07`、`INT-08`；待執行） |
+| DEFER-BCP-02 | plan-20261027-basic-control-plane | 真实 Buck2 runner | `plan-20261120-worker-runner.md`（PT-05，`WK-01`～`WK-38`，容器化測試執行路徑）；生產主機防逃逸留 `DEFER-WK-02`/`06`/`08` 與 `PT-08` |
 | DEFER-BCP-03 | plan-20261027-basic-control-plane | image catalog HTTP | PT-06 |
-| DEFER-BCP-04 | plan-20261027-basic-control-plane | MegaUI 构建页 | PT-09 |
+| DEFER-BCP-04 | plan-20261027-basic-control-plane | MegaUI 构建页 | `plan-20261119-mega-integration.md`（`INT-14`～`INT-20`、`INT-31`、`INT-32`、`INT-47`；待執行） |
 | DEFER-BCP-05 | plan-20261027-basic-control-plane | 非 loopback、mTLS、多 scheduler | plan-long 既有延后项 |
-| DEFER-BCP-06 | plan-20261027-basic-control-plane | mega2 与 megaui 计划原文里的过时 Orion 句子 | 由那两个仓库自己排期 |
-| DEFER-PRD-01 | plan-20261030-production-rollout | 真实 Buck2 runner 与真实 build | `plan-long.md` PT-05 |
+| DEFER-BCP-06 | plan-20261027-basic-control-plane | mega2 与 megaui 计划原文里的过时 Orion 句子 | `plan-20261119-mega-integration.md`（INT-01～INT-04） |
+| DEFER-PRD-01 | plan-20261030-production-rollout | 真实 Buck2 runner 与真实 build | `plan-20261120-worker-runner.md`（PT-05，`WK-01`～`WK-38`，容器化測試執行路徑）；生產加固留 `DEFER-WK-02`/`06`/`08` 與 `PT-08` |
 | DEFER-PRD-02 | plan-20261030-production-rollout | image catalog、presign、KVM/scheduler | `plan-long.md` PT-06 至 PT-08 |
-| DEFER-PRD-03 | plan-20261030-production-rollout | MegaUI BFF、RBAC、浏览器页面 | `plan-long.md` PT-09 |
+| DEFER-PRD-03 | plan-20261030-production-rollout | MegaUI BFF、RBAC、浏览器页面 | `plan-20261119-mega-integration.md`（建置子集）；Terminal 留 `plan-long.md` PT-09 |
 | DEFER-PRD-04 | plan-20261030-production-rollout | 多 scheduler HA、跨 host VM、强制 mTLS | `plan-long.md` DEFER-ORION-01、05 |
 | DEFER-PRD-05 | plan-20261030-production-rollout | 多 region 日志复制与灾难恢复 | `plan-long.md` DEFER-ORION-02 |
 | DEFER-PRD-06 | plan-20261030-production-rollout | Mega 历史数据迁移或旧 API 兼容 | `plan-long.md` DEFER-ORION-03、04 |
+| DEFER-INT-01 | plan-20261119-mega-integration | 真實生產級 Buck2 Runner 與快取管理 | 容器化 Buck2 執行與 CoW 測試部署由 `plan-20261120-worker-runner.md`（PT-05，`WK-01`～`WK-38`）承接；生產級宿主機防逃逸、cgroup 與 KVM VM 隔離留 `DEFER-WK-02`/`06`/`08` 與 `plan-long.md` `PT-08` |
+| DEFER-INT-02 | plan-20261119-mega-integration | VM Image Catalog HTTP/presign、orion-scheduler、KVM 與 Terminal | `plan-long.md` PT-06 至 PT-08、PT-09（Terminal 子集） |
+| DEFER-INT-03 | plan-20261119-mega-integration | orion2 → mega2 持久資料庫 Outbox 回呼佇列（已取消延後，納入本計劃承接） | `plan-20261119-mega-integration.md`（`INT-36`、`INT-12`、`INT-50`、`INT-43`；待執行） |
+| DEFER-INT-04 | plan-20261119-mega-integration | 清理 mega2 歷史 Orion `m2026*` migration 檔案 | mega2 baseline migration 維護計劃 |
+| DEFER-WK-01 | plan-20261120-worker-runner | 分散式 Buck2 RBE 與跨機共用 CAS 快取 | 後續日期計劃 |
+| DEFER-WK-02 | plan-20261120-worker-runner | cgroup v2 per-attempt 委託、`pids.max`＋`LimitNPROC` 餘量與 CPU/記憶體 QoS 限額 | `plan-long.md` PT-08 |
+| DEFER-WK-03 | plan-20261120-worker-runner | mTLS 客戶端憑證與 SPIFFE 自動簽發 | `plan-long.md` DEFER-ORION-05 |
+| DEFER-WK-04 | plan-20261120-worker-runner | `orion-worker` 映像檔自動化簽章發布 | `plan-long.md` PT-06 / PT-08 |
+| DEFER-WK-05 | plan-20261120-worker-runner | 伺服器端主動推播憑證撤銷通道與跨重連租約無縫續接 | 後續控制面安全計劃 |
+| DEFER-WK-06 | plan-20261120-worker-runner | 三路徑定容 `tmpfs` 硬上限驗證、專用區塊裝置／DM／LVM LV 與 project quota | 後續生產安全加固計劃 |
+| DEFER-WK-07 | plan-20261120-worker-runner | `mega2` MST/2 服務端對任意歷史 commit 與未合併 CL 發布固定 `namespace_view_id` 視圖 | `mega2` 後續 MST/2 計劃 |
+| DEFER-WK-08 | plan-20261120-worker-runner | 宿主機防逃逸安全加固（雙帳號最小 4 能力、`pivot_root`、命名空間隔離、1:1 容器重置代理、反偽造 `mountinfo` 卸載與動態一次性建置容器／KVM VM） | 後續生產安全加固計劃 / `PT-08` |
 
 ## 跨计划依赖
 
 | ID | 状态 | 说明 |
 |---|---|---|
 | DEP-01 | 可用 | PT-01 至 PT-04 的库和控制面已在仓库中 |
-| DEP-02 | 执行时检查 | PostgreSQL 与 RustFS 由 `scripts/test-infra` 提供 |
-| DEP-03 | 不阻塞 | 不修改 mega2 与 megaui |
+| DEP-02 | 执行时检查 | Docker Engine + `docker compose` v2 + PostgreSQL / RustFS（由 `scripts/test-infra` 與 `deploy/compose.worker.yaml` 提供） |
+| DEP-03 | 不阻塞（PT-04）/ 協同（INT） | PT-04 不修改 mega2/megaui；`plan-20261119-mega-integration.md` 允許跨三倉修改（見 DEP-INT-01、DEP-INT-02） |
+| DEP-INT-01 | 执行时检查 | `mega2` 倉庫可編譯且工作樹乾淨，由 `INT-01`/`INT-02`/`INT-29`/`INT-09`/`INT-35`/`INT-37`/`INT-48`/`INT-10`/`INT-24`/`INT-38`/`INT-39` 協同修改 |
+| DEP-INT-02 | 执行时检查 | `megaui` 倉庫 `pnpm --dir ../megaui turbo run typecheck` 可過且工作樹乾淨，由 `INT-04`/`INT-14`～`INT-20`/`INT-31`/`INT-32`/`INT-47`/`INT-34` 協同修改 |
+| DEP-INT-03 | 执行时检查 | `plan-20261120-worker-runner.md` `WK-19` 已交付 `ORION_ALLOW_CONTAINER_BRIDGE=1` 容器橋接 opt-in（供 `INT-21`/`INT-33`/`INT-22`/`INT-46`/`INT-49`/`INT-45`/`INT-34` 三倉隔離橋接聯調使用；未落地時誠實標記 `blocked`） |
+| DEP-WK-01 | 执行时检查 | `plan-20261119-mega-integration.md` Phase 1 精確 6 卡集合（`INT-05`、`INT-25`、`INT-06`、`INT-27`、`INT-07`、`INT-08`）均於 `plan-status.md` 達 `done / complete` 且 `cargo test -p orion-contracts --test wire_fixtures --test schema_snapshot` 驗證 `TaskSourceRef` 與 `WsMessage::Cancel` 通過，供 `WK-04`/`WK-06`/`WK-07` 消費 |
+| DEP-WK-04 | 执行时检查 | `../scorpiofs/Dockerfile`（`v0.4.1`）、`../libra/Cargo.toml`（`0.30.147`）、宿主 `/dev/fuse` ＋ `${SCORPIO_HOST_STORE_DIR}` 父掛載點 `findmnt -no PROPAGATION` 含 `shared` 且規範化路徑不位於 `/var/lib/docker/volumes` 之下（用於 `WK-12`/`WK-30`/`WK-24` 四容器 Compose Smoke 與 `WK-27`/`WK-25`/`WK-26`/`WK-35`/`WK-37` 全鏈路調試 Compose；欠缺時標記 `blocked`） |
+| DEP-WK-05 | 执行时检查 | 同層倉庫 `../mega2/Dockerfile`、`../megaui/apps/web/Dockerfile` 與 `../megaui/apps/collab-server/Dockerfile`（用於 `WK-27`/`WK-25`/`WK-26`/`WK-35`/`WK-37` 全鏈路調試 Compose 建置與 Smoke；欠缺時標記 `blocked`） |
 | DEP-PRD-01 | 执行时检查 | 单 host、私网、registry、secret manager、NTP、固定版本备份工具、独立故障域 repository/容量、短效 DB 管理身份、只读 deploy key/mirror、Python3/gh/jq/libra；受保护配置提供 out-of-band bootstrap SHA、ORION_EXPECTED_PIN_TOOL_SHA、ORION_EXPECTED_OPERATOR_TOOL_SHA、ORION_EXPECTED_RESOLVER_TOOL_SHA、ORION_EXPECTED_STAGING_TOOL_SHA 与 ORION_EXPECTED_INSTALL_TOOL_SHA，独立 PIN_TOOL_ROOT、FIXED_RESOLVER_ROOT、RELEASE_TOOL_ROOT、OPERATOR_TOOL_ROOT、STAGING_TOOL_ROOT 与 INSTALL_TOOL_ROOT 为 root-owned、每个祖先 non-symlink 且不可写的绝对 clean detached checkout；使用批准的 canonical host layout，merged-/usr 的 /bin 不得作为工具 root，缺值或不符即 blocked |
 | DEP-PRD-02 | 执行时检查 | 至少一个非测试维护 caller、独立 staging/生产凭证与目标环境未确认前，不执行流量切换 |
 | DEP-PRD-03 | 执行时检查 | PRD-69/70 角色执行器；PRD-11/28/31/76/77/80/83/86/93/95/96/97 的 Environment variable 写权限，以及 PRD-12/37-40/31 的 actions:write dispatch；审批不得绕过，禁止用于 PRD-18；PRD-84/85/87/88/89/90/91/92/94 不是 write consumer |
