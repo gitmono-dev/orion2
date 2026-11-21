@@ -152,6 +152,21 @@ fn schema_sql_does_not_seed_environments_or_create_mega_tables() {
         sql2.contains("idx_lifecycle_events_type_created"),
         "0002 must add idx_lifecycle_events_type_created"
     );
+    let sql3 = include_str!("../migrations/0003_source_binding.sql");
+    let lowered3 = sql3.to_ascii_lowercase();
+    assert!(!lowered3.contains("insert into"), "0003 must not seed rows");
+    assert!(
+        lowered3.contains("tasks_source_pair_check"),
+        "0003 must add tasks_source_pair_check"
+    );
+    assert!(
+        sql3.contains("idx_tasks_env_cl_created"),
+        "0003 must add idx_tasks_env_cl_created"
+    );
+    assert!(
+        sql3.contains("idx_tasks_env_repo_commit_created"),
+        "0003 must add idx_tasks_env_repo_commit_created"
+    );
 }
 
 #[tokio::test]
@@ -163,7 +178,7 @@ async fn migrate_applies_to_empty_public_schema() {
             .fetch_all(&pool)
             .await
             .expect("sqlx migration versions");
-    assert_eq!(versions, vec![1, 2]);
+    assert_eq!(versions, vec![1, 2, 3]);
 }
 
 #[tokio::test]
@@ -227,6 +242,27 @@ async fn inventory_table_set_matches_and_forbidden_names_are_absent() {
     .await
     .expect("lifecycle type index");
     assert_eq!(index, 1);
+
+    let source_cols: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'tasks'
+           AND column_name IN ('repo_path', 'commit_sha', 'cl_link', 'ref_name')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("source columns");
+    assert_eq!(source_cols, 4);
+
+    let source_indexes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_indexes
+         WHERE schemaname = 'public'
+           AND indexname IN ('idx_tasks_env_cl_created', 'idx_tasks_env_repo_commit_created')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("source indexes");
+    assert_eq!(source_indexes, 2);
 }
 
 #[tokio::test]

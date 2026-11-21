@@ -444,6 +444,7 @@ async fn create_task(
             environment_id: request.environment_id,
             idempotency_key: idempotency_key.to_owned(),
             targets: request.targets,
+            source: None,
             request_id: request_id.clone(),
             actor: claims.sub,
         })

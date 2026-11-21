@@ -165,6 +165,7 @@ async fn seed_task(
         environment_id: environment_id.to_owned(),
         idempotency_key: format!("idem-{suffix}"),
         targets: vec!["//app:server".to_owned()],
+        source: None,
         request_id: format!("req-{suffix}"),
         actor: "service01".to_owned(),
     })

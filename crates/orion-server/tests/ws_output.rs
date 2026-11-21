@@ -74,6 +74,7 @@ async fn dispatched_worker() -> Worker {
             environment_id: environment_id.clone(),
             idempotency_key: format!("idem-output-{}", unique()),
             targets: vec!["//app:server".to_owned()],
+            source: None,
             request_id: format!("req-output-{}", unique()),
             actor: "service01".to_owned(),
         })

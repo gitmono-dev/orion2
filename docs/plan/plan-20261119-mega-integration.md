@@ -868,7 +868,7 @@ Phase 5 (隔離橋接雙模式三倉聯調、單一存活生命週期煙霧＋E2
 
 **Task type:** `migration`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 新增 `0003_source_binding.sql` forward-only 遷移：於 `orion2` 自有 PostgreSQL `tasks` 表新增可空來源座標欄位、成對非空 CHECK 約束與複合查詢索引，同步擴展 `submit_task` 與 `get_task` 持久化與冪等衝突核對。
 
@@ -882,20 +882,20 @@ Phase 5 (隔離橋接雙模式三倉聯調、單一存活生命週期煙霧＋E2
 
 **Acceptance criteria (5 atomic predicates + ER-06 doc gate):**
 
-- [ ] `0003_source_binding.sql` 在空庫與非空 `0001+0002` 庫上均可前向升級成功：`tasks` 新增可空 `repo_path`/`commit_sha`/`cl_link`/`ref_name` 與成對非空 CHECK 約束。
-- [ ] 同遷移建立兩個來源查詢複合索引：`(environment_id, cl_link, created_at DESC)` 與 `(environment_id, repo_path, commit_sha, created_at DESC)`。
-- [ ] `submit_task` 與 `get_task` 正確持久化並回傳 `Option<TaskSourceRef>`（`None` 時零破壞既有行為）。
-- [ ] `submit_task` 收到相同 `Idempotency-Key` 但 `source` 不同時回傳 `Conflict` 且不寫入新任務。
-- [ ] 新增 `#[ignore = "requires test infrastructure"]` 整合測試 `crates/orion-db/tests/source_binding.rs` 覆蓋非空庫前向升級、來源持久化與冪等衝突，同步更新 `crates/orion-db/tests/migrate.rs` 與 `scripts/test-infra/assert-schema.sh` 預期版本至 `[1, 2, 3]`，並同卡接入 `scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh`。
-- [ ] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 同步更新 `orion2/docs/operations/db.md` 記錄 schema v3（`0003` 來源座標欄位與 forward-only 策略）。
+- [x] `0003_source_binding.sql` 在空庫與非空 `0001+0002` 庫上均可前向升級成功：`tasks` 新增可空 `repo_path`/`commit_sha`/`cl_link`/`ref_name` 與成對非空 CHECK 約束。
+- [x] 同遷移建立兩個來源查詢複合索引：`(environment_id, cl_link, created_at DESC)` 與 `(environment_id, repo_path, commit_sha, created_at DESC)`。
+- [x] `submit_task` 與 `get_task` 正確持久化並回傳 `Option<TaskSourceRef>`（`None` 時零破壞既有行為）。
+- [x] `submit_task` 收到相同 `Idempotency-Key` 但 `source` 不同時回傳 `Conflict` 且不寫入新任務。
+- [x] 新增 `#[ignore = "requires test infrastructure"]` 整合測試 `crates/orion-db/tests/source_binding.rs` 覆蓋非空庫前向升級、來源持久化與冪等衝突，同步更新 `crates/orion-db/tests/migrate.rs` 與 `scripts/test-infra/assert-schema.sh` 預期版本至 `[1, 2, 3]`，並同卡接入 `scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh`。
+- [x] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 同步更新 `orion2/docs/operations/db.md` 記錄 schema v3（`0003` 來源座標欄位與 forward-only 策略）。
 
 **Verification:**
 
-- [ ] `cargo test --manifest-path Cargo.toml -p orion-db --test migrate -- --ignored`（`passed >= 1, failed = 0`）。
-- [ ] `cargo test --manifest-path Cargo.toml -p orion-db --test source_binding -- --ignored`（`passed >= 3, failed = 0`）。
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出碼 0。
-- [ ] `cargo test --manifest-path Cargo.toml --workspace && cargo build --manifest-path Cargo.toml --workspace --tests` 退出碼 0（命中 `T-1`/`T-4`）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --manifest-path Cargo.toml --all --check && cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test --manifest-path Cargo.toml -p orion-db --test migrate -- --ignored`（`passed >= 1, failed = 0`）。
+- [x] `cargo test --manifest-path Cargo.toml -p orion-db --test source_binding -- --ignored`（`passed >= 3, failed = 0`）。
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出碼 0。
+- [x] `cargo test --manifest-path Cargo.toml --workspace && cargo build --manifest-path Cargo.toml --workspace --tests` 退出碼 0（命中 `T-1`/`T-4`）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --manifest-path Cargo.toml --all --check && cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `T-1: 修改 `crates/orion-db/migrations/**`；T-4: 更新 `scripts/ci/**``
 
@@ -4009,6 +4009,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 |---|---|---|---|---|
 | 2026-11-21 10:03:35 UTC | INT-05 | `cargo test -p orion-contracts --test wire_fixtures` (5 passed); `--test schema_snapshot` (7 passed); `--test rejection_cases` (15 passed); `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 凍結並實作 `TaskSourceRef`、`source: Option<TaskSourceRef>` 於 `TaskCreateRequest`/`TaskGetResponse`/`WsMessage::Task`（`None` 省略鍵值）、更新 OpenAPI/JSON Schema snapshots、正負向 fixtures 與 `docs/api/orion-v1.md`（為 `DEP-WK-01` 6 卡之第 1 卡） |
 | 2026-11-21 10:19:32 UTC | INT-25 | `cargo test -p orion-contracts --test wire_fixtures` (6 passed); `--test schema_snapshot` (7 passed); `--test rejection_cases` (16 passed); `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 凍結並實作 `TaskCancelResponse` 與 `WsMessage::Cancel`（`type = "cancel"`）、註冊 `ws.cancel` inventory、更新 OpenAPI (`POST /v1/tasks/{task_id}/cancel`) 與 JSON Schema snapshots、正負向 fixtures 及 `docs/api/orion-v1.md`（為 `DEP-WK-01` 6 卡之第 2 卡） |
+| 2026-11-21 11:10:21 UTC | INT-06 | `RUN_ID=int06-run-3 with-run.sh`: `migrate` (7 passed), `assert-schema.sh` (`schema v1+v2+v3 confirmed`), `source_binding` (4 passed), `tasks` (18 passed), `forward_upgrade` (2 passed); `validate-workflow.py`; `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 新增 forward-only 遷移 `0003_source_binding.sql`（`tasks` 四來源欄、成對非空/格式 CHECK、兩複合索引及 `task.cancelled`/`task.cancel` 約束擴展）、實作 `SubmitTask`/`TaskRecord` `source` 持久化與冪等衝突檢測、接入 `assert-schema.sh` 與 CI 腳本並更新 `docs/operations/db.md`（為 `DEP-WK-01` 6 卡之第 3 卡） |
 
 ## 完成判據
 

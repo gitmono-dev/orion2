@@ -45,6 +45,7 @@ async fn create_lease(db: &Db, environment_id: &str) -> ClaimResult {
             environment_id: environment_id.to_owned(),
             idempotency_key: unique("idem-janitor"),
             targets: vec!["//app:server".to_owned()],
+            source: None,
             request_id: unique("req-janitor"),
             actor: "service01".to_owned(),
         })

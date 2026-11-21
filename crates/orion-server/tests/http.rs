@@ -197,6 +197,7 @@ async fn seed_failed_task(
             environment_id: environment_id.to_owned(),
             idempotency_key: format!("idem-{suffix}"),
             targets: vec!["//app:server".to_owned()],
+            source: None,
             request_id: format!("req-seed-{suffix}"),
             actor: "service01".to_owned(),
         })
@@ -249,6 +250,7 @@ async fn fill_pending_cap(pool: &sqlx::PgPool, environment_id: &str, suffix: &st
             environment_id: environment_id.to_owned(),
             idempotency_key: format!("seed-{suffix}-{index}"),
             targets: vec!["//seed:target".to_owned()],
+            source: None,
             request_id: format!("req-{suffix}-{index}"),
             actor: "service01".to_owned(),
         })
@@ -1089,6 +1091,7 @@ async fn get_task_rejects_wrong_scope_environment_and_request_id() {
             environment_id: environment_id.clone(),
             idempotency_key: format!("idem-{suffix}"),
             targets: vec!["//app:server".to_owned()],
+            source: None,
             request_id: format!("req-{suffix}"),
             actor: "service01".to_owned(),
         })
@@ -1172,6 +1175,7 @@ async fn retry_enforces_failed_status_and_creates_audited_attempt() {
             environment_id: environment_id.clone(),
             idempotency_key: format!("idem-{suffix}"),
             targets: vec!["//app:server".to_owned()],
+            source: None,
             request_id: format!("req-seed-{suffix}"),
             actor: "service01".to_owned(),
         })
@@ -1310,6 +1314,7 @@ async fn create_and_retry_validate_dto_before_writing() {
             environment_id: environment_id.clone(),
             idempotency_key: format!("idem-{suffix}"),
             targets: vec!["//app:server".to_owned()],
+            source: None,
             request_id: format!("req-seed-{suffix}"),
             actor: "service01".to_owned(),
         })

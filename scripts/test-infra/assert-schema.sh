@@ -7,7 +7,7 @@ load_manifest
 verify_ownership
 
 psql_at() {
-  compose exec -T postgres psql -U "${ORION_TEST_PG_USER}" -d "${ORION_TEST_PG_DB}" -Atc "$1"
+  compose exec -T postgres psql -U "${ORION_TEST_PG_USER}" -d "${ORION_TEST_PG_DB}" -Atc "$1" </dev/null
 }
 
 expected="$(printf '%s\n' \
@@ -60,8 +60,8 @@ if [[ "${object_key_check}" != *"substr(digest, 8)"* ]]; then
 fi
 
 migrations="$(psql_at "SELECT version FROM _sqlx_migrations ORDER BY version;")"
-if [[ "${migrations}" != $'1\n2' ]]; then
-  echo "expected sqlx migration versions 1 and 2, got: ${migrations}" >&2
+if [[ "${migrations}" != $'1\n2\n3' ]]; then
+  echo "expected sqlx migration versions 1, 2, and 3, got: ${migrations}" >&2
   exit 1
 fi
 
@@ -77,4 +77,16 @@ if [[ "${idx}" != "1" ]]; then
   exit 1
 fi
 
-echo "schema v1+v2 confirmed: ${ORION_TEST_PG_DB}"
+source_cols="$(psql_at "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'tasks' AND column_name IN ('repo_path','commit_sha','cl_link','ref_name');")"
+if [[ "${source_cols}" != "4" ]]; then
+  echo "missing tasks source binding columns (expected 4, got ${source_cols})" >&2
+  exit 1
+fi
+
+source_idx="$(psql_at "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('idx_tasks_env_cl_created','idx_tasks_env_repo_commit_created');")"
+if [[ "${source_idx}" != "2" ]]; then
+  echo "missing tasks source binding indexes (expected 2, got ${source_idx})" >&2
+  exit 1
+fi
+
+echo "schema v1+v2+v3 confirmed: ${ORION_TEST_PG_DB}"

@@ -76,6 +76,7 @@ async fn submitted_task(
         environment_id: environment_id.to_owned(),
         idempotency_key: unique("idem"),
         targets: vec!["//app:lib".to_owned()],
+        source: None,
         request_id: unique("req"),
         actor: unique("actor"),
     })
@@ -149,6 +150,7 @@ async fn rollback_submit_leaves_no_new_rows() {
                 environment_id: environment_id.clone(),
                 idempotency_key: unique("idem"),
                 targets: vec!["//app:lib".to_owned()],
+                source: None,
                 request_id: unique("req"),
                 actor: unique("actor"),
             },

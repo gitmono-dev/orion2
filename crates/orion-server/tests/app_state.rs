@@ -250,6 +250,7 @@ async fn restart_replays_only_unexpired_lease_without_creating_another() {
             environment_id: environment_id.clone(),
             idempotency_key: unique("idem-active"),
             targets: vec!["//app:active".to_owned()],
+            source: None,
             request_id: unique("req-active"),
             actor: "service01".to_owned(),
         })
@@ -265,6 +266,7 @@ async fn restart_replays_only_unexpired_lease_without_creating_another() {
             environment_id: environment_id.clone(),
             idempotency_key: unique("idem-expired"),
             targets: vec!["//app:expired".to_owned()],
+            source: None,
             request_id: unique("req-expired"),
             actor: "service01".to_owned(),
         })

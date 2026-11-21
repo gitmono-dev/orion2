@@ -7,8 +7,8 @@ truth. There is no production down migration.
 ## Apply
 
 `orion_db::migrate` embeds `sqlx::migrate!("./migrations")` and applies
-forward-only versions `0001_schema_v1.sql` then
-`0002_forward_worker_protocol.sql`.
+forward-only versions `0001_schema_v1.sql`, `0002_forward_worker_protocol.sql`,
+and `0003_source_binding.sql`.
 
 Callers pass a PostgreSQL URL into `orion_db::connect`. The library does not
 read files and does not log the URL. Test hosts must be `127.0.0.1`;
@@ -24,14 +24,18 @@ then child rows. `public` must be empty before the first migrate of a RUN_ID
 frozen rows, then 0002 on an isolated database named `orion2fwd` plus the
 hyphen-stripped `RUN_ID`.
 
-Callers pass a PostgreSQL URL into `orion_db::connect`. The library does not
-read files and does not log the URL. Test hosts must be `127.0.0.1`;
-passwords come from ignored `.env.test` via `InfraSession` and must not appear
-in `Debug`/`Display` or evidence.
-
-Do not seed a fixed `environment_id` in a migration. Insert `environments` first,
-then child rows. `public` must be empty before the first migrate of a RUN_ID
-(`scripts/test-infra/assert-empty-db.sh`).
+`0003_source_binding.sql` (schema v3, additive forward-only, no down migration;
+rollback uses a new forward migration) adds nullable source coordinate columns
+(`repo_path`, `commit_sha`, `cl_link`, `ref_name`) to `tasks` with the paired
+non-null constraint `tasks_source_pair_check` (all NULL or both `repo_path` and
+`commit_sha` non-NULL) plus per-field format CHECK constraints matching
+`TaskSourceRef::validate()`, creates two composite query indexes
+(`idx_tasks_env_cl_created` on `(environment_id, cl_link, created_at DESC)` and
+`idx_tasks_env_repo_commit_created` on `(environment_id, repo_path, commit_sha,
+created_at DESC)`), and extends `lifecycle_events_event_type_check` (`task.cancelled`)
+and `audit_events_action_check` (`task.cancel`) for task cancellation auditability.
+Forward-upgrade v2->v3 is verified on an isolated database (`orion2fwd3<run_id>`)
+containing seeded v2 task rows (`crates/orion-db/tests/source_binding.rs`).
 
 ## Inspect
 
@@ -41,12 +45,14 @@ After ignored `migrate` tests:
 scripts/test-infra/assert-schema.sh
 ```
 
-The script checks the v1+v2 table set, forbids Mega table names
+The script checks the v1+v2+v3 table set, forbids Mega table names
 (`orion_tasks`, `build_events`, `build_targets`, `target_build_status`,
 `target_state_histories`, `orion_vm_image`), rejects log-content columns
 (`log_output`, `log_output_file`, `chunk`, `body`), requires the circular
-lease FK `build_attempts_lease_fk`, `_sqlx_migrations` versions `{1,2}`,
-`worker_sessions.protocol`, and `idx_lifecycle_events_type_created`.
+lease FK `build_attempts_lease_fk`, `_sqlx_migrations` versions `{1,2,3}`,
+`worker_sessions.protocol`, `idx_lifecycle_events_type_created`, the four
+`tasks` source binding columns, and `idx_tasks_env_cl_created` /
+`idx_tasks_env_repo_commit_created`.
 
 ## Logs
 

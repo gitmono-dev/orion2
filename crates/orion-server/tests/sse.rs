@@ -76,6 +76,7 @@ async fn dispatched_worker() -> Worker {
             environment_id: environment_id.clone(),
             idempotency_key: format!("idem-sse-{}", unique()),
             targets: vec!["//app:server".to_owned()],
+            source: None,
             request_id: format!("req-sse-{}", unique()),
             actor: "service01".to_owned(),
         })
@@ -407,6 +408,7 @@ async fn logs_reject_wrong_environment_cursor_mismatch_and_scope() {
             environment_id: format!("env-other-{}", unique()),
             idempotency_key: format!("idem-other-{}", unique()),
             targets: vec!["//app:other".to_owned()],
+            source: None,
             request_id: format!("req-other-{}", unique()),
             actor: "service01".to_owned(),
         })

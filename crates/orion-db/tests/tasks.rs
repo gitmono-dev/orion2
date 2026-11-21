@@ -57,6 +57,7 @@ fn submit(environment_id: &str, idempotency_key: &str, targets: &[&str]) -> Subm
         environment_id: environment_id.to_owned(),
         idempotency_key: idempotency_key.to_owned(),
         targets: targets.iter().map(|target| (*target).to_owned()).collect(),
+        source: None,
         request_id: unique("req"),
         actor: unique("actor"),
     }
@@ -418,6 +419,7 @@ async fn more_than_max_unique_targets_is_invalid_request() {
             environment_id: unique("env"),
             idempotency_key: unique("idem"),
             targets,
+            source: None,
             request_id: unique("req"),
             actor: unique("actor"),
         })

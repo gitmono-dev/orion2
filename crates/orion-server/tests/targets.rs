@@ -47,6 +47,7 @@ async fn fixture() -> Fixture {
             environment_id: environment_id.clone(),
             idempotency_key: unique("idem-targets"),
             targets: vec!["//app:one".to_owned(), "//app:two".to_owned()],
+            source: None,
             request_id: unique("req-targets"),
             actor: "service01".to_owned(),
         })
@@ -127,6 +128,7 @@ async fn fixture() -> Fixture {
             environment_id: unique("env-other"),
             idempotency_key: unique("idem-other"),
             targets: vec!["//app:other".to_owned()],
+            source: None,
             request_id: unique("req-other"),
             actor: "service01".to_owned(),
         })

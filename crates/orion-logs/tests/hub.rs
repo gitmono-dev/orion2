@@ -87,6 +87,7 @@ async fn seed<S>(logs: &LogService<FrozenClock, RandomIdGenerator, S>) -> Claime
             environment_id: environment_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:lib".to_owned()],
+            source: None,
             request_id: unique("req"),
             actor: unique("actor"),
         })

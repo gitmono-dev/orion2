@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use orion_contracts::TaskSourceRef;
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::clock::Clock;
@@ -45,6 +46,7 @@ pub struct SubmitTask {
     pub environment_id: String,
     pub idempotency_key: String,
     pub targets: Vec<String>,
+    pub source: Option<TaskSourceRef>,
     pub request_id: String,
     pub actor: String,
 }
@@ -94,6 +96,7 @@ pub struct TaskRecord {
     pub status: String,
     pub idempotency_key: String,
     pub request_targets: Vec<String>,
+    pub source: Option<TaskSourceRef>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

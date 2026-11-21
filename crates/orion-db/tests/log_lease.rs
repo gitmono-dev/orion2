@@ -117,6 +117,7 @@ async fn seed_claimed(db: &OrionDb<FrozenClock, RandomIdGenerator>) -> Claimed {
             environment_id: environment_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:lib".to_owned()],
+            source: None,
             request_id: unique("req"),
             actor: unique("actor"),
         })

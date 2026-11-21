@@ -62,6 +62,7 @@ required_targets = [
     "log_cursor",
     "crash_windows",
     "forward_upgrade",
+    "source_binding",
     "log_lease",
     "append",
     "hub",

@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
-use orion_contracts::Result;
 use orion_contracts::ids::{validate_id, validate_target};
+use orion_contracts::{Result, TaskSourceRef};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Row, Transaction};
 
@@ -58,6 +58,9 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         validate_id("idempotency_key", &req.idempotency_key)?;
         validate_id("request_id", &req.request_id)?;
         validate_id("actor", &req.actor)?;
+        if let Some(source) = &req.source {
+            source.validate()?;
+        }
         let canonical = canonicalize_targets(&req.targets)?;
         let canonical_json = serde_json::to_string(&canonical)
             .map_err(|_| invalid_request("canonical targets could not be encoded"))?;
@@ -77,7 +80,8 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         lock_environment_in_txn(txn, &req.environment_id).await?;
 
         let existing = sqlx::query(
-            "SELECT task_id, request_targets::text AS request_targets
+            "SELECT task_id, request_targets::text AS request_targets,
+                    repo_path, commit_sha, cl_link, ref_name
              FROM tasks
              WHERE environment_id = $1 AND idempotency_key = $2
              FOR UPDATE",
@@ -93,13 +97,14 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             let stored_text: String = row.try_get("request_targets").map_err(persist_error)?;
             let stored: Value = serde_json::from_str(&stored_text)
                 .map_err(|_| invalid_request("stored targets"))?;
+            let stored_source = decode_source_from_row(&row)?;
             let expected = Value::Array(
                 canonical
                     .iter()
                     .map(|target| Value::String(target.clone()))
                     .collect(),
             );
-            if stored != expected {
+            if stored != expected || stored_source != req.source {
                 return Err(conflict(
                     "idempotency key already bound to a different request",
                 ));
@@ -124,16 +129,30 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         let now = self.now();
         let task_id = self.next_id("task");
         let attempt_id = self.next_id("att");
+        let (repo_path, commit_sha, cl_link, ref_name) = match &req.source {
+            Some(source) => (
+                Some(source.repo_path.as_str()),
+                Some(source.commit_sha.as_str()),
+                source.cl_link.as_deref(),
+                source.ref_name.as_deref(),
+            ),
+            None => (None, None, None, None),
+        };
         sqlx::query(
             "INSERT INTO tasks (
                 task_id, environment_id, idempotency_key, status, request_targets,
+                repo_path, commit_sha, cl_link, ref_name,
                 created_at, updated_at
-             ) VALUES ($1, $2, $3, 'accepted', $4::jsonb, $5, $5)",
+             ) VALUES ($1, $2, $3, 'accepted', $4::jsonb, $5, $6, $7, $8, $9, $9)",
         )
         .bind(&task_id)
         .bind(&req.environment_id)
         .bind(&req.idempotency_key)
         .bind(&canonical_json)
+        .bind(repo_path)
+        .bind(commit_sha)
+        .bind(cl_link)
+        .bind(ref_name)
         .bind(now)
         .execute(&mut **txn)
         .await
@@ -329,7 +348,9 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         validate_id("task_id", task_id)?;
         let row = sqlx::query(
             "SELECT task_id, environment_id, status, idempotency_key,
-                    request_targets::text AS request_targets, created_at, updated_at
+                    request_targets::text AS request_targets,
+                    repo_path, commit_sha, cl_link, ref_name,
+                    created_at, updated_at
              FROM tasks
              WHERE environment_id = $1 AND task_id = $2",
         )
@@ -435,16 +456,41 @@ fn canonicalize_targets(targets: &[String]) -> Result<Vec<String>> {
     Ok(canonical)
 }
 
+fn decode_source_from_row(row: &sqlx::postgres::PgRow) -> Result<Option<TaskSourceRef>> {
+    let repo_path: Option<String> = row.try_get("repo_path").map_err(persist_error)?;
+    let commit_sha: Option<String> = row.try_get("commit_sha").map_err(persist_error)?;
+    let cl_link: Option<String> = row.try_get("cl_link").map_err(persist_error)?;
+    let ref_name: Option<String> = row.try_get("ref_name").map_err(persist_error)?;
+    match (repo_path, commit_sha) {
+        (Some(repo_path), Some(commit_sha)) => {
+            let source = TaskSourceRef {
+                repo_path,
+                commit_sha,
+                cl_link,
+                ref_name,
+            };
+            source.validate()?;
+            Ok(Some(source))
+        }
+        (None, None) if cl_link.is_none() && ref_name.is_none() => Ok(None),
+        _ => Err(invalid_request(
+            "stored task source columns are inconsistent",
+        )),
+    }
+}
+
 fn load_task_record(row: sqlx::postgres::PgRow) -> Result<TaskRecord> {
     let request_targets_text: String = row.try_get("request_targets").map_err(persist_error)?;
     let request_targets: Vec<String> = serde_json::from_str(&request_targets_text)
         .map_err(|_| invalid_request("stored request_targets is not a JSON string array"))?;
+    let source = decode_source_from_row(&row)?;
     Ok(TaskRecord {
         task_id: row.try_get("task_id").map_err(persist_error)?,
         environment_id: row.try_get("environment_id").map_err(persist_error)?,
         status: row.try_get("status").map_err(persist_error)?,
         idempotency_key: row.try_get("idempotency_key").map_err(persist_error)?,
         request_targets,
+        source,
         created_at: row.try_get("created_at").map_err(persist_error)?,
         updated_at: row.try_get("updated_at").map_err(persist_error)?,
     })

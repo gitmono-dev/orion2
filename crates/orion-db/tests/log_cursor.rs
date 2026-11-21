@@ -59,6 +59,7 @@ fn submit(environment_id: &str) -> SubmitTask {
         environment_id: environment_id.to_owned(),
         idempotency_key: unique("idem"),
         targets: vec!["//app:lib".to_owned()],
+        source: None,
         request_id: unique("req"),
         actor: unique("actor"),
     }

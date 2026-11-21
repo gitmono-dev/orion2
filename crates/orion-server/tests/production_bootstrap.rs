@@ -903,6 +903,7 @@ async fn prd21_shared_cancellation_closes_all_runtime_resources() {
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd21"),
             targets: vec!["//app:prd21".to_owned()],
+            source: None,
             request_id: unique_id("req-prd21-task"),
             actor: "service01".to_owned(),
         })
@@ -1065,6 +1066,7 @@ async fn prd25_history_pages_and_resume() {
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd25"),
             targets: vec!["//app:prd25".to_owned()],
+            source: None,
             request_id: unique_id("req-prd25-task"),
             actor: "service01".to_owned(),
         })
@@ -1192,6 +1194,7 @@ async fn prd08_live_keepalive() {
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd08"),
             targets: vec!["//app:prd08".to_owned()],
+            source: None,
             request_id: unique_id("req-prd08-task"),
             actor: "service01".to_owned(),
         })
@@ -1257,6 +1260,7 @@ async fn prd55_disconnect_recovery() {
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd55"),
             targets: vec!["//app:prd55".to_owned()],
+            source: None,
             request_id: unique_id("req-prd55-task"),
             actor: "service01".to_owned(),
         })
@@ -1327,6 +1331,7 @@ async fn prd22_slow_client_disconnects_at_bounded_saturation() {
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd22"),
             targets: vec!["//app:prd22-active".to_owned()],
+            source: None,
             request_id: unique_id("req-prd22-active"),
             actor: "service01".to_owned(),
         })
@@ -1336,6 +1341,7 @@ async fn prd22_slow_client_disconnects_at_bounded_saturation() {
         environment_id: environment_id.clone(),
         idempotency_key: unique_id("idem-prd22"),
         targets: vec!["//app:prd22-pending".to_owned()],
+        source: None,
         request_id: unique_id("req-prd22-pending"),
         actor: "service01".to_owned(),
     })
@@ -1502,6 +1508,7 @@ async fn prd09_readiness_probes_fail_closed() {
         environment_id: unique_id("env-prd09"),
         idempotency_key: unique_id("idem-prd09"),
         targets: vec!["//app:prd09".to_owned()],
+        source: None,
         request_id: unique_id("req-prd09"),
         actor: "service01".to_owned(),
     })
@@ -1673,6 +1680,7 @@ async fn prd56_reconnect_after_session_cleanup_database_failure() {
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd56-cleanup"),
             targets: vec!["//app:cleanup".to_owned()],
+            source: None,
             request_id: unique_id("req-prd56-cleanup"),
             actor: "service01".to_owned(),
         })
@@ -1888,6 +1896,7 @@ async fn prd56_reconnect_after_timed_out_registration_commit() {
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd56-commit"),
             targets: vec!["//app:commit".to_owned()],
+            source: None,
             request_id: unique_id("req-prd56-commit"),
             actor: "service01".to_owned(),
         })
@@ -2051,6 +2060,7 @@ async fn prd56_protocol_heartbeat_and_timeout() {
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd56"),
             targets: vec!["//app:prd56".to_owned()],
+            source: None,
             request_id: unique_id("req-prd56"),
             actor: "service01".to_owned(),
         })
@@ -2136,6 +2146,7 @@ async fn prd56_protocol_heartbeat_and_timeout() {
             environment_id: timeout_environment.clone(),
             idempotency_key: unique_id("idem-prd56"),
             targets: vec!["//app:prd56-timeout".to_owned()],
+            source: None,
             request_id: unique_id("req-prd56"),
             actor: "service01".to_owned(),
         })
@@ -3362,6 +3373,7 @@ async fn prd05_sigterm_closes_ws_sse_watchdog_and_database() {
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd05"),
             targets: vec!["//app:prd05".to_owned()],
+            source: None,
             request_id: unique_id("req-prd05-task"),
             actor: "service01".to_owned(),
         })
@@ -3504,6 +3516,7 @@ async fn prd46_stop_releases_lock_and_replays_only_unexpired_leases() {
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd46-active"),
             targets: vec!["//app:active".to_owned()],
+            source: None,
             request_id: unique_id("req-prd46-active"),
             actor: "service01".to_owned(),
         })
@@ -3514,6 +3527,7 @@ async fn prd46_stop_releases_lock_and_replays_only_unexpired_leases() {
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd46-expired"),
             targets: vec!["//app:expired".to_owned()],
+            source: None,
             request_id: unique_id("req-prd46-expired"),
             actor: "service01".to_owned(),
         })
@@ -3649,6 +3663,7 @@ async fn prd74_ttl_stop_reconnects_without_completing_expired_attempt() {
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd74"),
             targets: vec!["//app:ttl".to_owned()],
+            source: None,
             request_id: unique_id("req-prd74"),
             actor: "service01".to_owned(),
         })

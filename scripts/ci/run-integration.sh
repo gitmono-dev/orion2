@@ -260,6 +260,7 @@ run_orion_db_test images
 run_orion_db_test log_cursor
 run_orion_db_test crash_windows
 run_orion_db_test forward_upgrade
+run_orion_db_test source_binding
 run_orion_db_test log_lease
 run_orion_logs_test append
 run_orion_logs_test hub
