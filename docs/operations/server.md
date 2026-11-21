@@ -592,3 +592,35 @@ scripts/test-infra/with-run.sh scripts/deploy/staging-worker-smoke.sh recovery
 
 These checks preserve the old attempt and do not change lease TTL, backup
 silencing, or production caller state.
+
+## Task cancellation and WS Cancel delivery
+
+`POST /v1/tasks/{task_id}/cancel` requires a valid `task.write` JWT and
+`X-Request-Id` header, and is exposed through the existing nginx allowlist
+(`location ^~ /v1/tasks/`).
+
+The handler calls `orion_db::OrionDb::cancel_task` as its unique linearization
+point:
+
+- Missing or cross-environment tasks return `404 not_found`.
+- Already-terminal tasks (`succeeded`, `failed`, `cancelled`) return
+  `409 conflict` without writing lifecycle or audit events.
+- Active (`accepted` or `running`) tasks commit `tasks.status = 'cancelled'`,
+  `build_attempts.status = 'cancelled'`, and release any active lease before
+  returning `200 TaskCancelResponse { status: "cancelled" }`.
+
+Only after the database transaction commits does the server attempt a
+non-blocking / bounded-timeout (`50ms` overall bound covering registry lookup,
+per-worker dispatch serialization, and outbound enqueue) best-effort
+`WsMessage::Cancel` push carrying the revoked `lease_id` to the worker's active
+WebSocket outbound channel. Because both `try_dispatch` (which re-verifies the
+active lease before enqueueing `WsMessage::Task`) and `try_send_cancel`
+serialize on the worker's per-connection dispatch lock, a revoked `WsMessage::Task`
+is never enqueued after its `WsMessage::Cancel`. If the worker is disconnected,
+reconnecting, or its bounded outbound channel (`256` frames) is saturated, the
+server writes a non-panicking redacted structured warning
+(`cancel.ws_delivery_skipped`) to stderr and still returns `200 OK`; the
+cancelled task is never redispatched when the worker reconnects. Any subsequent
+worker `output`, `target_status`, or `complete` frame carrying the revoked
+`lease_id` is rejected with plaintext `stale_lease` and cannot overwrite
+`cancelled`.

@@ -71,6 +71,7 @@ required_targets = [
     "rustfs",
     "http",
     "task_source_binding",
+    "task_cancel",
     "ws",
     "ws_ack",
     "ws_output",
@@ -86,6 +87,7 @@ min_passed = {
     "source_binding": 3,
     "cancel_and_lock_order": 4,
     "task_source_binding": 3,
+    "task_cancel": 4,
 }
 counts = {}
 counts_path = directory / "case_counts.json"

@@ -88,7 +88,7 @@ or `unavailable` and is used for the loopback 200 and 503 responses.
 
 `RetryResponse` fields: `namespace`, `version`, `task_id`, `attempt_id`, `status`.
 
-`TaskCancelResponse` (`POST /v1/tasks/{task_id}/cancel`, `#[serde(deny_unknown_fields)]`) fields: `namespace`, `version`, `task_id`, `attempt_id` (optional, omitted when `None`), `status` (`"cancelled"`). Error codes: `400 invalid_request` (invalid `task_id` or missing/invalid `X-Request-Id`), `401 invalid_jwt` (missing/invalid JWT or missing `task.write` scope), `404 not_found` (task missing or in another environment), `409 conflict` (task is already in a terminal state). Rollout note (`INT-25` -> `INT-08`): endpoint handler and WS `Cancel` delivery are wired in `INT-27`/`INT-08`.
+`TaskCancelResponse` (`POST /v1/tasks/{task_id}/cancel`, `#[serde(deny_unknown_fields)]`) fields: `namespace`, `version`, `task_id`, `attempt_id` (optional, omitted when `None`), `status` (`"cancelled"`). Error codes: `400 invalid_request` (invalid `task_id` or missing/invalid `X-Request-Id`), `401 invalid_jwt` (missing/invalid JWT or missing `task.write` scope), `404 not_found` (task missing or in another environment), `409 conflict` (task is already in a terminal state).
 
 `TargetStatusListResponse` fields: `namespace`, `version`, `items`, `next_cursor`.
 

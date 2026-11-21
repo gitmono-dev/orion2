@@ -23,6 +23,7 @@ use crate::http::{ApiError, AppState, authorize_with_policy};
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
 const WORKER_OUTBOUND_CAPACITY: usize = 256;
+const WS_CANCEL_DELIVERY_TIMEOUT: Duration = Duration::from_millis(50);
 const WS_PROTOCOL_PING_INTERVAL: Duration = Duration::from_secs(5);
 const WS_PROTOCOL_PONG_TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_LOCK_COUNT: usize = 256;
@@ -888,18 +889,27 @@ async fn run_connection(
                 _ => {}
             },
             Either::Right((Some(task), _)) => {
-                if let WsMessage::Task {
-                    task_id,
-                    attempt_id,
-                    lease_id,
-                    ..
-                } = &task
-                {
-                    current_claim = Some(ClaimResult {
-                        task_id: task_id.clone(),
-                        attempt_id: attempt_id.clone(),
-                        lease_id: lease_id.clone(),
-                    });
+                match &task {
+                    WsMessage::Task {
+                        task_id,
+                        attempt_id,
+                        lease_id,
+                        ..
+                    } => {
+                        current_claim = Some(ClaimResult {
+                            task_id: task_id.clone(),
+                            attempt_id: attempt_id.clone(),
+                            lease_id: lease_id.clone(),
+                        });
+                    }
+                    WsMessage::Cancel { lease_id, .. }
+                        if current_claim
+                            .as_ref()
+                            .is_some_and(|claim| claim.lease_id == *lease_id) =>
+                    {
+                        current_claim = None;
+                    }
+                    _ => {}
                 }
                 let Ok(text) = serde_json::to_string(&task) else {
                     break;
@@ -987,6 +997,28 @@ pub(crate) async fn try_dispatch(
     };
     ensure_log_cursor(state.db(), environment_id, &claim.attempt_id).await?;
     let task = state.db().get_task(environment_id, &claim.task_id).await?;
+    if !matches!(task.status.as_str(), "accepted" | "running") {
+        return Ok(None);
+    }
+    // Re-verify active lease while holding `connection.dispatch` so a concurrently committed
+    // `cancel_task` + `try_send_cancel` can never result in a revoked `Task` being enqueued after `Cancel`.
+    let verify_now = orion_db::Clock::now(&orion_db::SystemClock);
+    if let Err(err) = state
+        .db()
+        .require_active_lease(
+            environment_id,
+            worker_id,
+            &claim.lease_id,
+            &claim.attempt_id,
+            verify_now,
+        )
+        .await
+    {
+        if err.code() == ErrorEnvelope::STALE_LEASE {
+            return Ok(None);
+        }
+        return Err(err);
+    }
     let message = WsMessage::Task {
         namespace: "orion.v1".to_owned(),
         version: 1,
@@ -1010,6 +1042,111 @@ pub(crate) async fn try_dispatch_environment(
         let _ = try_dispatch(state, environment_id, &worker_id).await?;
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CancelDelivery {
+    Sent,
+    WorkerDisconnected,
+    ChannelClosed,
+    TimedOut,
+}
+
+async fn deliver_cancel_bounded(
+    workers: &WorkerRegistry,
+    environment_id: &str,
+    worker_id: &str,
+    message: WsMessage,
+) -> CancelDelivery {
+    // Single end-to-end timeout bounds registry lookup, per-worker dispatch serialization,
+    // and outbound channel enqueue so post-commit HTTP cancellation stays strictly bounded.
+    match tokio::time::timeout(WS_CANCEL_DELIVERY_TIMEOUT, async {
+        let Some(connection) = workers.get(environment_id, worker_id).await else {
+            return CancelDelivery::WorkerDisconnected;
+        };
+        let _dispatch = connection.dispatch.lock().await;
+        match connection.sender.try_send(message) {
+            Ok(()) => CancelDelivery::Sent,
+            Err(tokio::sync::mpsc::error::TrySendError::Full(message)) => {
+                match connection.sender.send(message).await {
+                    Ok(()) => CancelDelivery::Sent,
+                    Err(_) => CancelDelivery::ChannelClosed,
+                }
+            }
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => CancelDelivery::ChannelClosed,
+        }
+    })
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(_) => CancelDelivery::TimedOut,
+    }
+}
+
+fn write_warning_line(event: &serde_json::Value) {
+    use std::io::Write;
+    use std::sync::{OnceLock, mpsc};
+
+    static WARN_TX: OnceLock<mpsc::SyncSender<Vec<u8>>> = OnceLock::new();
+    let tx = WARN_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(64);
+        let _ = std::thread::Builder::new()
+            .name("orion-ws-warn".to_owned())
+            .spawn(move || {
+                let mut stderr = std::io::stderr();
+                while let Ok(line) = rx.recv() {
+                    let _ = stderr.write_all(&line);
+                }
+            });
+        tx
+    });
+    if let Ok(mut line) = serde_json::to_vec(event) {
+        line.push(b'\n');
+        let _ = tx.try_send(line);
+    }
+}
+
+/// Best-effort post-commit WS `Cancel` push. Bounds the entire registry lookup, dispatch
+/// lock acquisition, and outbound enqueue to `WS_CANCEL_DELIVERY_TIMEOUT` (50ms) and never
+/// fails an already-committed DB cancellation.
+pub(crate) async fn try_send_cancel(
+    state: &AppState,
+    environment_id: &str,
+    task_id: &str,
+    cancelled: &orion_db::CancelledLeaseInfo,
+) -> CancelDelivery {
+    let message = WsMessage::Cancel {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        worker_id: cancelled.worker_id.clone(),
+        task_id: task_id.to_owned(),
+        attempt_id: cancelled.attempt_id.clone(),
+        lease_id: cancelled.lease_id.clone(),
+    };
+    let outcome = deliver_cancel_bounded(
+        state.workers(),
+        environment_id,
+        &cancelled.worker_id,
+        message,
+    )
+    .await;
+    if outcome != CancelDelivery::Sent {
+        let reason = match outcome {
+            CancelDelivery::ChannelClosed => "channel_closed",
+            CancelDelivery::WorkerDisconnected => "worker_disconnected",
+            CancelDelivery::TimedOut => "delivery_timeout",
+            CancelDelivery::Sent => "sent",
+        };
+        let warning = serde_json::json!({
+            "event": "cancel.ws_delivery_skipped",
+            "reason": reason,
+            "task_id": task_id,
+            "attempt_id": cancelled.attempt_id,
+            "worker_id": cancelled.worker_id,
+        });
+        write_warning_line(&warning);
+    }
+    outcome
 }
 
 fn next_request_id() -> String {
@@ -1285,6 +1422,72 @@ mod tests {
             .expect("saturation did not close the worker")
             .expect("worker close signal");
         assert_eq!(receiver.messages.len(), WORKER_OUTBOUND_CAPACITY);
+    }
+
+    #[tokio::test]
+    async fn int08_cancel_delivery_is_bounded_when_worker_channel_is_full() {
+        let registry = WorkerRegistry::default();
+        let _receiver = registry
+            .connect(
+                "env01".to_owned(),
+                "worker01".to_owned(),
+                "sess01".to_owned(),
+            )
+            .await;
+        let connection = registry
+            .get("env01", "worker01")
+            .await
+            .expect("worker connection");
+        for _ in 0..WORKER_OUTBOUND_CAPACITY {
+            connection
+                .sender
+                .try_send(WsMessage::Heartbeat {
+                    namespace: "orion.v1".to_owned(),
+                    version: 1,
+                    worker_id: "worker01".to_owned(),
+                })
+                .expect("fill outbound capacity");
+        }
+        let started = std::time::Instant::now();
+        let outcome = super::deliver_cancel_bounded(
+            &registry,
+            "env01",
+            "worker01",
+            WsMessage::Cancel {
+                namespace: "orion.v1".to_owned(),
+                version: 1,
+                worker_id: "worker01".to_owned(),
+                task_id: "task01".to_owned(),
+                attempt_id: "att01".to_owned(),
+                lease_id: "lease01".to_owned(),
+            },
+        )
+        .await;
+        assert_eq!(outcome, super::CancelDelivery::TimedOut);
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "bounded cancel delivery must not stall HTTP handler"
+        );
+
+        // Also verify dispatch-lock contention is bounded by the same overall timeout.
+        let _held_dispatch = connection.dispatch.lock().await;
+        let started_lock = std::time::Instant::now();
+        let outcome_lock = super::deliver_cancel_bounded(
+            &registry,
+            "env01",
+            "worker01",
+            WsMessage::Cancel {
+                namespace: "orion.v1".to_owned(),
+                version: 1,
+                worker_id: "worker01".to_owned(),
+                task_id: "task01".to_owned(),
+                attempt_id: "att01".to_owned(),
+                lease_id: "lease01".to_owned(),
+            },
+        )
+        .await;
+        assert_eq!(outcome_lock, super::CancelDelivery::TimedOut);
+        assert!(started_lock.elapsed() < Duration::from_secs(1));
     }
 
     #[tokio::test]

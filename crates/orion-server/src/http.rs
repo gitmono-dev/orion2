@@ -12,9 +12,10 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use orion_contracts::ids::validate_id;
 use orion_contracts::{
     ErrorEnvelope, HealthResponse, JwtClaims, ReadyResponse, RetryRequest, RetryResponse,
-    SERVER_HTTP_JWT_POLICY, TaskCreateRequest, TaskCreateResponse, TaskGetResponse,
+    SERVER_HTTP_JWT_POLICY, TaskCancelResponse, TaskCreateRequest, TaskCreateResponse,
+    TaskGetResponse,
 };
-use orion_db::{OrionDb, RandomIdGenerator, RetryTask, SubmitTask, SystemClock};
+use orion_db::{CancelTask, OrionDb, RandomIdGenerator, RetryTask, SubmitTask, SystemClock};
 
 type AppLogService = orion_logs::LogService<
     SystemClock,
@@ -243,6 +244,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tasks", post(create_task))
         .route("/v1/tasks/{task_id}", get(get_task))
         .route("/v1/tasks/{task_id}/retry", post(retry_task))
+        .route("/v1/tasks/{task_id}/cancel", post(cancel_task))
         .route("/v1/attempts/{attempt_id}/logs", get(crate::sse::logs))
         .route("/v1/workers", get(crate::ws::workers))
         .layer(DefaultBodyLimit::max(65536))
@@ -397,6 +399,40 @@ async fn retry_task(
         .map_err(|err| submit_error(err, &request_id))?;
     let _ = crate::ws::try_dispatch_environment(&state, &environment_id).await;
     Ok(Json(RetryResponse::accepted(
+        result.task_id,
+        result.attempt_id,
+    )))
+}
+
+async fn cancel_task(
+    State(state): State<AppState>,
+    Path(task_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<TaskCancelResponse>, ApiError> {
+    let (claims, request_id) = authorize(&state, &headers, "task.write")?;
+    validate_id("task_id", &task_id).map_err(|err| request_error(err, &request_id))?;
+    validate_id("actor", &claims.sub).map_err(|err| jwt_error(err, &request_id))?;
+    let environment_id = claims.environment_id.clone();
+
+    // DB transaction commit is the unique linearization point; WS Cancel is pushed only after commit.
+    let result = state
+        .db()
+        .cancel_task(CancelTask {
+            environment_id: claims.environment_id,
+            task_id,
+            request_id: request_id.clone(),
+            actor: claims.sub,
+        })
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+
+    if let Some(cancelled_lease) = &result.cancelled_lease {
+        let _ =
+            crate::ws::try_send_cancel(&state, &environment_id, &result.task_id, cancelled_lease)
+                .await;
+    }
+
+    Ok(Json(TaskCancelResponse::cancelled(
         result.task_id,
         result.attempt_id,
     )))

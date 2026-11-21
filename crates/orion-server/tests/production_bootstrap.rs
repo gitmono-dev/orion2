@@ -454,7 +454,7 @@ async fn prd02_empty_database_migrates_before_accepting_health() {
     let (mut process, address) = spawn_at(&config).await;
     let response = wait_healthy(&mut process.0, address);
     assert!(response.starts_with("HTTP/1.1 200"));
-    assert_eq!(schema_version(&config).await, 2);
+    assert_eq!(schema_version(&config).await, 3);
     let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
         .await
         .expect("database identity pool");
@@ -513,7 +513,7 @@ async fn prd02_existing_schema_upgrades_before_accepting_health() {
     let (mut process, address) = spawn_at(&config).await;
     let response = wait_healthy(&mut process.0, address);
     assert!(response.starts_with("HTTP/1.1 200"));
-    assert_eq!(schema_version(&config).await, 2);
+    assert_eq!(schema_version(&config).await, 3);
     let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
         .await
         .expect("protocol inspection pool");
@@ -3226,7 +3226,7 @@ export HOME="${home}"
     );
     assert!(diagnostics.contains("http 403"), "{diagnostics}");
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
-    assert_eq!(schema_version(&config).await, 2);
+    assert_eq!(schema_version(&config).await, 3);
     bootstrap_storage(&session, &server_id, &server_secret);
 }
 
