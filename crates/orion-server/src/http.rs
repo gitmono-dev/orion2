@@ -351,7 +351,7 @@ async fn get_task(
         attempt_id: attempt.attempt_id,
         status: attempt.status,
         targets: task.request_targets,
-        source: None,
+        source: task.source,
         created_at: task.created_at.to_rfc3339(),
         updated_at: task.updated_at.to_rfc3339(),
     }))
@@ -435,7 +435,6 @@ async fn create_task(
     request
         .validate()
         .map_err(|err| request_error(err, &request_id))?;
-    reject_unsupported_source(&request, &request_id)?;
     let environment_id = claims.environment_id.clone();
 
     let result = state
@@ -444,7 +443,7 @@ async fn create_task(
             environment_id: request.environment_id,
             idempotency_key: idempotency_key.to_owned(),
             targets: request.targets,
-            source: None,
+            source: request.source,
             request_id: request_id.clone(),
             actor: claims.sub,
         })
@@ -589,21 +588,6 @@ pub(crate) fn error_response(
     ApiError(Box::new((status, Json(envelope)).into_response()))
 }
 
-fn reject_unsupported_source(
-    request: &TaskCreateRequest,
-    request_id: &str,
-) -> Result<(), ApiError> {
-    if request.source.is_some() {
-        return Err(error_response(
-            StatusCode::BAD_REQUEST,
-            ErrorEnvelope::INVALID_REQUEST,
-            "task source binding is not yet enabled on this server",
-            request_id,
-        ));
-    }
-    Ok(())
-}
-
 fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -617,9 +601,9 @@ mod tests {
     use orion_contracts::TaskSourceRef;
 
     #[test]
-    fn int05_create_task_rejects_non_empty_source_until_persistence_wired() {
+    fn int07_task_create_request_validates_source_binding() {
         let mut req = TaskCreateRequest::example();
-        assert!(reject_unsupported_source(&req, "req-none").is_ok());
+        assert!(req.validate().is_ok());
 
         req.source = Some(TaskSourceRef {
             repo_path: "/project/orion2".to_owned(),
@@ -627,8 +611,17 @@ mod tests {
             cl_link: Some("cl01".to_owned()),
             ref_name: Some("refs/heads/main".to_owned()),
         });
-        let err = reject_unsupported_source(&req, "req-some")
-            .expect_err("must fail closed rather than silently drop source");
-        assert_eq!(err.0.status(), StatusCode::BAD_REQUEST);
+        assert!(req.validate().is_ok());
+
+        req.source = Some(TaskSourceRef {
+            repo_path: "relative/no-leading-slash".to_owned(),
+            commit_sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+            cl_link: None,
+            ref_name: None,
+        });
+        let err = req
+            .validate()
+            .expect_err("invalid repo_path must fail validation");
+        assert_eq!(err.code(), ErrorEnvelope::INVALID_REQUEST);
     }
 }

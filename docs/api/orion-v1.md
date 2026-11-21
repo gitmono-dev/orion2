@@ -78,7 +78,7 @@ or `unavailable` and is used for the loopback 200 and 503 responses.
 - `cl_link` (optional): JSON Schema enforces `minLength=1`, `maxLength=128`, `pattern=^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; runtime `validate_id` additionally rejects `..`.
 - `ref_name` (optional): JSON Schema enforces `minLength=1`, `maxLength=256`, `pattern=^[^-\s\\][^\s\\]{0,255}$`; runtime `validate()` additionally enforces UTF-8 byte length `<= 256` (JSON Schema `maxLength` counts Unicode code points), rejects `..` traversal, rejects `\u{FEFF}` (matching ECMAScript `\s`), and rejects all control characters.
 
-Rollout note (`INT-05` -> `INT-07`): until `INT-06` (`0003_source_binding.sql`) and `INT-07` wire database persistence and WebSocket dispatch, `orion-server` `POST /v1/tasks` fails closed with `400 invalid_request` whenever a non-empty `source` is provided rather than silently dropping it.
+`POST /v1/tasks` validates and persists `source`, `GET /v1/tasks/{task_id}` returns it, and WS `WsMessage::Task` dispatches it to workers (omitting the `"source"` key whenever `None`). Submitting a duplicate `Idempotency-Key` with a different `source` returns `409 conflict`.
 
 `#[serde(deny_unknown_fields)]` lockstep compatibility matrix:
 - When `source` is `None`, the `"source"` key is omitted on serialization, preserving 100% wire compatibility with clients and fixtures that do not send `source`.

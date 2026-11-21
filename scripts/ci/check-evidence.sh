@@ -70,6 +70,7 @@ required_targets = [
     "resume",
     "rustfs",
     "http",
+    "task_source_binding",
     "ws",
     "ws_ack",
     "ws_output",
@@ -81,14 +82,20 @@ required_targets = [
     "production_healthcheck",
     "staging_worker",
 ]
+min_passed = {
+    "source_binding": 3,
+    "cancel_and_lock_order": 4,
+    "task_source_binding": 3,
+}
 counts = {}
 counts_path = directory / "case_counts.json"
 if counts_path.is_file():
     counts = json.loads(counts_path.read_text(encoding="utf-8"))
 for name in required_targets:
     entry = counts.get(name)
-    if not isinstance(entry, dict) or int(entry.get("passed", 0)) < 1:
-        errors.append(f"{name} case count must be non-zero")
+    required_min = min_passed.get(name, 1)
+    if not isinstance(entry, dict) or int(entry.get("passed", 0)) < required_min:
+        errors.append(f"{name} case count must be >= {required_min}")
     elif entry.get("status") != "ok":
         errors.append(f"{name} status is not ok")
     elif int(entry.get("failed", 0)) != 0:

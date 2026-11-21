@@ -996,7 +996,7 @@ pub(crate) async fn try_dispatch(
         attempt_id: claim.attempt_id.clone(),
         lease_id: claim.lease_id.clone(),
         targets: task.request_targets,
-        source: None,
+        source: task.source,
     };
     permit.send(message);
     Ok(Some(claim))

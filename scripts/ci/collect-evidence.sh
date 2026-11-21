@@ -110,6 +110,7 @@ parse_existing_orion_db_log hub
 parse_existing_orion_db_log resume
 parse_existing_orion_db_log rustfs
 parse_existing_orion_db_log http
+parse_existing_orion_db_log task_source_binding
 parse_existing_orion_db_log ws
 parse_existing_orion_db_log ws_ack
 parse_existing_orion_db_log ws_output

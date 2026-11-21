@@ -1002,7 +1002,7 @@ Phase 5 (隔離橋接雙模式三倉聯調、單一存活生命週期煙霧＋E2
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion-server` 接通 `POST /v1/tasks`、`GET /v1/tasks/{task_id}` 與 WS `WsMessage::Task` 的 `TaskSourceRef` 驗證、持久化與下發，確保無 `source` 舊請求零行為變化。
 
@@ -1016,18 +1016,18 @@ Phase 5 (隔離橋接雙模式三倉聯調、單一存活生命週期煙霧＋E2
 
 **Acceptance criteria (4 atomic predicates):**
 
-- [ ] `POST /v1/tasks` 驗證並保存 `source`；無效 `source` 回 `400 invalid_request` 且不寫庫。
-- [ ] `POST /v1/tasks` 相同 `Idempotency-Key` 但不同 `source` 回 `409 conflict`。
-- [ ] `GET /v1/tasks/{task_id}` 與下發給 worker 的 `WsMessage::Task` 正確帶回 `source`（無 `source` 時省略鍵值）。
-- [ ] 新增 `#[ignore = "requires test infrastructure"]` 整合測試 `crates/orion-server/tests/task_source_binding.rs` 覆蓋正例建立/查詢/WS 派發、無效 `source` `400` 與冪等 `409`，並接入 `scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh`。
+- [x] `POST /v1/tasks` 驗證並保存 `source`；無效 `source` 回 `400 invalid_request` 且不寫庫。
+- [x] `POST /v1/tasks` 相同 `Idempotency-Key` 但不同 `source` 回 `409 conflict`。
+- [x] `GET /v1/tasks/{task_id}` 與下發給 worker 的 `WsMessage::Task` 正確帶回 `source`（無 `source` 時省略鍵值）。
+- [x] 新增 `#[ignore = "requires test infrastructure"]` 整合測試 `crates/orion-server/tests/task_source_binding.rs` 覆蓋正例建立/查詢/WS 派發、無效 `source` `400` 與冪等 `409`，並接入 `scripts/ci/run-integration.sh`、`collect-evidence.sh`、`check-evidence.sh`。
 
 **Verification:**
 
-- [ ] `cargo test --manifest-path Cargo.toml -p orion-server --test task_source_binding -- --ignored`（`passed >= 3, failed = 0`）。
-- [ ] `cargo test --manifest-path Cargo.toml -p orion-server --lib`（`passed >= 1, failed = 0`）。
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出碼 0。
-- [ ] `cargo test --manifest-path Cargo.toml --workspace && cargo build --manifest-path Cargo.toml --workspace --tests` 退出碼 0（命中 `T-4`）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --manifest-path Cargo.toml --all --check && cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test --manifest-path Cargo.toml -p orion-server --test task_source_binding -- --ignored`（`passed >= 3, failed = 0`）。
+- [x] `cargo test --manifest-path Cargo.toml -p orion-server --lib`（`passed >= 1, failed = 0`）。
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出碼 0。
+- [x] `cargo test --manifest-path Cargo.toml --workspace && cargo build --manifest-path Cargo.toml --workspace --tests` 退出碼 0（命中 `T-4`）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --manifest-path Cargo.toml --all --check && cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `T-4: 更新 `scripts/ci/**``
 
@@ -1035,13 +1035,13 @@ Phase 5 (隔離橋接雙模式三倉聯調、單一存活生命週期煙霧＋E2
 
 **Deliverables:** N/A
 
-**Implementation write set:** `orion2/crates/orion-server/src/{http,ws,lib}.rs`、`orion2/crates/orion-server/tests/task_source_binding.rs`、`orion2/scripts/ci/{run-integration,collect-evidence,check-evidence}.sh`、`orion2/docs/plan/plan-status.md`、`orion2/docs/plan/plan-20261119-mega-integration.md`
+**Implementation write set:** `orion2/crates/orion-server/src/{http,ws,lib}.rs`、`orion2/crates/orion-server/tests/task_source_binding.rs`、`orion2/scripts/ci/{run-integration,collect-evidence,check-evidence}.sh`、`orion2/docs/api/orion-v1.md`、`orion2/docs/plan/plan-status.md`、`orion2/docs/plan/plan-20261119-mega-integration.md`
 
 **Release write set:** N/A
 
 **Files likely touched:** 同上寫集（生產檔案 3 檔，公開行為變更 1 處）
 
-**Docs and compatibility impact:** `N/A：API 契約已於 `INT-05` 同步 `orion2/docs/api/orion-v1.md``
+**Docs and compatibility impact:** `更新 `orion2/docs/api/orion-v1.md` 移除 `INT-05 -> INT-07` 過渡拒絕註記並確認 `source` 持久化與下發啟用`
 
 **Rollback mode:** `revert`
 
@@ -3864,7 +3864,7 @@ assert any("TRINITY_LIVE_ENV_REQUIRED" in m for m in msgs), msgs
 | INT-25 | GAP-04 (`ADR-INT-03`, `Worker 計劃 DEP-WK-01`, `orion-contracts/src/ws.rs:12-80`) | `orion2/crates/orion-contracts` | `orion2/docs/api/orion-v1.md` | `wire_fixtures`、`schema_snapshot`、`rejection_cases` |
 | INT-06 | GAP-04 (`0001_schema_v1.sql:20-66`, `tasks.rs`) | `orion2/crates/orion-db`、`orion2/scripts/ci/` | `orion2/docs/operations/db.md` | `migrate`、`source_binding` |
 | INT-27 | GAP-04 (`leases.rs:573-605`, `target_status.rs:42-73`, `ADR-INT-03`) | `orion2/crates/orion-db`、`orion2/scripts/ci/` | `orion2/docs/operations/db.md` | `cancel_and_lock_order` |
-| INT-07 | GAP-04 (`orion-server/src/http.rs:239-251`, `Worker 計劃 DEP-WK-01`) | `orion2/crates/orion-server`、`orion2/scripts/ci/` | N/A（已於 `INT-05` 同步 `orion-v1.md`） | `task_source_binding` |
+| INT-07 | GAP-04 (`orion-server/src/http.rs:239-251`, `Worker 計劃 DEP-WK-01`) | `orion2/crates/orion-server`、`orion2/scripts/ci/` | `orion2/docs/api/orion-v1.md`（移除過渡拒絕註記） | `task_source_binding` |
 | INT-08 | GAP-04 (`orion-server/src/http.rs:239-251`, `Worker 計劃 DEP-WK-01`) | `orion2/crates/orion-server`、`orion2/scripts/ci/` | `orion2/docs/operations/server.md` | `task_cancel`、`check-proxy.py`、`run-integration.sh` |
 | INT-40 | GAP-04 (`ADR-INT-03`, `orion-contracts/src/http.rs`) | `orion2/crates/orion-contracts` | `orion2/docs/api/orion-v1.md` | `wire_fixtures`、`schema_snapshot`、`rejection_cases` |
 | INT-41 | GAP-04 (`orion-server/src/http.rs:239-251`, `INT-40`) | `orion2/crates/orion-db`、`orion2/crates/orion-server`、`orion2/scripts/ci/` | N/A（已於 `INT-40` 同步 `orion-v1.md`） | `task_list_query`、`check-proxy.py` |
@@ -4011,6 +4011,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-21 10:19:32 UTC | INT-25 | `cargo test -p orion-contracts --test wire_fixtures` (6 passed); `--test schema_snapshot` (7 passed); `--test rejection_cases` (16 passed); `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 凍結並實作 `TaskCancelResponse` 與 `WsMessage::Cancel`（`type = "cancel"`）、註冊 `ws.cancel` inventory、更新 OpenAPI (`POST /v1/tasks/{task_id}/cancel`) 與 JSON Schema snapshots、正負向 fixtures 及 `docs/api/orion-v1.md`（為 `DEP-WK-01` 6 卡之第 2 卡） |
 | 2026-11-21 11:10:21 UTC | INT-06 | `RUN_ID=int06-run-3 with-run.sh`: `migrate` (7 passed), `assert-schema.sh` (`schema v1+v2+v3 confirmed`), `source_binding` (4 passed), `tasks` (18 passed), `forward_upgrade` (2 passed); `validate-workflow.py`; `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 新增 forward-only 遷移 `0003_source_binding.sql`（`tasks` 四來源欄、成對非空/格式 CHECK、兩複合索引及 `task.cancelled`/`task.cancel` 約束擴展）、實作 `SubmitTask`/`TaskRecord` `source` 持久化與冪等衝突檢測、接入 `assert-schema.sh` 與 CI 腳本並更新 `docs/operations/db.md`（為 `DEP-WK-01` 6 卡之第 3 卡） |
 | 2026-11-21 11:39:00 UTC | INT-27 | `RUN_ID=int27-run-2 with-run.sh`: `cancel_and_lock_order` (4 passed), `leases` (23 passed), `target_status` (11 passed), `crash_windows` (15 passed), `log_lease` (9 passed), `tasks` (18 passed); `validate-workflow.py`; `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 統一 `orion-db` 全域行鎖偏序 `environments < worker_sessions < tasks < build_attempts < dispatch_leases < build_log_cursors`（含多行批次 PK 升序加鎖）、實作原子 `cancel_task` 與 `validate_active_lease_for_output`、新增確定性 `pg_locks` 阻塞交錯＋`Barrier` 對撞測試驗證零 `40P01` 死鎖、接入 CI 證據腳本並更新 `docs/operations/db.md`（為 `DEP-WK-01` 6 卡之第 4 卡） |
+| 2026-11-21 11:51:34 UTC | INT-07 | `RUN_ID=int07-run-1 with-run.sh`: `task_source_binding` (3 passed), `http` (24 passed), `ws` (9 passed); `cargo test -p orion-server --lib`; `validate-workflow.py`; `cargo test --workspace && cargo build --workspace --tests && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 移除 `INT-05` 暫時性 `reject_unsupported_source` 守衛並接通 `POST /v1/tasks`、`GET /v1/tasks/{task_id}` 與 WS `WsMessage::Task` 之 `TaskSourceRef` 驗證/持久化/下發（`None` 省略鍵值）、新增 `task_source_binding` 整合測試並接入 CI 證據腳本、更新 `docs/api/orion-v1.md`（為 `DEP-WK-01` 6 卡之第 5 卡） |
 
 ## 完成判據
 
