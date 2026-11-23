@@ -988,7 +988,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 實作顯式可選之 `LibraFetcher`（`src/libra.rs`，於 `ORION_WORKER_WORKSPACE_BACKEND=libra` 啟用），供尚未發布 MST/2 視圖的獨立倉庫或 CL commit 使用，全程以參數陣列、隔離環境 `LIBRA_NO_HOOKS=1`、stdin `libra auth login --with-token` 與兩段 commit 檢出執行。
 
@@ -999,21 +999,22 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 | 事實 | 證據 |
 |---|---|
 | `libra` 支援 `init --vault false`、`auth login --with-token`、`fetch --depth 1`、`switch --detach`、`rev-parse --verify`、`LIBRA_NO_HOOKS=1` | `../libra/src/command/init.rs:45`、`../libra/src/command/auth.rs:22,280`、`../libra/src/internal/repo_hooks.rs:27` |
+| `crates/orion-worker/src/libra.rs` 已實作 `LibraFetcher` 與 `CancellationToken`（受信任 `ORION_WORKER_MEGA2_BASE_URL`＋`repo_path` 嚴格組合、`source=None` 回 `missing_source_ref`、參數陣列、`env_clear()` 最小白名單＋`LIBRA_NO_HOOKS=1`、私有 `<work_root>/auth/<attempt_id>` 隔離與 RAII 用畢即刪、非同步 `<= 16 KiB` token 讀檔＋stdin `auth login --with-token` 脫敏、兩段 `fetch --depth 1`→`rev-parse --verify`→完整 `fetch`→`switch --detach` 驗 `HEAD == commit_sha`、`commit_not_found` 及全程含讀檔／輸出排空之 120s 單一總逾時與進程組終止）；`--lib libra` 2/2、`--test libra_fetch` 6/6、`fmt`/`clippy` 全通過 | `orion2/crates/orion-worker/src/libra.rs`、`orion2/crates/orion-worker/src/lib.rs`、`orion2/crates/orion-worker/tests/libra_fetch.rs` |
 
 **Acceptance criteria (6 atomic predicates):**
 
-- [ ] 僅由受信任 `ORION_WORKER_MEGA2_BASE_URL` 與經校驗之 `source.repo_path`（禁 `@`/`?`/空白/`..`）組合遠端 URL，遇 `source = None` 回報 `missing_source_ref`。
-- [ ] 所有 `libra` 子行程均使用參數陣列、`LIBRA_NO_HOOKS=1`、將工作區檢出至共享 `<work_root>/attempts/<attempt_id>/src`，並將隔離 `HOME`/`XDG_CONFIG_HOME`/`LIBRA_CONFIG_GLOBAL_DB` 置於未共享之私有 `<work_root>/auth/<attempt_id>`（`GC-WK-02`）。
-- [ ] 認證透過 stdin 執行 `libra auth login --host <host> --username <user> --with-token` 並於檢出結束後立即刪除私有暫存認證目錄 `<work_root>/auth/<attempt_id>`。
-- [ ] 執行兩段拉取（`fetch origin <ref> --depth 1` → `rev-parse --verify` → 缺失時回退完整 `fetch` 再驗證 → `switch --detach` 驗 `HEAD == commit_sha`），目標缺失時回報 `commit_not_found`。
-- [ ] 全程響應 `CancellationToken` 與 120s 逾時。
-- [ ] 同卡整合測試 `tests/libra_fetch.rs` 覆蓋 tip／舊 commit 檢出、認證隔離、`LIBRA_NO_HOOKS=1`、缺失 commit 拒絕與取消中斷。
+- [x] 僅由受信任 `ORION_WORKER_MEGA2_BASE_URL` 與經校驗之 `source.repo_path`（禁 `@`/`?`/空白/`..`）組合遠端 URL，遇 `source = None` 回報 `missing_source_ref`。
+- [x] 所有 `libra` 子行程均使用參數陣列、`LIBRA_NO_HOOKS=1`、將工作區檢出至共享 `<work_root>/attempts/<attempt_id>/src`，並將隔離 `HOME`/`XDG_CONFIG_HOME`/`LIBRA_CONFIG_GLOBAL_DB` 置於未共享之私有 `<work_root>/auth/<attempt_id>`（`GC-WK-02`）。
+- [x] 認證透過 stdin 執行 `libra auth login --host <host> --username <user> --with-token` 並於檢出結束後立即刪除私有暫存認證目錄 `<work_root>/auth/<attempt_id>`。
+- [x] 執行兩段拉取（`fetch origin <ref> --depth 1` → `rev-parse --verify` → 缺失時回退完整 `fetch` 再驗證 → `switch --detach` 驗 `HEAD == commit_sha`），目標缺失時回報 `commit_not_found`。
+- [x] 全程響應 `CancellationToken` 與 120s 逾時。
+- [x] 同卡整合測試 `tests/libra_fetch.rs` 覆蓋 tip／舊 commit 檢出、認證隔離、`LIBRA_NO_HOOKS=1`、缺失 commit 拒絕與取消中斷。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-worker --test libra_fetch`（`passed >= 5, failed = 0`）。
-- [ ] `cargo test -p orion-worker --lib libra`（`passed >= 2, failed = 0`）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test -p orion-worker --test libra_fetch`（`passed >= 5, failed = 0`）。
+- [x] `cargo test -p orion-worker --lib libra`（`passed >= 2, failed = 0`）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3682,6 +3683,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 03:43:41 UTC | WK-05 | `cargo test -p orion-worker --lib workspace` (4 passed, 0 failed); `cargo test -p orion-worker --test workspace_manager` (15 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `WorkspaceManager`（共享 `/attempts/<id>/src`、私有 `0700` `/auth/<id>`、`.worker_instance.lock` 非阻塞 `EWOULDBLOCK`＋`.worker_recovery.lock` `flock` 偏序、原子 `fsync+rename` `.worker_dirty_workspaces.json`、`cleanup_orphans`/`cleanup_attempt` 先轉 `Degraded` 再落盤與刪除失敗全記錄、損壞／缺失標記 fail-closed、`verify_and_clear_dirty_state(agent_reconcile_clean, scorpio_clean)`、路徑正規化＋symlink/canonical 防逃逸＋單層 `<attempt_iso>`、`SpaceProbe`/`StatvfsSpaceProbe` 與 `touch_cache_entry`＋`atime/mtime` 真 LRU 淘汰） |
 | 2026-11-23 03:55:16 UTC | WK-06 | `cargo test -p orion-worker --test scorpio_workspace view_id_and_http_guards -- --exact` (1 passed); `cargo test -p orion-worker --test scorpio_workspace` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `ScorpioWorkspaceProvider` 核心（`derive_mst2_view_id` 精確計算 `sha256("mega.mst2.namespaceview\0" \|\| commit_sha)`、`source=None` 回 `missing_source_ref`、禁 redirect、零變更重試、4 MiB 流式響應上限、60s 逾時、獨佔 `control_lock` 固定 `{"kind":"view","view_id":...}` 建立與掛載路徑驗證，以及 `500 SNAPSHOT_ERROR` 差集清理新增 `Failed` 條目） |
 | 2026-11-23 04:08:16 UTC | WK-16 | `cargo test -p orion-worker --test scorpio_reconcile ambiguous_create_bounds_blocked_list_and_degrades -- --exact` (1 passed); `cargo test -p orion-worker --test scorpio_reconcile concurrent_calls_serialize_without_destroying_live_workspace -- --exact` (1 passed); `cargo test -p orion-worker --test scorpio_reconcile` (8 passed, 0 failed); `cargo test -p orion-worker --test scorpio_workspace` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `ScorpioWorkspaceProvider` 獨佔互斥序列化、`destroy_workspace`/`release_workspace(_, false)` 強制持久化 `.worker_dirty_workspaces.json` 並跨重啟保留、`POST /v3/workspaces` 模糊結果（逾時／EOF／2xx 斷流或超限）單一 `reconcile_deadline`（預設 30s）約束盡力清理並一律轉 `Degraded`、失敗清理孤兒轉 `Degraded`，以及 `reconcile_startup` 檢查髒標記、API 全清與 `<scorpio_store_root>/workspaces-v3/` 磁碟殘留（非 `NotFound` stat 錯亦轉 `Degraded`）／`statfs` `0x65735546`／`ENOTCONN` 偵測 |
+| 2026-11-23 04:43:55 UTC | WK-07 | `cargo test -p orion-worker --lib libra` (3 passed, 0 failed); `cargo test -p orion-worker --test libra_fetch` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成可選 `LibraFetcher` 與 `CancellationToken`（受信任 `ORION_WORKER_MEGA2_BASE_URL`＋`repo_path` 嚴格組合、`source=None` 回 `missing_source_ref`、參數陣列、`env_clear()` 最小白名單＋`LIBRA_NO_HOOKS=1`、私有 `<work_root>/auth/<attempt_id>` 隔離與 RAII `Drop` 用畢即刪、非同步 `<= 16 KiB` token 讀檔＋stdin `auth login --with-token`＋token 脫敏、兩段 `fetch --depth 1`→`rev-parse --verify`→完整 `fetch`→`switch --detach` 驗 `HEAD == commit_sha`、`commit_not_found` 及全程含讀檔／輸出排空之 120s 單一總逾時與進程組終止） |
 
 ## 完成判據
 

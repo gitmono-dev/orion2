@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod config;
 pub mod coordinator;
+pub mod libra;
 pub mod scorpio;
 pub mod tls;
 pub mod workspace;
@@ -12,6 +13,10 @@ pub use coordinator::{
     AbortReason, COORDINATOR_EVENT_CHANNEL_CAPACITY, CleanupStatus, CoordinatorError,
     CoordinatorEvent, CoordinatorStateSnapshot, FrameSink, LeaseBoundEmitter, TargetStatusUpdate,
     TaskAssignment, TaskCoordinator, TaskExecutionOutcome, TaskRunner,
+};
+pub use libra::{
+    CancellationToken, DEFAULT_LIBRA_FETCH_TIMEOUT_SECS, LibraCheckoutResult, LibraError,
+    LibraFetcher, compose_trusted_remote_url, validate_repo_path_strict,
 };
 pub use scorpio::{
     DEFAULT_SCORPIO_HTTP_TIMEOUT_SECS, MAX_SCORPIO_RESPONSE_BYTES, MST2_NAMESPACE_VIEW_DOMAIN,
