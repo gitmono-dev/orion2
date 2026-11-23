@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-23 10:53:30 UTC。
+最新同步：2026-11-23 11:20:30 UTC。
 
 ## 计划一览
 
@@ -338,7 +338,7 @@ PRD-50 已完成，本计划 107/108 张卡 done/complete。使用 PRD-97 本地
 | WK-36 | plan-20261120-worker-runner | done | complete | WK-09 |
 | WK-18 | plan-20261120-worker-runner | done | complete | WK-36 |
 | WK-10 | plan-20261120-worker-runner | done | complete | WK-18 |
-| WK-38 | plan-20261120-worker-runner | pending | 空 | WK-10 |
+| WK-38 | plan-20261120-worker-runner | done | complete | WK-10 |
 | WK-19 | plan-20261120-worker-runner | pending | 空 | WK-38 |
 | WK-20 | plan-20261120-worker-runner | pending | 空 | WK-19 |
 | WK-28 | plan-20261120-worker-runner | pending | 空 | WK-20 |

@@ -1400,3 +1400,1159 @@ async fn drain_agent_on_shutdown_fails_closed_on_unreadable_inflight_dir() {
         drop(agent);
     }
 }
+
+#[test]
+fn check_env_file_uses_real_loader_and_rejects_unknown_key() {
+    let tmp = TempDir::new().expect("tempdir");
+    let bin = env!("CARGO_BIN_EXE_orion-worker");
+
+    // 1. Valid container-style env file referencing `/run/secrets/*` (which does NOT exist on host
+    //    disk), with comments, `export `, and quotes -> MUST exit 0!
+    let valid_jwt_file = tmp.path().join("worker-jwt.env");
+    fs::write(
+        &valid_jwt_file,
+        r#"
+# Container deployment example
+export ORION_ALLOW_CONTAINER_BRIDGE=1
+ORION_WORKER_SERVER_WS_URL="ws://orion-server:8080/v1/workers"
+ORION_WORKER_ID='worker-compose-1'
+ORION_WORKER_ENVIRONMENT_ID=env-compose-1
+ORION_WORKER_HOSTNAME=orion-worker-1 # inline comment
+ORION_WORKER_WORKSPACE_BACKEND=scorpiofs
+ORION_WORKER_EXECUTOR=buck2
+ORION_WORKER_SCORPIO_ENDPOINT=http://scorpiofs:2725
+ORION_WORKER_BUCK2_AGENT_URL=http://buck2:2730
+ORION_WORKER_JWT_FILE=/run/secrets/orion_worker_jwt
+"#,
+    )
+    .expect("write valid jwt env");
+
+    let out = Command::new(bin)
+        .args(["check-env-file", valid_jwt_file.to_str().expect("utf8")])
+        .output()
+        .expect("run check-env-file");
+    assert!(
+        out.status.success(),
+        "valid jwt env file must pass: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 2. Valid local-signing env file without host secret file existing -> MUST exit 0!
+    let valid_local = tmp.path().join("worker-local.env");
+    fs::write(
+        &valid_local,
+        r#"
+ORION_WORKER_SERVER_WS_URL=ws://127.0.0.1:8080/v1/workers
+ORION_WORKER_ID=worker-local-1
+ORION_WORKER_ENVIRONMENT_ID=env-local-1
+ORION_WORKER_HOSTNAME=host-local-1
+ORION_WORKER_WORKSPACE_BACKEND=libra
+ORION_WORKER_EXECUTOR=buck2
+ORION_WORKER_BUCK2_AGENT_URL=http://127.0.0.1:2730
+ORION_WORKER_LOCAL_SIGNING=1
+ORION_WORKER_JWT_HMAC_SECRET_FILE=/run/secrets/nonexistent_host_hmac
+ORION_WORKER_JWT_TTL_SECS=300
+"#,
+    )
+    .expect("write valid local env");
+    let out_local = Command::new(bin)
+        .args(["check-env-file", valid_local.to_str().expect("utf8")])
+        .output()
+        .expect("run check-env-file");
+    assert!(
+        out_local.status.success(),
+        "valid local-signing env file must pass: stderr={}",
+        String::from_utf8_lossy(&out_local.stderr)
+    );
+
+    // 3. Unrecognized ORION_WORKER_* key -> MUST fail closed with clear error!
+    let bad_unknown = tmp.path().join("worker-unknown-key.env");
+    fs::write(
+        &bad_unknown,
+        r#"
+ORION_WORKER_SERVER_WS_URL=ws://127.0.0.1:8080/v1/workers
+ORION_WORKER_ID=worker-1
+ORION_WORKER_ENVIRONMENT_ID=env-1
+ORION_WORKER_HOSTNAME=host-1
+ORION_WORKER_JWT_FILE=/run/secrets/jwt
+ORION_WORKER_BOGUS_TYPO_KEY=1
+"#,
+    )
+    .expect("write bad unknown");
+    let out_unk = Command::new(bin)
+        .args(["check-env-file", bad_unknown.to_str().expect("utf8")])
+        .output()
+        .expect("run check-env-file");
+    assert!(!out_unk.status.success());
+    let stderr_unk = String::from_utf8_lossy(&out_unk.stderr);
+    assert!(
+        stderr_unk.contains("ORION_WORKER_BOGUS_TYPO_KEY"),
+        "error must name unrecognized key, got: {stderr_unk}"
+    );
+
+    // 4. Unrecognized ORION_JWT_* key -> MUST fail closed!
+    let bad_jwt_key = tmp.path().join("worker-unknown-jwt.env");
+    fs::write(
+        &bad_jwt_key,
+        r#"
+ORION_WORKER_SERVER_WS_URL=ws://127.0.0.1:8080/v1/workers
+ORION_WORKER_ID=worker-1
+ORION_WORKER_ENVIRONMENT_ID=env-1
+ORION_WORKER_HOSTNAME=host-1
+ORION_WORKER_JWT_FILE=/run/secrets/jwt
+ORION_JWT_BOGUS_KEY=oops
+"#,
+    )
+    .expect("write bad jwt key");
+    let out_jwt = Command::new(bin)
+        .args(["check-env-file", bad_jwt_key.to_str().expect("utf8")])
+        .output()
+        .expect("run check-env-file");
+    assert!(!out_jwt.status.success());
+    assert!(
+        String::from_utf8_lossy(&out_jwt.stderr).contains("ORION_JWT_BOGUS_KEY"),
+        "error must name unrecognized ORION_JWT_* key"
+    );
+
+    // 5. Invalid value, duplicate key, and malformed syntax -> MUST fail closed!
+    for (name, body) in [
+        (
+            "bad-exec.env",
+            "ORION_WORKER_SERVER_WS_URL=ws://127.0.0.1:8080/v1/workers\nORION_WORKER_ID=w\nORION_WORKER_ENVIRONMENT_ID=e\nORION_WORKER_HOSTNAME=h\nORION_WORKER_JWT_FILE=/run/secrets/jwt\nORION_WORKER_EXECUTOR=invalid\n",
+        ),
+        ("dup.env", "ORION_WORKER_ID=w1\nORION_WORKER_ID=w2\n"),
+        ("malformed.env", "NOT_AN_ASSIGNMENT_LINE\n"),
+    ] {
+        let p = tmp.path().join(name);
+        fs::write(&p, body).expect("write bad env");
+        let out_bad = Command::new(bin)
+            .args(["check-env-file", p.to_str().expect("utf8")])
+            .output()
+            .expect("run check-env-file");
+        assert!(
+            !out_bad.status.success(),
+            "expected {name} to fail validation"
+        );
+    }
+}
+
+#[tokio::test]
+async fn run_check_config_verifies_credentials_and_endpoints_without_ws_connect() {
+    let tmp = TempDir::new().expect("tempdir");
+    let work_root = tmp.path().join("work");
+    let cache_root = tmp.path().join("cache");
+    let scorpio_store = tmp.path().join("scorpio-store");
+    let state_root = tmp.path().join("agent-state");
+    let secret_file = write_hmac_secret(tmp.path());
+
+    // Start real Buck2Agent (/health 200 ok).
+    let agent = Buck2Agent::start(Buck2AgentConfig::new(state_root.clone())).expect("start agent");
+    let agent_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind agent");
+    let agent_addr = agent_listener.local_addr().expect("agent addr");
+    let agent_router = Arc::clone(&agent).router();
+    let agent_handle = tokio::spawn(async move {
+        let _ = axum::serve(agent_listener, agent_router).await;
+    });
+
+    // Start mock ScorpioFS (/health 200 ok).
+    let scorpio_router = Router::new().route("/health", get(mock_scorpio_health));
+    let scorpio_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind scorpio");
+    let scorpio_addr = scorpio_listener.local_addr().expect("scorpio addr");
+    let scorpio_handle = tokio::spawn(async move {
+        let _ = axum::serve(scorpio_listener, scorpio_router).await;
+    });
+
+    // Bind a mock orion-server WS listener that MUST NEVER receive any TCP connection!
+    let ws_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind ws");
+    let ws_addr = ws_listener.local_addr().expect("ws addr");
+    let ws_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let ws_hits_bg = Arc::clone(&ws_hits);
+    let ws_handle = tokio::spawn(async move {
+        while ws_listener.accept().await.is_ok() {
+            ws_hits_bg.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
+    });
+
+    let bin = env!("CARGO_BIN_EXE_orion-worker");
+    // Positive: valid config + live credentials + healthy scorpiofs + healthy buck2-agent -> 0!
+    let ok_out = tokio::task::spawn_blocking({
+        let work_root = work_root.clone();
+        let cache_root = cache_root.clone();
+        let scorpio_store = scorpio_store.clone();
+        let secret_file = secret_file.clone();
+        move || {
+            Command::new(bin)
+                .args(["run", "--check-config"])
+                .env_clear()
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env(
+                    "ORION_WORKER_SERVER_WS_URL",
+                    format!("ws://{ws_addr}/v1/workers"),
+                )
+                .env("ORION_WORKER_ID", "worker-chk-1")
+                .env("ORION_WORKER_ENVIRONMENT_ID", "env-chk-1")
+                .env("ORION_WORKER_HOSTNAME", "host-chk-1")
+                .env("ORION_WORKER_WORK_ROOT", &work_root)
+                .env("ORION_WORKER_CACHE_ROOT", &cache_root)
+                .env("ORION_WORKER_SCORPIO_STORE_ROOT", &scorpio_store)
+                .env("ORION_WORKER_WORKSPACE_BACKEND", "scorpiofs")
+                .env("ORION_WORKER_EXECUTOR", "buck2")
+                .env(
+                    "ORION_WORKER_SCORPIO_ENDPOINT",
+                    format!("http://{scorpio_addr}/"),
+                )
+                .env(
+                    "ORION_WORKER_BUCK2_AGENT_URL",
+                    format!("http://{agent_addr}/"),
+                )
+                .env("ORION_WORKER_LOCAL_SIGNING", "1")
+                .env("ORION_WORKER_JWT_HMAC_SECRET_FILE", &secret_file)
+                .output()
+                .expect("run --check-config")
+        }
+    })
+    .await
+    .expect("join");
+    assert!(
+        ok_out.status.success(),
+        "--check-config must pass when creds & endpoints healthy: stderr={}",
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+    assert_eq!(
+        ws_hits.load(std::sync::atomic::Ordering::Acquire),
+        0,
+        "--check-config MUST NOT connect to orion-server WS"
+    );
+
+    // Negative A: missing secret file -> fails non-zero!
+    let missing_sec = tmp.path().join("does-not-exist-secret");
+    let bad_cred = tokio::task::spawn_blocking({
+        let work_root = work_root.clone();
+        let cache_root = cache_root.clone();
+        let scorpio_store = scorpio_store.clone();
+        move || {
+            Command::new(bin)
+                .args(["run", "--check-config"])
+                .env_clear()
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env(
+                    "ORION_WORKER_SERVER_WS_URL",
+                    format!("ws://{ws_addr}/v1/workers"),
+                )
+                .env("ORION_WORKER_ID", "worker-chk-1")
+                .env("ORION_WORKER_ENVIRONMENT_ID", "env-chk-1")
+                .env("ORION_WORKER_HOSTNAME", "host-chk-1")
+                .env("ORION_WORKER_WORK_ROOT", &work_root)
+                .env("ORION_WORKER_CACHE_ROOT", &cache_root)
+                .env("ORION_WORKER_SCORPIO_STORE_ROOT", &scorpio_store)
+                .env("ORION_WORKER_WORKSPACE_BACKEND", "libra")
+                .env("ORION_WORKER_EXECUTOR", "fake")
+                .env("ORION_WORKER_LOCAL_SIGNING", "1")
+                .env("ORION_WORKER_JWT_HMAC_SECRET_FILE", &missing_sec)
+                .output()
+                .expect("run --check-config missing cred")
+        }
+    })
+    .await
+    .expect("join");
+    assert!(!bad_cred.status.success());
+
+    // Negative B: unreachable buck2-agent even under libra/fake mode -> fails non-zero!
+    let dead_port = reserve_free_port();
+    let bad_agent = tokio::task::spawn_blocking({
+        let work_root = work_root.clone();
+        let cache_root = cache_root.clone();
+        let scorpio_store = scorpio_store.clone();
+        let secret_file = secret_file.clone();
+        move || {
+            Command::new(bin)
+                .args(["run", "--check-config"])
+                .env_clear()
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env(
+                    "ORION_WORKER_SERVER_WS_URL",
+                    format!("ws://{ws_addr}/v1/workers"),
+                )
+                .env("ORION_WORKER_ID", "worker-chk-1")
+                .env("ORION_WORKER_ENVIRONMENT_ID", "env-chk-1")
+                .env("ORION_WORKER_HOSTNAME", "host-chk-1")
+                .env("ORION_WORKER_WORK_ROOT", &work_root)
+                .env("ORION_WORKER_CACHE_ROOT", &cache_root)
+                .env("ORION_WORKER_SCORPIO_STORE_ROOT", &scorpio_store)
+                .env("ORION_WORKER_WORKSPACE_BACKEND", "libra")
+                .env("ORION_WORKER_EXECUTOR", "fake")
+                .env(
+                    "ORION_WORKER_SCORPIO_ENDPOINT",
+                    format!("http://{scorpio_addr}/"),
+                )
+                .env(
+                    "ORION_WORKER_BUCK2_AGENT_URL",
+                    format!("http://127.0.0.1:{dead_port}/"),
+                )
+                .env("ORION_WORKER_LOCAL_SIGNING", "1")
+                .env("ORION_WORKER_JWT_HMAC_SECRET_FILE", &secret_file)
+                .output()
+                .expect("run --check-config unreachable agent")
+        }
+    })
+    .await
+    .expect("join");
+    assert!(
+        !bad_agent.status.success(),
+        "unreachable buck2-agent must fail --check-config even under libra/fake"
+    );
+
+    // Negative C: unreachable scorpiofs even under libra/fake mode -> fails non-zero!
+    let bad_scorpio = tokio::task::spawn_blocking({
+        let work_root = work_root.clone();
+        let cache_root = cache_root.clone();
+        let scorpio_store = scorpio_store.clone();
+        let secret_file = secret_file.clone();
+        move || {
+            Command::new(bin)
+                .args(["run", "--check-config"])
+                .env_clear()
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env(
+                    "ORION_WORKER_SERVER_WS_URL",
+                    format!("ws://{ws_addr}/v1/workers"),
+                )
+                .env("ORION_WORKER_ID", "worker-chk-1")
+                .env("ORION_WORKER_ENVIRONMENT_ID", "env-chk-1")
+                .env("ORION_WORKER_HOSTNAME", "host-chk-1")
+                .env("ORION_WORKER_WORK_ROOT", &work_root)
+                .env("ORION_WORKER_CACHE_ROOT", &cache_root)
+                .env("ORION_WORKER_SCORPIO_STORE_ROOT", &scorpio_store)
+                .env("ORION_WORKER_WORKSPACE_BACKEND", "libra")
+                .env("ORION_WORKER_EXECUTOR", "fake")
+                .env(
+                    "ORION_WORKER_SCORPIO_ENDPOINT",
+                    format!("http://127.0.0.1:{dead_port}/"),
+                )
+                .env(
+                    "ORION_WORKER_BUCK2_AGENT_URL",
+                    format!("http://{agent_addr}/"),
+                )
+                .env("ORION_WORKER_LOCAL_SIGNING", "1")
+                .env("ORION_WORKER_JWT_HMAC_SECRET_FILE", &secret_file)
+                .output()
+                .expect("run --check-config unreachable scorpio")
+        }
+    })
+    .await
+    .expect("join");
+    assert!(
+        !bad_scorpio.status.success(),
+        "unreachable scorpiofs must fail --check-config even under libra/fake"
+    );
+
+    // Negative D: 302 redirect on buck2-agent /health MUST be rejected without following!
+    let redir_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let redir_hits_bg = Arc::clone(&redir_hits);
+    let redir_router = Router::new()
+        .route(
+            "/health",
+            get(|| async {
+                (
+                    StatusCode::FOUND,
+                    [(axum::http::header::LOCATION, "/real-health")],
+                )
+            }),
+        )
+        .route(
+            "/real-health",
+            get(move || {
+                let hits = Arc::clone(&redir_hits_bg);
+                async move {
+                    hits.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    Json(serde_json::json!({ "status": "ok" }))
+                }
+            }),
+        );
+    let redir_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind redir");
+    let redir_addr = redir_listener.local_addr().expect("redir addr");
+    let redir_handle = tokio::spawn(async move {
+        let _ = axum::serve(redir_listener, redir_router).await;
+    });
+    let bad_redir = tokio::task::spawn_blocking({
+        let work_root = work_root.clone();
+        let cache_root = cache_root.clone();
+        let scorpio_store = scorpio_store.clone();
+        let secret_file = secret_file.clone();
+        move || {
+            Command::new(bin)
+                .args(["run", "--check-config"])
+                .env_clear()
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env(
+                    "ORION_WORKER_SERVER_WS_URL",
+                    format!("ws://{ws_addr}/v1/workers"),
+                )
+                .env("ORION_WORKER_ID", "worker-chk-1")
+                .env("ORION_WORKER_ENVIRONMENT_ID", "env-chk-1")
+                .env("ORION_WORKER_HOSTNAME", "host-chk-1")
+                .env("ORION_WORKER_WORK_ROOT", &work_root)
+                .env("ORION_WORKER_CACHE_ROOT", &cache_root)
+                .env("ORION_WORKER_SCORPIO_STORE_ROOT", &scorpio_store)
+                .env("ORION_WORKER_WORKSPACE_BACKEND", "scorpiofs")
+                .env("ORION_WORKER_EXECUTOR", "buck2")
+                .env(
+                    "ORION_WORKER_SCORPIO_ENDPOINT",
+                    format!("http://{scorpio_addr}/"),
+                )
+                .env(
+                    "ORION_WORKER_BUCK2_AGENT_URL",
+                    format!("http://{redir_addr}/"),
+                )
+                .env("ORION_WORKER_LOCAL_SIGNING", "1")
+                .env("ORION_WORKER_JWT_HMAC_SECRET_FILE", &secret_file)
+                .output()
+                .expect("run --check-config redirect")
+        }
+    })
+    .await
+    .expect("join");
+    assert!(
+        !bad_redir.status.success(),
+        "302 redirect on /health must fail"
+    );
+    assert_eq!(
+        redir_hits.load(std::sync::atomic::Ordering::Acquire),
+        0,
+        "redirect target must NEVER be contacted"
+    );
+    redir_handle.abort();
+
+    // Negative E: malformed ORION_WORKER_CA_FILE -> fails non-zero!
+    let bad_ca_file = tmp.path().join("bad-ca.pem");
+    fs::write(&bad_ca_file, "NOT A VALID PEM CERT").expect("write bad ca");
+    let bad_ca = tokio::task::spawn_blocking({
+        let work_root = work_root.clone();
+        let cache_root = cache_root.clone();
+        let scorpio_store = scorpio_store.clone();
+        let secret_file = secret_file.clone();
+        let bad_ca_file = bad_ca_file.clone();
+        move || {
+            Command::new(bin)
+                .args(["run", "--check-config"])
+                .env_clear()
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env(
+                    "ORION_WORKER_SERVER_WS_URL",
+                    format!("wss://{ws_addr}/v1/workers"),
+                )
+                .env("ORION_WORKER_ID", "worker-chk-1")
+                .env("ORION_WORKER_ENVIRONMENT_ID", "env-chk-1")
+                .env("ORION_WORKER_HOSTNAME", "host-chk-1")
+                .env("ORION_WORKER_WORK_ROOT", &work_root)
+                .env("ORION_WORKER_CACHE_ROOT", &cache_root)
+                .env("ORION_WORKER_SCORPIO_STORE_ROOT", &scorpio_store)
+                .env("ORION_WORKER_WORKSPACE_BACKEND", "scorpiofs")
+                .env("ORION_WORKER_EXECUTOR", "buck2")
+                .env(
+                    "ORION_WORKER_SCORPIO_ENDPOINT",
+                    format!("http://{scorpio_addr}/"),
+                )
+                .env(
+                    "ORION_WORKER_BUCK2_AGENT_URL",
+                    format!("http://{agent_addr}/"),
+                )
+                .env("ORION_WORKER_LOCAL_SIGNING", "1")
+                .env("ORION_WORKER_JWT_HMAC_SECRET_FILE", &secret_file)
+                .env("ORION_WORKER_CA_FILE", &bad_ca_file)
+                .output()
+                .expect("run --check-config bad ca")
+        }
+    })
+    .await
+    .expect("join");
+    assert!(
+        !bad_ca.status.success(),
+        "malformed CA PEM must fail --check-config"
+    );
+
+    // Negative F: missing ORION_WORKER_MEGA2_TOKEN_FILE -> fails non-zero!
+    let missing_mega_tok = tmp.path().join("missing-mega-token");
+    let bad_mega_tok = tokio::task::spawn_blocking({
+        let work_root = work_root.clone();
+        let cache_root = cache_root.clone();
+        let scorpio_store = scorpio_store.clone();
+        let secret_file = secret_file.clone();
+        move || {
+            Command::new(bin)
+                .args(["run", "--check-config"])
+                .env_clear()
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env(
+                    "ORION_WORKER_SERVER_WS_URL",
+                    format!("ws://{ws_addr}/v1/workers"),
+                )
+                .env("ORION_WORKER_ID", "worker-chk-1")
+                .env("ORION_WORKER_ENVIRONMENT_ID", "env-chk-1")
+                .env("ORION_WORKER_HOSTNAME", "host-chk-1")
+                .env("ORION_WORKER_WORK_ROOT", &work_root)
+                .env("ORION_WORKER_CACHE_ROOT", &cache_root)
+                .env("ORION_WORKER_SCORPIO_STORE_ROOT", &scorpio_store)
+                .env("ORION_WORKER_WORKSPACE_BACKEND", "libra")
+                .env("ORION_WORKER_EXECUTOR", "buck2")
+                .env(
+                    "ORION_WORKER_SCORPIO_ENDPOINT",
+                    format!("http://{scorpio_addr}/"),
+                )
+                .env(
+                    "ORION_WORKER_BUCK2_AGENT_URL",
+                    format!("http://{agent_addr}/"),
+                )
+                .env("ORION_WORKER_MEGA2_BASE_URL", "http://127.0.0.1:8000/")
+                .env("ORION_WORKER_MEGA2_USERNAME", "ci-bot")
+                .env("ORION_WORKER_MEGA2_TOKEN_FILE", &missing_mega_tok)
+                .env("ORION_WORKER_LOCAL_SIGNING", "1")
+                .env("ORION_WORKER_JWT_HMAC_SECRET_FILE", &secret_file)
+                .output()
+                .expect("run --check-config missing mega token")
+        }
+    })
+    .await
+    .expect("join");
+    assert!(
+        !bad_mega_tok.status.success(),
+        "missing ORION_WORKER_MEGA2_TOKEN_FILE must fail --check-config"
+    );
+
+    // Positive + Proxy-bypass regression: BOTH scorpiofs and buck2-agent health probes MUST
+    // contact configured endpoints directly even when HTTP_PROXY/ALL_PROXY point to a trap
+    // listener, AND a valid single-line Mega2 token file with trailing LF MUST pass!
+    let proxy_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind proxy");
+    let proxy_addr = proxy_listener.local_addr().expect("proxy addr");
+    let proxy_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let proxy_hits_bg = Arc::clone(&proxy_hits);
+    let proxy_handle = tokio::spawn(async move {
+        while proxy_listener.accept().await.is_ok() {
+            proxy_hits_bg.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
+    });
+    let valid_mega_tok = tmp.path().join("valid-mega-token");
+    fs::write(&valid_mega_tok, "mega-pat-123456\n").expect("write valid mega token");
+    let proxy_ok = tokio::task::spawn_blocking({
+        let work_root = work_root.clone();
+        let cache_root = cache_root.clone();
+        let scorpio_store = scorpio_store.clone();
+        let secret_file = secret_file.clone();
+        let valid_mega_tok = valid_mega_tok.clone();
+        move || {
+            Command::new(bin)
+                .args(["run", "--check-config"])
+                .env_clear()
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env("HTTP_PROXY", format!("http://{proxy_addr}"))
+                .env("http_proxy", format!("http://{proxy_addr}"))
+                .env("ALL_PROXY", format!("http://{proxy_addr}"))
+                .env("all_proxy", format!("http://{proxy_addr}"))
+                .env(
+                    "ORION_WORKER_SERVER_WS_URL",
+                    format!("ws://{ws_addr}/v1/workers"),
+                )
+                .env("ORION_WORKER_ID", "worker-chk-1")
+                .env("ORION_WORKER_ENVIRONMENT_ID", "env-chk-1")
+                .env("ORION_WORKER_HOSTNAME", "host-chk-1")
+                .env("ORION_WORKER_WORK_ROOT", &work_root)
+                .env("ORION_WORKER_CACHE_ROOT", &cache_root)
+                .env("ORION_WORKER_SCORPIO_STORE_ROOT", &scorpio_store)
+                .env("ORION_WORKER_WORKSPACE_BACKEND", "libra")
+                .env("ORION_WORKER_EXECUTOR", "buck2")
+                .env(
+                    "ORION_WORKER_SCORPIO_ENDPOINT",
+                    format!("http://{scorpio_addr}/"),
+                )
+                .env(
+                    "ORION_WORKER_BUCK2_AGENT_URL",
+                    format!("http://{agent_addr}/"),
+                )
+                .env("ORION_WORKER_MEGA2_BASE_URL", "http://127.0.0.1:8000/")
+                .env("ORION_WORKER_MEGA2_USERNAME", "ci-bot")
+                .env("ORION_WORKER_MEGA2_TOKEN_FILE", &valid_mega_tok)
+                .env("ORION_WORKER_LOCAL_SIGNING", "1")
+                .env("ORION_WORKER_JWT_HMAC_SECRET_FILE", &secret_file)
+                .output()
+                .expect("run --check-config with proxy env")
+        }
+    })
+    .await
+    .expect("join");
+    assert!(
+        proxy_ok.status.success(),
+        "--check-config must contact endpoints directly ignoring proxy env: stderr={}",
+        String::from_utf8_lossy(&proxy_ok.stderr)
+    );
+    assert_eq!(
+        proxy_hits.load(std::sync::atomic::Ordering::Acquire),
+        0,
+        "health probes MUST NOT route through HTTP_PROXY/ALL_PROXY"
+    );
+    proxy_handle.abort();
+
+    // Negative G: Mega2 token file with leading/trailing control characters or extra newlines
+    // MUST fail closed!
+    for (label, content) in [
+        ("leading-lf", "\nmega-pat-123\n"),
+        ("leading-tab", "\tmega-pat-123\n"),
+        ("trailing-tab", "mega-pat-123\t\n"),
+        ("double-lf", "mega-pat-123\n\n"),
+    ] {
+        let bad_tok_path = tmp.path().join(format!("bad-mega-token-{label}"));
+        fs::write(&bad_tok_path, content).expect("write bad mega token");
+        let bad_tok_out = tokio::task::spawn_blocking({
+            let work_root = work_root.clone();
+            let cache_root = cache_root.clone();
+            let scorpio_store = scorpio_store.clone();
+            let secret_file = secret_file.clone();
+            let bad_tok_path = bad_tok_path.clone();
+            move || {
+                Command::new(bin)
+                    .args(["run", "--check-config"])
+                    .env_clear()
+                    .env("PATH", std::env::var("PATH").unwrap_or_default())
+                    .env(
+                        "ORION_WORKER_SERVER_WS_URL",
+                        format!("ws://{ws_addr}/v1/workers"),
+                    )
+                    .env("ORION_WORKER_ID", "worker-chk-1")
+                    .env("ORION_WORKER_ENVIRONMENT_ID", "env-chk-1")
+                    .env("ORION_WORKER_HOSTNAME", "host-chk-1")
+                    .env("ORION_WORKER_WORK_ROOT", &work_root)
+                    .env("ORION_WORKER_CACHE_ROOT", &cache_root)
+                    .env("ORION_WORKER_SCORPIO_STORE_ROOT", &scorpio_store)
+                    .env("ORION_WORKER_WORKSPACE_BACKEND", "libra")
+                    .env("ORION_WORKER_EXECUTOR", "buck2")
+                    .env(
+                        "ORION_WORKER_SCORPIO_ENDPOINT",
+                        format!("http://{scorpio_addr}/"),
+                    )
+                    .env(
+                        "ORION_WORKER_BUCK2_AGENT_URL",
+                        format!("http://{agent_addr}/"),
+                    )
+                    .env("ORION_WORKER_MEGA2_BASE_URL", "http://127.0.0.1:8000/")
+                    .env("ORION_WORKER_MEGA2_USERNAME", "ci-bot")
+                    .env("ORION_WORKER_MEGA2_TOKEN_FILE", &bad_tok_path)
+                    .env("ORION_WORKER_LOCAL_SIGNING", "1")
+                    .env("ORION_WORKER_JWT_HMAC_SECRET_FILE", &secret_file)
+                    .output()
+                    .expect("run --check-config bad mega token edge controls")
+            }
+        })
+        .await
+        .expect("join");
+        assert!(
+            !bad_tok_out.status.success(),
+            "Mega2 token file case '{label}' must fail --check-config"
+        );
+    }
+
+    assert_eq!(
+        ws_hits.load(std::sync::atomic::Ordering::Acquire),
+        0,
+        "--check-config MUST NEVER connect to orion-server WS on any case"
+    );
+
+    ws_handle.abort();
+    scorpio_handle.abort();
+    agent_handle.abort();
+    let _ = agent_handle.await;
+    drop(agent);
+}
+
+#[tokio::test]
+async fn clear_degraded_and_clear_dirty_require_clean_verification() {
+    use orion_worker::executor::buck2_agent::{
+        AGENT_DEGRADED_FILE, AgentDegradedRecord, INFLIGHT_EXECS_DIR, InflightExecRecord,
+    };
+    use orion_worker::workspace::{
+        DIRTY_WORKSPACES_SCHEMA_VERSION, DirtyWorkspaceEntry, DirtyWorkspacesRecord,
+    };
+
+    let bin = env!("CARGO_BIN_EXE_orion-worker");
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("client");
+
+    // -------------------------------------------------------------------------
+    // Part A: Live resident buck2-agent — offline clear-degraded (no --agent-url)
+    //         rejected with EWOULDBLOCK; --agent-url hot-clears memory so /health=200
+    //         & /v1/reconcile=200 without restarting; clear-dirty-state requires agent
+    //         clean first, rejects online worker lock, missing/corrupt marker & residual
+    //         /attempts, then clears cleanly!
+    // -------------------------------------------------------------------------
+    {
+        let tmp = TempDir::new().expect("tempdir");
+        let state_root = tmp.path().join("agent-state");
+        let work_root = tmp.path().join("work");
+        let cache_root = tmp.path().join("cache");
+        fs::create_dir_all(&state_root).expect("mkdir state_root");
+        fs::create_dir_all(work_root.join("auth")).expect("mkdir auth");
+        fs::create_dir_all(work_root.join("attempts/residual-1/src/buck-out/iso-res"))
+            .expect("mkdir residual");
+
+        // Pre-seed degraded marker before starting resident `orion-worker buck2-agent`.
+        let deg_rec = AgentDegradedRecord {
+            schema_version: 1,
+            reason: "prior cleanup failure".to_owned(),
+            preserved_paths: vec![state_root.to_string_lossy().into_owned()],
+            recorded_at_utc: "2026-11-23T00:00:00Z".to_owned(),
+        };
+        fs::write(
+            state_root.join(AGENT_DEGRADED_FILE),
+            serde_json::to_vec_pretty(&deg_rec).expect("json"),
+        )
+        .expect("write degraded");
+
+        let port = reserve_free_port();
+        let listen = format!("127.0.0.1:{port}");
+        let agent_url = format!("http://{listen}/");
+        let mut agent_proc = Command::new(bin)
+            .args([
+                "buck2-agent",
+                "--listen",
+                &listen,
+                "--state-root",
+                state_root.to_str().expect("utf8"),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn degraded buck2-agent");
+
+        // Wait until resident agent is serving /health == 503 (degraded!).
+        let wait_deadline = Instant::now() + Duration::from_secs(5);
+        let mut serving_503 = false;
+        while Instant::now() < wait_deadline {
+            if let Ok(resp) = client.get(format!("{agent_url}health")).send().await
+                && resp.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE
+            {
+                serving_503 = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(
+            serving_503,
+            "degraded resident buck2-agent must serve 503 /health"
+        );
+
+        // 1) Offline clear-degraded WITHOUT --agent-url MUST fail with EWOULDBLOCK while live!
+        let offline_while_live = Command::new(bin)
+            .args([
+                "buck2-agent",
+                "--state-root",
+                state_root.to_str().expect("utf8"),
+                "clear-degraded",
+                "--verify-clean",
+            ])
+            .output()
+            .expect("run offline clear-degraded");
+        assert!(
+            !offline_while_live.status.success(),
+            "offline clear-degraded MUST reject live resident agent (EWOULDBLOCK)"
+        );
+
+        // Seed valid worker dirty marker while agent is still degraded.
+        let dirty_rec = DirtyWorkspacesRecord {
+            schema_version: DIRTY_WORKSPACES_SCHEMA_VERSION,
+            entries: vec![DirtyWorkspaceEntry {
+                attempt_id: "residual-1".to_owned(),
+                backend: "libra".to_owned(),
+                reason: "cleanup_failed_degraded".to_owned(),
+                recorded_at_utc: "2026-11-23T00:00:00Z".to_owned(),
+            }],
+        };
+        let dirty_path = work_root.join("auth/.worker_dirty_workspaces.json");
+        fs::write(
+            &dirty_path,
+            serde_json::to_vec_pretty(&dirty_rec).expect("json"),
+        )
+        .expect("write dirty");
+
+        // 2) clear-dirty-state BEFORE agent clear-degraded MUST fail (agent still degraded)!
+        let dirty_before_agent = tokio::task::spawn_blocking({
+            let agent_url = agent_url.clone();
+            let work_root = work_root.clone();
+            let cache_root = cache_root.clone();
+            move || {
+                Command::new(bin)
+                    .args([
+                        "clear-dirty-state",
+                        "--verify-clean",
+                        "--buck2-agent-url",
+                        &agent_url,
+                        "--work-root",
+                        work_root.to_str().expect("utf8"),
+                        "--cache-root",
+                        cache_root.to_str().expect("utf8"),
+                        "--workspace-backend",
+                        "libra",
+                    ])
+                    .output()
+                    .expect("run clear-dirty-state")
+            }
+        })
+        .await
+        .expect("join");
+        assert!(
+            !dirty_before_agent.status.success(),
+            "clear-dirty-state MUST fail while buck2-agent is still degraded"
+        );
+        assert!(dirty_path.exists());
+
+        // 3) Live clear-degraded WITH --agent-url hot-clears in-memory degraded state!
+        let live_clear = tokio::task::spawn_blocking({
+            let agent_url = agent_url.clone();
+            move || {
+                Command::new(bin)
+                    .args([
+                        "buck2-agent",
+                        "clear-degraded",
+                        "--verify-clean",
+                        "--agent-url",
+                        &agent_url,
+                    ])
+                    .output()
+                    .expect("run live clear-degraded")
+            }
+        })
+        .await
+        .expect("join");
+        assert!(
+            live_clear.status.success(),
+            "live clear-degraded --agent-url must succeed: stderr={}",
+            String::from_utf8_lossy(&live_clear.stderr)
+        );
+
+        // Immediately (NO restart!), /health MUST return 200 and /v1/reconcile MUST return 200!
+        let h_resp = client
+            .get(format!("{agent_url}health"))
+            .send()
+            .await
+            .expect("health");
+        assert_eq!(h_resp.status(), reqwest::StatusCode::OK);
+        let rec_resp = client
+            .post(format!("{agent_url}v1/reconcile"))
+            .json(&ReconcileRequest {
+                worker_boot_seq: 1,
+                session_id: "sess-post-hot-clear".to_owned(),
+                reconcile_seq: 1,
+            })
+            .send()
+            .await
+            .expect("reconcile");
+        assert_eq!(rec_resp.status(), reqwest::StatusCode::OK);
+
+        // Advance `.boot_epoch` to 1 so next `clear-dirty-state` allocates boot_seq=2 > 1.
+        fs::write(work_root.join("auth/.boot_epoch"), "1\n").expect("seed boot_epoch");
+
+        // 4) clear-dirty-state MUST fail while `.worker_instance.lock` is held (live worker)!
+        let ws_mgr = WorkspaceManager::new(&work_root, &cache_root, WorkspaceBackend::Libra)
+            .expect("ws_mgr");
+        let live_worker_lock = ws_mgr.acquire_instance_lock().expect("hold worker lock");
+        let dirty_while_worker_live = tokio::task::spawn_blocking({
+            let agent_url = agent_url.clone();
+            let work_root = work_root.clone();
+            let cache_root = cache_root.clone();
+            move || {
+                Command::new(bin)
+                    .args([
+                        "clear-dirty-state",
+                        "--verify-clean",
+                        "--buck2-agent-url",
+                        &agent_url,
+                        "--work-root",
+                        work_root.to_str().expect("utf8"),
+                        "--cache-root",
+                        cache_root.to_str().expect("utf8"),
+                        "--workspace-backend",
+                        "libra",
+                    ])
+                    .output()
+                    .expect("run clear-dirty-state")
+            }
+        })
+        .await
+        .expect("join");
+        assert!(
+            !dirty_while_worker_live.status.success(),
+            "clear-dirty-state MUST fail while .worker_instance.lock is held"
+        );
+        drop(live_worker_lock);
+
+        // 5) clear-dirty-state MUST fail while residual `/attempts/residual-1` still exists!
+        let dirty_with_residual = tokio::task::spawn_blocking({
+            let agent_url = agent_url.clone();
+            let work_root = work_root.clone();
+            let cache_root = cache_root.clone();
+            move || {
+                Command::new(bin)
+                    .args([
+                        "clear-dirty-state",
+                        "--verify-clean",
+                        "--buck2-agent-url",
+                        &agent_url,
+                        "--work-root",
+                        work_root.to_str().expect("utf8"),
+                        "--cache-root",
+                        cache_root.to_str().expect("utf8"),
+                        "--workspace-backend",
+                        "libra",
+                    ])
+                    .output()
+                    .expect("run clear-dirty-state")
+            }
+        })
+        .await
+        .expect("join");
+        assert!(
+            !dirty_with_residual.status.success(),
+            "clear-dirty-state MUST fail while /attempts still has residual dir"
+        );
+        assert!(dirty_path.exists());
+
+        // 6) Remove residual `/attempts/residual-1`, test corrupt dirty marker fails closed!
+        fs::remove_dir_all(work_root.join("attempts/residual-1")).expect("rm residual");
+        fs::write(&dirty_path, "{corrupt-json").expect("corrupt dirty");
+        let dirty_corrupt = tokio::task::spawn_blocking({
+            let agent_url = agent_url.clone();
+            let work_root = work_root.clone();
+            let cache_root = cache_root.clone();
+            move || {
+                Command::new(bin)
+                    .args([
+                        "clear-dirty-state",
+                        "--verify-clean",
+                        "--buck2-agent-url",
+                        &agent_url,
+                        "--work-root",
+                        work_root.to_str().expect("utf8"),
+                        "--cache-root",
+                        cache_root.to_str().expect("utf8"),
+                        "--workspace-backend",
+                        "libra",
+                    ])
+                    .output()
+                    .expect("run clear-dirty-state")
+            }
+        })
+        .await
+        .expect("join");
+        assert!(
+            !dirty_corrupt.status.success(),
+            "clear-dirty-state MUST reject corrupt dirty marker"
+        );
+
+        // 7) Restore valid dirty marker -> clear-dirty-state succeeds cleanly!
+        fs::write(
+            &dirty_path,
+            serde_json::to_vec_pretty(&dirty_rec).expect("json"),
+        )
+        .expect("restore valid dirty");
+        let dirty_ok = tokio::task::spawn_blocking({
+            let agent_url = agent_url.clone();
+            let work_root = work_root.clone();
+            let cache_root = cache_root.clone();
+            move || {
+                Command::new(bin)
+                    .args([
+                        "clear-dirty-state",
+                        "--verify-clean",
+                        "--buck2-agent-url",
+                        &agent_url,
+                        "--work-root",
+                        work_root.to_str().expect("utf8"),
+                        "--cache-root",
+                        cache_root.to_str().expect("utf8"),
+                        "--workspace-backend",
+                        "libra",
+                    ])
+                    .output()
+                    .expect("run clear-dirty-state")
+            }
+        })
+        .await
+        .expect("join");
+        assert!(
+            dirty_ok.status.success(),
+            "clear-dirty-state must succeed when agent & attempts are clean: stderr={}",
+            String::from_utf8_lossy(&dirty_ok.stderr)
+        );
+        assert!(!dirty_path.exists());
+
+        // 8) Running clear-dirty-state again when dirty marker is MISSING must fail closed!
+        let dirty_missing = tokio::task::spawn_blocking({
+            let agent_url = agent_url.clone();
+            let work_root = work_root.clone();
+            let cache_root = cache_root.clone();
+            move || {
+                Command::new(bin)
+                    .args([
+                        "clear-dirty-state",
+                        "--verify-clean",
+                        "--buck2-agent-url",
+                        &agent_url,
+                        "--work-root",
+                        work_root.to_str().expect("utf8"),
+                        "--cache-root",
+                        cache_root.to_str().expect("utf8"),
+                        "--workspace-backend",
+                        "libra",
+                    ])
+                    .output()
+                    .expect("run clear-dirty-state missing")
+            }
+        })
+        .await
+        .expect("join");
+        assert!(
+            !dirty_missing.status.success(),
+            "clear-dirty-state MUST fail when dirty marker is missing"
+        );
+
+        send_sigterm(agent_proc.id());
+        assert!(
+            wait_until_async(Duration::from_secs(5), || {
+                agent_proc.try_wait().expect("try_wait").is_some()
+            })
+            .await
+        );
+        let _ = agent_proc.wait();
+    }
+
+    // -------------------------------------------------------------------------
+    // Part B: Offline clear-degraded — spawning 4-factor proof, residual buck-out,
+    //         active /proc match, corrupt record, then clean removal!
+    // -------------------------------------------------------------------------
+    {
+        let tmp = TempDir::new().expect("tempdir");
+        let state_root = tmp.path().join("offline-state");
+        let cwd = tmp.path().join("cwd");
+        let inflight_dir = state_root.join(INFLIGHT_EXECS_DIR);
+        fs::create_dir_all(&inflight_dir).expect("mkdir inflight");
+        fs::create_dir_all(cwd.join("buck-out/iso-spawn-4f")).expect("mkdir buck-out");
+        fs::create_dir_all(state_root.join("iso-spawn-4f")).expect("mkdir state iso");
+
+        let spawning = InflightExecRecord {
+            schema_version: 1,
+            exec_id: "exec-spawn-4f".to_owned(),
+            attempt_iso: "iso-spawn-4f".to_owned(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            state: "spawning".to_owned(),
+            pgid: None,
+            leader_start_ticks: None,
+            recorded_at_utc: "2026-11-23T00:00:00Z".to_owned(),
+        };
+        let inflight_file = inflight_dir.join("exec-spawn-4f.json");
+        fs::write(
+            &inflight_file,
+            serde_json::to_vec_pretty(&spawning).expect("json"),
+        )
+        .expect("write spawning");
+        let deg_file = state_root.join(AGENT_DEGRADED_FILE);
+        fs::write(&deg_file, "{corrupt-degraded").expect("write corrupt degraded");
+
+        // 1) Corrupt `.agent_degraded.json` MUST be rejected!
+        let out_corrupt = Command::new(bin)
+            .args([
+                "buck2-agent",
+                "--state-root",
+                state_root.to_str().expect("utf8"),
+                "clear-degraded",
+                "--verify-clean",
+            ])
+            .output()
+            .expect("offline clear corrupt");
+        assert!(!out_corrupt.status.success());
+
+        // Replace with valid `.agent_degraded.json`.
+        let valid_deg = AgentDegradedRecord {
+            schema_version: 1,
+            reason: "spawning crash".to_owned(),
+            preserved_paths: vec![state_root.to_string_lossy().into_owned()],
+            recorded_at_utc: "2026-11-23T00:00:00Z".to_owned(),
+        };
+        fs::write(
+            &deg_file,
+            serde_json::to_vec_pretty(&valid_deg).expect("json"),
+        )
+        .expect("write valid deg");
+
+        // 2) Residual `buck-out/iso-spawn-4f` MUST block offline clear-degraded!
+        let out_buckout = Command::new(bin)
+            .args([
+                "buck2-agent",
+                "--state-root",
+                state_root.to_str().expect("utf8"),
+                "clear-degraded",
+                "--verify-clean",
+            ])
+            .output()
+            .expect("offline clear buck-out");
+        assert!(!out_buckout.status.success());
+
+        // Remove both dirs, then spawn an active process carrying matching ORION_BUCK2_ATTEMPT_ISO!
+        fs::remove_dir_all(cwd.join("buck-out/iso-spawn-4f")).expect("rm buck-out");
+        fs::remove_dir_all(state_root.join("iso-spawn-4f")).expect("rm state iso");
+
+        let mut matching_proc = Command::new("/bin/sh")
+            .args(["-c", "echo READY; sleep 30"])
+            .env("ORION_EXEC_ID", "exec-spawn-4f")
+            .env("HOME", state_root.join("iso-spawn-4f"))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn matching proc");
+        {
+            use std::io::{BufRead, BufReader};
+            let mut line = String::new();
+            let mut reader = BufReader::new(matching_proc.stdout.take().expect("stdout"));
+            reader.read_line(&mut line).expect("read READY");
+            assert_eq!(line.trim(), "READY");
+        }
+
+        // 3) Active `/proc` process matching `iso-spawn-4f` MUST block offline clear-degraded!
+        let out_proc = Command::new(bin)
+            .args([
+                "buck2-agent",
+                "--state-root",
+                state_root.to_str().expect("utf8"),
+                "clear-degraded",
+                "--verify-clean",
+            ])
+            .output()
+            .expect("offline clear active proc");
+        assert!(
+            !out_proc.status.success(),
+            "active /proc matching attempt_iso MUST block offline clear-degraded"
+        );
+
+        // Stop matching process -> now all 4 factors are clean -> offline clear-degraded passes!
+        let _ = matching_proc.kill();
+        let _ = matching_proc.wait();
+
+        let out_clean = Command::new(bin)
+            .args([
+                "buck2-agent",
+                "--state-root",
+                state_root.to_str().expect("utf8"),
+                "clear-degraded",
+                "--verify-clean",
+            ])
+            .output()
+            .expect("offline clear clean");
+        assert!(
+            out_clean.status.success(),
+            "offline clear-degraded must succeed once all 4 factors clean: stderr={}",
+            String::from_utf8_lossy(&out_clean.stderr)
+        );
+        assert!(!deg_file.exists());
+        assert!(!inflight_file.exists());
+    }
+}

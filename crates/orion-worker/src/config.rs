@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
+use std::fs;
+use std::io::Read;
 use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
 
@@ -44,6 +46,9 @@ pub const MAX_OUTPUT_MAX_BYTES: usize = 512 * 1024 * 1024;
 pub const DEFAULT_MIN_FREE_SPACE_BYTES: u64 = 512 * 1024 * 1024;
 pub const MIN_FREE_SPACE_BYTES_LOWER: u64 = 1024 * 1024;
 pub const MAX_FREE_SPACE_BYTES_UPPER: u64 = 1024 * 1024 * 1024 * 1024;
+
+/// Maximum dotenv file size accepted by `orion-worker check-env-file` (`256 KiB`).
+pub const MAX_ENV_FILE_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ConfigError {
@@ -215,6 +220,101 @@ impl WorkerConfig {
 
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::from_env_os(std::env::vars_os())
+    }
+
+    /// Reads and validates a dotenv file using the real [`WorkerConfig::from_env_map`] loader and
+    /// authoritative [`WorkerConfig::SUPPORTED_ENV_KEYS`] registry, without requiring container
+    /// runtime secret files (e.g. `/run/secrets/*`) to exist on the host disk.
+    pub fn from_env_file(path: &Path) -> Result<Self, ConfigError> {
+        let env = Self::parse_dotenv_file(path)?;
+        Self::from_env_map(&env)
+    }
+
+    /// Parses a dotenv file (`KEY=VALUE` lines with optional `#` comments, `export ` prefix, and
+    /// single/double quotes) with strict fail-closed validation on syntax errors, duplicate keys,
+    /// and oversized files (`> 256 KiB`).
+    pub fn parse_dotenv_file(path: &Path) -> Result<BTreeMap<String, String>, ConfigError> {
+        let key_label = path.display().to_string();
+        let meta = fs::metadata(path).map_err(|err| ConfigError::InvalidValue {
+            key: key_label.clone(),
+            reason: format!("failed reading env file metadata: {err}"),
+        })?;
+        if !meta.is_file() {
+            return Err(ConfigError::InvalidValue {
+                key: key_label,
+                reason: "env file path must be a regular file".to_owned(),
+            });
+        }
+        if meta.len() > MAX_ENV_FILE_BYTES {
+            return Err(ConfigError::InvalidValue {
+                key: key_label,
+                reason: format!("env file exceeds maximum size of {MAX_ENV_FILE_BYTES} bytes"),
+            });
+        }
+        let file = fs::File::open(path).map_err(|err| ConfigError::InvalidValue {
+            key: key_label.clone(),
+            reason: format!("failed opening env file: {err}"),
+        })?;
+        let mut raw = Vec::new();
+        file.take(MAX_ENV_FILE_BYTES + 1)
+            .read_to_end(&mut raw)
+            .map_err(|err| ConfigError::InvalidValue {
+                key: key_label.clone(),
+                reason: format!("failed reading env file: {err}"),
+            })?;
+        if (raw.len() as u64) > MAX_ENV_FILE_BYTES {
+            return Err(ConfigError::InvalidValue {
+                key: key_label,
+                reason: format!("env file exceeds maximum size of {MAX_ENV_FILE_BYTES} bytes"),
+            });
+        }
+        let text = String::from_utf8(raw).map_err(|err| ConfigError::InvalidValue {
+            key: key_label,
+            reason: format!("env file is not valid UTF-8: {err}"),
+        })?;
+        Self::parse_dotenv_str(&text)
+    }
+
+    /// Parses dotenv text into a `BTreeMap<String, String>` fail-closed.
+    pub fn parse_dotenv_str(content: &str) -> Result<BTreeMap<String, String>, ConfigError> {
+        let mut map = BTreeMap::new();
+        for (idx, raw_line) in content.lines().enumerate() {
+            let line_no = idx + 1;
+            let trimmed = raw_line.trim_end_matches('\r').trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let body = if let Some(after) = trimmed.strip_prefix("export") {
+                if after.starts_with(|c: char| c.is_ascii_whitespace()) {
+                    after.trim_start()
+                } else {
+                    trimmed
+                }
+            } else {
+                trimmed
+            };
+            let Some((raw_key, raw_val)) = body.split_once('=') else {
+                return Err(ConfigError::InvalidValue {
+                    key: format!("line {line_no}"),
+                    reason: "expected KEY=VALUE assignment".to_owned(),
+                });
+            };
+            let key = raw_key.trim();
+            if !is_valid_env_key_name(key) {
+                return Err(ConfigError::InvalidValue {
+                    key: format!("line {line_no}"),
+                    reason: format!("invalid environment variable name '{key}'"),
+                });
+            }
+            let value = parse_dotenv_value(raw_val.trim(), key, line_no)?;
+            if map.insert(key.to_owned(), value).is_some() {
+                return Err(ConfigError::InvalidValue {
+                    key: key.to_owned(),
+                    reason: format!("duplicate key on line {line_no}"),
+                });
+            }
+        }
+        Ok(map)
     }
 
     pub fn from_env_os<I>(vars: I) -> Result<Self, ConfigError>
@@ -446,6 +546,95 @@ impl WorkerConfig {
             ca_file,
         })
     }
+}
+
+fn is_valid_env_key_name(key: &str) -> bool {
+    let mut bytes = key.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn parse_dotenv_value(raw: &str, key: &str, line_no: usize) -> Result<String, ConfigError> {
+    if raw.is_empty() {
+        return Ok(String::new());
+    }
+    if let Some(after_open) = raw.strip_prefix('"') {
+        let mut out = String::new();
+        let mut chars = after_open.chars();
+        let mut closed = false;
+        while let Some(ch) = chars.next() {
+            if ch == '"' {
+                closed = true;
+                break;
+            }
+            if ch == '\\' {
+                match chars.next() {
+                    Some('"') => out.push('"'),
+                    Some('\\') => out.push('\\'),
+                    Some('n') => out.push('\n'),
+                    Some('r') => out.push('\r'),
+                    Some('t') => out.push('\t'),
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                    None => {
+                        return Err(ConfigError::InvalidValue {
+                            key: key.to_owned(),
+                            reason: format!("unterminated escape sequence on line {line_no}"),
+                        });
+                    }
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        if !closed {
+            return Err(ConfigError::InvalidValue {
+                key: key.to_owned(),
+                reason: format!("unclosed double quote on line {line_no}"),
+            });
+        }
+        let trailing = chars.as_str().trim();
+        if !trailing.is_empty() && !trailing.starts_with('#') {
+            return Err(ConfigError::InvalidValue {
+                key: key.to_owned(),
+                reason: format!("unexpected trailing tokens after closing quote on line {line_no}"),
+            });
+        }
+        return Ok(out);
+    }
+    if let Some(after_open) = raw.strip_prefix('\'') {
+        let Some((inner, trailing)) = after_open.split_once('\'') else {
+            return Err(ConfigError::InvalidValue {
+                key: key.to_owned(),
+                reason: format!("unclosed single quote on line {line_no}"),
+            });
+        };
+        let trailing = trailing.trim();
+        if !trailing.is_empty() && !trailing.starts_with('#') {
+            return Err(ConfigError::InvalidValue {
+                key: key.to_owned(),
+                reason: format!("unexpected trailing tokens after closing quote on line {line_no}"),
+            });
+        }
+        return Ok(inner.to_owned());
+    }
+
+    // Unquoted value: strip inline `# ...` comment ONLY when preceded by ASCII whitespace.
+    let mut prev_ws = false;
+    for (idx, ch) in raw.char_indices() {
+        if ch == '#' && prev_ws {
+            return Ok(raw[..idx].trim_end().to_owned());
+        }
+        prev_ws = ch.is_ascii_whitespace();
+    }
+    Ok(raw.to_owned())
 }
 
 fn validate_credential_mode(
