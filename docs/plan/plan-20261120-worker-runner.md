@@ -2545,7 +2545,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 新增 `scripts/deploy/worker-compose-smoke.sh` 正向主幹流程：校驗 `RUN_ID` 與 `DEP-02`/`DEP-WK-04`（含 `/dev/fuse`、`../scorpiofs/Dockerfile`、`findmnt` `shared` 傳播與排除 `/var/lib/docker/volumes`），於 `.tmp/test-infra/worker-smoke/${RUN_ID}/`（`0700`/`0600`）生成執行期憑證並以統一專案名 `-p "orion2-${RUN_ID}"` 拉起 `deploy/compose.worker.yaml`，實機驗證 `//smoke:ok` 建置成功、`targets` API、`//smoke:ok` SSE、`rslave` FUSE 可見性及 `trap` 完整 `down -v --remove-orphans` 回收；同卡更新 `docs/operations/worker.md`（`ER-06`）。
 
@@ -2559,21 +2559,21 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (7 atomic predicates + ER-06 doc gate):**
 
-- [ ] 啟動前校驗 `RUN_ID`（`^[a-z0-9][a-z0-9-]{0,48}$`）並預檢 `DEP-02` 與 `DEP-WK-04`（`/dev/fuse`、`../scorpiofs/Dockerfile`、`findmnt -no PROPAGATION` 含 `shared`、且排除 `/var/lib/docker/volumes` 下路徑），任一不符輸出 `BLOCKED: <dep>` 並回非零退出碼。
-- [ ] 於 `.tmp/test-infra/worker-smoke/${RUN_ID}/`（`0700`）動態生成 `0600` 測試憑證、`secrets/` 與 `runtime.env`，並以 `-p "orion2-${RUN_ID}" --env-file ... -f deploy/compose.worker.yaml up -d --build --wait` 一次性拉起全部靜態容器（含於 `scorpiofs` 實建容器內執行 `scorpio --config-path ... config validate` 實測設定）。
-- [ ] 驗證 `//smoke:ok` 任務達 `status=succeeded`。
-- [ ] 驗證 `//smoke:ok` 對應 `targets` API 狀態含 `success`。
-- [ ] 驗證 `//smoke:ok` 之 SSE 日誌串流回傳非空輸出。
-- [ ] 驗證 `buck2` 容器於建置期透過 `rslave` 實際見到 `scorpiofs` FUSE 掛載點。
-- [ ] 透過 `trap` 確保成功或失敗結束時 100% 攜帶同一 `--env-file` 執行 `docker compose -p "orion2-${RUN_ID}" ... down -v --remove-orphans`，待確認零殘留後刪除 `.tmp/test-infra/worker-smoke/${RUN_ID}` 與臨時共享掛載目錄。
-- [ ] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/worker.md` 記錄 `worker-compose-smoke.sh` 離線正向測試命令、前置檢查與排障說明。
+- [x] 啟動前校驗 `RUN_ID`（`^[a-z0-9][a-z0-9-]{0,48}$`）並預檢 `DEP-02` 與 `DEP-WK-04`（`/dev/fuse`、`../scorpiofs/Dockerfile`、`findmnt -no PROPAGATION` 含 `shared`、且排除 `/var/lib/docker/volumes` 下路徑），任一不符輸出 `BLOCKED: <dep>` 並回非零退出碼。
+- [x] 於 `.tmp/test-infra/worker-smoke/${RUN_ID}/`（`0700`）動態生成 `0600` 測試憑證、`secrets/` 與 `runtime.env`，並以 `-p "orion2-${RUN_ID}" --env-file ... -f deploy/compose.worker.yaml up -d --build --wait` 一次性拉起全部靜態容器（含於 `scorpiofs` 實建容器內執行 `scorpio --config-path ... config validate` 實測設定）。
+- [x] 驗證 `//smoke:ok` 任務達 `status=succeeded`。
+- [x] 驗證 `//smoke:ok` 對應 `targets` API 狀態含 `success`。
+- [x] 驗證 `//smoke:ok` 之 SSE 日誌串流回傳非空輸出。
+- [x] 驗證 `buck2` 容器於建置期透過 `rslave` 實際見到 `scorpiofs` FUSE 掛載點。
+- [x] 透過 `trap` 確保成功或失敗結束時 100% 攜帶同一 `--env-file` 執行 `docker compose -p "orion2-${RUN_ID}" ... down -v --remove-orphans`，待確認零殘留後刪除 `.tmp/test-infra/worker-smoke/${RUN_ID}` 與臨時共享掛載目錄。
+- [x] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/worker.md` 記錄 `worker-compose-smoke.sh` 離線正向測試命令、前置檢查與排障說明。
 
 **Verification:**
 
-- [ ] `bash -n scripts/deploy/worker-compose-smoke.sh` 退出碼 0。
-- [ ] `RUN_ID=wk12-smoke bash scripts/deploy/worker-compose-smoke.sh`（具備 `DEP-02` 與 `DEP-WK-04` 時退出碼 0；缺失前置則卡標 `blocked` 並記錄證據）。
-- [ ] `bash scripts/deploy/check-worker-deploy.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` 退出碼 0。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `bash -n scripts/deploy/worker-compose-smoke.sh` 退出碼 0。
+- [x] `RUN_ID=wk12-smoke bash scripts/deploy/worker-compose-smoke.sh`（具備 `DEP-02` 與 `DEP-WK-04` 時退出碼 0；缺失前置則卡標 `blocked` 並記錄證據）。
+- [x] `bash scripts/deploy/check-worker-deploy.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` 退出碼 0。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3700,6 +3700,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 12:38:30 UTC | WK-32 | 完整 8 服務 `docker compose -f deploy/compose.worker.yaml config --quiet` (exit 0); `docker compose config --format json` 驗證 `scorpiofs` build context 指向真實 `../scorpiofs/Dockerfile` 且 `orion-worker` 與 `buck2` 同路徑掛載 `orion-worker-attempts:/var/lib/orion-worker/attempts` (`OK`); 衛生與 `docs/operations/worker.md` 同步檢查 (`OK: compose.worker runner+fuse`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 補齊 `deploy/compose.worker.yaml` 四個執行端與 FUSE 服務（`mst2-fixture` 服務唯讀 `minimal_buck2`、`scorpiofs` 以 `build.context: ../../scorpiofs`／`/dev/fuse`／`SYS_ADMIN`+`DAC_READ_SEARCH`／`apparmor:unconfined`／`stop_grace_period: 45s`／`rshared` 掛載 `${SCORPIO_HOST_STORE_DIR:?}`、`buck2` 以 `rslave`＋持久卷 `orion-buck2-state`＋共享 `orion-worker-attempts`、`orion-worker` 以 `additional_contexts: { libra: ../../libra }`／`rslave`／共享 `orion-worker-attempts`／私有持久卷 `orion-worker-auth`／全部上游 `service_healthy`），並同卡更新 `docs/operations/worker.md` 詳述 `rshared`/`rslave` 宿主前提、清理職責與一鍵啟動步驟 |
 | 2026-11-23 13:06:18 UTC | WK-21 | `bash -n scripts/deploy/check-worker-deploy.sh` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --self-test` (`OK: check-worker-deploy.sh --self-test passed (29 cases + zero-temp-leak check)`); `bash scripts/deploy/check-worker-deploy.sh` (`OK: compose static check passed`, `OK: default worker deploy bundle validated`, 0.379s); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 交付可執行部署與 Compose 靜態檢查器 `scripts/deploy/check-worker-deploy.sh`：預設模式詞法驗證三份 Dockerfile（含嚴格 exec-form `HEALTHCHECK` 與 curl 選項／操作數白名單）、TOML／env 範例與 `deploy/compose.worker.yaml`（含 `scorpiofs` `rshared` 與 `buck2`/`orion-worker` `rslave` 綁定同一宿主 `source`、`/dev/fuse`、共享 `orion-worker-attempts` 與解析 `scorpiofs` context 指向真實 `Dockerfile`）；`--check-compose <file> [--env-file <file>]` 執行 `docker compose config --quiet`、`--no-interpolate --no-path-resolution --format json`（全樹由 Docker Compose 原生解析全部 flow-style／`build.args`／YAML 擴展／任意含空白與巢狀 `include:` 且保留相對路徑不展開）與 `--format json`（採單一 `EXIT` `CLEANUP_PATHS` 回收與顯式 `0700`/`0600` 暫存檔零憑證入 argv、零暫存殘留並隔離呼叫端敏感變數），拒絕硬編碼密鑰／預設密碼、URI 明文密碼、含非 ASCII 帳號之私有絕對路徑（天然排除 YAML 註解）、`docker.sock`、`network_mode: host` 與非 `127.0.0.1` 發布端口；`--self-test` 以獨立 CLI 子進程覆蓋 29 組正負向樣本＋零暫存洩漏驗證且靜態檢查耗時 `0.379s <= 5s` |
 | 2026-11-23 14:02:40 UTC | WK-23 | `bash -n scripts/deploy/check-worker-deploy.sh` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --self-test` (`OK: check-worker-deploy.sh --self-test passed (61 cases + zero-temp-leak check)`); `bash scripts/deploy/check-worker-deploy.sh` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md docs/operations/server.md docs/operations/ci.md` (`OK: docs hygiene and relative links validated (3 file(s))`); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist scripts/deploy/check-worker-deploy.sh docs/plan/plan-status.md docs/plan/plan-20261120-worker-runner.md` (`OK: all 3 working tree path(s) within allowlist`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 擴展 `scripts/deploy/check-worker-deploy.sh` 支援 `--check-docs <files...>`（全行掃描 ASCII 與非 ASCII 私有絕對路徑、硬編碼密鑰樣式、非佔位符 URI 密碼與敏感鍵賦值如 `PASSWORD=`/`API_KEY=`；以 CommonMark 容器感知遮罩統一保留行縮排與計數 `>` 深度、先剝離清單與引用標記再辨識頂層／清單同行／清單內嵌引用 fenced code（含引用結束與清單縮排退層自動閉合）、相對容器縮排 `>= base+4` 之縮排程式碼塊與以完整 `block_breaks`（空行、引用空行 `>`、引用深度變化、含清單／引用內 ATX 標題與 Setext 底線／分隔線／參考定義、僅於表頭與分隔列欄數以 `gfm_table_cell_count` 精確相等時進入 `in_table` 並寫入已確認 GFM 表格表頭／表體列含零 `|` 單欄列與未轉義 `|` 儲存格邊界以保留一般內文行內程式碼中之 `|`、清單起始與程式碼塊）約束且定長匹配之行內反引號，解析多行行內、多行參考式、blockquote／list 及巢狀縮排清單參考相對 Markdown 連結、同檔 `#anchor` 標題校驗、URL decode、拒絕 `file://`／絕對路徑／斷鏈）與 `--check-status-allowlist [files...]`（直接以 Python 原始位元組執行 `libra status --porcelain -z --untracked-files=all`，嚴格 NUL 分隔解析且保留 POSIX 反斜線字面檔名不轉 `/`、支援含空白與 `R`/`C` 雙路徑紀錄並核驗全部工作樹變更嚴格位於白名單內），並擴展 `--self-test` 至 61 組正負向測試（含正向一般內文與表頭分隔列欄數不符行內 `|` 程式碼、4 格縮排程式碼塊／清單內與清單嵌引用 fenced code，以及負向 GFM 表格同列跨格／零 `|`／無前導 `|` 表格列／頂層與清單內標題／段落／引用段落孤立反引號間壞連結、清單同行／未閉合清單 fence 後壞連結、巢狀縮排清單壞連結、壞標題錨點、`PASSWORD=`/`API_KEY=` 硬編碼、實建臨時 Libra 倉庫與反斜線檔名偽造拒絕） |
+| 2026-11-23 15:21:45 UTC | WK-12 | `bash -n scripts/deploy/worker-compose-smoke.sh` (exit 0); Docker daemon 鎖網路碰撞與既有 `SMOKE_DIR`／外部 `STORE_DIR` 保護測試 (`OK: daemon lock, collision guards, and live smoke all passed`); `RUN_ID=wk12-smoke bash scripts/deploy/worker-compose-smoke.sh` (exit 0, 26.636s: `/etc/scorpiofs/scorpio.toml: OK`, `deploy/worker-scorpio.toml.example: OK`, `task-5daea5dd194a495c7918d0dd9010dbdf` `status=succeeded`, `targets` API `//smoke:ok` `status=success`, SSE `3110 chars` `complete=True`, `buck2` `rslave` 實見 `/var/lib/scorpiofs/store/workspaces-v3/feb0f762-1b18-4a4c-b13e-ecc4183cb81a/mount fuse`, 全部 8 容器／6 卷／1 網路／鎖網路與 `.tmp/test-infra/worker-smoke/wk12-smoke` 零殘留回收); `bash scripts/deploy/check-worker-deploy.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md && bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 交付四容器離線實機煙霧腳本 `scripts/deploy/worker-compose-smoke.sh` 正向主流程：啟動前嚴驗 `RUN_ID` 與 `DEP-02`/`DEP-WK-04`（`/dev/fuse`、同層 `scorpiofs`/`libra`、`findmnt` `shared` 且排除 `/var/lib/docker/volumes`，缺失即輸出 `BLOCKED: <dep>`），於 `IN_ACQUIRE`/`DEFER_SIGNAL` 保護下以 Docker daemon 級原子鎖網路 `orion2-${RUN_ID}__smoke_lock` 預占專案名，並原子獨佔取得 `SMOKE_DIR`（`0700`）與 `STORE_DIR` 所有權防止跨 checkout 同 `RUN_ID` 競爭或誤毀既有資源，動態生成 `0600` 憑證、`runtime.env` 與受保護 fd JWT，以 `-p "orion2-${RUN_ID}"` 一次性拉起 `deploy/compose.worker.yaml` 並於實建 `scorpiofs` 容器實測 `scorpio config validate`，實機驗證 `//smoke:ok` `succeeded`、`targets` `success`、SSE 非空完整串流與 `buck2` `rslave` FUSE 掛載可見性，並以分離之 `INT`/`TERM`/`EXIT` `trap`（強制非零信號退出碼與嚴驗三項 `docker` 查詢退出碼後方刪除自建目錄並釋放鎖網路）確保成功或失敗皆零殘留回收（含啟動前失敗清理外部 `STORE_DIR` 與 root 屬主 `mst2-cache` 無網路輔助清除）；實測同步修復 `Dockerfile.worker` 缺 `libra` 編譯／執行依賴與 `compose.worker.yaml` `rustfs-init` 讀取 `0600` 密鑰權限，並同卡更新 `docs/operations/worker.md` |
 
 ## 完成判據
 

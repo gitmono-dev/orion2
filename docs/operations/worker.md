@@ -124,3 +124,52 @@ docker compose -p "orion2-${RUN_ID}" -f deploy/compose.worker.yaml up -d --build
 # Teardown (removes containers, network, and volumes):
 docker compose -p "orion2-${RUN_ID}" -f deploy/compose.worker.yaml down -v --remove-orphans
 ```
+
+## Offline Four-Container Smoke Test (`scripts/deploy/worker-compose-smoke.sh`)
+
+`scripts/deploy/worker-compose-smoke.sh` exercises the complete offline
+`orion-server` -> `orion-worker` -> `scorpiofs` (`mst2-fixture`) -> `buck2`
+build pipeline on an isolated Docker Compose bridge network (`orion2-${RUN_ID}`).
+
+### Prerequisites (`DEP-02` & `DEP-WK-04`)
+
+1. Docker Engine and `docker compose` v2 are reachable (`DEP-02`).
+2. `/dev/fuse` is present and accessible to the invoking user, sibling checkouts
+   `../scorpiofs/Dockerfile` and `../libra/Cargo.toml` exist, and the parent
+   mount point of `${SCORPIO_HOST_STORE_DIR}` (defaulting to
+   `.tmp/test-infra/worker-smoke/${RUN_ID}/scorpio-store`) reports `shared`
+   propagation via `findmnt -no PROPAGATION -T ...` and does not reside under
+   `/var/lib/docker/volumes` (`DEP-WK-04`).
+3. If any prerequisite is missing, the script prints `BLOCKED: <DEP-...>` and
+   exits non-zero without starting containers.
+
+### Running the Offline Positive Flow
+
+```bash
+RUN_ID="wk12-smoke-$(date -u +%Y%m%dt%H%M%Sz)" bash scripts/deploy/worker-compose-smoke.sh
+```
+
+What it verifies:
+- Generates ephemeral `0600` test credentials and `runtime.env` inside a `0700`
+  directory under `.tmp/test-infra/worker-smoke/${RUN_ID}/`.
+- Launches the entire static Compose stack with `-p "orion2-${RUN_ID}" --env-file ... up -d --build --wait`.
+- Runs `scorpio --config-path ... config validate` inside the built `scorpiofs` container.
+- Submits `//smoke:ok` against `orion-server`, waits for `status=succeeded`,
+  verifies `GET /v1/attempts/{attempt_id}/targets` contains `status=success`,
+  reads non-empty build output over `GET /v1/attempts/{attempt_id}/logs` (SSE),
+  and confirms the `buck2` container observes the live `scorpiofs` FUSE mount
+  under `/var/lib/scorpiofs/store/workspaces-v3/` via `rslave` propagation.
+- On both success and failure, an `EXIT`/`INT`/`TERM` trap tears down the stack
+  with `docker compose -p "orion2-${RUN_ID}" --env-file ... down -v --remove-orphans`,
+  verifies zero leftover containers/volumes/networks, and removes the temporary
+  `.tmp/test-infra/worker-smoke/${RUN_ID}/` directory.
+
+### Troubleshooting
+
+- `BLOCKED: DEP-WK-04 (parent mount ... does not have shared propagation)`: run
+  the smoke script with `SCORPIO_HOST_STORE_DIR` pointing to a directory under a
+  `shared` host mount (never under `/var/lib/docker/volumes`), or enable shared
+  mount propagation on the parent mount point (`mount --make-rshared <mount>`).
+- On unexpected test failure, the trap automatically prints `compose ps -a` and
+  recent logs from `orion-server`, `mst2-fixture`, `scorpiofs`, `buck2`, and
+  `orion-worker` before tearing down the isolated project.
