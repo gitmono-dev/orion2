@@ -1,4 +1,6 @@
 pub mod buck2_agent;
+pub mod buck2_remote;
+pub mod chunker;
 pub mod fake;
 
 use std::path::PathBuf;
@@ -15,8 +17,21 @@ use crate::libra::CancellationToken;
 pub use buck2_agent::{
     AGENT_DEGRADED_FILE, AGENT_INSTANCE_LOCK_FILE, AGENT_RECOVERY_LOCK_FILE, AgentDegradedRecord,
     AgentErrorResponse, AgentExecEvent, AgentExecRequest, AgentHealthResponse, Buck2Agent,
-    Buck2AgentConfig, Buck2AgentError, ExecLifecycle, INFLIGHT_EXECS_DIR, InflightExecRecord,
-    PreLockSpawner, validate_attempt_iso, validate_exec_id, validate_worker_target,
+    Buck2AgentConfig, Buck2AgentError, CancelExecResponse, ClearDegradedResponse, ExecLifecycle,
+    ExecTerminalOutcome, INFLIGHT_EXECS_DIR, InflightExecRecord, PreLockSpawner,
+    RECONCILE_OWNER_FILE, ReconcileOwnerRecord, ReconcileRequest, ReconcileResponse,
+    confirm_pgid_stopped, validate_attempt_iso, validate_exec_id, validate_worker_target,
+    verify_clean_and_clear_degraded, verify_clean_and_clear_degraded_locked,
+};
+pub use buck2_remote::{
+    DEFAULT_MAX_AGENT_RESPONSE_BYTES, DEFAULT_MAX_NDJSON_LINE_BYTES,
+    DEFAULT_REMOTE_AGENT_CANCEL_TIMEOUT, DEFAULT_REMOTE_AGENT_CONNECT_TIMEOUT,
+    DEFAULT_REMOTE_AGENT_RECONCILE_TIMEOUT, RemoteBuck2Config, RemoteBuck2Executor,
+};
+pub use chunker::{
+    ChunkAccumulator, DEFAULT_FLUSH_INTERVAL, DEFAULT_MAX_CHUNK_BYTES,
+    DEFAULT_MAX_TOTAL_OUTPUT_BYTES, MIN_CHUNK_BYTES, OUTPUT_TRUNCATION_NOTICE, OutputChunker,
+    OutputChunkerConfig, OutputChunkerStats,
 };
 pub use fake::{FakeBuck2Config, FakeBuck2Executor};
 
