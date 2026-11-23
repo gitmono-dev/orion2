@@ -197,9 +197,23 @@ fn kill_inflight_pgids(state_root: &Path) {
             && let Some(pgid) = rec.pgid
             && pgid > 0
         {
-            // SAFETY: test-only SIGKILL of our own stub process group recorded in this tempdir.
+            // SAFETY: test-only SIGKILL and targeted reap of our own stub process group recorded
+            // in this tempdir (reparented to the subreaper test process after agent SIGKILL).
             unsafe {
                 let _ = libc::kill(-pgid, libc::SIGKILL);
+                let _ = libc::kill(-pgid, libc::SIGCONT);
+            }
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline {
+                let mut st = 0 as libc::c_int;
+                // SAFETY: targeted non-blocking reap strictly for `-pgid`.
+                let _ = unsafe { libc::waitpid(-pgid, &mut st, libc::WNOHANG) };
+                // SAFETY: signal 0 probes whether `-pgid` has reached ESRCH.
+                let rc = unsafe { libc::kill(-pgid, 0) };
+                if rc != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
             }
         }
     }
