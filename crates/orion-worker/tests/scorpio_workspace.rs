@@ -183,12 +183,15 @@ async fn view_id_and_http_guards() {
         }),
     );
     let (slow_url, slow_handle) = spawn_router(slow_router).await;
+    let slow_work_dir = tempfile::tempdir().expect("tempdir");
     let provider = ScorpioWorkspaceProvider::with_timeout(
         slow_url,
         TEST_STORE_ROOT,
         Duration::from_millis(120),
     )
-    .expect("provider");
+    .expect("provider")
+    .with_work_root(slow_work_dir.path())
+    .expect("work_root");
     let err = provider
         .create_workspace(Some(&sample_source()))
         .await
@@ -223,7 +226,11 @@ async fn missing_source_ref_fails_closed_without_http_requests() {
         }),
     );
     let (url, handle) = spawn_router(router).await;
-    let provider = ScorpioWorkspaceProvider::new(url, TEST_STORE_ROOT).expect("provider");
+    let _work_dir = tempfile::tempdir().expect("tempdir");
+    let provider = ScorpioWorkspaceProvider::new(url, TEST_STORE_ROOT)
+        .expect("provider")
+        .with_work_root(_work_dir.path())
+        .expect("work_root");
 
     let err = provider
         .create_workspace(None)
@@ -265,7 +272,11 @@ async fn create_workspace_sends_fixed_view_contract_and_validates_mountpoint() {
         .with_state(state.clone());
 
     let (url, handle) = spawn_router(router).await;
-    let provider = ScorpioWorkspaceProvider::new(url, TEST_STORE_ROOT).expect("provider");
+    let _work_dir = tempfile::tempdir().expect("tempdir");
+    let provider = ScorpioWorkspaceProvider::new(url, TEST_STORE_ROOT)
+        .expect("provider")
+        .with_work_root(_work_dir.path())
+        .expect("work_root");
 
     let health = provider.health_check().await.expect("health");
     assert_eq!(health.status, "ok");
@@ -354,7 +365,11 @@ async fn create_workspace_rejects_unmounted_unready_or_wrong_mountpoint_and_clea
         .with_state(state.clone());
 
     let (url, handle) = spawn_router(router).await;
-    let provider = ScorpioWorkspaceProvider::new(url, TEST_STORE_ROOT).expect("provider");
+    let _work_dir = tempfile::tempdir().expect("tempdir");
+    let provider = ScorpioWorkspaceProvider::new(url, TEST_STORE_ROOT)
+        .expect("provider")
+        .with_work_root(_work_dir.path())
+        .expect("work_root");
 
     // Case 1: mount_state != mounted
     let err1 = provider
@@ -505,7 +520,11 @@ async fn snapshot_error_500_fails_closed_without_latest_and_destroys_only_new_fa
             .with_state(state.clone());
 
     let (url, handle) = spawn_router(router).await;
-    let provider = ScorpioWorkspaceProvider::new(url, TEST_STORE_ROOT).expect("provider");
+    let _work_dir = tempfile::tempdir().expect("tempdir");
+    let provider = ScorpioWorkspaceProvider::new(url, TEST_STORE_ROOT)
+        .expect("provider")
+        .with_work_root(_work_dir.path())
+        .expect("work_root");
 
     let err = provider
         .create_workspace(Some(&sample_source()))
@@ -594,10 +613,13 @@ async fn snapshot_error_500_fails_closed_without_latest_and_destroys_only_new_fa
             )
             .with_state(oversized_state.clone());
     let (ov_url, ov_handle) = spawn_router(oversized_router).await;
+    let ov_work_dir = tempfile::tempdir().expect("tempdir");
     let ov_provider = ScorpioWorkspaceProvider::new(ov_url, TEST_STORE_ROOT)
         .expect("provider")
         .with_max_response_bytes(1024)
-        .expect("max bytes");
+        .expect("max bytes")
+        .with_work_root(ov_work_dir.path())
+        .expect("work_root");
     let ov_err = ov_provider
         .create_workspace(Some(&sample_source()))
         .await
@@ -700,7 +722,11 @@ async fn snapshot_error_500_fails_closed_without_latest_and_destroys_only_new_fa
             )
             .with_state(stream_err_state.clone());
     let (se_url, se_handle) = spawn_router(stream_err_router).await;
-    let se_provider = ScorpioWorkspaceProvider::new(se_url, TEST_STORE_ROOT).expect("provider");
+    let se_work_dir = tempfile::tempdir().expect("tempdir");
+    let se_provider = ScorpioWorkspaceProvider::new(se_url, TEST_STORE_ROOT)
+        .expect("provider")
+        .with_work_root(se_work_dir.path())
+        .expect("work_root");
 
     let e500 = se_provider
         .create_workspace(Some(&sample_source()))
@@ -756,7 +782,11 @@ async fn destroy_workspace_http_accepts_204_and_404_and_rejects_500() {
         }),
     );
     let (url, handle) = spawn_router(router).await;
-    let provider = ScorpioWorkspaceProvider::new(url, TEST_STORE_ROOT).expect("provider");
+    let _work_dir = tempfile::tempdir().expect("tempdir");
+    let provider = ScorpioWorkspaceProvider::new(url, TEST_STORE_ROOT)
+        .expect("provider")
+        .with_work_root(_work_dir.path())
+        .expect("work_root");
 
     provider
         .destroy_workspace_http("ws-ok", true)

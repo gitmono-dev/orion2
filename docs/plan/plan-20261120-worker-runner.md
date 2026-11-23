@@ -920,7 +920,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 補齊 `ScorpioWorkspaceProvider` 嚴格符合 `scorpiofs` 真實 `runtime.lock()` 鎖語義的完整故障與重啟恢復協議：以單一 `tokio::sync::Mutex<()>` 序列化該 1:1 獨佔 `scorpiofs` 實例的全部控制操作（消除快照差誤刪風險）；實作 `destroy_workspace()`（`204`/`404`、失敗轉 `Degraded`）；遇 `POST /v3/workspaces` 模糊結果（客戶端逾時／連線重設／EOF）時以單一總時限（30s）約束每次 `list`/`destroy` HTTP 請求做盡力清理，且一律 fail-closed 轉入 `Degraded`（涵蓋 `list` 被 `prepare()` 鎖阻塞超時與延遲插入前空清單兩種真實競態）；並於 `reconcile_startup()` 依序完成 API 清理與 `<scorpio_store_root>/workspaces-v3/` 磁碟殘留掃描。
 
@@ -931,23 +931,24 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 | 事實 | 證據 |
 |---|---|
 | `scorpiofs` `create()` 全程持有 `workspace.runtime.lock()`，`list()` 逐一嘗試鎖定同一鎖（導致準備期阻塞）；`WorkspaceStatus` 無客戶端關聯 ID；`entries` 重啟清空且 `shutdown_cleanup()` 保留 dirty `upper` | `../scorpiofs/src/workspace/service.rs:159-167,360-395,658-671,951-965`、`../scorpiofs/src/workspace/types.rs:113-126` |
+| `crates/orion-worker/src/scorpio.rs` 已補齊單一 `control_lock` 全序列化、`destroy_workspace`/`release_workspace(_, false)` 強制持久化寫入 `.worker_dirty_workspaces.json` 並轉 `Degraded`、模糊建立單一 `reconcile_deadline`（預設 30s）約束 `min(http_timeout, remaining)` 盡力清理並一律轉 `Degraded`、失敗清理孤兒轉 `Degraded`、`reconcile_startup` 檢查持久髒標記／API 銷毀／磁碟掃描（非 `NotFound` 皆降級）與 `statfs` `0x65735546`/`ENOTCONN` 偵測；`--test scorpio_reconcile` 8/8、`--test scorpio_workspace` 6/6、`fmt`/`clippy` 全通過 | `orion2/crates/orion-worker/src/scorpio.rs`、`orion2/crates/orion-worker/tests/scorpio_reconcile.rs` |
 
 **Acceptance criteria (7 atomic predicates):**
 
-- [ ] `ScorpioWorkspaceProvider` 以單一 `tokio::sync::Mutex<()>` 序列化其 1:1 獨佔 `scorpiofs` 實例的全部 `reconcile_startup`、`create_workspace`、`destroy_workspace` 與失敗清理呼叫，杜絕並發快照差誤刪活體工作區。
-- [ ] 實作 `destroy_workspace()`（接受 HTTP `204`/`404`，其他錯誤持久化寫入髒狀態並轉 `Degraded`）與 `release_workspace(workspace_id, agent_stop_and_clean_confirmed)`：當 `agent_stop_and_clean_confirmed == false`（涵蓋 `UnconfirmedStop` 與 `CleanupFailedDegraded`）時持久化記錄至 `.worker_dirty_workspaces.json`、跳過呼叫 `/destroy`、保留該 `scorpiofs` 工作區並轉 `Degraded` 拒單。
-- [ ] `POST /v3/workspaces` 遇模糊結果（逾時、連線重設或 EOF）時，以單一總時限 `reconcile_deadline`（預設 30s）約束每次 `GET /v3/workspaces` 與 `POST /v3/workspaces/{id}/destroy` 的單次 HTTP 超時（`min(http_timeout, remaining)`）執行盡力清理，且不論清理到條目、阻塞超時或讀到空陣列，一律 fail-closed 轉入 `Degraded` 拒接新任務直至重啟靜止。
-- [ ] `reconcile_startup(agent_confirmed, dirty_marker)` 在 `agent_confirmed == false` 或私有持久髒狀態檔（`<work_root>/auth/.worker_dirty_workspaces.json`）仍存未解決 `scorpiofs` 記錄時，不呼叫 `destroy`、不刪除磁碟目錄，直接 fail-closed 維持 `Degraded` 跨重啟拒接新單（直至執行 `--verify-clean` 驗證清空）。
-- [ ] `reconcile_startup(true)` 在獨佔互斥鎖內先對 `GET /v3/workspaces` 全部 API 可見條目執行 `destroy(discard_dirty=true)`。
-- [ ] `reconcile_startup(true)` 隨後掃描 `<scorpio_store_root>/workspaces-v3/`：自動清除未掛載殘留目錄；若偵測到活體或失效 FUSE 掛載點（`statfs` `0x65735546` 或 `ENOTCONN`），fail-closed 轉入 `Degraded` 阻止接單。
-- [ ] 同卡測試 `tests/scorpio_reconcile.rs` 覆蓋阻塞 `list` 受總時限約束、連線重設後延遲插入一律轉 `Degraded`、並發建立互斥序列化、`release_workspace(_, false)` 持久化記錄並於跨重啟 `reconcile_startup(true)` 時仍保留現場且維持 `Degraded`、`reconcile_startup(false)` 保留現場，以及 `scorpiofs` 重啟後磁碟殘留／失效掛載偵測。
+- [x] `ScorpioWorkspaceProvider` 以單一 `tokio::sync::Mutex<()>` 序列化其 1:1 獨佔 `scorpiofs` 實例的全部 `reconcile_startup`、`create_workspace`、`destroy_workspace` 與失敗清理呼叫，杜絕並發快照差誤刪活體工作區。
+- [x] 實作 `destroy_workspace()`（接受 HTTP `204`/`404`，其他錯誤持久化寫入髒狀態並轉 `Degraded`）與 `release_workspace(workspace_id, agent_stop_and_clean_confirmed)`：當 `agent_stop_and_clean_confirmed == false`（涵蓋 `UnconfirmedStop` 與 `CleanupFailedDegraded`）時持久化記錄至 `.worker_dirty_workspaces.json`、跳過呼叫 `/destroy`、保留該 `scorpiofs` 工作區並轉 `Degraded` 拒單。
+- [x] `POST /v3/workspaces` 遇模糊結果（逾時、連線重設或 EOF）時，以單一總時限 `reconcile_deadline`（預設 30s）約束每次 `GET /v3/workspaces` 與 `POST /v3/workspaces/{id}/destroy` 的單次 HTTP 超時（`min(http_timeout, remaining)`）執行盡力清理，且不論清理到條目、阻塞超時或讀到空陣列，一律 fail-closed 轉入 `Degraded` 拒接新任務直至重啟靜止。
+- [x] `reconcile_startup(agent_confirmed, dirty_marker)` 在 `agent_confirmed == false` 或私有持久髒狀態檔（`<work_root>/auth/.worker_dirty_workspaces.json`）仍存未解決 `scorpiofs` 記錄時，不呼叫 `destroy`、不刪除磁碟目錄，直接 fail-closed 維持 `Degraded` 跨重啟拒接新單（直至執行 `--verify-clean` 驗證清空）。
+- [x] `reconcile_startup(true)` 在獨佔互斥鎖內先對 `GET /v3/workspaces` 全部 API 可見條目執行 `destroy(discard_dirty=true)`。
+- [x] `reconcile_startup(true)` 隨後掃描 `<scorpio_store_root>/workspaces-v3/`：自動清除未掛載殘留目錄；若偵測到活體或失效 FUSE 掛載點（`statfs` `0x65735546` 或 `ENOTCONN`），fail-closed 轉入 `Degraded` 阻止接單。
+- [x] 同卡測試 `tests/scorpio_reconcile.rs` 覆蓋阻塞 `list` 受總時限約束、連線重設後延遲插入一律轉 `Degraded`、並發建立互斥序列化、`release_workspace(_, false)` 持久化記錄並於跨重啟 `reconcile_startup(true)` 時仍保留現場且維持 `Degraded`、`reconcile_startup(false)` 保留現場，以及 `scorpiofs` 重啟後磁碟殘留／失效掛載偵測。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-worker --test scorpio_reconcile ambiguous_create_bounds_blocked_list_and_degrades -- --exact`（`passed = 1`）。
-- [ ] `cargo test -p orion-worker --test scorpio_reconcile concurrent_calls_serialize_without_destroying_live_workspace -- --exact`（`passed = 1`）。
-- [ ] `cargo test -p orion-worker --test scorpio_reconcile`（`passed >= 6, failed = 0`）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test -p orion-worker --test scorpio_reconcile ambiguous_create_bounds_blocked_list_and_degrades -- --exact`（`passed = 1`）。
+- [x] `cargo test -p orion-worker --test scorpio_reconcile concurrent_calls_serialize_without_destroying_live_workspace -- --exact`（`passed = 1`）。
+- [x] `cargo test -p orion-worker --test scorpio_reconcile`（`passed >= 6, failed = 0`）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -955,11 +956,11 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Deliverables:** `N/A`
 
-**Implementation write set:** `orion2/crates/orion-worker/src/scorpio.rs`、`orion2/crates/orion-worker/tests/scorpio_reconcile.rs`、`orion2/docs/plan/plan-status.md`、`orion2/docs/plan/plan-20261120-worker-runner.md`
+**Implementation write set:** `orion2/crates/orion-worker/src/scorpio.rs`、`orion2/crates/orion-worker/tests/scorpio_reconcile.rs`、`orion2/crates/orion-worker/tests/scorpio_workspace.rs`、`orion2/docs/plan/plan-status.md`、`orion2/docs/plan/plan-20261120-worker-runner.md`
 
 **Release write set:** `N/A`
 
-**Files likely touched:** 同上 4 檔（生產檔案 1 檔）
+**Files likely touched:** 同上 5 檔（生產檔案 1 檔）
 
 **Docs and compatibility impact:** `N/A`
 
@@ -3680,6 +3681,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 02:17:20 UTC | WK-04 | `cargo test -p orion-worker --test coordinator_lifecycle cancel_and_stale_lease_drop_old_frames -- --exact` (1 passed); `cargo test -p orion-worker --test coordinator_lifecycle` (19 passed, 0 failed, 3 ignored); `cargo test -p orion-worker --test ws_session` (10 passed, 0 failed); `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` (workflow ok); `RUN_ID=wk04-verify bash scripts/ci/run-integration.sh` + `collect-evidence.sh` + `check-evidence.sh` (38 targets, `coordinator_lifecycle` 3 passed, `evidence ok`, `isolation-test passed`) & `RUN_ID=wk04-r9-focused` re-verified `coordinator_lifecycle` 3/3; `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成 `TaskCoordinator`/`LeaseBoundEmitter`/`FrameSink`/`TaskRunner` 及 `ws.rs` per-lease 出站與寫入中斷柵欄、嚴格 FIFO 不丟棄 `stale_lease`（相鄰合併＋滿載 fail-closed）、`SessionTermination`＋優先 `ctrl_tx` 飽和斷線即時中斷、`StampedEvent`/`min_live_generation` 防舊世代覆寫、`deliver_connected` 飽和搶佔、`send_message_flushed` socket 落寫確認、`WsOutboundHandle::close_session` 實關連線與 `TaggedManagedWsHandle` 及 CI/文檔接線 |
 | 2026-11-23 03:43:41 UTC | WK-05 | `cargo test -p orion-worker --lib workspace` (4 passed, 0 failed); `cargo test -p orion-worker --test workspace_manager` (15 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `WorkspaceManager`（共享 `/attempts/<id>/src`、私有 `0700` `/auth/<id>`、`.worker_instance.lock` 非阻塞 `EWOULDBLOCK`＋`.worker_recovery.lock` `flock` 偏序、原子 `fsync+rename` `.worker_dirty_workspaces.json`、`cleanup_orphans`/`cleanup_attempt` 先轉 `Degraded` 再落盤與刪除失敗全記錄、損壞／缺失標記 fail-closed、`verify_and_clear_dirty_state(agent_reconcile_clean, scorpio_clean)`、路徑正規化＋symlink/canonical 防逃逸＋單層 `<attempt_iso>`、`SpaceProbe`/`StatvfsSpaceProbe` 與 `touch_cache_entry`＋`atime/mtime` 真 LRU 淘汰） |
 | 2026-11-23 03:55:16 UTC | WK-06 | `cargo test -p orion-worker --test scorpio_workspace view_id_and_http_guards -- --exact` (1 passed); `cargo test -p orion-worker --test scorpio_workspace` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `ScorpioWorkspaceProvider` 核心（`derive_mst2_view_id` 精確計算 `sha256("mega.mst2.namespaceview\0" \|\| commit_sha)`、`source=None` 回 `missing_source_ref`、禁 redirect、零變更重試、4 MiB 流式響應上限、60s 逾時、獨佔 `control_lock` 固定 `{"kind":"view","view_id":...}` 建立與掛載路徑驗證，以及 `500 SNAPSHOT_ERROR` 差集清理新增 `Failed` 條目） |
+| 2026-11-23 04:08:16 UTC | WK-16 | `cargo test -p orion-worker --test scorpio_reconcile ambiguous_create_bounds_blocked_list_and_degrades -- --exact` (1 passed); `cargo test -p orion-worker --test scorpio_reconcile concurrent_calls_serialize_without_destroying_live_workspace -- --exact` (1 passed); `cargo test -p orion-worker --test scorpio_reconcile` (8 passed, 0 failed); `cargo test -p orion-worker --test scorpio_workspace` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `ScorpioWorkspaceProvider` 獨佔互斥序列化、`destroy_workspace`/`release_workspace(_, false)` 強制持久化 `.worker_dirty_workspaces.json` 並跨重啟保留、`POST /v3/workspaces` 模糊結果（逾時／EOF／2xx 斷流或超限）單一 `reconcile_deadline`（預設 30s）約束盡力清理並一律轉 `Degraded`、失敗清理孤兒轉 `Degraded`，以及 `reconcile_startup` 檢查髒標記、API 全清與 `<scorpio_store_root>/workspaces-v3/` 磁碟殘留（非 `NotFound` stat 錯亦轉 `Degraded`）／`statfs` `0x65735546`／`ENOTCONN` 偵測 |
 
 ## 完成判據
 
