@@ -2,6 +2,7 @@ pub mod auth;
 pub mod config;
 pub mod coordinator;
 pub mod tls;
+pub mod workspace;
 pub mod ws;
 
 pub use auth::{ActiveCredential, AuthError, CredentialProvider};
@@ -12,6 +13,15 @@ pub use coordinator::{
     TaskAssignment, TaskCoordinator, TaskExecutionOutcome, TaskRunner,
 };
 pub use tls::{TlsError, build_client_tls_config};
+pub use workspace::{
+    ATTEMPT_SRC_DIR_NAME, ATTEMPTS_DIR_NAME, AUTH_DIR_NAME, AttemptWorkspace, BOOT_EPOCH_FILE,
+    BOOT_EPOCH_LOCK_FILE, CacheEvictionReport, DEFAULT_MAX_CACHE_BYTES, DIRTY_WORKSPACES_FILE,
+    DIRTY_WORKSPACES_SCHEMA_VERSION, DirtyWorkspaceEntry, DirtyWorkspacesRecord,
+    MAX_ATTEMPT_ISO_LEN, OrphanCleanupReport, RESERVED_AUTH_CONTROL_FILES, SpaceProbe,
+    StatvfsSpaceProbe, WORKER_INSTANCE_LOCK_FILE, WORKER_RECOVERY_LOCK_FILE, WorkerInstanceLock,
+    WorkspaceError, WorkspaceManager, derive_attempt_iso, is_reserved_auth_control_file,
+    validate_attempt_id, validate_attempt_iso,
+};
 pub use ws::{
     ActiveManagedSession, ConnectedWsSession, IncomingFrame, MAX_WS_FRAME_BYTES,
     MAX_WS_MESSAGE_BYTES, ManagedWsEvent, ManagedWsHandle, ReconnectBackoff, ServerErrorCode,
