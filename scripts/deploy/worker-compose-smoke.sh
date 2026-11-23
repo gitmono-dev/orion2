@@ -174,6 +174,14 @@ cleanup() {
     if [[ "${rc}" -ne 0 ]]; then
       echo "=== worker-compose-smoke failure diagnostics (project=${PROJECT_NAME}) ===" >&2
       compose ps -a >&2 || true
+      echo "--- buck2 /health ---" >&2
+      compose exec -T buck2 curl -sS -i http://127.0.0.1:2730/health >&2 || true
+      echo "" >&2
+      echo "--- scorpiofs /v3/workspaces ---" >&2
+      compose exec -T buck2 curl -sS -i http://scorpiofs:2725/v3/workspaces >&2 || true
+      echo "" >&2
+      echo "--- worker dirty marker ---" >&2
+      compose exec -T orion-worker sh -c 'ls -la /var/lib/orion-worker/auth; cat /var/lib/orion-worker/auth/.worker_dirty_workspaces.json 2>/dev/null || true' >&2 || true
       compose logs --tail=60 rustfs-init orion-server mst2-fixture scorpiofs buck2 orion-worker >&2 || true
     fi
 
@@ -578,4 +586,175 @@ if [[ ! -s "${FUSE_SEEN_FILE}" ]]; then
   exit 1
 fi
 echo "[smoke] buck2 rslave FUSE visibility verified: $(cat "${FUSE_SEEN_FILE}")"
-echo "OK: worker-compose-smoke.sh positive flow passed (RUN_ID=${RUN_ID})"
+
+# 10. Negative paths (WK-30): //smoke:fail (failed + SSE diagnostics) and unknown commit_sha (500 SNAPSHOT_ERROR fail-closed)
+UNKNOWN_COMMIT_SHA="ffffffffffffffffffffffffffffffffffffffff"
+echo "[smoke] submitting negative-path tasks (//smoke:fail and unknown commit_sha)"
+python3 - "http://127.0.0.1:${HOST_PORT}" "${TOKEN_DIR}" "${ENVIRONMENT_ID}" "${FIXTURE_SCOPE}" "${FIXTURE_COMMIT_SHA}" "${UNKNOWN_COMMIT_SHA}" "${RUN_ID}" <<'PY'
+import json
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+base_url = sys.argv[1]
+token_dir = Path(sys.argv[2])
+env_id = sys.argv[3]
+repo_path = sys.argv[4]
+known_sha = sys.argv[5]
+unknown_sha = sys.argv[6]
+run_id = sys.argv[7]
+
+tok_write = (token_dir / "task_write.jwt").read_text(encoding="utf-8").strip()
+tok_read = (token_dir / "task_read.jwt").read_text(encoding="utf-8").strip()
+tok_log = (token_dir / "log_read.jwt").read_text(encoding="utf-8").strip()
+
+
+def http_json(method: str, path: str, token: str, payload=None, extra_headers=None):
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "X-Request-Id": f"req-{run_id}-{int(time.time() * 1000)}",
+    }
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        body = err.read().decode("utf-8", errors="replace")
+        raise SystemExit(f"HTTP {err.code} on {method} {path}: {body}")
+
+
+def submit_and_wait(label: str, targets, commit_sha: str, idem_suffix: str):
+    status, created = http_json(
+        "POST",
+        "/v1/tasks",
+        tok_write,
+        payload={
+            "namespace": "orion.v1",
+            "version": 1,
+            "environment_id": env_id,
+            "targets": targets,
+            "source": {
+                "repo_path": repo_path,
+                "commit_sha": commit_sha,
+            },
+        },
+        extra_headers={"Idempotency-Key": f"idem-{run_id}-{idem_suffix}"},
+    )
+    if status not in (200, 201, 202):
+        raise SystemExit(f"unexpected create_task HTTP status for {label}: {status}")
+    task_id = created["task_id"]
+    attempt_id = created["attempt_id"]
+    print(f"[smoke] created {label} task_id={task_id} attempt_id={attempt_id}")
+
+    deadline = time.monotonic() + 45.0
+    final_task = None
+    last_task = None
+    while time.monotonic() < deadline:
+        _, task_state = http_json("GET", f"/v1/tasks/{task_id}", tok_read)
+        last_task = task_state
+        st = task_state.get("status")
+        if st in ("succeeded", "failed", "cancelled"):
+            final_task = task_state
+            break
+        time.sleep(0.5)
+    if final_task is None:
+        raise SystemExit(f"timed out waiting for {label} task {task_id} (last_state={last_task})")
+    return task_id, attempt_id, final_task
+
+
+def read_sse_logs(attempt_id: str, req_suffix: str):
+    sse_req = urllib.request.Request(
+        f"{base_url}/v1/attempts/{attempt_id}/logs",
+        headers={
+            "Authorization": f"Bearer {tok_log}",
+            "X-Request-Id": f"req-{run_id}-{req_suffix}",
+            "Accept": "text/event-stream",
+        },
+        method="GET",
+    )
+    with urllib.request.urlopen(sse_req, timeout=30) as resp:
+        ct = resp.headers.get("Content-Type", "")
+        if "text/event-stream" not in ct:
+            raise SystemExit(f"expected text/event-stream, got Content-Type={ct!r}")
+        body = resp.read().decode("utf-8", errors="replace")
+
+    chunks = []
+    saw_complete = False
+    for line in body.splitlines():
+        if line.startswith("data: "):
+            try:
+                ev = json.loads(line[6:])
+            except json.JSONDecodeError:
+                continue
+            if "data" in ev and isinstance(ev["data"], str) and ev["data"]:
+                chunks.append(ev["data"])
+            if ev.get("event") == "log_complete" or ("cursor" in ev and "data" not in ev):
+                saw_complete = True
+    return "".join(chunks), saw_complete, body
+
+
+# 10a. //smoke:fail must reach status=failed with non-empty SSE diagnostics
+fail_tid, fail_aid, fail_task = submit_and_wait("//smoke:fail", ["//smoke:fail"], known_sha, "fail")
+if fail_task.get("status") != "failed":
+    raise SystemExit(f"expected //smoke:fail status=failed, got {fail_task}")
+print(f"[smoke] //smoke:fail task {fail_tid} reached status=failed")
+
+fail_text, fail_complete, fail_raw = read_sse_logs(fail_aid, "sse-fail")
+if not fail_text or not fail_complete:
+    raise SystemExit(
+        f"expected non-empty completed SSE log for //smoke:fail (len={len(fail_text)}, complete={fail_complete}), raw={fail_raw[:500]!r}"
+    )
+if "orion2 buck2 smoke intentional failure" not in fail_text:
+    raise SystemExit(
+        f"expected //smoke:fail diagnostic text in SSE logs, got: {fail_text[:500]!r}"
+    )
+print(f"[smoke] //smoke:fail SSE diagnostics verified ({len(fail_text)} chars, complete={fail_complete})")
+
+# 10b. Unknown commit_sha must fail-closed with live scorpiofs 500 SNAPSHOT_ERROR (never fall back to latest)
+unk_tid, unk_aid, unk_task = submit_and_wait("unknown-commit", ["//smoke:ok"], unknown_sha, "unknown-sha")
+if unk_task.get("status") != "failed":
+    raise SystemExit(f"expected unknown commit_sha task to fail-closed with status=failed, got {unk_task}")
+print(f"[smoke] unknown commit_sha task {unk_tid} failed-closed with status=failed")
+
+unk_text, unk_complete, unk_raw = read_sse_logs(unk_aid, "sse-unknown-sha")
+if not unk_text or not unk_complete:
+    raise SystemExit(
+        f"expected completed SSE diagnostic log for unknown commit_sha attempt {unk_aid} (len={len(unk_text)}, complete={unk_complete}), raw={unk_raw[:500]!r}"
+    )
+import re
+m = re.search(
+    r'scorpiofs create failed \(HTTP 500, code=Some\("SNAPSHOT_ERROR"\)\): workspace ([0-9a-f-]+):',
+    unk_text,
+)
+if not m:
+    raise SystemExit(
+        f"expected correlated HTTP 500 SNAPSHOT_ERROR with failed workspace id in attempt {unk_aid} SSE log, got: {unk_text[:600]!r}"
+    )
+failed_ws_id = m.group(1)
+print(
+    f"[smoke] verified attempt {unk_aid} SSE diagnostic recorded live scorpiofs HTTP 500 SNAPSHOT_ERROR (failed workspace_id={failed_ws_id})"
+)
+PY
+
+# 11. Verify orion-worker immediately cleaned the MountState::Failed entry
+WORKSPACES_JSON="$(compose exec -T buck2 curl -fsS http://scorpiofs:2725/v3/workspaces)"
+python3 - "${WORKSPACES_JSON}" <<'PY'
+import json
+import sys
+
+raw = sys.argv[1]
+data = json.loads(raw)
+if data != []:
+    raise SystemExit(f"expected GET /v3/workspaces == [] after unknown commit_sha cleanup, got: {data!r}")
+print("[smoke] verified GET /v3/workspaces == [] (MountState::Failed cleaned)")
+PY
+
+echo "OK: worker-compose-smoke.sh positive and negative flows passed (RUN_ID=${RUN_ID})"

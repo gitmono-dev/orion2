@@ -159,6 +159,14 @@ What it verifies:
   reads non-empty build output over `GET /v1/attempts/{attempt_id}/logs` (SSE),
   and confirms the `buck2` container observes the live `scorpiofs` FUSE mount
   under `/var/lib/scorpiofs/store/workspaces-v3/` via `rslave` propagation.
+- Exercises real negative paths:
+  - Submits `//smoke:fail`, waits for `status=failed`, and verifies non-empty
+    completed SSE failure diagnostics (`orion2 buck2 smoke intentional failure`).
+  - Submits an unknown `commit_sha`, verifies live `scorpiofs` returns HTTP
+    `500` `SNAPSHOT_ERROR`, confirms the task fails closed (`status=failed`,
+    never falling back to `latest`), and confirms `orion-worker` immediately
+    destroys the leftover `MountState::Failed` entry (`GET /v3/workspaces`
+    returns `[]`).
 - On both success and failure, an `EXIT`/`INT`/`TERM` trap tears down the stack
   with `docker compose -p "orion2-${RUN_ID}" --env-file ... down -v --remove-orphans`,
   verifies zero leftover containers/volumes/networks, and removes the temporary
@@ -170,6 +178,22 @@ What it verifies:
   the smoke script with `SCORPIO_HOST_STORE_DIR` pointing to a directory under a
   `shared` host mount (never under `/var/lib/docker/volumes`), or enable shared
   mount propagation on the parent mount point (`mount --make-rshared <mount>`).
+- **Failed builds (`//smoke:fail` or user target failures)**: inspect the
+  completed SSE stream at `GET /v1/attempts/{attempt_id}/logs` (with a
+  `log.read` token) and `GET /v1/attempts/{attempt_id}/targets` for the failing
+  target diagnostics; `orion-worker` cleans up the attempt workspace after the
+  failed build stops cleanly.
+- **Unknown `commit_sha` / `500 SNAPSHOT_ERROR`**: when `scorpiofs` cannot
+  resolve the fixed `namespace_view_id` for a `commit_sha`, it responds with
+  HTTP `500 SNAPSHOT_ERROR` and leaves a `MountState::Failed` entry in memory.
+  `orion-worker` strictly fails the attempt closed (never falling back to
+  `latest`), records the correlated `HTTP 500` `SNAPSHOT_ERROR` diagnostic on
+  the attempt's SSE log stream, and immediately diffs and destroys only the
+  newly created `Failed` entry under its exclusive control lock (leaving any
+  other unrelated active workspaces untouched; in the isolated single-worker
+  smoke stack `GET /v3/workspaces` returns `[]`). Verify that the commit has
+  been published to the upstream MST/2 service (or switch to the optional
+  `libra` backend for unpublished history/CL commits).
 - On unexpected test failure, the trap automatically prints `compose ps -a` and
   recent logs from `orion-server`, `mst2-fixture`, `scorpiofs`, `buck2`, and
   `orion-worker` before tearing down the isolated project.
