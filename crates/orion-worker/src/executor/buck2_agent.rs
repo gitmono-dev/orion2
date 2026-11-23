@@ -4284,22 +4284,9 @@ async fn terminate_escaped_cwd_processes(
     // SAFETY: `geteuid()` is always safe to call.
     let my_uid = unsafe { libc::geteuid() };
     let deadline = Instant::now() + timeout.max(Duration::from_millis(200));
+    let mut killed_pids = std::collections::HashSet::<i32>::new();
 
     loop {
-        // Reap any reparented zombies first (`PR_SET_CHILD_SUBREAPER`).
-        // Under `#[cfg(test)]`, avoid global `waitpid(-1)` so concurrent unit tests inside the
-        // same test binary never steal each other's child exit statuses; targeted `waitpid(pid)`
-        // below still reaps matched CWD children and detached `buck2` zombies.
-        #[cfg(not(test))]
-        loop {
-            let mut status = 0 as libc::c_int;
-            // SAFETY: non-blocking waitpid(-1, ..., WNOHANG) reaps exited children without blocking.
-            let waited = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-            if waited <= 0 {
-                break;
-            }
-        }
-
         let mut remaining_pids = Vec::new();
         if let Ok(entries) = fs::read_dir("/proc") {
             for entry in entries.flatten() {
@@ -4333,9 +4320,11 @@ async fn terminate_escaped_cwd_processes(
                             .map(|s| s.trim() == "buck2")
                             .unwrap_or(false)
                     });
-                    if ppid_is_self && is_buck2_comm {
+                    if ppid_is_self && (is_buck2_comm || killed_pids.contains(&pid)) {
                         let mut st = 0 as libc::c_int;
-                        // SAFETY: targeted non-blocking reap of our own detached `buck2` zombie.
+                        // SAFETY: targeted non-blocking reap of our own detached `buck2` zombie or
+                        // an escaped child we explicitly killed above (never global `waitpid(-1)`,
+                        // which would steal unrelated sibling children in parallel test harnesses).
                         let _ = unsafe { libc::waitpid(pid, &mut st, libc::WNOHANG) };
                     }
                     continue;
@@ -4360,6 +4349,7 @@ async fn terminate_escaped_cwd_processes(
                 if !uid_matches {
                     continue;
                 }
+                killed_pids.insert(pid);
                 // SAFETY: `pid > 1`, same UID, and `/proc/<pid>/cwd` is inside this attempt's CWD.
                 unsafe {
                     let _ = libc::kill(pid, libc::SIGKILL);
