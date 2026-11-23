@@ -853,7 +853,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `crates/orion-worker` 實作 1:1 獨佔 `scorpiofs` CoW 供應器 `src/scorpio.rs` 核心建立路徑：對接 `scorpiofs` 容器 `/health` 與 `/v3/workspaces` HTTP API（禁 redirect、零變更重試、`4 MiB` 響應上限、60s 逾時），實作 `derive_mst2_view_id(commit_sha)`、`create_workspace()` 固定 `view_id` 掛載校驗，以及於獨佔互斥鎖內遇確定性非 2xx（含 `500 SNAPSHOT_ERROR`）fail-closed 並清理新增之 `Failed` 條目。
 
@@ -865,21 +865,22 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 |---|---|
 | `scorpiofs` `v0.4.1` 實作 `POST/GET /v3/workspaces`、`POST /{id}/destroy`、`GET /health`；`SnapshotError` 回 HTTP `500` `code="SNAPSHOT_ERROR"` 並留存 `MountState::Failed` | `../scorpiofs/src/workspace/http.rs:14-56`、`../scorpiofs/src/workspace/types.rs:7-61,150-154`、`../scorpiofs/src/workspace/service.rs:383-391` |
 | `mega2` `SnapshotView::from_commit` 計算 `view_id = sha256("mega.mst2.namespaceview\0" || commit_oid_bytes)` | `../mega2/src/ceres/snapshot/view.rs:18-30` |
+| `crates/orion-worker/src/scorpio.rs` 已實作 `derive_mst2_view_id`、`ScorpioWorkspaceProvider`（禁 redirect、零變更重試、4 MiB 流式響應上限、60s 逾時、獨佔互斥鎖、固定 `view_id` 契約與掛載路徑驗證、`500 SNAPSHOT_ERROR` 差集清理新增 `Failed` 條目）；`--test scorpio_workspace` 6/6、`fmt`/`clippy` 全通過 | `orion2/crates/orion-worker/src/scorpio.rs`、`orion2/crates/orion-worker/src/lib.rs`、`orion2/crates/orion-worker/tests/scorpio_workspace.rs` |
 
 **Acceptance criteria (6 atomic predicates):**
 
-- [ ] `derive_mst2_view_id(commit_sha)` 對文字 commit OID 位元組精確計算 `sha256("mega.mst2.namespaceview\0" || commit_oid_bytes)`（格式 `sha256:<64位小寫hex>`）。
-- [ ] `buck2` 模式遇 `source = None` fail-closed 回報 `missing_source_ref`。
-- [ ] HTTP 客戶端禁止 redirect、零變更重試、強制響應 `<= 4 MiB` 與單次逾時 60s，支援 `GET /health`、`GET /v3/workspaces`、`POST /v3/workspaces` 與 `POST /v3/workspaces/{id}/destroy`。
-- [ ] `create_workspace()` 在獨佔控制互斥鎖內送出固定 `{"kind":"view","view_id":...}`、`scope`、`delivery: "full"`、`upper_policy: "private"`，並驗證 `mount_state == "mounted"`、`metadata_ready == true` 與 `mountpoint` 位於 `<scorpio_store_root>/workspaces-v3/<workspace_id>/mount`。
-- [ ] `POST /v3/workspaces` 遇確定性非 2xx（含 `500` `{"code":"SNAPSHOT_ERROR",...}`）一律 fail-closed 絕不退回 `{"kind":"latest"}`，並於同一獨佔互斥鎖內對較建立前快照新增之 `Failed` 條目呼叫 `destroy(discard_dirty=true)`。
-- [ ] 同卡 mock 整合測試 `tests/scorpio_workspace.rs` 覆蓋 `view_id`、redirect／超上限拒絕、建立契約驗證與 `500 SNAPSHOT_ERROR` 回收。
+- [x] `derive_mst2_view_id(commit_sha)` 對文字 commit OID 位元組精確計算 `sha256("mega.mst2.namespaceview\0" || commit_oid_bytes)`（格式 `sha256:<64位小寫hex>`）。
+- [x] `buck2` 模式遇 `source = None` fail-closed 回報 `missing_source_ref`。
+- [x] HTTP 客戶端禁止 redirect、零變更重試、強制響應 `<= 4 MiB` 與單次逾時 60s，支援 `GET /health`、`GET /v3/workspaces`、`POST /v3/workspaces` 與 `POST /v3/workspaces/{id}/destroy`。
+- [x] `create_workspace()` 在獨佔控制互斥鎖內送出固定 `{"kind":"view","view_id":...}`、`scope`、`delivery: "full"`、`upper_policy: "private"`，並驗證 `mount_state == "mounted"`、`metadata_ready == true` 與 `mountpoint` 位於 `<scorpio_store_root>/workspaces-v3/<workspace_id>/mount`。
+- [x] `POST /v3/workspaces` 遇確定性非 2xx（含 `500` `{"code":"SNAPSHOT_ERROR",...}`）一律 fail-closed 絕不退回 `{"kind":"latest"}`，並於同一獨佔互斥鎖內對較建立前快照新增之 `Failed` 條目呼叫 `destroy(discard_dirty=true)`。
+- [x] 同卡 mock 整合測試 `tests/scorpio_workspace.rs` 覆蓋 `view_id`、redirect／超上限拒絕、建立契約驗證與 `500 SNAPSHOT_ERROR` 回收。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-worker --test scorpio_workspace view_id_and_http_guards -- --exact`（`passed = 1`）。
-- [ ] `cargo test -p orion-worker --test scorpio_workspace`（`passed >= 5, failed = 0`）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test -p orion-worker --test scorpio_workspace view_id_and_http_guards -- --exact`（`passed = 1`）。
+- [x] `cargo test -p orion-worker --test scorpio_workspace`（`passed >= 5, failed = 0`）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3678,6 +3679,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-21 09:51:58 UTC | WK-03 | `cargo test -p orion-worker --test ws_session ws_plaintext_error_codes_and_register_conflict -- --exact` (1 passed); `cargo test -p orion-worker --test ws_session ws_deadline_closes_old_socket_and_reconnects -- --exact` (1 passed); `cargo test -p orion-worker --test ws_session` (10 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `WsClient`/`start_managed`/`ActiveManagedSession`/`tls.rs`（真實 `wss://` 自訂 CA 握手與拒絕、`ws://` 內網 IP 核驗、64 KiB 幀限、6 種純文字錯誤碼與 JSON 雙解碼、Heartbeat/Ping-Pong、`conflict`/`unavailable`/`invalid_jwt`/HTTP 401 自動退避重連＋憑證重載、滿載佇列不阻塞錯誤/期限重連且透過 `watch` 暴露新連線 handle、亞秒精度 `renewal_deadline` `>= deadline && <= 100ms` 關閉柵欄） |
 | 2026-11-23 02:17:20 UTC | WK-04 | `cargo test -p orion-worker --test coordinator_lifecycle cancel_and_stale_lease_drop_old_frames -- --exact` (1 passed); `cargo test -p orion-worker --test coordinator_lifecycle` (19 passed, 0 failed, 3 ignored); `cargo test -p orion-worker --test ws_session` (10 passed, 0 failed); `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` (workflow ok); `RUN_ID=wk04-verify bash scripts/ci/run-integration.sh` + `collect-evidence.sh` + `check-evidence.sh` (38 targets, `coordinator_lifecycle` 3 passed, `evidence ok`, `isolation-test passed`) & `RUN_ID=wk04-r9-focused` re-verified `coordinator_lifecycle` 3/3; `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成 `TaskCoordinator`/`LeaseBoundEmitter`/`FrameSink`/`TaskRunner` 及 `ws.rs` per-lease 出站與寫入中斷柵欄、嚴格 FIFO 不丟棄 `stale_lease`（相鄰合併＋滿載 fail-closed）、`SessionTermination`＋優先 `ctrl_tx` 飽和斷線即時中斷、`StampedEvent`/`min_live_generation` 防舊世代覆寫、`deliver_connected` 飽和搶佔、`send_message_flushed` socket 落寫確認、`WsOutboundHandle::close_session` 實關連線與 `TaggedManagedWsHandle` 及 CI/文檔接線 |
 | 2026-11-23 03:43:41 UTC | WK-05 | `cargo test -p orion-worker --lib workspace` (4 passed, 0 failed); `cargo test -p orion-worker --test workspace_manager` (15 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `WorkspaceManager`（共享 `/attempts/<id>/src`、私有 `0700` `/auth/<id>`、`.worker_instance.lock` 非阻塞 `EWOULDBLOCK`＋`.worker_recovery.lock` `flock` 偏序、原子 `fsync+rename` `.worker_dirty_workspaces.json`、`cleanup_orphans`/`cleanup_attempt` 先轉 `Degraded` 再落盤與刪除失敗全記錄、損壞／缺失標記 fail-closed、`verify_and_clear_dirty_state(agent_reconcile_clean, scorpio_clean)`、路徑正規化＋symlink/canonical 防逃逸＋單層 `<attempt_iso>`、`SpaceProbe`/`StatvfsSpaceProbe` 與 `touch_cache_entry`＋`atime/mtime` 真 LRU 淘汰） |
+| 2026-11-23 03:55:16 UTC | WK-06 | `cargo test -p orion-worker --test scorpio_workspace view_id_and_http_guards -- --exact` (1 passed); `cargo test -p orion-worker --test scorpio_workspace` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `ScorpioWorkspaceProvider` 核心（`derive_mst2_view_id` 精確計算 `sha256("mega.mst2.namespaceview\0" \|\| commit_sha)`、`source=None` 回 `missing_source_ref`、禁 redirect、零變更重試、4 MiB 流式響應上限、60s 逾時、獨佔 `control_lock` 固定 `{"kind":"view","view_id":...}` 建立與掛載路徑驗證，以及 `500 SNAPSHOT_ERROR` 差集清理新增 `Failed` 條目） |
 
 ## 完成判據
 

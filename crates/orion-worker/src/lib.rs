@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod config;
 pub mod coordinator;
+pub mod scorpio;
 pub mod tls;
 pub mod workspace;
 pub mod ws;
@@ -11,6 +12,13 @@ pub use coordinator::{
     AbortReason, COORDINATOR_EVENT_CHANNEL_CAPACITY, CleanupStatus, CoordinatorError,
     CoordinatorEvent, CoordinatorStateSnapshot, FrameSink, LeaseBoundEmitter, TargetStatusUpdate,
     TaskAssignment, TaskCoordinator, TaskExecutionOutcome, TaskRunner,
+};
+pub use scorpio::{
+    DEFAULT_SCORPIO_HTTP_TIMEOUT_SECS, MAX_SCORPIO_RESPONSE_BYTES, MST2_NAMESPACE_VIEW_DOMAIN,
+    ProvisionedScorpioWorkspace, SCORPIO_WORKSPACES_SUBDIR, ScorpioDirtyState, ScorpioError,
+    ScorpioHealthResponse, ScorpioHydrationState, ScorpioLeaseState, ScorpioMountState,
+    ScorpioPinState, ScorpioWorkspaceProvider, ScorpioWorkspaceStatus, derive_mst2_view_id,
+    validate_workspace_id,
 };
 pub use tls::{TlsError, build_client_tls_config};
 pub use workspace::{
