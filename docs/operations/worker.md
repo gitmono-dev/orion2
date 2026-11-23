@@ -91,3 +91,36 @@ Required secret files under `${ORION_SECRET_DIR}` (mounted read-only at `/run/se
 - `orion_jwt_hmac_secret`: >= 32-byte HMAC secret shared by `orion-server` and token issuance
 - `orion_s3_admin_access_key` / `orion_s3_admin_secret_key`: must match `ORION_TEST_S3_ACCESS_KEY_ID` / `ORION_TEST_S3_SECRET_ACCESS_KEY` passed to `rustfs`
 - `orion_s3_access_key_id` / `orion_s3_secret_access_key`: distinct scoped server S3 credentials created by `rustfs-init` and consumed by `orion-server`
+
+### Runner and FUSE Services
+
+| Service | Image / Build | Mounts & Purpose |
+|---|---|---|
+| `mst2-fixture` | `deploy/Dockerfile.worker` (`orion-mst2-fixture`) | Serves the offline `minimal_buck2` canonical MST/2 snapshot on `:8090` (`GET /health`) |
+| `scorpiofs` | `build.context: ../../scorpiofs` (`scorpiofs v0.4.1`) | Dedicated 1:1 CoW FUSE overlay daemon (`/dev/fuse`, `SYS_ADMIN`, `DAC_READ_SEARCH`, `apparmor:unconfined`, `stop_grace_period: 45s`) exporting `${SCORPIO_HOST_STORE_DIR}` with `rshared` propagation |
+| `buck2` | `deploy/Dockerfile.buck2` (`orion-worker buck2-agent`) | Resident Buck2 `2026-10-31` executor on `:2730` mounting `${SCORPIO_HOST_STORE_DIR}` (`rslave`), persistent `orion-buck2-state:/var/lib/orion-buck2-state` (retaining `.agent_degraded.json`, `.reconcile_owner.json`, `.inflight_execs`), and shared `orion-worker-attempts:/var/lib/orion-worker/attempts` |
+| `orion-worker` | `deploy/Dockerfile.worker` (`additional_contexts: { libra: ../../libra }`) | Connects to `ws://orion-server:8080/v1/workers`, mounts `${SCORPIO_HOST_STORE_DIR}` (`rslave`), shared `orion-worker-attempts:/var/lib/orion-worker/attempts`, private persistent `orion-worker-auth:/var/lib/orion-worker/auth` (`.boot_epoch`, `.worker_dirty_workspaces.json`, per-attempt `0700` auth dirs), and `orion-worker-cache:/var/cache/orion-worker` |
+
+#### Host FUSE Prerequisite (`rshared` / `rslave`) and Shared Volume Cleanup
+
+1. `${SCORPIO_HOST_STORE_DIR}` must be an existing host directory whose parent
+   mount point reports `shared` propagation (`findmnt -no PROPAGATION -T ...`),
+   and its canonical path must NOT reside under `/var/lib/docker/volumes`.
+2. `scorpiofs` binds `${SCORPIO_HOST_STORE_DIR}` with `rshared` so FUSE mounts
+   under `/var/lib/scorpiofs/store/workspaces-v3/<uuid>/mount` propagate into
+   `buck2` and `orion-worker` (`rslave`).
+3. Both `orion-worker` and `buck2` mount `orion-worker-attempts` at the same
+   container path `/var/lib/orion-worker/attempts`. Only `orion-worker` creates
+   and deletes `/var/lib/orion-worker/attempts/<attempt_id>` and `scorpiofs`
+   workspaces, and only after `buck2-agent` confirms process-group stop (`ESRCH`)
+   and `cleanup_ok=true`; otherwise the workspace is preserved across restarts
+   and the worker enters `Degraded` until explicit operator recovery.
+
+#### One-Shot Static Compose Startup
+
+```bash
+export RUN_ID="wk-smoke-$(date -u +%Y%m%dt%H%M%Sz)"
+docker compose -p "orion2-${RUN_ID}" -f deploy/compose.worker.yaml up -d --build --wait
+# Teardown (removes containers, network, and volumes):
+docker compose -p "orion2-${RUN_ID}" -f deploy/compose.worker.yaml down -v --remove-orphans
+```

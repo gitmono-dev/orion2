@@ -2334,7 +2334,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion2/deploy/compose.worker.yaml` 加入 `mst2-fixture`、`scorpiofs`（`context: ../../scorpiofs`、`rshared`）、`buck2`（`rslave`）與 `orion-worker`（`rslave`）四個服務，驗證完整 8 服務 `docker compose config --quiet` 與已解析 `scorpiofs` build context 指向真實 `Dockerfile`，並依 `ER-06` 同卡更新 `orion2/docs/operations/worker.md`。
 
@@ -2348,24 +2348,24 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (6 atomic predicates + ER-06 doc gate):**
 
-- [ ] 在 `deploy/compose.worker.yaml` 加入 `mst2-fixture` 服務（以 `orion-mst2-fixture` 服務 `minimal_buck2` 目錄並附 `HEALTHCHECK`）。
-- [ ] 加入 `scorpiofs` 服務（`build.context: ../../scorpiofs`、`SCORPIO_MST2_BASE_URL=http://mst2-fixture:8090`、`/dev/fuse`、`SYS_ADMIN`/`DAC_READ_SEARCH`、`apparmor:unconfined`、`stop_grace_period: 45s`、`rshared` 掛載 `${SCORPIO_HOST_STORE_DIR:?}`）。
-- [ ] 加入 `buck2` 服務（`build.context: ..`、`Dockerfile.buck2`、`rslave` 掛載共享 `scorpiofs` 目錄、掛載持久命名卷 `orion-buck2-state:/var/lib/orion-buck2-state` 保存 `.agent_degraded.json`/`.reconcile_owner.json`/`.inflight_execs`，並於 `/var/lib/orion-worker/attempts` 掛載共享 attempt 卷 `orion-worker-attempts`）。
-- [ ] 加入 `orion-worker` 服務（`build.context: ..`、`Dockerfile.worker`、`additional_contexts: { libra: ../../libra }`、`ORION_WORKER_WORK_ROOT=/var/lib/orion-worker`、`rslave` 掛載共享 `scorpiofs` 目錄、於同路徑 `/var/lib/orion-worker/attempts` 掛載共享卷 `orion-worker-attempts`、掛載私有持久卷 `orion-worker-auth:/var/lib/orion-worker/auth` 保存認證與 `.boot_epoch`/`.worker_dirty_workspaces.json`、`depends_on` 全部上游服務 `service_healthy`）。
-- [ ] `docker compose -f deploy/compose.worker.yaml config --quiet` 驗證完整 8 服務語法、零 `docker.sock`/`network_mode: host` 與插值退出碼 0。
-- [ ] `docker compose -f deploy/compose.worker.yaml config --format json` 已解析之 `scorpiofs` `build.context` 包含實際 `Dockerfile` 且 `orion-worker` 與 `buck2` 同路徑掛載 `orion-worker-attempts`。
-- [ ] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/worker.md`，補充 `scorpiofs` `rshared`/`rslave` 宿主非 named-volume `shared` 前提、共享卷 `/var/lib/orion-worker/attempts` 清理職責與四容器一鍵啟動步驟。
+- [x] 在 `deploy/compose.worker.yaml` 加入 `mst2-fixture` 服務（以 `orion-mst2-fixture` 服務 `minimal_buck2` 目錄並附 `HEALTHCHECK`）。
+- [x] 加入 `scorpiofs` 服務（`build.context: ../../scorpiofs`、`SCORPIO_MST2_BASE_URL=http://mst2-fixture:8090`、`/dev/fuse`、`SYS_ADMIN`/`DAC_READ_SEARCH`、`apparmor:unconfined`、`stop_grace_period: 45s`、`rshared` 掛載 `${SCORPIO_HOST_STORE_DIR:?}`）。
+- [x] 加入 `buck2` 服務（`build.context: ..`、`Dockerfile.buck2`、`rslave` 掛載共享 `scorpiofs` 目錄、掛載持久命名卷 `orion-buck2-state:/var/lib/orion-buck2-state` 保存 `.agent_degraded.json`/`.reconcile_owner.json`/`.inflight_execs`，並於 `/var/lib/orion-worker/attempts` 掛載共享 attempt 卷 `orion-worker-attempts`）。
+- [x] 加入 `orion-worker` 服務（`build.context: ..`、`Dockerfile.worker`、`additional_contexts: { libra: ../../libra }`、`ORION_WORKER_WORK_ROOT=/var/lib/orion-worker`、`rslave` 掛載共享 `scorpiofs` 目錄、於同路徑 `/var/lib/orion-worker/attempts` 掛載共享卷 `orion-worker-attempts`、掛載私有持久卷 `orion-worker-auth:/var/lib/orion-worker/auth` 保存認證與 `.boot_epoch`/`.worker_dirty_workspaces.json`、`depends_on` 全部上游服務 `service_healthy`）。
+- [x] `docker compose -f deploy/compose.worker.yaml config --quiet` 驗證完整 8 服務語法、零 `docker.sock`/`network_mode: host` 與插值退出碼 0。
+- [x] `docker compose -f deploy/compose.worker.yaml config --format json` 已解析之 `scorpiofs` `build.context` 包含實際 `Dockerfile` 且 `orion-worker` 與 `buck2` 同路徑掛載 `orion-worker-attempts`。
+- [x] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/worker.md`，補充 `scorpiofs` `rshared`/`rslave` 宿主非 named-volume `shared` 前提、共享卷 `/var/lib/orion-worker/attempts` 清理職責與四容器一鍵啟動步驟。
 
 **Verification:**
 
-- [ ] 完整 8 服務 `docker compose -f deploy/compose.worker.yaml config` 靜態語法驗證：
+- [x] 完整 8 服務 `docker compose -f deploy/compose.worker.yaml config` 靜態語法驗證：
   ```bash
   ORION_SECRET_DIR=/tmp/dummy-secrets SCORPIO_HOST_STORE_DIR=/tmp/dummy-store \
     ORION_TEST_PG_PASSWORD=dummy-pg ORION_TEST_S3_ACCESS_KEY_ID=dummy-ak \
     ORION_TEST_S3_SECRET_ACCESS_KEY=dummy-sk \
     docker compose -f deploy/compose.worker.yaml config --quiet
   ```
-- [ ] 確認已解析 `scorpiofs` build context 指向真實 `../scorpiofs/Dockerfile`，且 `orion-worker` 與 `buck2` 共掛相同路徑 `/var/lib/orion-worker/attempts`：
+- [x] 確認已解析 `scorpiofs` build context 指向真實 `../scorpiofs/Dockerfile`，且 `orion-worker` 與 `buck2` 共掛相同路徑 `/var/lib/orion-worker/attempts`：
   ```bash
   ORION_SECRET_DIR=/tmp/dummy-secrets SCORPIO_HOST_STORE_DIR=/tmp/dummy-store \
     ORION_TEST_PG_PASSWORD=dummy-pg ORION_TEST_S3_ACCESS_KEY_ID=dummy-ak \
@@ -2373,11 +2373,11 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
     docker compose -f deploy/compose.worker.yaml config --format json | \
     python3 -c 'import json,pathlib,sys; c=json.load(sys.stdin); ctx=pathlib.Path(c["services"]["scorpiofs"]["build"]["context"]); assert (ctx/"Dockerfile").is_file(), ctx; wv={(v.get("source"),v.get("target")) for v in c["services"]["orion-worker"]["volumes"]}; bv={(v.get("source"),v.get("target")) for v in c["services"]["buck2"]["volumes"]}; assert ("orion-worker-attempts","/var/lib/orion-worker/attempts") in wv and ("orion-worker-attempts","/var/lib/orion-worker/attempts") in bv; print("OK:", ctx)'
   ```
-- [ ] 驗證完整 8 服務衛生（零 `docker.sock`/`network_mode`/私有路徑、含 `rshared`/`rslave`）與 `docs/operations/worker.md` 同步：
+- [x] 驗證完整 8 服務衛生（零 `docker.sock`/`network_mode`/私有路徑、含 `rshared`/`rslave`）與 `docs/operations/worker.md` 同步：
   ```bash
   python3 -c 'import pathlib; y=pathlib.Path("deploy/compose.worker.yaml").read_text(); assert all(s in y for s in ("mst2-fixture:","scorpiofs:","buck2:","orion-worker:","rshared","rslave")); assert "/var/run/docker.sock" not in y and "network_mode" not in y and "/home/" not in y and "/run/media/" not in y; w=pathlib.Path("docs/operations/worker.md").read_text(); assert "rshared" in w and "rslave" in w; print("OK: compose.worker runner+fuse")'
   ```
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3697,6 +3697,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 12:11:00 UTC | WK-22 | `python3` 離線結構與零 `http://`/`https://` 檢查 (`OK: offline fixture files`); 實機 `buck2 2026-10-31-e8edae33cd7cbc6d042c58bb55a2a900ac6ad489` 隔離暫存目錄建置 `//smoke:ok` (`BUILD SUCCEEDED`, exit 0) 與 `//smoke:fail` (`BUILD FAILED`＋stderr 輸出診斷訊息, exit nonzero, `OK: real buck2 ok=0 fail=nonzero`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成純離線最小 Starlark Buck2 fixture（`crates/orion-worker/tests/fixtures/minimal_buck2/{.buckconfig,smoke/rules.bzl,smoke/BUCK}`）：僅定義本機 `root = .` cell 與純 Starlark `ctx.actions.run` `smoke_cmd` 規則、零外部 prelude 與網路位址，並於本機真實 `buck2 2026-10-31` 嚴格 `set -euo pipefail` 腳本驗證 `//smoke:ok` 產出檔案且 `//smoke:fail` 輸出診斷並回非零退出碼 |
 | 2026-11-23 12:26:30 UTC | WK-11 | 3 份 Dockerfile 詞法解析＋13 項負向偽造測試 (`OK: all 3 Dockerfiles and 13 negative fixtures validated`); `docker buildx build --check`（3/3 通過）；實機 `docker build -t orion-buck2-wk11-test -f deploy/Dockerfile.buck2 .`＋`Healthcheck.Test` 關閉埠拒通＋實機 `.agent_degraded.json` HTTP 503 (`OBS_503=1`/`PROBE_RC=22`)＋啟動健康 200 (`OK: real Docker buck2 image built and 503/200 HEALTHCHECK verified`)；真實 `scorpio --config-path deploy/worker-scorpio.toml.example config validate` (`OK`)＋額外嚴格白名單與零密鑰／私有路徑掃描；真實 `orion-worker check-env-file deploy/orion-worker.env.example`（正向通過＋未知鍵拒通）；`.gitignore` 與 `.libraignore` 一致性 (`OK: ignore parity`)；`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 交付三份多階段 `rust:1.98-slim-bookworm`→`debian:bookworm-slim` Dockerfile（`deploy/Dockerfile.server`、`deploy/Dockerfile.worker` 含 named context `libra`、`deploy/Dockerfile.buck2` 鎖定 Buck2 `2026-10-31` 靜態 `musl` 並附 SHA-256 校驗與精確 `curl -fsS --max-time 2 http://127.0.0.1:2730/health` `HEALTHCHECK`）、`deploy/worker-scorpio.toml.example`、`deploy/orion-worker.env.example` 與初始 `docs/operations/worker.md`（完整記錄三映像角色、`ORION_WORKER_*`/`ORION_ALLOW_CONTAINER_BRIDGE=1` 設定表與 `worker-scorpio.toml` 範例） |
 | 2026-11-23 12:32:00 UTC | WK-29 | `ORION_SECRET_DIR=/tmp/dummy-secrets ORION_TEST_PG_PASSWORD=dummy-pg ORION_TEST_S3_ACCESS_KEY_ID=dummy-ak ORION_TEST_S3_SECRET_ACCESS_KEY=dummy-sk docker compose -f deploy/compose.worker.yaml config --quiet` (exit 0); 控制面衛生與 `docs/operations/worker.md` 同步檢查 (`OK: compose.worker control-plane`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 交付 `deploy/compose.worker.yaml` 隔離單橋接網路（`orion-worker-net`）控制面 4 服務（`postgres`、`rustfs`、`rustfs-init` 複用 `scripts/deploy/bootstrap-storage.sh` 建立 `orion2` bucket／作用域身份／`.readiness/sentinel`、`orion-server` 啟用 `ORION_ALLOW_CONTAINER_BRIDGE=1` 與唯讀 `/run/secrets:ro` 且僅對 `127.0.0.1` 發布端口），零 `docker.sock`／`network_mode: host`／硬編碼密鑰／私有路徑，並同卡更新 `docs/operations/worker.md` |
+| 2026-11-23 12:38:30 UTC | WK-32 | 完整 8 服務 `docker compose -f deploy/compose.worker.yaml config --quiet` (exit 0); `docker compose config --format json` 驗證 `scorpiofs` build context 指向真實 `../scorpiofs/Dockerfile` 且 `orion-worker` 與 `buck2` 同路徑掛載 `orion-worker-attempts:/var/lib/orion-worker/attempts` (`OK`); 衛生與 `docs/operations/worker.md` 同步檢查 (`OK: compose.worker runner+fuse`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 補齊 `deploy/compose.worker.yaml` 四個執行端與 FUSE 服務（`mst2-fixture` 服務唯讀 `minimal_buck2`、`scorpiofs` 以 `build.context: ../../scorpiofs`／`/dev/fuse`／`SYS_ADMIN`+`DAC_READ_SEARCH`／`apparmor:unconfined`／`stop_grace_period: 45s`／`rshared` 掛載 `${SCORPIO_HOST_STORE_DIR:?}`、`buck2` 以 `rslave`＋持久卷 `orion-buck2-state`＋共享 `orion-worker-attempts`、`orion-worker` 以 `additional_contexts: { libra: ../../libra }`／`rslave`／共享 `orion-worker-attempts`／私有持久卷 `orion-worker-auth`／全部上游 `service_healthy`），並同卡更新 `docs/operations/worker.md` 詳述 `rshared`/`rslave` 宿主前提、清理職責與一鍵啟動步驟 |
 
 ## 完成判據
 
