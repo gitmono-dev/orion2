@@ -42,7 +42,7 @@ target (`append`, `hub`, `resume`, `rustfs`), `orion-server` ignored target
 (`http`, `task_source_binding`, `task_cancel`, `ws`, `ws_ack`, `ws_output`,
 `sse`, `targets`, `janitor`, `app_state`, `production_bootstrap`,
 `production_healthcheck`), `orion-test-support` ignored target (`staging_worker`),
-and `orion-worker` ignored target (`coordinator_lifecycle`) before teardown.
+and `orion-worker` ignored targets (`coordinator_lifecycle`, `fake_buck2_flow`) before teardown.
 `collect-evidence.sh` parses those existing logs and does not re-run ignored
 tests. `check-evidence.sh` requires non-zero passes for each target.
 `sanitize.py` reads the tracked example's non-comment values for redaction, and

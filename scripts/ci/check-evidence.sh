@@ -83,6 +83,7 @@ required_targets = [
     "production_healthcheck",
     "staging_worker",
     "coordinator_lifecycle",
+    "fake_buck2_flow",
 ]
 min_passed = {
     "source_binding": 3,
@@ -90,6 +91,7 @@ min_passed = {
     "task_source_binding": 3,
     "task_cancel": 4,
     "coordinator_lifecycle": 3,
+    "fake_buck2_flow": 1,
 }
 counts = {}
 counts_path = directory / "case_counts.json"

@@ -1118,7 +1118,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 定義 `BuildExecutor` async trait 與事件模型，實作確定性 `FakeBuck2Executor` 並將其與 `TaskCoordinator`、`WorkspaceManager` 接線；同卡交付真實 `orion-server` + PG + RustFS 的 Fake Buck2 全鏈路（含 SSE `Last-Event-ID` 續傳）整合測試並接入 `scripts/ci/` 與 `docs/operations/ci.md`（嚴守 `GC-06`、`ER-14`）。
 
@@ -1132,20 +1132,20 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (7 atomic predicates):**
 
-- [ ] 定義 `BuildExecutor` async trait（含 `execute`、`reconcile_startup` 預設 `Ok(())` 與 `ExecutionOutcome`／`ExecError::{UnconfirmedStop, CleanupFailedDegraded}` 明確區分未確認停止與進程已退但清理失敗）。
-- [ ] `FakeBuck2Executor` 僅於顯式 `ORION_WORKER_EXECUTOR=fake` 啟用（禁止靜默降級），依 `targets` 確定性發出合法 `TargetProgress` 與非空分片日誌。
-- [ ] `FakeBuck2Executor` 響應 `CancellationToken` 與逾時，於 `<= 50ms` 停止輸出並回傳 `cancelled = true`。
-- [ ] 完成 `TaskCoordinator` 與 `WorkspaceManager` 正常及已確認停止之執行與清理接線（傳入 `agent_stop_confirmed = true`）。
-- [ ] 協調器無論遇 `ExecError::UnconfirmedStop` 或 `ExecError::CleanupFailedDegraded`，一律跳過刪除共享工作區（對 `ScorpioWorkspaceProvider` 與 `WorkspaceManager` 均傳入確認 `false`／不呼叫銷毀）、拒絕送出 `Complete(success=true)`（回報失敗）並立即轉入 `Degraded` 拒單。
-- [ ] 在 `tests/fake_buck2_flow.rs` 交付非 ignored 接線測試（`>= 6` 項，分別驗證 `UnconfirmedStop` 與 `CleanupFailedDegraded` 在 `ScorpioWorkspaceProvider` 及 `WorkspaceManager` 兩種工作區後端均保留工作區、拒絕 `Complete(success=true)` 並轉 `Degraded`）與 `#[ignore = "requires test infrastructure"]` 真實 `orion-server` 測試 `fake_buck2_real_server_sse_replay`（覆蓋 `Register → Task → Ack → TargetStatus/Output → SSE Last-Event-ID 續傳 → Complete → 清理`）。
-- [ ] 同卡將 `fake_buck2_real_server_sse_replay` 接入 `scripts/ci/{run-integration.sh,collect-evidence.sh,check-evidence.sh,validate-workflow.py}`（同步 `docs/operations/ci.md` 屬 ER-06 不計入）。
+- [x] 定義 `BuildExecutor` async trait（含 `execute`、`reconcile_startup` 預設 `Ok(())` 與 `ExecutionOutcome`／`ExecError::{UnconfirmedStop, CleanupFailedDegraded}` 明確區分未確認停止與進程已退但清理失敗）。
+- [x] `FakeBuck2Executor` 僅於顯式 `ORION_WORKER_EXECUTOR=fake` 啟用（禁止靜默降級），依 `targets` 確定性發出合法 `TargetProgress` 與非空分片日誌。
+- [x] `FakeBuck2Executor` 響應 `CancellationToken` 與逾時，於 `<= 50ms` 停止輸出並回傳 `cancelled = true`。
+- [x] 完成 `TaskCoordinator` 與 `WorkspaceManager` 正常及已確認停止之執行與清理接線（傳入 `agent_stop_confirmed = true`）。
+- [x] 協調器無論遇 `ExecError::UnconfirmedStop` 或 `ExecError::CleanupFailedDegraded`，一律跳過刪除共享工作區（對 `ScorpioWorkspaceProvider` 與 `WorkspaceManager` 均傳入確認 `false`／不呼叫銷毀）、拒絕送出 `Complete(success=true)`（回報失敗）並立即轉入 `Degraded` 拒單。
+- [x] 在 `tests/fake_buck2_flow.rs` 交付非 ignored 接線測試（`>= 6` 項，分別驗證 `UnconfirmedStop` 與 `CleanupFailedDegraded` 在 `ScorpioWorkspaceProvider` 及 `WorkspaceManager` 兩種工作區後端均保留工作區、拒絕 `Complete(success=true)` 並轉 `Degraded`）與 `#[ignore = "requires test infrastructure"]` 真實 `orion-server` 測試 `fake_buck2_real_server_sse_replay`（覆蓋 `Register → Task → Ack → TargetStatus/Output → SSE Last-Event-ID 續傳 → Complete → 清理`）。
+- [x] 同卡將 `fake_buck2_real_server_sse_replay` 接入 `scripts/ci/{run-integration.sh,collect-evidence.sh,check-evidence.sh,validate-workflow.py}`（同步 `docs/operations/ci.md` 屬 ER-06 不計入）。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-worker --test fake_buck2_flow`（非 ignored 測試 `passed >= 6, failed = 0`）。
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出碼 0。
-- [ ] `RUN_ID=wk08-verify bash scripts/ci/run-integration.sh` 退出碼 0（執行 `-- --ignored` `fake_buck2_real_server_sse_replay` `passed >= 1, failed = 0`、`evidence ok` 與清理通過）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` 退出碼 0。
+- [x] `cargo test -p orion-worker --test fake_buck2_flow`（非 ignored 測試 `passed >= 6, failed = 0`）。
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出碼 0。
+- [x] `RUN_ID=wk08-verify bash scripts/ci/run-integration.sh` 退出碼 0（執行 `-- --ignored` `fake_buck2_real_server_sse_replay` `passed >= 1, failed = 0`、`evidence ok` 與清理通過）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` 退出碼 0。
 
 **Full-suite trigger:** `T-4: 更新 scripts/ci/**`
 
@@ -3685,6 +3685,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 04:08:16 UTC | WK-16 | `cargo test -p orion-worker --test scorpio_reconcile ambiguous_create_bounds_blocked_list_and_degrades -- --exact` (1 passed); `cargo test -p orion-worker --test scorpio_reconcile concurrent_calls_serialize_without_destroying_live_workspace -- --exact` (1 passed); `cargo test -p orion-worker --test scorpio_reconcile` (8 passed, 0 failed); `cargo test -p orion-worker --test scorpio_workspace` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `ScorpioWorkspaceProvider` 獨佔互斥序列化、`destroy_workspace`/`release_workspace(_, false)` 強制持久化 `.worker_dirty_workspaces.json` 並跨重啟保留、`POST /v3/workspaces` 模糊結果（逾時／EOF／2xx 斷流或超限）單一 `reconcile_deadline`（預設 30s）約束盡力清理並一律轉 `Degraded`、失敗清理孤兒轉 `Degraded`，以及 `reconcile_startup` 檢查髒標記、API 全清與 `<scorpio_store_root>/workspaces-v3/` 磁碟殘留（非 `NotFound` stat 錯亦轉 `Degraded`）／`statfs` `0x65735546`／`ENOTCONN` 偵測 |
 | 2026-11-23 04:43:55 UTC | WK-07 | `cargo test -p orion-worker --lib libra` (3 passed, 0 failed); `cargo test -p orion-worker --test libra_fetch` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成可選 `LibraFetcher` 與 `CancellationToken`（受信任 `ORION_WORKER_MEGA2_BASE_URL`＋`repo_path` 嚴格組合、`source=None` 回 `missing_source_ref`、參數陣列、`env_clear()` 最小白名單＋`LIBRA_NO_HOOKS=1`、私有 `<work_root>/auth/<attempt_id>` 隔離與 RAII `Drop` 用畢即刪、非同步 `<= 16 KiB` token 讀檔＋stdin `auth login --with-token`＋token 脫敏、兩段 `fetch --depth 1`→`rev-parse --verify`→完整 `fetch`→`switch --detach` 驗 `HEAD == commit_sha`、`commit_not_found` 及全程含讀檔／輸出排空之 120s 單一總逾時與進程組終止） |
 | 2026-11-23 05:01:30 UTC | WK-17 | `cargo test -p orion-worker --lib artifacts` (3 passed, 0 failed); `cargo test -p orion-worker --test artifact_upload` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成可選 `ArtifactUploader` 與 `upload_then_cleanup`（預設 `ORION_WORKER_UPLOAD_ARTIFACTS=false` 零出站請求與零讀檔；啟用時嚴限根路徑受信任 `ORION_WORKER_MEGA2_BASE_URL` 執行 `POST /api/v1/repos/{encoded_repo}/artifacts/batch` → 同源 `PUT .../objects/{oid}` → `POST .../commit` 並驗 `status == "ok"` 且零 `missing_objects`，禁 redirect、零重試、10s 總逾時、payload 與響應皆 `<= 1 MiB`；Bearer token 與檔徑於 `Debug`/`Error`/`ArtifactUploadOutcome` 及 `tracing` 全部欄位全面脫敏；HTTP 5xx/4xx/3xx/跨源 href/`missing_objects`/逾時/超限均記錄脫敏告警並正常返回不阻塞工作區清理） |
+| 2026-11-23 06:34:00 UTC | WK-08 | `cargo test -p orion-worker --test fake_buck2_flow` (10 passed, 0 failed, 1 ignored); `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` (`workflow ok`); `RUN_ID=wk08-verify bash scripts/ci/run-integration.sh` + `collect-evidence.sh` + `check-evidence.sh` (39 targets, `fake_buck2_flow` 1 passed, `isolation-test passed`, `evidence ok`) & `RUN_ID=wk08-r2-focused` re-verified live pre-`Complete` SSE `Last-Event-ID=2` replay + `GET /v1/attempts/{id}/targets`; `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成 `BuildExecutor` trait、`ExecutionEvent`/`ExecutionOutcome`/`ExecError::{UnconfirmedStop, CleanupFailedDegraded}`、僅顯式 `ORION_WORKER_EXECUTOR=fake` 啟用之 `FakeBuck2Executor`（`<= 50ms` 取消／逾時回 `cancelled = true`）、`ExecutorTaskRunner` 接線 `TaskCoordinator`＋`WorkspaceManager`/`ScorpioWorkspaceProvider`（正常與已確認取消傳入 `confirmed = true` 清理；準備期間強止零孤兒；遇 `UnconfirmedStop` 或 `CleanupFailedDegraded` 於等出站 forwarder／`Complete` 前立即持久化 `.worker_dirty_workspaces.json` 並降級保留共享工作區／零 `scorpiofs` `/destroy`、拒絕 `Complete(success=true)` 並立即轉 `Degraded`），以及真實 `orion-server` 活體 SSE `Last-Event-ID` 續傳＋`TargetStatus` 持久化驗證與 `scripts/ci/*`＋`docs/operations/ci.md` 接線 |
 
 ## 完成判據
 

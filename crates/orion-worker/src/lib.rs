@@ -2,6 +2,7 @@ pub mod artifacts;
 pub mod auth;
 pub mod config;
 pub mod coordinator;
+pub mod executor;
 pub mod libra;
 pub mod scorpio;
 pub mod tls;
@@ -18,8 +19,14 @@ pub use auth::{ActiveCredential, AuthError, CredentialProvider};
 pub use config::{ConfigError, ExecutorKind, WorkerConfig, WorkerLimits, WorkspaceBackend};
 pub use coordinator::{
     AbortReason, COORDINATOR_EVENT_CHANNEL_CAPACITY, CleanupStatus, CoordinatorError,
-    CoordinatorEvent, CoordinatorStateSnapshot, FrameSink, LeaseBoundEmitter, TargetStatusUpdate,
-    TaskAssignment, TaskCoordinator, TaskExecutionOutcome, TaskRunner,
+    CoordinatorEvent, CoordinatorStateSnapshot, ExecutorTaskRunner, FrameSink, LeaseBoundEmitter,
+    TargetStatusUpdate, TaskAssignment, TaskCoordinator, TaskExecutionOutcome, TaskRunner,
+    WorkspaceBackendRunner,
+};
+pub use executor::{
+    BuildExecutor, DEFAULT_EXEC_EVENT_CHANNEL_CAPACITY, ExecError, ExecutionEvent,
+    ExecutionOutcome, ExecutionRequest, FakeBuck2Config, FakeBuck2Executor,
+    create_fake_executor_if_explicit,
 };
 pub use libra::{
     CancellationToken, DEFAULT_LIBRA_FETCH_TIMEOUT_SECS, LibraCheckoutResult, LibraError,

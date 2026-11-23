@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -9,6 +9,13 @@ use thiserror::Error;
 use tokio::sync::{Mutex, MutexGuard, mpsc, watch};
 use tokio::task::JoinHandle;
 
+use crate::config::WorkspaceBackend;
+use crate::executor::{
+    BuildExecutor, DEFAULT_EXEC_EVENT_CHANNEL_CAPACITY, ExecutionEvent, ExecutionRequest,
+};
+use crate::libra::CancellationToken;
+use crate::scorpio::{ProvisionedScorpioWorkspace, ScorpioError, ScorpioWorkspaceProvider};
+use crate::workspace::{AttemptWorkspace, WorkspaceError, WorkspaceManager, derive_attempt_iso};
 use crate::ws::{
     IncomingFrame, ManagedWsEvent, ServerErrorCode, SessionTermination, TaggedManagedWsHandle,
     WsError, WsOutboundHandle,
@@ -1699,6 +1706,936 @@ impl TaskCoordinator {
             }
             CleanupStatus::FailedDegraded { reason } => {
                 self.state = InternalState::Degraded { reason };
+            }
+        }
+    }
+}
+
+/// Workspace backend controlled by [`ExecutorTaskRunner`].
+///
+/// Uses checked constructors (`local` / `scorpio`) so a `ScorpioWorkspaceProvider` can NEVER be
+/// paired with a mismatched `work_root` or a non-`ScorpioFs` [`WorkspaceManager`].
+#[derive(Clone)]
+pub struct WorkspaceBackendRunner {
+    inner: WorkspaceBackendRunnerInner,
+}
+
+#[derive(Clone)]
+enum WorkspaceBackendRunnerInner {
+    /// Local attempt workspace managed directly by [`WorkspaceManager`] (e.g. `libra` or fake).
+    Local(Arc<WorkspaceManager>),
+    /// 1:1 exclusive `scorpiofs` FUSE workspace managed by [`ScorpioWorkspaceProvider`], bound at
+    /// construction time to its exact `WorkspaceBackend::ScorpioFs` [`WorkspaceManager`] so
+    /// blocked-POST aborts persist `.worker_dirty_workspaces.json` to the exact same recovery
+    /// store without waiting on `scorpiofs`'s `control_lock`.
+    Scorpio {
+        provider: Arc<ScorpioWorkspaceProvider>,
+        workspace_manager: Arc<WorkspaceManager>,
+    },
+}
+
+impl WorkspaceBackendRunner {
+    /// Creates a local workspace backend runner backed by [`WorkspaceManager`].
+    pub fn local(workspace_manager: Arc<WorkspaceManager>) -> Self {
+        Self {
+            inner: WorkspaceBackendRunnerInner::Local(workspace_manager),
+        }
+    }
+
+    /// Creates a `scorpiofs` workspace backend runner, enforcing that `workspace_manager` uses
+    /// [`WorkspaceBackend::ScorpioFs`] and binding `provider` directly to `workspace_manager`'s
+    /// durable dirty-marker store (`with_workspace_manager`) at construction time.
+    pub fn scorpio(
+        provider: ScorpioWorkspaceProvider,
+        workspace_manager: Arc<WorkspaceManager>,
+    ) -> Result<Self, ScorpioError> {
+        if workspace_manager.backend() != WorkspaceBackend::ScorpioFs {
+            return Err(ScorpioError::InvalidInput {
+                reason: format!(
+                    "WorkspaceBackendRunner::scorpio requires WorkspaceBackend::ScorpioFs manager, got {:?}",
+                    workspace_manager.backend()
+                ),
+            });
+        }
+        let bound_provider =
+            Arc::new(provider.with_workspace_manager(Arc::clone(&workspace_manager))?);
+        Ok(Self {
+            inner: WorkspaceBackendRunnerInner::Scorpio {
+                provider: bound_provider,
+                workspace_manager,
+            },
+        })
+    }
+
+    /// Returns the bound [`ScorpioWorkspaceProvider`] if this is a Scorpio backend.
+    pub fn scorpio_provider(&self) -> Option<&Arc<ScorpioWorkspaceProvider>> {
+        match &self.inner {
+            WorkspaceBackendRunnerInner::Scorpio { provider, .. } => Some(provider),
+            WorkspaceBackendRunnerInner::Local(_) => None,
+        }
+    }
+}
+
+const PREPARE_ABORT_CLEANUP_WAIT: Duration = Duration::from_secs(5);
+
+enum AttemptCleanupState {
+    NotPrepared,
+    AlreadyDegraded {
+        reason: String,
+    },
+    PreparingLocal {
+        attempt_id: String,
+        aborted_by_cleanup: Arc<AtomicBool>,
+        done_rx: watch::Receiver<Option<Result<AttemptWorkspace, String>>>,
+    },
+    PreparingScorpio {
+        attempt_id: String,
+        aborted_by_cleanup: Arc<AtomicBool>,
+        done_rx: watch::Receiver<Option<Result<ProvisionedScorpioWorkspace, String>>>,
+    },
+    Local {
+        workspace: AttemptWorkspace,
+        stop_and_clean_confirmed: bool,
+        degrade_reason: Option<String>,
+    },
+    Scorpio {
+        workspace: ProvisionedScorpioWorkspace,
+        stop_and_clean_confirmed: bool,
+        degrade_reason: Option<String>,
+    },
+}
+
+/// Production [`TaskRunner`] wiring [`BuildExecutor`] with either [`WorkspaceManager`] or
+/// [`ScorpioWorkspaceProvider`] inside [`TaskCoordinator`].
+///
+/// Enforces the fail-closed stop/cleanup contract:
+/// - Passes `agent_stop_and_clean_confirmed = true` ONLY when the executor confirmed stop & clean
+///   (normal completion, confirmed cancellation/timeout, or confirmed pre-exec/request failure).
+/// - On [`crate::executor::ExecError::UnconfirmedStop`],
+///   [`crate::executor::ExecError::CleanupFailedDegraded`],
+///   [`crate::executor::ExecError::Degraded`], or forced task abort before stop confirmation:
+///   refuses `Complete(success = true)` (returns `success: false, exit_code: None`), skips
+///   deleting the shared workspace (`confirmed = false` / zero `scorpiofs` `/destroy`), persists
+///   `.worker_dirty_workspaces.json`, and returns [`CleanupStatus::FailedDegraded`] so
+///   [`TaskCoordinator`] transitions immediately into `Degraded`.
+pub struct ExecutorTaskRunner {
+    executor: Arc<dyn BuildExecutor>,
+    workspace_backend: WorkspaceBackendRunner,
+    build_timeout: Duration,
+    event_channel_capacity: usize,
+    prepare_abort_cleanup_wait: Duration,
+    active_attempts: Arc<Mutex<HashMap<String, AttemptCleanupState>>>,
+}
+
+impl ExecutorTaskRunner {
+    pub fn new(
+        executor: Arc<dyn BuildExecutor>,
+        workspace_backend: WorkspaceBackendRunner,
+        build_timeout: Duration,
+    ) -> Self {
+        Self {
+            executor,
+            workspace_backend,
+            build_timeout,
+            event_channel_capacity: DEFAULT_EXEC_EVENT_CHANNEL_CAPACITY,
+            prepare_abort_cleanup_wait: PREPARE_ABORT_CLEANUP_WAIT,
+            active_attempts: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn with_event_channel_capacity(mut self, capacity: usize) -> Self {
+        self.event_channel_capacity = capacity.max(1);
+        self
+    }
+
+    pub fn with_prepare_abort_cleanup_wait(mut self, wait: Duration) -> Self {
+        self.prepare_abort_cleanup_wait = wait;
+        self
+    }
+
+    async fn record_attempt_state(&self, attempt_id: &str, state: AttemptCleanupState) {
+        self.active_attempts
+            .lock()
+            .await
+            .insert(attempt_id.to_owned(), state);
+    }
+
+    async fn mark_attempt_confirmed(&self, attempt_id: &str) {
+        let mut guard = self.active_attempts.lock().await;
+        match guard.get_mut(attempt_id) {
+            Some(AttemptCleanupState::Local {
+                stop_and_clean_confirmed,
+                ..
+            })
+            | Some(AttemptCleanupState::Scorpio {
+                stop_and_clean_confirmed,
+                ..
+            }) => {
+                *stop_and_clean_confirmed = true;
+            }
+            _ => {}
+        }
+    }
+
+    async fn mark_attempt_unconfirmed(&self, attempt_id: &str, reason: String) {
+        let mut guard = self.active_attempts.lock().await;
+        match guard.get_mut(attempt_id) {
+            Some(AttemptCleanupState::Local {
+                stop_and_clean_confirmed,
+                degrade_reason,
+                ..
+            })
+            | Some(AttemptCleanupState::Scorpio {
+                stop_and_clean_confirmed,
+                degrade_reason,
+                ..
+            }) => {
+                *stop_and_clean_confirmed = false;
+                *degrade_reason = Some(reason);
+            }
+            _ => {
+                guard.insert(
+                    attempt_id.to_owned(),
+                    AttemptCleanupState::AlreadyDegraded { reason },
+                );
+            }
+        }
+    }
+
+    /// Immediately persists the durable `.worker_dirty_workspaces.json` record and marks the
+    /// underlying workspace backend degraded BEFORE waiting on any outbound frame delivery or
+    /// `Complete` transmission, eliminating any crash window on a stalled outbound sink.
+    ///
+    /// Crucially keeps the unconfirmed attempt entry in `active_attempts` throughout the await so
+    /// even if `run` is forcibly aborted mid-preservation by `abort_grace_period`, `cleanup`
+    /// STILL observes `stop_and_clean_confirmed == false`, persists the dirty record, and returns
+    /// `CleanupStatus::FailedDegraded`.
+    async fn preserve_and_degrade_immediately(&self, attempt_id: &str, exec_reason: String) {
+        enum PreserveTarget {
+            Local(String),
+            Scorpio(String),
+            AlreadyDegraded(String),
+            None,
+        }
+
+        let target = {
+            let mut guard = self.active_attempts.lock().await;
+            match guard.get_mut(attempt_id) {
+                Some(AttemptCleanupState::Local {
+                    workspace,
+                    stop_and_clean_confirmed,
+                    degrade_reason,
+                }) => {
+                    *stop_and_clean_confirmed = false;
+                    *degrade_reason = Some(exec_reason.clone());
+                    PreserveTarget::Local(workspace.attempt_id.clone())
+                }
+                Some(AttemptCleanupState::Scorpio {
+                    workspace,
+                    stop_and_clean_confirmed,
+                    degrade_reason,
+                }) => {
+                    *stop_and_clean_confirmed = false;
+                    *degrade_reason = Some(exec_reason.clone());
+                    PreserveTarget::Scorpio(workspace.workspace_id.clone())
+                }
+                Some(AttemptCleanupState::AlreadyDegraded { reason }) => {
+                    PreserveTarget::AlreadyDegraded(reason.clone())
+                }
+                None
+                | Some(AttemptCleanupState::NotPrepared)
+                | Some(AttemptCleanupState::PreparingLocal { .. })
+                | Some(AttemptCleanupState::PreparingScorpio { .. }) => {
+                    guard.insert(
+                        attempt_id.to_owned(),
+                        AttemptCleanupState::AlreadyDegraded {
+                            reason: exec_reason.clone(),
+                        },
+                    );
+                    PreserveTarget::None
+                }
+            }
+        };
+
+        let final_reason = match target {
+            PreserveTarget::Local(id) => {
+                if let WorkspaceBackendRunnerInner::Local(ws_mgr) = &self.workspace_backend.inner {
+                    let ws_mgr = Arc::clone(ws_mgr);
+                    let reason_clone = exec_reason.clone();
+                    let res = tokio::task::spawn_blocking(move || {
+                        ws_mgr.cleanup_attempt_for_executor(&id, false, Some(&reason_clone))
+                    })
+                    .await;
+                    match res {
+                        Ok(Err(err)) => format!("{exec_reason}; {err}"),
+                        Ok(Ok(())) => exec_reason,
+                        Err(join_err) => {
+                            format!("{exec_reason}; preservation task failed: {join_err}")
+                        }
+                    }
+                } else {
+                    exec_reason
+                }
+            }
+            PreserveTarget::Scorpio(ws_id) => {
+                if let WorkspaceBackendRunnerInner::Scorpio { provider, .. } =
+                    &self.workspace_backend.inner
+                {
+                    match provider.release_workspace(&ws_id, false).await {
+                        Err(err) => format!("{exec_reason}; {err}"),
+                        Ok(()) => exec_reason,
+                    }
+                } else {
+                    exec_reason
+                }
+            }
+            PreserveTarget::AlreadyDegraded(reason) => reason,
+            PreserveTarget::None => exec_reason,
+        };
+
+        self.active_attempts.lock().await.insert(
+            attempt_id.to_owned(),
+            AttemptCleanupState::AlreadyDegraded {
+                reason: final_reason,
+            },
+        );
+    }
+}
+
+#[async_trait]
+impl TaskRunner for ExecutorTaskRunner {
+    async fn run(
+        &self,
+        assignment: TaskAssignment,
+        emitter: LeaseBoundEmitter,
+        mut cancel_rx: watch::Receiver<Option<AbortReason>>,
+    ) -> TaskExecutionOutcome {
+        if cancel_rx.borrow().is_some() {
+            self.record_attempt_state(&assignment.attempt_id, AttemptCleanupState::NotPrepared)
+                .await;
+            return TaskExecutionOutcome {
+                success: false,
+                exit_code: None,
+            };
+        }
+
+        // 1. Provision the attempt workspace for the configured backend.
+        //    Always record `PreparingLocal` / `PreparingScorpio` in `active_attempts` BEFORE
+        //    awaiting so an `abort_grace_period` abort mid-preparation can NEVER fall through to
+        //    `None -> CleanupStatus::Clean` with an orphaned directory or untracked Scorpio create.
+        let (workdir, attempt_iso) = match &self.workspace_backend.inner {
+            WorkspaceBackendRunnerInner::Local(ws_mgr) => {
+                let ws_mgr_spawn = Arc::clone(ws_mgr);
+                let attempt_id_spawn = assignment.attempt_id.clone();
+                let aborted_flag = Arc::new(AtomicBool::new(false));
+                let aborted_flag_spawn = Arc::clone(&aborted_flag);
+                let (done_tx, mut done_rx) =
+                    watch::channel::<Option<Result<AttemptWorkspace, String>>>(None);
+                self.record_attempt_state(
+                    &assignment.attempt_id,
+                    AttemptCleanupState::PreparingLocal {
+                        attempt_id: assignment.attempt_id.clone(),
+                        aborted_by_cleanup: aborted_flag,
+                        done_rx: done_rx.clone(),
+                    },
+                )
+                .await;
+
+                tokio::spawn(async move {
+                    let ws_for_prep = Arc::clone(&ws_mgr_spawn);
+                    let id_for_prep = attempt_id_spawn.clone();
+                    let res = tokio::task::spawn_blocking(move || {
+                        ws_for_prep.prepare_attempt(&id_for_prep)
+                    })
+                    .await;
+                    let mapped = match res {
+                        Ok(Ok(ws)) => {
+                            if aborted_flag_spawn.load(Ordering::Acquire) {
+                                // Cleanup already timed out and degraded the coordinator: persist
+                                // dirty record for the late-created attempt dir fail-closed.
+                                let ws_for_deg = Arc::clone(&ws_mgr_spawn);
+                                let id_for_deg = ws.attempt_id.clone();
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    ws_for_deg.cleanup_attempt_for_executor(
+                                        &id_for_deg,
+                                        false,
+                                        Some("late_local_prepare_after_abort_timeout"),
+                                    )
+                                })
+                                .await;
+                            }
+                            Ok(ws)
+                        }
+                        Ok(Err(WorkspaceError::Degraded { reason })) => {
+                            Err(format!("DEGRADED:{reason}"))
+                        }
+                        Ok(Err(err)) => Err(err.to_string()),
+                        Err(join_err) => Err(format!(
+                            "DEGRADED:workspace preparation task failed: {join_err}"
+                        )),
+                    };
+                    let _ = done_tx.send(Some(mapped));
+                });
+
+                let prep = done_rx
+                    .wait_for(|v| v.is_some())
+                    .await
+                    .ok()
+                    .and_then(|v| v.clone());
+                match prep {
+                    Some(Ok(ws)) => {
+                        let workdir = ws.src_dir.clone();
+                        let iso = ws.attempt_iso.clone();
+                        self.record_attempt_state(
+                            &assignment.attempt_id,
+                            AttemptCleanupState::Local {
+                                workspace: ws,
+                                // Safe until executor actually starts; flipped to false right
+                                // before invoking `executor.execute(...)`.
+                                stop_and_clean_confirmed: true,
+                                degrade_reason: None,
+                            },
+                        )
+                        .await;
+                        (workdir, iso)
+                    }
+                    Some(Err(err_msg)) if err_msg.starts_with("DEGRADED:") => {
+                        let reason = err_msg
+                            .strip_prefix("DEGRADED:")
+                            .unwrap_or(&err_msg)
+                            .to_owned();
+                        self.record_attempt_state(
+                            &assignment.attempt_id,
+                            AttemptCleanupState::AlreadyDegraded { reason },
+                        )
+                        .await;
+                        return TaskExecutionOutcome {
+                            success: false,
+                            exit_code: None,
+                        };
+                    }
+                    Some(Err(_)) => {
+                        self.record_attempt_state(
+                            &assignment.attempt_id,
+                            AttemptCleanupState::NotPrepared,
+                        )
+                        .await;
+                        return TaskExecutionOutcome {
+                            success: false,
+                            exit_code: None,
+                        };
+                    }
+                    None => {
+                        self.record_attempt_state(
+                            &assignment.attempt_id,
+                            AttemptCleanupState::AlreadyDegraded {
+                                reason: "workspace preparation channel closed unexpectedly"
+                                    .to_owned(),
+                            },
+                        )
+                        .await;
+                        return TaskExecutionOutcome {
+                            success: false,
+                            exit_code: None,
+                        };
+                    }
+                }
+            }
+            WorkspaceBackendRunnerInner::Scorpio { provider, .. } => {
+                let iso = match derive_attempt_iso(&assignment.attempt_id) {
+                    Ok(iso) => iso,
+                    Err(_) => {
+                        self.record_attempt_state(
+                            &assignment.attempt_id,
+                            AttemptCleanupState::NotPrepared,
+                        )
+                        .await;
+                        return TaskExecutionOutcome {
+                            success: false,
+                            exit_code: None,
+                        };
+                    }
+                };
+                let aborted_flag = Arc::new(AtomicBool::new(false));
+                let aborted_flag_spawn = Arc::clone(&aborted_flag);
+                let (done_tx, mut done_rx) =
+                    watch::channel::<Option<Result<ProvisionedScorpioWorkspace, String>>>(None);
+                self.record_attempt_state(
+                    &assignment.attempt_id,
+                    AttemptCleanupState::PreparingScorpio {
+                        attempt_id: assignment.attempt_id.clone(),
+                        aborted_by_cleanup: aborted_flag,
+                        done_rx: done_rx.clone(),
+                    },
+                )
+                .await;
+
+                // Spawn `create_workspace` in an independent task so aborting `run` NEVER cancels
+                // the HTTP POST mid-flight (leaving an untracked remote creation without
+                // reconciliation or degradation).
+                let provider_owned = Arc::clone(provider);
+                let source_owned = assignment.source.clone();
+                tokio::spawn(async move {
+                    let res = provider_owned.create_workspace(source_owned.as_ref()).await;
+                    let mapped = match res {
+                        Ok(ws) => {
+                            if aborted_flag_spawn.load(Ordering::Acquire) {
+                                // Cleanup already timed out and degraded the coordinator: persist
+                                // dirty record & degrade provider for this late-created workspace.
+                                let _ = provider_owned
+                                    .release_workspace(&ws.workspace_id, false)
+                                    .await;
+                            }
+                            Ok(ws)
+                        }
+                        Err(ScorpioError::Degraded { reason }) => Err(format!("DEGRADED:{reason}")),
+                        Err(err) => {
+                            if let Some(reason) = provider_owned.degraded_reason() {
+                                Err(format!("DEGRADED:{reason}"))
+                            } else {
+                                Err(err.to_string())
+                            }
+                        }
+                    };
+                    let _ = done_tx.send(Some(mapped));
+                });
+
+                let created = done_rx
+                    .wait_for(|v| v.is_some())
+                    .await
+                    .ok()
+                    .and_then(|v| v.clone());
+                match created {
+                    Some(Ok(ws)) => {
+                        let workdir = ws.mountpoint.clone();
+                        self.record_attempt_state(
+                            &assignment.attempt_id,
+                            AttemptCleanupState::Scorpio {
+                                workspace: ws,
+                                stop_and_clean_confirmed: true,
+                                degrade_reason: None,
+                            },
+                        )
+                        .await;
+                        (workdir, iso)
+                    }
+                    Some(Err(err_msg)) if err_msg.starts_with("DEGRADED:") => {
+                        let reason = err_msg
+                            .strip_prefix("DEGRADED:")
+                            .unwrap_or(&err_msg)
+                            .to_owned();
+                        self.record_attempt_state(
+                            &assignment.attempt_id,
+                            AttemptCleanupState::AlreadyDegraded { reason },
+                        )
+                        .await;
+                        return TaskExecutionOutcome {
+                            success: false,
+                            exit_code: None,
+                        };
+                    }
+                    Some(Err(_)) => {
+                        self.record_attempt_state(
+                            &assignment.attempt_id,
+                            AttemptCleanupState::NotPrepared,
+                        )
+                        .await;
+                        return TaskExecutionOutcome {
+                            success: false,
+                            exit_code: None,
+                        };
+                    }
+                    None => {
+                        self.record_attempt_state(
+                            &assignment.attempt_id,
+                            AttemptCleanupState::AlreadyDegraded {
+                                reason: "scorpiofs create_workspace channel closed unexpectedly"
+                                    .to_owned(),
+                            },
+                        )
+                        .await;
+                        return TaskExecutionOutcome {
+                            success: false,
+                            exit_code: None,
+                        };
+                    }
+                }
+            }
+        };
+
+        // If cancelled while preparing workspace (before executor started), keep
+        // `stop_and_clean_confirmed = true` so the unused workspace is cleaned cleanly.
+        if cancel_rx.borrow().is_some() {
+            return TaskExecutionOutcome {
+                success: false,
+                exit_code: None,
+            };
+        }
+
+        // 2. Fail-closed BEFORE starting execution: if the coordinator forcibly aborts this task
+        //    before `executor.execute` confirms stop, `cleanup` MUST preserve the workspace.
+        self.mark_attempt_unconfirmed(
+            &assignment.attempt_id,
+            "executor_aborted_before_stop_confirmation".to_owned(),
+        )
+        .await;
+
+        let exec_cancel = CancellationToken::new();
+        let cancel_bridge = {
+            let token = exec_cancel.clone();
+            tokio::spawn(async move {
+                if cancel_rx.wait_for(|r| r.is_some()).await.is_ok() {
+                    token.cancel();
+                }
+            })
+        };
+
+        let (event_tx, mut event_rx) = mpsc::channel::<ExecutionEvent>(self.event_channel_capacity);
+        let forwarder = {
+            let emitter = emitter.clone();
+            tokio::spawn(async move {
+                while let Some(ev) = event_rx.recv().await {
+                    if emitter.is_aborted() {
+                        // Drain remaining buffered events without blocking the cancelling executor.
+                        continue;
+                    }
+                    let res = match ev {
+                        ExecutionEvent::TargetProgress(update) => {
+                            emitter.emit_target_status(update).await
+                        }
+                        ExecutionEvent::OutputChunk(chunk) => {
+                            emitter.emit_output(chunk).await.map(|_| ())
+                        }
+                    };
+                    if res.is_err() {
+                        // Continue draining so the executor never stalls on a full channel.
+                        continue;
+                    }
+                }
+            })
+        };
+
+        let req = ExecutionRequest {
+            attempt_id: assignment.attempt_id.clone(),
+            attempt_iso,
+            workdir,
+            targets: assignment.targets.clone(),
+            timeout: self.build_timeout,
+        };
+
+        let exec_res = self
+            .executor
+            .execute(req, event_tx, exec_cancel.clone())
+            .await;
+
+        cancel_bridge.abort();
+
+        match exec_res {
+            Ok(outcome) => {
+                // `event_tx` has been dropped by `execute`; wait for the forwarder to flush all
+                // emitted TargetStatus/Output frames into `emitter` BEFORE returning so `Complete`
+                // is ordered strictly after the final output/status frame.
+                let _ = forwarder.await;
+                self.mark_attempt_confirmed(&assignment.attempt_id).await;
+                TaskExecutionOutcome {
+                    success: outcome.success && !outcome.cancelled,
+                    exit_code: if outcome.cancelled {
+                        None
+                    } else {
+                        outcome.exit_code
+                    },
+                }
+            }
+            Err(err) if err.requires_workspace_preservation_and_degrade() => {
+                // Persist `.worker_dirty_workspaces.json` and degrade the workspace backend
+                // IMMEDIATELY before touching a potentially stalled outbound forwarder or letting
+                // the coordinator attempt to send `Complete(success=false)`.
+                let reason = format!("{}: {}", err.dirty_reason_tag(), err);
+                self.preserve_and_degrade_immediately(&assignment.attempt_id, reason)
+                    .await;
+                let mut forwarder = forwarder;
+                if tokio::time::timeout(Duration::from_millis(25), &mut forwarder)
+                    .await
+                    .is_err()
+                {
+                    forwarder.abort();
+                }
+                TaskExecutionOutcome {
+                    success: false,
+                    exit_code: None,
+                }
+            }
+            Err(_) => {
+                // `InvalidRequest` or `ConfirmedFailure`: process is confirmed stopped.
+                let _ = forwarder.await;
+                self.mark_attempt_confirmed(&assignment.attempt_id).await;
+                TaskExecutionOutcome {
+                    success: false,
+                    exit_code: None,
+                }
+            }
+        }
+    }
+
+    async fn cleanup(
+        &self,
+        assignment: &TaskAssignment,
+        _abort_reason: Option<AbortReason>,
+    ) -> CleanupStatus {
+        let state = self
+            .active_attempts
+            .lock()
+            .await
+            .remove(&assignment.attempt_id);
+
+        match state {
+            None | Some(AttemptCleanupState::NotPrepared) => match &self.workspace_backend.inner {
+                WorkspaceBackendRunnerInner::Local(ws_mgr) => {
+                    if let Some(reason) = ws_mgr.degraded_reason() {
+                        CleanupStatus::FailedDegraded { reason }
+                    } else {
+                        CleanupStatus::Clean
+                    }
+                }
+                WorkspaceBackendRunnerInner::Scorpio {
+                    provider,
+                    workspace_manager,
+                } => {
+                    if let Some(reason) = provider
+                        .degraded_reason()
+                        .or_else(|| workspace_manager.degraded_reason())
+                    {
+                        CleanupStatus::FailedDegraded { reason }
+                    } else {
+                        CleanupStatus::Clean
+                    }
+                }
+            },
+            Some(AttemptCleanupState::AlreadyDegraded { reason }) => {
+                CleanupStatus::FailedDegraded { reason }
+            }
+            Some(AttemptCleanupState::PreparingLocal {
+                attempt_id,
+                aborted_by_cleanup,
+                mut done_rx,
+            }) => {
+                let WorkspaceBackendRunnerInner::Local(ws_mgr) = &self.workspace_backend.inner
+                else {
+                    return CleanupStatus::FailedDegraded {
+                        reason: "workspace backend mismatch during aborted local prepare"
+                            .to_owned(),
+                    };
+                };
+                let ws_mgr = Arc::clone(ws_mgr);
+                let waited = tokio::time::timeout(
+                    self.prepare_abort_cleanup_wait,
+                    done_rx.wait_for(|v| v.is_some()),
+                )
+                .await
+                .ok()
+                .and_then(|res| res.ok().map(|guard| guard.clone()));
+                match waited {
+                    Some(Some(Ok(_))) => {
+                        // Prepare finished and executor never started: delete cleanly.
+                        let id = attempt_id.clone();
+                        match tokio::task::spawn_blocking(move || {
+                            ws_mgr.cleanup_attempt_for_executor(&id, true, None)
+                        })
+                        .await
+                        {
+                            Ok(Ok(())) => CleanupStatus::Clean,
+                            Ok(Err(err)) => CleanupStatus::FailedDegraded {
+                                reason: err.to_string(),
+                            },
+                            Err(join_err) => CleanupStatus::FailedDegraded {
+                                reason: format!(
+                                    "aborted local prepare cleanup task failed: {join_err}"
+                                ),
+                            },
+                        }
+                    }
+                    Some(Some(Err(err_msg))) if err_msg.starts_with("DEGRADED:") => {
+                        CleanupStatus::FailedDegraded {
+                            reason: err_msg
+                                .strip_prefix("DEGRADED:")
+                                .unwrap_or(&err_msg)
+                                .to_owned(),
+                        }
+                    }
+                    Some(Some(Err(_))) => {
+                        if let Some(reason) = ws_mgr.degraded_reason() {
+                            CleanupStatus::FailedDegraded { reason }
+                        } else {
+                            CleanupStatus::Clean
+                        }
+                    }
+                    Some(None) => CleanupStatus::FailedDegraded {
+                        reason: "local prepare outcome unavailable after abort".to_owned(),
+                    },
+                    None => {
+                        // Prepare still blocked after grace wait: signal background prepare task
+                        // to persist dirty marker if it later succeeds, persist dirty marker now,
+                        // and fail closed into Degraded immediately.
+                        aborted_by_cleanup.store(true, Ordering::Release);
+                        let id = attempt_id.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            ws_mgr.cleanup_attempt_for_executor(
+                                &id,
+                                false,
+                                Some("aborted_during_local_prepare"),
+                            )
+                        })
+                        .await;
+                        CleanupStatus::FailedDegraded {
+                            reason: format!(
+                                "aborted while preparing local attempt '{attempt_id}'; timed out waiting for prepare"
+                            ),
+                        }
+                    }
+                }
+            }
+            Some(AttemptCleanupState::PreparingScorpio {
+                attempt_id,
+                aborted_by_cleanup,
+                mut done_rx,
+            }) => {
+                let WorkspaceBackendRunnerInner::Scorpio {
+                    provider,
+                    workspace_manager,
+                } = &self.workspace_backend.inner
+                else {
+                    return CleanupStatus::FailedDegraded {
+                        reason: "workspace backend mismatch during aborted scorpio prepare"
+                            .to_owned(),
+                    };
+                };
+                let waited = tokio::time::timeout(
+                    self.prepare_abort_cleanup_wait,
+                    done_rx.wait_for(|v| v.is_some()),
+                )
+                .await
+                .ok()
+                .and_then(|res| res.ok().map(|guard| guard.clone()));
+                match waited {
+                    Some(Some(Ok(ws))) => {
+                        // `create_workspace` finished and executor never started: destroy
+                        // cleanly under exclusive `control_lock` (or degrade if destroy fails).
+                        match provider.release_workspace(&ws.workspace_id, true).await {
+                            Ok(()) => CleanupStatus::Clean,
+                            Err(err) => CleanupStatus::FailedDegraded {
+                                reason: err.to_string(),
+                            },
+                        }
+                    }
+                    Some(Some(Err(err_msg))) if err_msg.starts_with("DEGRADED:") => {
+                        CleanupStatus::FailedDegraded {
+                            reason: err_msg
+                                .strip_prefix("DEGRADED:")
+                                .unwrap_or(&err_msg)
+                                .to_owned(),
+                        }
+                    }
+                    Some(Some(Err(_))) => {
+                        if let Some(reason) = provider
+                            .degraded_reason()
+                            .or_else(|| workspace_manager.degraded_reason())
+                        {
+                            CleanupStatus::FailedDegraded { reason }
+                        } else {
+                            CleanupStatus::Clean
+                        }
+                    }
+                    Some(None) => CleanupStatus::FailedDegraded {
+                        reason: "scorpiofs create outcome unavailable after abort".to_owned(),
+                    },
+                    None => {
+                        // `create_workspace` is still in flight (holding `provider.control_lock`):
+                        // set `aborted_by_cleanup` AND immediately persist the durable `"scorpiofs"`
+                        // dirty record directly via `workspace_manager` (which uses
+                        // `.worker_recovery.lock`, NEVER waiting on `control_lock`!) BEFORE
+                        // returning `FailedDegraded`, guaranteeing restart durability even if the
+                        // worker restarts while the remote POST is still blocked!
+                        aborted_by_cleanup.store(true, Ordering::Release);
+                        let ws_mgr = Arc::clone(workspace_manager);
+                        let id = attempt_id.clone();
+                        let persist_res = tokio::task::spawn_blocking(move || {
+                            ws_mgr.cleanup_attempt_for_executor(
+                                &id,
+                                false,
+                                Some("aborted_scorpio_create_in_flight"),
+                            )
+                        })
+                        .await;
+                        let detail = match persist_res {
+                            Ok(Err(err)) => format!(" ({err})"),
+                            Ok(Ok(())) => String::new(),
+                            Err(join_err) => format!(" (persist join error: {join_err})"),
+                        };
+                        CleanupStatus::FailedDegraded {
+                            reason: format!(
+                                "aborted while scorpiofs create_workspace for '{attempt_id}' was still in flight{detail}"
+                            ),
+                        }
+                    }
+                }
+            }
+            Some(AttemptCleanupState::Local {
+                workspace,
+                stop_and_clean_confirmed,
+                degrade_reason,
+            }) => {
+                let WorkspaceBackendRunnerInner::Local(ws_mgr) = &self.workspace_backend.inner
+                else {
+                    return CleanupStatus::FailedDegraded {
+                        reason: "workspace backend mismatch during local cleanup".to_owned(),
+                    };
+                };
+                let ws_mgr = Arc::clone(ws_mgr);
+                let attempt_id = workspace.attempt_id;
+                let reason_owned = degrade_reason.clone();
+                let res = tokio::task::spawn_blocking(move || {
+                    ws_mgr.cleanup_attempt_for_executor(
+                        &attempt_id,
+                        stop_and_clean_confirmed,
+                        reason_owned.as_deref(),
+                    )
+                })
+                .await;
+                match res {
+                    Ok(Ok(())) => CleanupStatus::Clean,
+                    Ok(Err(err)) => CleanupStatus::FailedDegraded {
+                        reason: err.to_string(),
+                    },
+                    Err(join_err) => CleanupStatus::FailedDegraded {
+                        reason: format!("workspace cleanup task failed: {join_err}"),
+                    },
+                }
+            }
+            Some(AttemptCleanupState::Scorpio {
+                workspace,
+                stop_and_clean_confirmed,
+                degrade_reason,
+            }) => {
+                let WorkspaceBackendRunnerInner::Scorpio { provider, .. } =
+                    &self.workspace_backend.inner
+                else {
+                    return CleanupStatus::FailedDegraded {
+                        reason: "workspace backend mismatch during scorpiofs cleanup".to_owned(),
+                    };
+                };
+                match provider
+                    .release_workspace(&workspace.workspace_id, stop_and_clean_confirmed)
+                    .await
+                {
+                    Ok(()) => CleanupStatus::Clean,
+                    Err(err) => {
+                        let reason = match degrade_reason {
+                            Some(exec_reason) => format!("{exec_reason}; {err}"),
+                            None => err.to_string(),
+                        };
+                        CleanupStatus::FailedDegraded { reason }
+                    }
+                }
             }
         }
     }

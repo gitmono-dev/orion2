@@ -305,6 +305,7 @@ run_step staging-server-build cargo build -p orion-server --bin orion-server
 export ORION_SERVER_BIN="${ROOT}/target/debug/orion-server"
 run_orion_support_test staging_worker
 run_orion_worker_test coordinator_lifecycle
+run_orion_worker_test fake_buck2_flow
 run_step local-restore-db-lifecycle "${SCRIPTS}/restore-db-lifecycle-smoke.sh"
 run_step local-restore-rto "${SCRIPTS}/restore-rto-smoke.py"
 

@@ -334,6 +334,10 @@ impl WorkspaceManager {
         &self.work_root
     }
 
+    pub fn backend(&self) -> WorkspaceBackend {
+        self.backend
+    }
+
     pub fn attempts_root(&self) -> PathBuf {
         self.work_root.join(ATTEMPTS_DIR_NAME)
     }
@@ -615,6 +619,24 @@ impl WorkspaceManager {
             attempt_id,
             agent_stop_and_clean_confirmed,
             "agent_stop_or_cleanup_unconfirmed",
+        )
+    }
+
+    /// Executor-aware cleanup entry point used by [`crate::coordinator::ExecutorTaskRunner`].
+    ///
+    /// Deletes `<work_root>/attempts/<attempt_id>` and `<work_root>/auth/<attempt_id>` ONLY when
+    /// `agent_stop_and_clean_confirmed == true`. When `false`, preserves the shared workspace,
+    /// records `.worker_dirty_workspaces.json` with the supplied reason, and degrades the manager.
+    pub fn cleanup_attempt_for_executor(
+        &self,
+        attempt_id: &str,
+        agent_stop_and_clean_confirmed: bool,
+        reason: Option<&str>,
+    ) -> Result<(), WorkspaceError> {
+        self.cleanup_attempt_with_reason(
+            attempt_id,
+            agent_stop_and_clean_confirmed,
+            reason.unwrap_or("agent_stop_or_cleanup_unconfirmed"),
         )
     }
 
