@@ -1,3 +1,4 @@
+pub mod artifacts;
 pub mod auth;
 pub mod config;
 pub mod coordinator;
@@ -7,6 +8,12 @@ pub mod tls;
 pub mod workspace;
 pub mod ws;
 
+pub use artifacts::{
+    ArtifactError, ArtifactUploadOutcome, ArtifactUploader, BUILD_SUMMARY_ARTIFACT_PATH,
+    BuildArtifactSummary, DEFAULT_ARTIFACT_NAMESPACE, DEFAULT_ARTIFACT_OBJECT_TYPE,
+    DEFAULT_ARTIFACT_UPLOAD_TIMEOUT_SECS, MAX_ARTIFACT_PAYLOAD_BYTES, MAX_ARTIFACT_RESPONSE_BYTES,
+    build_artifact_endpoint_url, validate_trusted_base_url,
+};
 pub use auth::{ActiveCredential, AuthError, CredentialProvider};
 pub use config::{ConfigError, ExecutorKind, WorkerConfig, WorkerLimits, WorkspaceBackend};
 pub use coordinator::{

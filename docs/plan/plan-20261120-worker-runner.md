@@ -1054,7 +1054,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 實作預設關閉（`ORION_WORKER_UPLOAD_ARTIFACTS=false`）的 `ArtifactUploader`（`src/artifacts.rs`），顯式啟用時於建置後上傳最小建置摘要 JSON 至受信任 `ORION_WORKER_MEGA2_BASE_URL` 的 Artifacts API，且任何失敗皆容錯不阻塞工作區清理。
 
@@ -1068,17 +1068,17 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (5 atomic predicates):**
 
-- [ ] `ORION_WORKER_UPLOAD_ARTIFACTS` 預設為 `false`，關閉時零出站 HTTP 請求。
-- [ ] 啟用時僅向受信任 `ORION_WORKER_MEGA2_BASE_URL` 發送 `batch` 與 `commit` 請求（禁 redirect、10s 逾時、payload `<= 1 MiB`）。
-- [ ] 認證 Bearer token 絕不出現在 `Debug`/`Error` 或結構化日誌中。
-- [ ] 遇 HTTP 5xx、4xx 或逾時一律記錄脫敏告警並正常返回，不中斷後續工作區清理。
-- [ ] 同卡測試 `tests/artifact_upload.rs` 覆蓋預設關閉、啟用成功、500／逾時容錯與 token 脫敏。
+- [x] `ORION_WORKER_UPLOAD_ARTIFACTS` 預設為 `false`，關閉時零出站 HTTP 請求。
+- [x] 啟用時僅向受信任 `ORION_WORKER_MEGA2_BASE_URL` 發送 `batch` 與 `commit` 請求（禁 redirect、10s 逾時、payload `<= 1 MiB`）。
+- [x] 認證 Bearer token 絕不出現在 `Debug`/`Error` 或結構化日誌中。
+- [x] 遇 HTTP 5xx、4xx 或逾時一律記錄脫敏告警並正常返回，不中斷後續工作區清理。
+- [x] 同卡測試 `tests/artifact_upload.rs` 覆蓋預設關閉、啟用成功、500／逾時容錯與 token 脫敏。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-worker --test artifact_upload`（`passed >= 4, failed = 0`）。
-- [ ] `cargo test -p orion-worker --lib artifacts`（`passed >= 2, failed = 0`）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test -p orion-worker --test artifact_upload`（`passed >= 4, failed = 0`）。
+- [x] `cargo test -p orion-worker --lib artifacts`（`passed >= 2, failed = 0`）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3684,6 +3684,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 03:55:16 UTC | WK-06 | `cargo test -p orion-worker --test scorpio_workspace view_id_and_http_guards -- --exact` (1 passed); `cargo test -p orion-worker --test scorpio_workspace` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `ScorpioWorkspaceProvider` 核心（`derive_mst2_view_id` 精確計算 `sha256("mega.mst2.namespaceview\0" \|\| commit_sha)`、`source=None` 回 `missing_source_ref`、禁 redirect、零變更重試、4 MiB 流式響應上限、60s 逾時、獨佔 `control_lock` 固定 `{"kind":"view","view_id":...}` 建立與掛載路徑驗證，以及 `500 SNAPSHOT_ERROR` 差集清理新增 `Failed` 條目） |
 | 2026-11-23 04:08:16 UTC | WK-16 | `cargo test -p orion-worker --test scorpio_reconcile ambiguous_create_bounds_blocked_list_and_degrades -- --exact` (1 passed); `cargo test -p orion-worker --test scorpio_reconcile concurrent_calls_serialize_without_destroying_live_workspace -- --exact` (1 passed); `cargo test -p orion-worker --test scorpio_reconcile` (8 passed, 0 failed); `cargo test -p orion-worker --test scorpio_workspace` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `ScorpioWorkspaceProvider` 獨佔互斥序列化、`destroy_workspace`/`release_workspace(_, false)` 強制持久化 `.worker_dirty_workspaces.json` 並跨重啟保留、`POST /v3/workspaces` 模糊結果（逾時／EOF／2xx 斷流或超限）單一 `reconcile_deadline`（預設 30s）約束盡力清理並一律轉 `Degraded`、失敗清理孤兒轉 `Degraded`，以及 `reconcile_startup` 檢查髒標記、API 全清與 `<scorpio_store_root>/workspaces-v3/` 磁碟殘留（非 `NotFound` stat 錯亦轉 `Degraded`）／`statfs` `0x65735546`／`ENOTCONN` 偵測 |
 | 2026-11-23 04:43:55 UTC | WK-07 | `cargo test -p orion-worker --lib libra` (3 passed, 0 failed); `cargo test -p orion-worker --test libra_fetch` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成可選 `LibraFetcher` 與 `CancellationToken`（受信任 `ORION_WORKER_MEGA2_BASE_URL`＋`repo_path` 嚴格組合、`source=None` 回 `missing_source_ref`、參數陣列、`env_clear()` 最小白名單＋`LIBRA_NO_HOOKS=1`、私有 `<work_root>/auth/<attempt_id>` 隔離與 RAII `Drop` 用畢即刪、非同步 `<= 16 KiB` token 讀檔＋stdin `auth login --with-token`＋token 脫敏、兩段 `fetch --depth 1`→`rev-parse --verify`→完整 `fetch`→`switch --detach` 驗 `HEAD == commit_sha`、`commit_not_found` 及全程含讀檔／輸出排空之 120s 單一總逾時與進程組終止） |
+| 2026-11-23 05:01:30 UTC | WK-17 | `cargo test -p orion-worker --lib artifacts` (3 passed, 0 failed); `cargo test -p orion-worker --test artifact_upload` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成可選 `ArtifactUploader` 與 `upload_then_cleanup`（預設 `ORION_WORKER_UPLOAD_ARTIFACTS=false` 零出站請求與零讀檔；啟用時嚴限根路徑受信任 `ORION_WORKER_MEGA2_BASE_URL` 執行 `POST /api/v1/repos/{encoded_repo}/artifacts/batch` → 同源 `PUT .../objects/{oid}` → `POST .../commit` 並驗 `status == "ok"` 且零 `missing_objects`，禁 redirect、零重試、10s 總逾時、payload 與響應皆 `<= 1 MiB`；Bearer token 與檔徑於 `Debug`/`Error`/`ArtifactUploadOutcome` 及 `tracing` 全部欄位全面脫敏；HTTP 5xx/4xx/3xx/跨源 href/`missing_objects`/逾時/超限均記錄脫敏告警並正常返回不阻塞工作區清理） |
 
 ## 完成判據
 
