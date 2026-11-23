@@ -38,6 +38,7 @@ pub struct AppState {
     logs: Option<Arc<AppLogService>>,
     shutdown: crate::Shutdown,
     startup_readiness: Arc<std::sync::atomic::AtomicU8>,
+    allow_container_bridge: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +77,7 @@ impl AppState {
             logs: None,
             shutdown: crate::Shutdown::new(crate::ServerConfig::SHUTDOWN_TIMEOUT_DEFAULT),
             startup_readiness: Arc::new(std::sync::atomic::AtomicU8::new(0)),
+            allow_container_bridge: false,
         })
     }
 
@@ -90,6 +92,7 @@ impl AppState {
         (state.http_jwt_policy, state.runner_jwt_policy) = config.jwt_policies();
         state.jwt_key_ring = config.jwt_key_ring();
         state.shutdown = crate::Shutdown::new(config.shutdown_timeout());
+        state.allow_container_bridge = config.allow_container_bridge();
         Ok(state)
     }
 
@@ -292,11 +295,24 @@ impl IntoResponse for ApiError {
     }
 }
 
+fn ready_peer_allowed(ip: std::net::IpAddr, allow_container_bridge: bool) -> bool {
+    if ip.is_loopback() {
+        return true;
+    }
+    if allow_container_bridge {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_private(),
+            std::net::IpAddr::V6(_) => false,
+        };
+    }
+    false
+}
+
 async fn ready(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
 ) -> Response {
-    if !peer.ip().is_loopback() {
+    if !ready_peer_allowed(peer.ip(), state.allow_container_bridge) {
         return StatusCode::NOT_FOUND.into_response();
     }
     if !state.startup_is_ready() {
@@ -659,5 +675,31 @@ mod tests {
             .validate()
             .expect_err("invalid repo_path must fail validation");
         assert_eq!(err.code(), ErrorEnvelope::INVALID_REQUEST);
+    }
+
+    #[test]
+    fn ready_peer_policy_requires_opt_in_for_bridge_private_ipv4() {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+        let loopback_v4 = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let loopback_v6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        let bridge_v4 = IpAddr::V4(Ipv4Addr::new(172, 18, 0, 1));
+        let link_local_v4 = IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254));
+        let public_v4 = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+        let non_loopback_v6 = IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1));
+
+        assert!(ready_peer_allowed(loopback_v4, false));
+        assert!(ready_peer_allowed(loopback_v6, false));
+        assert!(!ready_peer_allowed(bridge_v4, false));
+        assert!(!ready_peer_allowed(link_local_v4, false));
+        assert!(!ready_peer_allowed(public_v4, false));
+        assert!(!ready_peer_allowed(non_loopback_v6, false));
+
+        assert!(ready_peer_allowed(loopback_v4, true));
+        assert!(ready_peer_allowed(loopback_v6, true));
+        assert!(ready_peer_allowed(bridge_v4, true));
+        assert!(!ready_peer_allowed(link_local_v4, true));
+        assert!(!ready_peer_allowed(public_v4, true));
+        assert!(!ready_peer_allowed(non_loopback_v6, true));
     }
 }
