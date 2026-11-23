@@ -2237,6 +2237,30 @@ impl Buck2Agent {
                 err_task.abort();
                 let _ = out_task.await;
                 let _ = err_task.await;
+                // Buck2 local actions may spawn in a new session/PGID (`setsid`/`setpgid`) with
+                // CWD inside the workspace mountpoint. Reap/kill any same-UID process still
+                // holding `request.cwd` open so FUSE unmounts (`scorpiofs /destroy`) and attempt
+                // directory removals never race escaped action grandchildren.
+                if let Err(reason) = terminate_escaped_cwd_processes(
+                    &request.cwd,
+                    self.spawner.pid(),
+                    self.config.cancel_total_timeout,
+                )
+                .await
+                {
+                    self.degrade_and_emit_failure(
+                        &request.exec_id,
+                        &format!(
+                            "escaped action process cleanup failed for {}: {reason}",
+                            request.cwd.display()
+                        ),
+                        preserved_paths,
+                        None,
+                        &tx,
+                    )
+                    .await;
+                    return;
+                }
                 (code, true)
             }
             Err(reason) => {
@@ -4215,6 +4239,107 @@ pub async fn confirm_pgid_stopped(
         }
 
         sleep(remaining.min(Duration::from_millis(10))).await;
+    }
+}
+
+/// Terminates and reaps any same-UID process (excluding self and the pre-lock spawner) whose
+/// `/proc/<pid>/cwd` resides at or underneath `cwd`.
+///
+/// Buck2 spawns local build actions (`ctx.actions.run`) in fresh process groups/sessions. After
+/// `-pgid` reaches `ESRCH`, an action grandchild that escaped into a separate PGID can still hold
+/// the `scorpiofs` FUSE mountpoint or `/attempts/<id>` directory open as its CWD. This helper
+/// kills and reaps such escaped processes and fails closed if any remain after `timeout`.
+async fn terminate_escaped_cwd_processes(
+    cwd: &Path,
+    spawner_pid: i32,
+    timeout: Duration,
+) -> Result<(), String> {
+    let canon_cwd = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let self_pid = std::process::id() as i32;
+    // SAFETY: `geteuid()` is always safe to call.
+    let my_uid = unsafe { libc::geteuid() };
+    let deadline = Instant::now() + timeout.max(Duration::from_millis(200));
+
+    loop {
+        // Reap any reparented zombies first (`PR_SET_CHILD_SUBREAPER`).
+        loop {
+            let mut status = 0 as libc::c_int;
+            // SAFETY: non-blocking waitpid(-1, ..., WNOHANG) reaps exited children without blocking.
+            let waited = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+            if waited <= 0 {
+                break;
+            }
+        }
+
+        let mut remaining_pids = Vec::new();
+        if let Ok(entries) = fs::read_dir("/proc") {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(name_str) = name.to_str() else {
+                    continue;
+                };
+                let Ok(pid) = name_str.parse::<i32>() else {
+                    continue;
+                };
+                if pid <= 1 || pid == self_pid || pid == spawner_pid {
+                    continue;
+                }
+                let proc_dir = entry.path();
+                let Ok(proc_cwd) = fs::read_link(proc_dir.join("cwd")) else {
+                    continue;
+                };
+                if !proc_cwd.starts_with(&canon_cwd) {
+                    continue;
+                }
+                // Verify same effective UID before signalling.
+                let Ok(status_text) = fs::read_to_string(proc_dir.join("status")) else {
+                    continue;
+                };
+                let uid_matches = status_text.lines().any(|line| {
+                    if let Some(rest) = line.strip_prefix("Uid:") {
+                        rest.split_whitespace()
+                            .nth(1)
+                            .and_then(|v| v.parse::<u32>().ok())
+                            == Some(my_uid)
+                    } else {
+                        false
+                    }
+                });
+                if !uid_matches {
+                    continue;
+                }
+                // Skip zombie processes (they will be reaped on the next waitpid pass).
+                let is_zombie = status_text.lines().any(|line| {
+                    line.strip_prefix("State:")
+                        .map(|s| s.trim_start().starts_with('Z'))
+                        .unwrap_or(false)
+                });
+                if is_zombie {
+                    remaining_pids.push(pid);
+                    continue;
+                }
+                // SAFETY: `pid > 1`, same UID, and `/proc/<pid>/cwd` is inside this attempt's CWD.
+                unsafe {
+                    let _ = libc::kill(pid, libc::SIGKILL);
+                    let _ = libc::kill(pid, libc::SIGCONT);
+                }
+                remaining_pids.push(pid);
+            }
+        }
+
+        if remaining_pids.is_empty() {
+            return Ok(());
+        }
+
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "timed out waiting for escaped action process(es) holding {} to exit: {:?}",
+                canon_cwd.display(),
+                remaining_pids
+            ));
+        }
+
+        sleep(Duration::from_millis(15)).await;
     }
 }
 
