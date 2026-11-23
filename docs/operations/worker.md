@@ -388,20 +388,41 @@ RUN_ID="debug-local-1" bash scripts/deploy/fullstack-debug.sh up
 # networks, shared scorpio-store directory, and runtime state directory)
 RUN_ID="debug-local-1" bash scripts/deploy/fullstack-debug.sh down
 
-# Run the automated 6-service health smoke test with automatic trap teardown
-RUN_ID="wk25-health" bash scripts/deploy/fullstack-debug.sh smoke
+# Run the automated 6-service health + mega2 push + real //smoke:ok e2e smoke
+# test with automatic trap teardown
+RUN_ID="wk26-e2e" bash scripts/deploy/fullstack-debug.sh smoke
 ```
 
-- **`smoke` 6-service health probes & automatic cleanup**: `smoke` launches the
-  isolated stack via `up`, binds an `EXIT`/`INT`/`TERM` trap that invokes
-  `RUN_ID="${RUN_ID}" bash scripts/deploy/fullstack-debug.sh down` on both
-  success and failure, and asserts HTTP `200` on all six core health endpoints:
-  1. `mega2`: `GET http://127.0.0.1:9000/api/v2/snapshots/capabilities`
-  2. `megaui`: `GET http://127.0.0.1:7001/api/health`
-  3. `megaui-collab`: `GET http://127.0.0.1:7002/health`
-  4. `orion-server`: `GET http://127.0.0.1:8080/v1/ready`
-  5. `scorpiofs`: `GET http://127.0.0.1:2725/health`
-  6. `buck2` (internal bridge network): `GET http://buck2:2730/health`
+- **`smoke` 6-service health probes, live `mega2` push & end-to-end build**:
+  `smoke` atomically reserves daemon lock network `orion2-${RUN_ID}__smoke_lock`,
+  launches the isolated stack via `up`, binds an `EXIT`/`INT`/`TERM` trap that
+  invokes `RUN_ID="${RUN_ID}" bash scripts/deploy/fullstack-debug.sh down` on
+  both success and failure, and then executes two verification stages:
+  1. **Six core service health endpoints (direct HTTP `200`, no redirects)**:
+     - `mega2`: `GET http://127.0.0.1:9000/api/v2/snapshots/capabilities`
+     - `megaui`: `GET http://127.0.0.1:7001/api/health`
+     - `megaui-collab`: `GET http://127.0.0.1:7002/health`
+     - `orion-server`: `GET http://127.0.0.1:8080/v1/ready`
+     - `scorpiofs`: `GET http://127.0.0.1:2725/health`
+     - `buck2` (internal bridge network): `GET http://buck2:2730/health`
+  2. **Live `mega2` -> `scorpiofs` (MST/2) -> `orion-server` -> `orion-worker` -> `buck2` end-to-end build**:
+     - Clones `http://127.0.0.1:9000/project`, commits and pushes
+       `crates/orion-worker/tests/fixtures/minimal_buck2/` to `refs/heads/main`,
+       and captures the resulting 40- or 64-char lowercase hex monorepo root
+       `commit_sha` (`git ls-remote http://127.0.0.1:9000/ refs/heads/main`)
+       whose `sha256("mega.mst2.namespaceview\0" || commit_sha)` matches
+       `mega2`'s MST/2 `namespace_view_id` for `scope="/project"`.
+     - Dynamically issues short-lived scoped HTTP JWTs (`task.write`,
+       `task.read`, `log.read`) via `scripts/deploy/issue-token.py` into `0600`
+       files under `.tmp/test-infra/fullstack-debug/${RUN_ID}/tokens/`.
+     - Submits `POST /v1/tasks` with `source = { repo_path: "/project", commit_sha }`
+       and `targets = ["//smoke:ok"]`, asserts `status=succeeded`, verifies a
+       non-empty completed SSE stream on `GET /v1/attempts/{attempt_id}/logs`,
+       and asserts `GET http://127.0.0.1:2725/v3/workspaces` returns `[]`
+       before automatic `trap` teardown.
+     - Expected final line:
+       `OK: fullstack-debug.sh smoke 6-service health and mega2->scorpiofs->orion->buck2 e2e build passed (RUN_ID=...)`
+       followed by `OK: fullstack-debug teardown complete (project=orion2-...)`.
 
 - **Fresh-shell and partial-startup cleanup**: `down` reads
   `.tmp/test-infra/fullstack-debug/${RUN_ID}/runtime.env` (or generates a
