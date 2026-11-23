@@ -1,0 +1,442 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PYTHONDONTWRITEBYTECODE=1
+
+SCRIPT_PATH="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/$(basename -- "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(dirname -- "${SCRIPT_PATH}")"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
+COMPOSE_FILE="${REPO_ROOT}/deploy/compose.fullstack-debug.yaml"
+CLEANUP_HELPER_IMAGE="postgres:15-alpine@sha256:fe0737ba566a2c5b2a28f34433c0a423261900ec17b9bf7ad115e1aae7e57f1b"
+
+usage() {
+  cat >&2 <<'EOF'
+Usage:
+  RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh up
+  RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh down
+EOF
+}
+
+if [[ $# -lt 1 ]]; then
+  usage
+  exit 2
+fi
+
+SUBCMD="$1"
+shift
+
+case "${SUBCMD}" in
+  -h|--help)
+    usage
+    exit 0
+    ;;
+  up|down)
+    if [[ $# -gt 0 ]]; then
+      echo "ERROR: unexpected argument for '${SUBCMD}': $1" >&2
+      usage
+      exit 2
+    fi
+    ;;
+  *)
+    echo "ERROR: unknown subcommand '${SUBCMD}'" >&2
+    usage
+    exit 2
+    ;;
+esac
+
+# Validate RUN_ID before touching anything
+if [[ -z "${RUN_ID:-}" ]]; then
+  echo "ERROR: RUN_ID is required (format: ^[a-z0-9][a-z0-9-]{0,48}$)" >&2
+  exit 1
+fi
+if [[ ! "${RUN_ID}" =~ ^[a-z0-9][a-z0-9-]{0,48}$ ]]; then
+  echo "ERROR: invalid RUN_ID '${RUN_ID}' (must match ^[a-z0-9][a-z0-9-]{0,48}$)" >&2
+  exit 1
+fi
+
+PROJECT_NAME="orion2-${RUN_ID}"
+STATE_DIR="${REPO_ROOT}/.tmp/test-infra/fullstack-debug/${RUN_ID}"
+SECRET_DIR="${STATE_DIR}/secrets"
+RUNTIME_ENV="${STATE_DIR}/runtime.env"
+STORE_META_FILE="${STATE_DIR}/store-dir.path"
+
+check_dep_02() {
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "BLOCKED: DEP-02 (docker CLI not found)" >&2
+    exit 2
+  fi
+  if ! docker info >/dev/null 2>&1; then
+    echo "BLOCKED: DEP-02 (docker daemon is not reachable)" >&2
+    exit 2
+  fi
+  if ! docker compose version >/dev/null 2>&1; then
+    echo "BLOCKED: DEP-02 (docker compose v2 plugin not available)" >&2
+    exit 2
+  fi
+  for cmd in python3 findmnt realpath; do
+    if ! command -v "${cmd}" >/dev/null 2>&1; then
+      echo "BLOCKED: DEP-02 (required host tool missing: ${cmd})" >&2
+      exit 2
+    fi
+  done
+}
+
+check_dep_wk_04() {
+  local store_dir="$1"
+  if [[ ! -c /dev/fuse ]]; then
+    echo "BLOCKED: DEP-WK-04 (/dev/fuse character device not available)" >&2
+    exit 2
+  fi
+  if [[ ! -r /dev/fuse || ! -w /dev/fuse ]]; then
+    echo "BLOCKED: DEP-WK-04 (/dev/fuse is not readable/writable by current user)" >&2
+    exit 2
+  fi
+  if [[ ! -f "${REPO_ROOT}/../scorpiofs/Dockerfile" ]]; then
+    echo "BLOCKED: DEP-WK-04 (missing sibling ../scorpiofs/Dockerfile)" >&2
+    exit 2
+  fi
+  if [[ ! -f "${REPO_ROOT}/../libra/Cargo.toml" ]]; then
+    echo "BLOCKED: DEP-WK-04 (missing sibling ../libra/Cargo.toml)" >&2
+    exit 2
+  fi
+
+  local check_parent="${store_dir}"
+  while [[ ! -e "${check_parent}" ]]; do
+    local next_parent
+    next_parent="$(dirname -- "${check_parent}")"
+    if [[ "${next_parent}" == "${check_parent}" ]]; then
+      break
+    fi
+    check_parent="${next_parent}"
+  done
+
+  local canon_store
+  canon_store="$(realpath -m -- "${store_dir}")"
+  if [[ "${canon_store}" == "/var/lib/docker/volumes" || "${canon_store}" == /var/lib/docker/volumes/* ]]; then
+    echo "BLOCKED: DEP-WK-04 (SCORPIO_HOST_STORE_DIR must not reside under /var/lib/docker/volumes: ${canon_store})" >&2
+    exit 2
+  fi
+
+  local propagation
+  propagation="$(findmnt -no PROPAGATION -T "${check_parent}" 2>/dev/null || true)"
+  if [[ ! ",${propagation}," =~ (^|[,[:space:]])shared([,[:space:]]|$) ]]; then
+    echo "BLOCKED: DEP-WK-04 (parent mount of ${store_dir} does not have shared propagation; got '${propagation}')" >&2
+    exit 2
+  fi
+}
+
+check_dep_wk_05() {
+  if [[ ! -f "${REPO_ROOT}/../mega2/Dockerfile" ]]; then
+    echo "BLOCKED: DEP-WK-05 (missing sibling ../mega2/Dockerfile)" >&2
+    exit 2
+  fi
+  if [[ ! -f "${REPO_ROOT}/../megaui/apps/web/Dockerfile" ]]; then
+    echo "BLOCKED: DEP-WK-05 (missing sibling ../megaui/apps/web/Dockerfile)" >&2
+    exit 2
+  fi
+  if [[ ! -f "${REPO_ROOT}/../megaui/apps/collab-server/Dockerfile" ]]; then
+    echo "BLOCKED: DEP-WK-05 (missing sibling ../megaui/apps/collab-server/Dockerfile)" >&2
+    exit 2
+  fi
+}
+
+run_compose() {
+  local env_file="$1"
+  shift
+  local -a env_args=("PATH=${PATH}" "HOME=${HOME:-/root}")
+  local var
+  for var in DOCKER_HOST DOCKER_CONFIG DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH XDG_RUNTIME_DIR; do
+    if [[ -n "${!var:-}" ]]; then
+      env_args+=("${var}=${!var}")
+    fi
+  done
+  env -i "${env_args[@]}" docker compose -p "${PROJECT_NAME}" --env-file "${env_file}" -f "${COMPOSE_FILE}" "$@"
+}
+
+remove_dir_root_safe() {
+  local target_dir="$1"
+  if [[ -z "${target_dir}" || ! -e "${target_dir}" ]]; then
+    return 0
+  fi
+  rm -rf -- "${target_dir}" 2>/dev/null || true
+  if [[ -e "${target_dir}" ]]; then
+    local canon_target=""
+    canon_target="$(realpath -- "${target_dir}" 2>/dev/null || true)"
+    if [[ -n "${canon_target}" && "${canon_target}" != "/" ]]; then
+      docker run --rm --network none --user 0:0 \
+        -v "${canon_target}:/cleanup-target" \
+        --entrypoint /bin/sh \
+        "${CLEANUP_HELPER_IMAGE}" \
+        -c 'rm -rf /cleanup-target/* /cleanup-target/.[!.]* /cleanup-target/..?*' >/dev/null 2>&1 || true
+    fi
+    rm -rf -- "${target_dir}" || true
+  fi
+  [[ ! -e "${target_dir}" ]]
+}
+
+cmd_up() {
+  check_dep_02
+
+  local store_dir
+  if [[ -n "${SCORPIO_HOST_STORE_DIR:-}" ]]; then
+    store_dir="${SCORPIO_HOST_STORE_DIR%/}/orion2-${RUN_ID}"
+  else
+    store_dir="${STATE_DIR}/scorpio-store"
+  fi
+
+  check_dep_wk_04 "${store_dir}"
+  check_dep_wk_05
+
+  # Refuse to clobber an existing project or state directory for the same RUN_ID
+  local existing_containers existing_volumes existing_networks
+  existing_containers="$(docker ps -aq --filter "label=com.docker.compose.project=${PROJECT_NAME}")"
+  existing_volumes="$(docker volume ls -q --filter "label=com.docker.compose.project=${PROJECT_NAME}")"
+  existing_networks="$(docker network ls -q --filter "label=com.docker.compose.project=${PROJECT_NAME}")"
+  if [[ -n "${existing_containers}" || -n "${existing_volumes}" || -n "${existing_networks}" ]]; then
+    echo "ERROR: Compose project '${PROJECT_NAME}' already has existing Docker resources; run down first or use a fresh RUN_ID" >&2
+    exit 1
+  fi
+
+  local state_parent
+  state_parent="$(dirname -- "${STATE_DIR}")"
+  mkdir -p -- "${state_parent}"
+  if ! (umask 077 && mkdir -m 0700 -- "${STATE_DIR}"); then
+    echo "ERROR: state directory '${STATE_DIR}' already exists; run down first or use a fresh RUN_ID" >&2
+    exit 1
+  fi
+
+  local store_parent
+  store_parent="$(dirname -- "${store_dir}")"
+  mkdir -p -- "${store_parent}"
+  if ! mkdir -m 0755 -- "${store_dir}"; then
+    rm -rf -- "${STATE_DIR}" || true
+    echo "ERROR: store directory '${store_dir}' already exists; refusing to clobber" >&2
+    exit 1
+  fi
+
+  (umask 077 && mkdir -m 0700 -- "${SECRET_DIR}")
+  chmod 700 "${STATE_DIR}" "${SECRET_DIR}"
+  chmod 755 "${store_dir}"
+
+  local canon_store_dir
+  canon_store_dir="$(realpath -- "${store_dir}")"
+  (umask 077 && printf '%s\n' "${canon_store_dir}" >"${STORE_META_FILE}")
+  chmod 600 "${STORE_META_FILE}"
+
+  local megaui_port="${MEGAUI_HOST_PORT:-7001}"
+  local collab_port="${MEGAUI_COLLAB_HOST_PORT:-7002}"
+  local orion_port="${ORION_SERVER_HOST_PORT:-8080}"
+  local mega2_port="${MEGA2_HOST_PORT:-9000}"
+  local scorpio_port="${SCORPIO_HOST_PORT:-2725}"
+  local worker_backend="${ORION_WORKER_WORKSPACE_BACKEND:-scorpiofs}"
+
+  python3 - "${SECRET_DIR}" "${RUNTIME_ENV}" "${canon_store_dir}" "${RUN_ID}" \
+    "${megaui_port}" "${collab_port}" "${orion_port}" "${mega2_port}" "${scorpio_port}" "${worker_backend}" <<'PY'
+import os
+import secrets
+import sys
+import uuid
+from pathlib import Path
+
+secret_dir = Path(sys.argv[1]).resolve()
+runtime_env = Path(sys.argv[2])
+store_dir = Path(sys.argv[3]).resolve()
+run_id = sys.argv[4]
+megaui_port = sys.argv[5]
+collab_port = sys.argv[6]
+orion_port = sys.argv[7]
+mega2_port = sys.argv[8]
+scorpio_port = sys.argv[9]
+worker_backend = sys.argv[10]
+
+# URI-safe hex-only credentials
+mega2_pg_pass = secrets.token_hex(24)
+mega2_s3_ak = "m2ak" + secrets.token_hex(8)
+mega2_s3_sk = secrets.token_hex(24)
+megaui_auth_secret = secrets.token_hex(32)
+megaui_collab_token = secrets.token_hex(24)
+megaui_mail_bearer = secrets.token_hex(24)
+
+orion_pg_pass = secrets.token_hex(24)
+orion_s3_admin_ak = "oadm" + secrets.token_hex(8)
+orion_s3_admin_sk = secrets.token_hex(24)
+orion_s3_srv_ak = "osrv" + secrets.token_hex(8)
+orion_s3_srv_sk = secrets.token_hex(24)
+orion_jwt_secret = secrets.token_hex(32)
+
+
+def write_secret(path: Path, value: str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(value + "\n")
+    os.chmod(path, 0o600)
+
+
+write_secret(secret_dir / "orion_database_url", f"postgres://orion2:{orion_pg_pass}@orion-postgres:5432/orion2")
+write_secret(secret_dir / "orion_jwt_hmac_secret", orion_jwt_secret)
+write_secret(secret_dir / "orion_s3_admin_access_key", orion_s3_admin_ak)
+write_secret(secret_dir / "orion_s3_admin_secret_key", orion_s3_admin_sk)
+write_secret(secret_dir / "orion_s3_access_key_id", orion_s3_srv_ak)
+write_secret(secret_dir / "orion_s3_secret_access_key", orion_s3_srv_sk)
+
+env_lines = [
+    f"ORION_SECRET_DIR={secret_dir}",
+    f"SCORPIO_HOST_STORE_DIR={store_dir}",
+    f"MEGA2_PG_USER=mega2",
+    f"MEGA2_PG_DB=mega2",
+    f"MEGA2_PG_PASSWORD={mega2_pg_pass}",
+    f"MEGA2_S3_BUCKET=mega2",
+    f"MEGA2_S3_ACCESS_KEY={mega2_s3_ak}",
+    f"MEGA2_S3_SECRET_KEY={mega2_s3_sk}",
+    f"MEGA2_MST2_INSTANCE_UUID={uuid.uuid4()}",
+    f"MEGAUI_PG_DB=megaui",
+    f"MEGAUI_AUTH_SECRET={megaui_auth_secret}",
+    f"MEGAUI_COLLAB_TOKEN={megaui_collab_token}",
+    f"MEGAUI_MAIL_BEARER={megaui_mail_bearer}",
+    f"ORION_PG_USER=orion2",
+    f"ORION_PG_DB=orion2",
+    f"ORION_PG_PASSWORD={orion_pg_pass}",
+    f"ORION_S3_BUCKET=orion2",
+    f"ORION_S3_ACCESS_KEY={orion_s3_admin_ak}",
+    f"ORION_S3_SECRET_KEY={orion_s3_admin_sk}",
+    f"ORION_LOCK_KEY=orion2-{run_id}",
+    f"ORION_JWT_ISSUER=https://orion2.internal/issuer",
+    f"ORION_JWT_AUDIENCE=orion.v1.server",
+    f"ORION_JWT_CURRENT_KEY_ID=orion2-current",
+    f"ORION_WORKER_ID=worker-{run_id}",
+    f"ORION_WORKER_ENVIRONMENT_ID=env-fullstack-1",
+    f"ORION_WORKER_HOSTNAME=orion-worker",
+    f"ORION_WORKER_WORKSPACE_BACKEND={worker_backend}",
+    f"MEGAUI_HOST_PORT={megaui_port}",
+    f"MEGAUI_COLLAB_HOST_PORT={collab_port}",
+    f"ORION_SERVER_HOST_PORT={orion_port}",
+    f"MEGA2_HOST_PORT={mega2_port}",
+    f"SCORPIO_HOST_PORT={scorpio_port}",
+]
+fd = os.open(runtime_env, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    f.write("\n".join(env_lines) + "\n")
+os.chmod(runtime_env, 0o600)
+PY
+
+  if [[ "${FULLSTACK_TEST_FAIL_AFTER_DATA_SERVICES:-0}" == "1" ]]; then
+    echo "[fullstack-debug] starting data-plane services only for partial-up hook (project=${PROJECT_NAME})"
+    run_compose "${RUNTIME_ENV}" up -d --wait mega2-postgres mega2-redis mega2-rustfs orion-postgres orion-rustfs
+    (umask 077 && printf 'partial-up-simulated run_id=%s\n' "${RUN_ID}" >"${STATE_DIR}/partial-up.marker")
+    echo "PARTIAL_UP_SIMULATED"
+    exit 42
+  fi
+
+  echo "[fullstack-debug] starting full-stack debug topology (project=${PROJECT_NAME}, backend=${worker_backend})"
+  run_compose "${RUNTIME_ENV}" up -d --build --wait
+
+  cat <<EOF
+[fullstack-debug] stack is ready (project=${PROJECT_NAME}):
+  MegaUI Web:       http://127.0.0.1:${megaui_port}
+  MegaUI Collab:    http://127.0.0.1:${collab_port}/health
+  Orion2 Server:    http://127.0.0.1:${orion_port}/v1/ready
+  Mega2 (MST/2):    http://127.0.0.1:${mega2_port}/api/v2/snapshots/capabilities
+  ScorpioFS:        http://127.0.0.1:${scorpio_port}/health
+To tear down from any shell:
+  RUN_ID=${RUN_ID} bash scripts/deploy/fullstack-debug.sh down
+EOF
+}
+
+TEMP_PLACEHOLDER_ENV=""
+
+cleanup_placeholder() {
+  if [[ -n "${TEMP_PLACEHOLDER_ENV:-}" && -f "${TEMP_PLACEHOLDER_ENV}" ]]; then
+    rm -f -- "${TEMP_PLACEHOLDER_ENV}" || true
+  fi
+}
+
+cmd_down() {
+  check_dep_02
+
+  local env_file=""
+  TEMP_PLACEHOLDER_ENV=""
+  trap cleanup_placeholder EXIT
+
+  local recorded_store_dir=""
+  if [[ -f "${STORE_META_FILE}" ]]; then
+    recorded_store_dir="$(head -n 1 -- "${STORE_META_FILE}" 2>/dev/null || true)"
+  fi
+
+  if [[ -f "${RUNTIME_ENV}" ]]; then
+    env_file="${RUNTIME_ENV}"
+    if [[ -z "${recorded_store_dir}" ]]; then
+      recorded_store_dir="$(sed -n 's/^SCORPIO_HOST_STORE_DIR=//p' "${RUNTIME_ENV}" | head -n 1 || true)"
+    fi
+  else
+    TEMP_PLACEHOLDER_ENV="$(mktemp)"
+    chmod 600 "${TEMP_PLACEHOLDER_ENV}"
+    cat >"${TEMP_PLACEHOLDER_ENV}" <<'EOF'
+ORION_SECRET_DIR=/tmp/orion2-down-placeholder-secrets
+SCORPIO_HOST_STORE_DIR=/tmp/orion2-down-placeholder-store
+MEGA2_PG_PASSWORD=placeholder-not-used-on-down
+MEGA2_S3_ACCESS_KEY=placeholder-not-used-on-down
+MEGA2_S3_SECRET_KEY=placeholder-not-used-on-down
+MEGAUI_AUTH_SECRET=placeholder-not-used-on-down-32bytes
+MEGAUI_COLLAB_TOKEN=placeholder-not-used-on-down
+MEGAUI_MAIL_BEARER=placeholder-not-used-on-down
+ORION_PG_PASSWORD=placeholder-not-used-on-down
+ORION_S3_ACCESS_KEY=placeholder-not-used-on-down
+ORION_S3_SECRET_KEY=placeholder-not-used-on-down
+EOF
+    env_file="${TEMP_PLACEHOLDER_ENV}"
+  fi
+
+  local rc=0
+  set +e
+  run_compose "${env_file}" down -v --remove-orphans
+  local down_rc=$?
+  if [[ "${down_rc}" -ne 0 ]]; then
+    echo "ERROR: docker compose down -v failed (rc=${down_rc}) for ${PROJECT_NAME}" >&2
+    rc=1
+  fi
+
+  local rem_containers="" rem_volumes="" rem_networks=""
+  local c_rc=0 v_rc=0 n_rc=0
+  rem_containers="$(docker ps -aq --filter "label=com.docker.compose.project=${PROJECT_NAME}")"
+  c_rc=$?
+  rem_volumes="$(docker volume ls -q --filter "label=com.docker.compose.project=${PROJECT_NAME}")"
+  v_rc=$?
+  rem_networks="$(docker network ls -q --filter "label=com.docker.compose.project=${PROJECT_NAME}")"
+  n_rc=$?
+  set -e
+
+  if [[ "${c_rc}" -ne 0 || "${v_rc}" -ne 0 || "${n_rc}" -ne 0 ]]; then
+    echo "ERROR: failed to verify Docker cleanup for ${PROJECT_NAME} (ps_rc=${c_rc} vol_rc=${v_rc} net_rc=${n_rc}); preserving ${STATE_DIR}" >&2
+    exit 1
+  fi
+  if [[ -n "${rem_containers}" || -n "${rem_volumes}" || -n "${rem_networks}" ]]; then
+    echo "ERROR: residual Docker resources remain for ${PROJECT_NAME} (containers='${rem_containers}' volumes='${rem_volumes}' networks='${rem_networks}'); preserving ${STATE_DIR}" >&2
+    exit 1
+  fi
+
+  local store_cleaned=1
+  if [[ -n "${recorded_store_dir}" && -e "${recorded_store_dir}" ]]; then
+    if ! remove_dir_root_safe "${recorded_store_dir}"; then
+      echo "ERROR: failed to remove shared store directory '${recorded_store_dir}'; preserving ${STATE_DIR} for retry" >&2
+      store_cleaned=0
+      rc=1
+    fi
+  fi
+
+  if [[ "${store_cleaned}" -eq 1 && -e "${STATE_DIR}" ]]; then
+    if ! remove_dir_root_safe "${STATE_DIR}"; then
+      echo "ERROR: failed to remove state directory '${STATE_DIR}'" >&2
+      rc=1
+    fi
+  fi
+
+  if [[ "${rc}" -ne 0 ]]; then
+    exit "${rc}"
+  fi
+  echo "OK: fullstack-debug teardown complete (project=${PROJECT_NAME})"
+}
+
+case "${SUBCMD}" in
+  up)   cmd_up ;;
+  down) cmd_down ;;
+esac

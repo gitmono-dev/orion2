@@ -372,3 +372,33 @@ All other services (`mega2-postgres`, `mega2-redis`, `mega2-rustfs`,
 `orion-postgres`, `orion-rustfs`, `buck2`, `orion-worker`) remain strictly
 internal to `fullstack-debug-net` with zero host port exposure, zero
 `/var/run/docker.sock` mounts, and zero `network_mode: host`.
+
+### Full-Stack Lifecycle Management (`scripts/deploy/fullstack-debug.sh`)
+
+`scripts/deploy/fullstack-debug.sh` manages the `deploy/compose.fullstack-debug.yaml`
+stack with unified Compose project naming (`-p "orion2-${RUN_ID}"`), strict
+prerequisite checks (`DEP-02`, `DEP-WK-04`, `DEP-WK-05`), and ephemeral
+`0700`/`0600` credentials under `.tmp/test-infra/fullstack-debug/${RUN_ID}/`:
+
+```bash
+# Start all 15 services and print loopback debug URLs
+RUN_ID="debug-local-1" bash scripts/deploy/fullstack-debug.sh up
+
+# Tear down from the same or a clean new shell (removes containers, volumes,
+# networks, shared scorpio-store directory, and runtime state directory)
+RUN_ID="debug-local-1" bash scripts/deploy/fullstack-debug.sh down
+```
+
+- **Fresh-shell and partial-startup cleanup**: `down` reads
+  `.tmp/test-infra/fullstack-debug/${RUN_ID}/runtime.env` (or generates a
+  temporary non-secret placeholder `--env-file` if `runtime.env` is absent) so
+  `${VAR:?}` interpolation never blocks teardown after a partial startup failure
+  or from a clean shell (`env -i`). `down` verifies all three Docker resource
+  queries (`ps`, `volume ls`, `network ls`) return empty with exit code `0`
+  before removing the shared store and state directory.
+- **Partial-startup failure test hook**: setting
+  `FULLSTACK_TEST_FAIL_AFTER_DATA_SERVICES=1` during `up` brings up only the
+  five data-plane services (`mega2-postgres`, `mega2-redis`, `mega2-rustfs`,
+  `orion-postgres`, `orion-rustfs`), writes `partial-up.marker`, prints
+  `PARTIAL_UP_SIMULATED`, and exits with code `42` so operators and CI can
+  verify clean recovery with `down` for the same `RUN_ID`.

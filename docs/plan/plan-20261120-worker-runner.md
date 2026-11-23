@@ -3073,7 +3073,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 新增 `orion2/scripts/deploy/fullstack-debug.sh` 的 `up` 與 `down` 子命令：實作前置依賴檢查、`0700`/`0600` `.tmp/test-infra/fullstack-debug/${RUN_ID}/runtime.env` 動態憑證生成、統一 `-p "orion2-${RUN_ID}" --env-file ...` 啟動與完整回收，提供明確的測試勾子 `FULLSTACK_TEST_FAIL_AFTER_DATA_SERVICES=1`（於資料面容器啟動就緒且寫入 `partial-up.marker` 後印出 `PARTIAL_UP_SIMULATED` 並退出碼 `42`），實測同 `RUN_ID` 新 shell `down` 與部分啟動失敗後同 `RUN_ID` `down` 回收（以獨立賦值嚴格檢查每個 `docker` 查詢退出碼，並設失敗清理 `trap` 保留原退出碼），並依 `ER-06` 同卡更新 `docs/operations/worker.md`。
 
@@ -3087,18 +3087,18 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (6 atomic predicates + ER-06 doc gate):**
 
-- [ ] `up` 校驗 `RUN_ID` 並預檢 `DEP-02`、`DEP-WK-04`（`/dev/fuse`、`../scorpiofs/Dockerfile`、`findmnt` `shared` 與排除 `/var/lib/docker/volumes`）及 `DEP-WK-05`（三個同層 Dockerfile），缺失即輸出 `BLOCKED: <dep>` 並回非零退出碼。
-- [ ] `up` 於 `0700` `.tmp/test-infra/fullstack-debug/${RUN_ID}/` 動態生成 `0600` `runtime.env` 與 `secrets/`，以 `-p "orion2-${RUN_ID}" --env-file "${STATE_DIR}/runtime.env" -f deploy/compose.fullstack-debug.yaml up -d --build --wait` 拉起全堆疊並列印全部 `127.0.0.1` 調試位址。
-- [ ] `up` 實作可控部分啟動失敗勾子 `FULLSTACK_TEST_FAIL_AFTER_DATA_SERVICES=1`：在資料面容器（`mega2-postgres`/`mega2-redis`/`mega2-rustfs`/`orion-postgres`/`orion-rustfs`）拉起並寫入 `${STATE_DIR}/partial-up.marker` 後輸出 `PARTIAL_UP_SIMULATED` 並以固定退出碼 `42` 失敗。
-- [ ] `down` 讀取既有 `${STATE_DIR}/runtime.env`（若缺失則產生非秘密插值佔位檔）並傳入 `--env-file` 執行 `docker compose -p "orion2-${RUN_ID}" ... down -v --remove-orphans`，待確認零容器／卷／網路殘留後刪除 `${STATE_DIR}` 與共享掛載目錄。
-- [ ] 實測同 `RUN_ID` 正常啟動後於乾淨新 shell（`env -i`）執行 `down`，驗證全部容器、卷、網路與狀態目錄完全清除。
-- [ ] 實測 `FULLSTACK_TEST_FAIL_AFTER_DATA_SERVICES=1` 精確回傳退出碼 `42`、存在 `partial-up.marker` 與已啟動資料面容器後，於乾淨新 shell 以同 `RUN_ID` 執行 `down` 驗證全部容器、卷、網路與狀態目錄完全清除。
-- [ ] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/worker.md` 記錄 `fullstack-debug.sh up`／`down` 操作步驟與環境清理說明。
+- [x] `up` 校驗 `RUN_ID` 並預檢 `DEP-02`、`DEP-WK-04`（`/dev/fuse`、`../scorpiofs/Dockerfile`、`findmnt` `shared` 與排除 `/var/lib/docker/volumes`）及 `DEP-WK-05`（三個同層 Dockerfile），缺失即輸出 `BLOCKED: <dep>` 並回非零退出碼。
+- [x] `up` 於 `0700` `.tmp/test-infra/fullstack-debug/${RUN_ID}/` 動態生成 `0600` `runtime.env` 與 `secrets/`，以 `-p "orion2-${RUN_ID}" --env-file "${STATE_DIR}/runtime.env" -f deploy/compose.fullstack-debug.yaml up -d --build --wait` 拉起全堆疊並列印全部 `127.0.0.1` 調試位址。
+- [x] `up` 實作可控部分啟動失敗勾子 `FULLSTACK_TEST_FAIL_AFTER_DATA_SERVICES=1`：在資料面容器（`mega2-postgres`/`mega2-redis`/`mega2-rustfs`/`orion-postgres`/`orion-rustfs`）拉起並寫入 `${STATE_DIR}/partial-up.marker` 後輸出 `PARTIAL_UP_SIMULATED` 並以固定退出碼 `42` 失敗。
+- [x] `down` 讀取既有 `${STATE_DIR}/runtime.env`（若缺失則產生非秘密插值佔位檔）並傳入 `--env-file` 執行 `docker compose -p "orion2-${RUN_ID}" ... down -v --remove-orphans`，待確認零容器／卷／網路殘留後刪除 `${STATE_DIR}` 與共享掛載目錄。
+- [x] 實測同 `RUN_ID` 正常啟動後於乾淨新 shell（`env -i`）執行 `down`，驗證全部容器、卷、網路與狀態目錄完全清除。
+- [x] 實測 `FULLSTACK_TEST_FAIL_AFTER_DATA_SERVICES=1` 精確回傳退出碼 `42`、存在 `partial-up.marker` 與已啟動資料面容器後，於乾淨新 shell 以同 `RUN_ID` 執行 `down` 驗證全部容器、卷、網路與狀態目錄完全清除。
+- [x] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/worker.md` 記錄 `fullstack-debug.sh up`／`down` 操作步驟與環境清理說明。
 
 **Verification:**
 
-- [ ] `bash -n scripts/deploy/fullstack-debug.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` 退出碼 0。
-- [ ] 嚴格 `set -euo pipefail` 同 `RUN_ID` 新 shell 與部分啟動失敗後 `down` 驗證（每個 `docker` 查詢以獨立變數賦值捕獲退出碼，並註冊失敗最佳努力清理 `trap` 以保留原退出碼且不遺留容器／卷／狀態目錄；具備 `DEP-02`/`DEP-WK-04`/`DEP-WK-05` 時退出碼 0，缺失前置則卡標 `blocked`）：
+- [x] `bash -n scripts/deploy/fullstack-debug.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` 退出碼 0。
+- [x] 嚴格 `set -euo pipefail` 同 `RUN_ID` 新 shell 與部分啟動失敗後 `down` 驗證（每個 `docker` 查詢以獨立變數賦值捕獲退出碼，並註冊失敗最佳努力清理 `trap` 以保留原退出碼且不遺留容器／卷／狀態目錄；具備 `DEP-02`/`DEP-WK-04`/`DEP-WK-05` 時退出碼 0，缺失前置則卡標 `blocked`）：
   ```bash
   bash -euo pipefail -c '
     cleanup_on_failure() {
@@ -3145,7 +3145,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
     echo "OK: fresh-shell and partial-up-failure teardowns verified"
   '
   ```
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3707,6 +3707,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 16:13:22 UTC | WK-33 | `bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"` (`OK: compose static check passed (deploy/compose.fullstack-debug.yaml, 8 services)`); `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 補齊 `deploy/compose.fullstack-debug.yaml` `megaui` 三服務組（`megaui-db-init` 一次性建庫＋遷移、`megaui-collab` 僅綁定 `127.0.0.1:7002`＋健康檢查、`megaui` 僅綁定 `127.0.0.1:7001`＋健康檢查），全部新增憑證參數化為 `${VAR:?}`（零 `network_mode: host`／硬編碼密鑰），並同卡更新 `docs/operations/worker.md` 記錄 `7001`/`7002` 與 `INT-14`～`INT-20` 接軌邊界 |
 | 2026-11-23 16:23:39 UTC | WK-34 | `bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"` (`OK: compose static check passed (deploy/compose.fullstack-debug.yaml, 12 services)`); `GC-13` 分庫分桶隔離結構校驗 (`OK: GC-13 strict DB and S3 isolation verified`); `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 補齊 `deploy/compose.fullstack-debug.yaml` `orion-server` 4 服務組（`orion-postgres`、`orion-rustfs`、`orion-rustfs-init` 複用 `bootstrap-storage.sh` 建立專用 `orion2` bucket、`orion-server` 啟用 `ORION_ALLOW_CONTAINER_BRIDGE=1` 與唯讀 `/run/secrets:ro` 僅綁定 `127.0.0.1:8080`），嚴守 `GC-13` 與 `mega2` 資料庫及物件儲存完全分離，並同卡更新 `docs/operations/worker.md` |
 | 2026-11-23 16:31:58 UTC | WK-31 | `bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"` (`OK: compose static check passed (deploy/compose.fullstack-debug.yaml, 15 services)`); 全 15 服務＋5 個 `127.0.0.1` 埠＋`rshared`/`rslave`＋共享 `orion-worker-attempts`＋私有 `orion-worker-auth` 結構核驗 (`OK`); `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 補齊 `deploy/compose.fullstack-debug.yaml` 執行端 3 服務（`scorpiofs` 對接 `http://mega2:8000`／`/dev/fuse`／`rshared`／`127.0.0.1:2725`、`buck2` `rslave`＋持久卷 `orion-buck2-state`＋共享 `orion-worker-attempts`、`orion-worker` `additional_contexts: { libra: ../../libra }`／`rslave`／共享 `orion-worker-attempts`／私有持久卷 `orion-worker-auth`），全檔 15 服務鎖定僅 5 個 `127.0.0.1` 宿主埠（`7001`/`7002`/`8080`/`9000`/`2725`）、零 `docker.sock`／`network_mode: host` 與全 `${VAR:?}` 憑證，並同卡更新 `docs/operations/worker.md` |
+| 2026-11-23 16:51:00 UTC | WK-27 | `bash -n scripts/deploy/fullstack-debug.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); 嚴格 `set -euo pipefail` 實機驗證：`RUN_ID=wk27-updown` 全 15 服務 `up` 就緒＋乾淨新 shell（`env -i`）`down` 零容器／卷／網路／狀態目錄殘留，`RUN_ID=wk27-failup FULLSTACK_TEST_FAIL_AFTER_DATA_SERVICES=1` 精確退出碼 `42`＋`PARTIAL_UP_SIMULATED`＋`partial-up.marker`＋5 資料面容器存活後於乾淨新 shell `down` 零殘留，以及缺失 `runtime.env` 之佔位檔 `down` (`OK: fresh-shell and partial-up-failure teardowns verified`); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 交付 `scripts/deploy/fullstack-debug.sh` `up`/`down` 生命週期與可控部分啟動失敗勾子：預檢 `DEP-02`/`DEP-WK-04`/`DEP-WK-05` 缺失即回 `BLOCKED: <dep>`，於 `0700` `.tmp/test-infra/fullstack-debug/${RUN_ID}/` 生成 `0600` `runtime.env` 與 `secrets/` 動態憑證（URI-safe hex）並統一 `-p "orion2-${RUN_ID}"` 啟動全 15 服務並列印全部 5 個 `127.0.0.1` 調試位址；`down` 支援由新 shell 讀取既有 `runtime.env` 或產生臨時非秘密佔位檔完成 `down -v --remove-orphans` 並嚴驗 3 項 `docker` 查詢退出碼與空結果後方清理狀態與共享目錄；實測同步補齊 `deploy/compose.fullstack-debug.yaml` `MEGA_MST2__INSTANCE_UUID`／`PUBLICATION_ENABLED`（`73d8024`），並同卡更新 `docs/operations/worker.md` |
 
 ## 完成判據
 
