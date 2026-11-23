@@ -156,13 +156,35 @@ async fn start(
     })
 }
 
-async fn health_check(ready: bool) -> std::io::Result<()> {
+fn resolve_health_check_address(
+    listen: Option<&str>,
+    allow_container_bridge: Option<&str>,
+) -> Option<std::net::SocketAddr> {
+    let allow_bridge = allow_container_bridge == Some("1");
+    let parsed = listen?.parse::<std::net::SocketAddr>().ok()?;
+    if parsed.port() == 0 {
+        return None;
+    }
+    if parsed.ip().is_loopback() {
+        return Some(parsed);
+    }
+    if allow_bridge && parsed.ip() == std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED) {
+        return Some(std::net::SocketAddr::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            parsed.port(),
+        ));
+    }
+    None
+}
+
+async fn health_check_with(
+    listen: Option<&str>,
+    allow_container_bridge: Option<&str>,
+    ready: bool,
+) -> std::io::Result<()> {
     let failure = || std::io::Error::other("health check failed");
-    let address = std::env::var("ORION_LISTEN")
-        .ok()
-        .and_then(|value| value.parse::<std::net::SocketAddr>().ok())
-        .filter(|address| address.ip().is_loopback() && address.port() != 0)
-        .ok_or_else(failure)?;
+    let address =
+        resolve_health_check_address(listen, allow_container_bridge).ok_or_else(failure)?;
     let path = if ready { "/v1/ready" } else { "/v1/health" };
     let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
     let mut stream = tokio::time::timeout(
@@ -191,6 +213,12 @@ async fn health_check(ready: bool) -> std::io::Result<()> {
         return Err(failure());
     }
     Ok(())
+}
+
+async fn health_check(ready: bool) -> std::io::Result<()> {
+    let listen = std::env::var("ORION_LISTEN").ok();
+    let allow_bridge = std::env::var("ORION_ALLOW_CONTAINER_BRIDGE").ok();
+    health_check_with(listen.as_deref(), allow_bridge.as_deref(), ready).await
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -227,4 +255,82 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     drop(service_signals);
     result?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{health_check_with, resolve_health_check_address};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn health_check_address_resolution_respects_bridge_opt_in() {
+        assert_eq!(
+            resolve_health_check_address(Some("127.0.0.1:8080"), None),
+            Some("127.0.0.1:8080".parse().expect("loopback addr"))
+        );
+        for flag in [None, Some(""), Some("0"), Some("true")] {
+            assert_eq!(
+                resolve_health_check_address(Some("0.0.0.0:8080"), flag),
+                None,
+                "0.0.0.0 must be rejected when bridge flag={flag:?}"
+            );
+        }
+        assert_eq!(
+            resolve_health_check_address(Some("0.0.0.0:8080"), Some("1")),
+            Some("127.0.0.1:8080".parse().expect("mapped loopback addr"))
+        );
+        for rejected in ["0.0.0.0:0", "127.0.0.1:0", "10.0.0.1:8080", "[::]:8080"] {
+            assert_eq!(
+                resolve_health_check_address(Some(rejected), Some("1")),
+                None,
+                "must reject {rejected} even with bridge=1"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn health_check_probes_loopback_for_unspecified_v4_when_bridge_opted_in() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let port = listener.local_addr().expect("addr").port();
+        let listen_unspecified = format!("0.0.0.0:{port}");
+
+        // Without opt-in, 0.0.0.0:<port> fails immediately without connecting.
+        assert!(
+            health_check_with(Some(&listen_unspecified), None, false)
+                .await
+                .is_err()
+        );
+        assert!(
+            health_check_with(Some(&listen_unspecified), Some("0"), true)
+                .await
+                .is_err()
+        );
+
+        let server = tokio::spawn(async move {
+            for expected_path in ["/v1/health", "/v1/ready"] {
+                let (mut sock, peer) = listener.accept().await.expect("accept");
+                assert!(peer.ip().is_loopback(), "probe peer must be loopback");
+                let mut buf = [0_u8; 512];
+                let n = sock.read(&mut buf).await.expect("read req");
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(
+                    req.starts_with(&format!("GET {expected_path} HTTP/1.1\r\n")),
+                    "unexpected request: {req}"
+                );
+                sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .await
+                    .expect("write resp");
+            }
+        });
+
+        health_check_with(Some(&listen_unspecified), Some("1"), false)
+            .await
+            .expect("health-check must succeed via 127.0.0.1");
+        health_check_with(Some(&listen_unspecified), Some("1"), true)
+            .await
+            .expect("health-check --ready must succeed via 127.0.0.1");
+        server.await.expect("server join");
+    }
 }

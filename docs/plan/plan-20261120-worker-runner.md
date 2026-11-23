@@ -1517,7 +1517,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在不破壞預設 `127.0.0.1` loopback 防護與全部既有測試的前提下，為 `orion-server`（`config.rs`、`main.rs`）與 `orion-logs`（`s3.rs`）新增顯式 opt-in 環境變數 `ORION_ALLOW_CONTAINER_BRIDGE=1`，使 `orion-server` 可在 Docker Compose 隔離橋接網路內監聽 `0.0.0.0:<port>`、支援 `health-check [--ready]` 與連接同網段 `http://<service-host>:<port>` RustFS 端點；同步更新 `docs/operations/server.md`（ER-06）。
 
@@ -1531,19 +1531,19 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (5 atomic predicates + ER-06 doc gate):**
 
-- [ ] 預設未設定 `ORION_ALLOW_CONTAINER_BRIDGE` 或值非 `1` 時，`ServerConfig`、`orion-server health-check` 與 `AwsS3Store` 100% 維持既有 `127.0.0.1` 嚴格拒絕行為。
-- [ ] 設定 `ORION_ALLOW_CONTAINER_BRIDGE=1` 時，`ServerConfig` 額外允許 `ORION_LISTEN=0.0.0.0:<非零埠>`（仍拒絕 0 埠與任意其他非 loopback 位址）。
-- [ ] 設定 `ORION_ALLOW_CONTAINER_BRIDGE=1` 時，`orion-server health-check [--ready]` 針對 `0.0.0.0:<port>` 自動向 `127.0.0.1:<port>` 發起探測。
-- [ ] 設定 `ORION_ALLOW_CONTAINER_BRIDGE=1` 時，`AwsS3Store` 額外允許 `http://<合法RFC1123主機名>:<非零埠>`（嚴格拒絕 userinfo、路徑、query、fragment、0 埠與非法字元）。
-- [ ] 新增單元測試覆蓋 `orion-server` 與 `orion-logs` 之預設拒絕、橋接 opt-in 放行與畸形端點拒絕。
-- [ ] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/server.md` 明確標示 `ORION_ALLOW_CONTAINER_BRIDGE=1` 僅用於隔離容器橋接測試網路。
+- [x] 預設未設定 `ORION_ALLOW_CONTAINER_BRIDGE` 或值非 `1` 時，`ServerConfig`、`orion-server health-check` 與 `AwsS3Store` 100% 維持既有 `127.0.0.1` 嚴格拒絕行為。
+- [x] 設定 `ORION_ALLOW_CONTAINER_BRIDGE=1` 時，`ServerConfig` 額外允許 `ORION_LISTEN=0.0.0.0:<非零埠>`（仍拒絕 0 埠與任意其他非 loopback 位址）。
+- [x] 設定 `ORION_ALLOW_CONTAINER_BRIDGE=1` 時，`orion-server health-check [--ready]` 針對 `0.0.0.0:<port>` 自動向 `127.0.0.1:<port>` 發起探測。
+- [x] 設定 `ORION_ALLOW_CONTAINER_BRIDGE=1` 時，`AwsS3Store` 額外允許 `http://<合法RFC1123主機名>:<非零埠>`（嚴格拒絕 userinfo、路徑、query、fragment、0 埠與非法字元）。
+- [x] 新增單元測試覆蓋 `orion-server` 與 `orion-logs` 之預設拒絕、橋接 opt-in 放行與畸形端點拒絕。
+- [x] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/server.md` 明確標示 `ORION_ALLOW_CONTAINER_BRIDGE=1` 僅用於隔離容器橋接測試網路。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-server --lib config`（`passed >= 10, failed = 0`，含預設拒絕與橋接 opt-in 測試）。
-- [ ] `cargo test -p orion-logs --lib s3`（`passed >= 4, failed = 0`，含預設拒絕與橋接 opt-in 測試）。
-- [ ] `cargo build -p orion-server --bin orion-server` 退出碼 0。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` 退出碼 0。
+- [x] `cargo test -p orion-server --lib config`（`passed >= 10, failed = 0`，含預設拒絕與橋接 opt-in 測試）。
+- [x] `cargo test -p orion-logs --lib s3`（`passed >= 4, failed = 0`，含預設拒絕與橋接 opt-in 測試）。
+- [x] `cargo build -p orion-server --bin orion-server` 退出碼 0。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` 退出碼 0。
 
 **Full-suite trigger:** `T-1: 修改共享 crate orion-logs 公開行為與 orion-server 啟動配置`
 
@@ -3691,6 +3691,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 09:49:00 UTC | WK-18 | `cargo test -p orion-worker --lib executor::buck2_remote` (1 passed); `cargo test -p orion-worker --test buck2_remote_agent output_cap_drains_without_deadlock -- --exact` (1 passed); `cargo test -p orion-worker --test buck2_remote_agent broken_stream_and_cleanup_failure_fail_closed -- --exact` (1 passed); `cargo test -p orion-worker --test buck2_remote_agent` (14 passed, 0 failed); `cargo fmt --all --check && cargo check -p orion-worker --lib --bins && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成並發讀流分片器 `OutputChunker`/`ChunkAccumulator`（`src/executor/chunker.rs`：強制硬邊界 `4 <= max_chunk_bytes <= 8 KiB`、`0 < flush_interval <= 250ms`、`0 < max_total_bytes <= 64 MiB`、stdout/stderr 各自獨立串流 UTF-8 carry buffer、`DownstreamState` 有界背壓切換非阻塞投遞使下游開啟不讀亦零死鎖排空至 EOF、`64 MiB` 上限單次截斷提示）與遠端執行客戶端 `RemoteBuck2Executor`（`src/executor/buck2_remote.rs`：禁 redirect `Policy::none()`＋`no_proxy()`、序列互斥 `reconcile_mutex` 與單調序號 `GenerationState` 防止重疊／亂序對帳覆寫新世代或還原失敗、穩定 UUID `session_id` 與遞增 `reconcile_seq` 呼叫 `POST /v1/reconcile` 僅於 `200 clean` 寫入 `agent_epoch`、`/v1/exec` 附加世代憑證並於 `409 STALE_WORKER_SESSION` fail-closed、有界單行 `256 KiB`／響應 `64 KiB`、`cleanup_ok == false` 強制轉 `ExecError::CleanupFailedDegraded` 絕不成功、輸出投遞響應取消／逾時且 `/cancel` 停妥確認嚴格優先於非阻塞輸出 flush 否則回 `ExecError::UnconfirmedStop`），並以 14 項端對端測試＋1 項單元測試覆蓋雙目錄失敗重啟保留 `DEGRADED_PRESERVED`、斷流 `/cancel` 與 `UnconfirmedStop`、過期 `409`、開啟停滯接收端取消／逾時／排空、重疊對帳序列化與 `ExecutorTaskRunner` 工作區保留 |
 | 2026-11-23 10:53:30 UTC | WK-10 | `cargo test -p orion-worker --lib parser` (7 passed, 0 failed); `cargo test -p orion-worker --test cli_check_config startup_reconciles_buck2_before_workspace_cleanup_and_degrades_if_unconfirmed -- --exact` (1 passed); `cargo test -p orion-worker --test cli_check_config` (15 passed, 0 failed); `cargo fmt --all --check && cargo check -p orion-worker --lib --bins && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成線性時間零正則容錯 `TargetStatusParser`/`TargetParsingExecutor`（`src/parser.rs`：開工發 `running`、區分 `Action succeeded` 進度與權威終態且失敗建置必對帳全部請求目標為 `failed`、不合法與超大行容錯忽略不 panic 並於取消背壓下仍原樣保留全量輸出流、全輸出通過 `WsMessage::validate()`）、優雅關機與啟動對帳柵欄（`src/shutdown.rs`：`.worker_instance.lock` `O_CLOEXEC`＋`LOCK_NB`、不替換 `.boot_epoch.lock` 單調配置含清 `.boot_epoch.tmp`／`fsync`／原子 `rename`／目錄 `fsync` 與損壞／零／`u64::MAX` fail-closed、`run_worker_startup_reconcile` 嚴格先檢 `.worker_dirty_workspaces.json` 與 `buck2-agent` `/v1/reconcile` 後方清工作區否則跨重啟保留並轉 `Degraded`、`SIGTERM`/`SIGINT` `ShutdownController` 與 `AgentShutdownState`（`send_replace(true)` 保留訊號給晚訂閱請求）／`drain_agent_on_shutdown` 404 重試排空、`.inflight_execs` 目錄開檔或遍歷 I/O 錯嚴格 fail-closed 並在逾時／取消失敗時於 `.recovery.lock` 下合併既有外部 `preserved_paths` 與 `reason` 或完整保留損壞記錄同步落盤 `.agent_degraded.json`）及雙主子命令組裝（`src/main.rs`：`orion-worker run` 與 `orion-worker buck2-agent --listen --state-root` 含停機感知＋有界 `/v1/exec` body 讀取與 HTTP 關閉寬限防停滯連線卡死），並以 15 項整合測試＋7 項單元測試覆蓋雙子命令真實二進位 `SIGTERM` 優雅停機（含停滯 request body、零 receiver 晚訂閱保留訊號、排空逾時合併既有外部路徑與損壞檔 fail-closed 及 `.inflight_execs` 不可讀 fail-closed）、取消背壓零丟失輸出、16 執行緒 `.boot_epoch.lock` 並行無重複及啟動對帳順序與跨重啟降級保留 |
 | 2026-11-23 11:20:30 UTC | WK-38 | `cargo test -p orion-worker --test cli_check_config check_env_file_uses_real_loader_and_rejects_unknown_key -- --exact` (1 passed); `cargo test -p orion-worker --test cli_check_config clear_degraded_and_clear_dirty_require_clean_verification -- --exact` (1 passed); `cargo test -p orion-worker --test cli_check_config` (18 passed, 0 failed); `cargo build -p orion-worker --bin orion-worker`; `cargo fmt --all --check && cargo check -p orion-worker --lib --bins && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成 `orion-worker` 運行前預檢與可驗證髒狀態恢復 CLI（`src/config.rs` 新增有界 `<= 256 KiB` 嚴格 dotenv 解析器與 `WorkerConfig::from_env_file`；`src/main.rs` 補齊 `run --check-config` 驗證設定、活體憑證／可選 `ORION_WORKER_CA_FILE` TLS 憑證鏈／可選 `ORION_WORKER_MEGA2_TOKEN_FILE`（僅允許單一結尾 LF/CRLF 並嚴拒首尾空白與控制字元）並透過統一嚴格無 redirect、無 proxy、有界響應與逾時之 HTTP client 無條件雙探測 `scorpiofs` 與 `buck2-agent` `/health` 且不連線 `orion-server` WS、`check-env-file <path>` 經真實 `WorkerConfig::from_env_map()`＋`SUPPORTED_ENV_KEYS`＋`CredentialProvider::from_config()` 離線校驗容器期路徑並拒絕未知鍵／重複鍵／畸形語法、`buck2-agent [--state-root <dir>] clear-degraded --verify-clean [--agent-url <url>]` 熱呼叫 `POST /v1/recover/clear-degraded` 同步刷新記憶體降級態或離線呼叫 `verify_clean_and_clear_degraded` 拒在線 `EWOULDBLOCK` 並驗 `spawning` 四要素與雙目錄淨空，以及 `clear-dirty-state --verify-clean --buck2-agent-url <url>` 嚴守 `.worker_instance.lock (LOCK_NB) -> .worker_recovery.lock -> .boot_epoch.lock -> POST /v1/reconcile 200 clean` 順序並核驗 `.worker_dirty_workspaces.json` 有效且 `/attempts` 與 `scorpiofs` 淨空後方刪除），並於 `tests/cli_check_config.rs`（18 項全綠）覆蓋雙端點不可達、302 redirect、`HTTP_PROXY`/`ALL_PROXY` 直連繞過、畸形 CA／缺失與邊界控制字元 Mega2 token 及在線／離線互斥恢復流程 |
+| 2026-11-23 11:42:10 UTC | WK-19 | `cargo test -p orion-server --lib config` (12 passed, 0 failed); `cargo test -p orion-server --bin orion-server` (2 passed, 0 failed); `cargo test -p orion-logs --lib s3` (4 passed, 0 failed); `cargo build -p orion-server --bin orion-server`; `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成 `orion-server` 與 `orion-logs` 隔離容器橋接測試網路顯式 opt-in（`ORION_ALLOW_CONTAINER_BRIDGE=1`）：預設（未設或非 `1`）原樣保留既有 `parse_loopback_listen`／`validate_loopback_endpoint` 與 `127.0.0.1` 嚴格拒絕；設為 `1` 時 `ServerConfig` 額外允許 `0.0.0.0:<非零埠>`（嚴拒 0 埠／前導 0／`+`／其他非 loopback 位址）、`orion-server health-check [--ready]` 將 `0.0.0.0:<port>` 映射至 `127.0.0.1:<port>` 探測以保持 `/v1/ready` loopback peer 防護、`AwsS3Store` 額外允許 `http://<RFC1123主機名>:<非零埠>`（依 WHATWG §3.5 / RFC 3696 §2 嚴拒 userinfo／路徑／query／fragment／0 埠／前導 0／`+`／十進位、八進位與十六進位替代 IPv4 字面量如 `0xa9fea9fe`／IPv6 字面量／非法字元），並同步更新 `docs/operations/server.md` 標明僅限隔離容器橋接測試網路 |
 
 ## 完成判據
 

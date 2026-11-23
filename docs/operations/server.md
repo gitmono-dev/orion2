@@ -456,6 +456,31 @@ The test runners delete their run-specific secret files on both successful and
 failed runs. `ORION_TEST_JWT_HMAC_SECRET` belongs to the test infrastructure
 only.
 
+### Isolated container-bridge test opt-in (`ORION_ALLOW_CONTAINER_BRIDGE=1`)
+
+By default (when `ORION_ALLOW_CONTAINER_BRIDGE` is unset or set to any value
+other than `1`), `orion-server` and `orion-server health-check [--ready]`
+enforce strict `127.0.0.1:<nonzero-port>` loopback validation, and
+`orion-logs`'s `AwsS3Store` preserves its existing `http://127.0.0.1:<u16>`
+loopback validation. `deploy/compose.yaml` and
+`deploy/orion-server.env.example` keep this default unchanged.
+
+Setting `ORION_ALLOW_CONTAINER_BRIDGE=1` is an explicit opt-in **exclusively
+for isolated Docker Compose bridge test networks** (such as
+`deploy/compose.worker.yaml` and `deploy/compose.fullstack-debug.yaml`, never
+for public or production host exposure). When set to `1`:
+
+- `ServerConfig` additionally permits `ORION_LISTEN=0.0.0.0:<nonzero-port>`
+  while still rejecting port `0` and arbitrary non-loopback addresses.
+- `orion-server health-check` and `orion-server health-check --ready` map
+  `0.0.0.0:<port>` to `127.0.0.1:<port>` so `/v1/ready` continues to accept only
+  in-container loopback peers.
+- `AwsS3Store` additionally permits `http://<rfc1123-hostname>:<nonzero-port>`
+  for same-network service names (e.g., `http://rustfs:9000`), while strictly
+  rejecting userinfo, paths, queries, fragments, port `0`, non-loopback IPv4
+  literals (including decimal, octal, and hexadecimal numeric forms) and IPv6
+  literals, and illegal characters.
+
 ### JWT trust and token issuance
 
 The secret-file production entrypoint requires explicit `ORION_JWT_ISSUER` and

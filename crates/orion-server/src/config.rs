@@ -15,9 +15,18 @@ const REQUIRED: [&str; 7] = [
     "ORION_S3_SECRET_ACCESS_KEY",
 ];
 
+/// Explicit opt-in environment variable allowing container bridge test-network
+/// bindings (`0.0.0.0:<nonzero-port>`) and internal service S3 endpoints.
+pub const CONTAINER_BRIDGE_ENV: &str = "ORION_ALLOW_CONTAINER_BRIDGE";
+
+fn allow_container_bridge_opt_in(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
 /// Loaded process configuration. Secrets stay out of `Debug`.
 pub struct ServerConfig {
     listen: String,
+    allow_container_bridge: bool,
     database_url: String,
     jwt_hmac_secret: String,
     s3_endpoint: String,
@@ -40,6 +49,10 @@ impl ServerConfig {
 
     pub fn listen(&self) -> &str {
         &self.listen
+    }
+
+    pub fn allow_container_bridge(&self) -> bool {
+        self.allow_container_bridge
     }
 
     pub fn migration_timeout(&self) -> std::time::Duration {
@@ -133,6 +146,7 @@ impl fmt::Debug for ServerConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ServerConfig")
             .field("listen", &self.listen)
+            .field("allow_container_bridge", &self.allow_container_bridge)
             .field("database_url", &"***")
             .field("jwt_hmac_secret", &"***")
             .field("s3_endpoint", &self.s3_endpoint)
@@ -168,23 +182,51 @@ impl ConfigError {
         }
     }
 
-    fn listen_host() -> Self {
+    fn listen_host(allow_container_bridge: bool) -> Self {
+        let message = if allow_container_bridge {
+            "ORION_LISTEN host must be 127.0.0.1 or 0.0.0.0 with a non-zero port"
+        } else {
+            "ORION_LISTEN host must be 127.0.0.1"
+        };
         Self {
-            message: "ORION_LISTEN host must be 127.0.0.1".to_owned(),
+            message: message.to_owned(),
         }
     }
 }
 
 fn parse_loopback_listen(listen: &str) -> Result<(), ConfigError> {
     let Some((host, port)) = listen.rsplit_once(':') else {
-        return Err(ConfigError::listen_host());
+        return Err(ConfigError::listen_host(false));
     };
     if host != "127.0.0.1" {
-        return Err(ConfigError::listen_host());
+        return Err(ConfigError::listen_host(false));
     }
-    let port: u16 = port.parse().map_err(|_| ConfigError::listen_host())?;
+    let port: u16 = port.parse().map_err(|_| ConfigError::listen_host(false))?;
     if port == 0 {
-        return Err(ConfigError::listen_host());
+        return Err(ConfigError::listen_host(false));
+    }
+    Ok(())
+}
+
+fn parse_listen(listen: &str, allow_container_bridge: bool) -> Result<(), ConfigError> {
+    if !allow_container_bridge {
+        return parse_loopback_listen(listen);
+    }
+    if parse_loopback_listen(listen).is_ok() {
+        return Ok(());
+    }
+    let Some((host, port)) = listen.rsplit_once(':') else {
+        return Err(ConfigError::listen_host(true));
+    };
+    if host != "0.0.0.0" {
+        return Err(ConfigError::listen_host(true));
+    }
+    if port.is_empty() || port.starts_with('0') || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ConfigError::listen_host(true));
+    }
+    let port: u16 = port.parse().map_err(|_| ConfigError::listen_host(true))?;
+    if port == 0 {
+        return Err(ConfigError::listen_host(true));
     }
     Ok(())
 }
@@ -210,7 +252,9 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
     if jwt_hmac_secret.len() < 32 {
         return Err(ConfigError::short_hmac());
     }
-    parse_loopback_listen(&values[0])?;
+    let allow_container_bridge =
+        allow_container_bridge_opt_in(get(CONTAINER_BRIDGE_ENV).as_deref());
+    parse_listen(&values[0], allow_container_bridge)?;
     let migration_timeout = match get("ORION_MIGRATION_TIMEOUT_SECONDS") {
         Some(value) => {
             let seconds = value.parse::<u64>().map_err(|_| ConfigError {
@@ -285,6 +329,7 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
     };
     Ok(ServerConfig {
         listen: values[0].clone(),
+        allow_container_bridge,
         database_url: values[1].clone(),
         jwt_hmac_secret,
         s3_endpoint: values[3].clone(),
@@ -736,5 +781,93 @@ mod tests {
         assert_eq!(new.s3_access_key_id, "new-access");
         assert_eq!(new.s3_secret_access_key, "new-secret-value");
         assert!(!format!("{new:?}").contains("new-secret-value"));
+    }
+
+    #[test]
+    fn container_bridge_default_and_non_one_values_keep_strict_loopback() {
+        // Default mode preserves prior loopback u16 port parsing behavior verbatim.
+        for legacy_loopback in ["127.0.0.1:8080", "127.0.0.1:08080", "127.0.0.1:+8080"] {
+            let mut env = legal_env();
+            env.insert("ORION_LISTEN".to_owned(), legacy_loopback.to_owned());
+            let cfg = load_config(|key| env.get(key).cloned())
+                .expect("default mode preserves prior loopback u16 parsing");
+            assert!(!cfg.allow_container_bridge());
+            assert_eq!(cfg.listen(), legacy_loopback);
+        }
+
+        for flag in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("true"),
+            Some("yes"),
+            Some(" 1 "),
+        ] {
+            for listen in [
+                "0.0.0.0:8080",
+                "10.0.0.1:8080",
+                "127.0.0.1:0",
+                "[::1]:8080",
+                "[::]:8080",
+            ] {
+                let mut env = legal_env();
+                env.insert("ORION_LISTEN".to_owned(), listen.to_owned());
+                if let Some(value) = flag {
+                    env.insert(super::CONTAINER_BRIDGE_ENV.to_owned(), value.to_owned());
+                }
+                let mut bound = false;
+                let err = boot_with(|key| env.get(key).cloned(), |_| bound = true)
+                    .expect_err("must reject listen without bridge=1");
+                assert!(
+                    !bound,
+                    "must not bind for flag={flag:?} listen={listen}: {err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn container_bridge_opt_in_allows_only_loopback_or_unspecified_v4_nonzero_port() {
+        for valid in ["0.0.0.0:8080", "127.0.0.1:8080"] {
+            let mut env = legal_env();
+            env.insert(super::CONTAINER_BRIDGE_ENV.to_owned(), "1".to_owned());
+            env.insert("ORION_LISTEN".to_owned(), valid.to_owned());
+            let cfg = load_config(|key| env.get(key).cloned()).expect("bridge listen allowed");
+            assert!(cfg.allow_container_bridge());
+            assert_eq!(cfg.listen(), valid);
+
+            let mut sec_env = secret_file_env();
+            sec_env.insert(super::CONTAINER_BRIDGE_ENV.to_owned(), "1".to_owned());
+            sec_env.insert("ORION_LISTEN".to_owned(), valid.to_owned());
+            let sec_cfg = super::load_config_with_secret_files(
+                |key| sec_env.get(key).cloned(),
+                read_test_secret,
+            )
+            .expect("secret file config allows bridge listen");
+            assert!(sec_cfg.allow_container_bridge());
+            assert_eq!(sec_cfg.listen(), valid);
+        }
+
+        for rejected in [
+            "0.0.0.0:0",
+            "127.0.0.1:0",
+            "0.0.0.0:+8080",
+            "0.0.0.0:08080",
+            "0.0.0.0:65536",
+            "10.0.0.1:8080",
+            "192.168.1.2:8080",
+            "[::]:8080",
+            "[::1]:8080",
+            "localhost:8080",
+            "0.0.0.0",
+        ] {
+            let mut env = legal_env();
+            env.insert(super::CONTAINER_BRIDGE_ENV.to_owned(), "1".to_owned());
+            env.insert("ORION_LISTEN".to_owned(), rejected.to_owned());
+            let mut bound = false;
+            let err = boot_with(|key| env.get(key).cloned(), |_| bound = true)
+                .expect_err("must reject invalid or non-bridge listen");
+            assert!(!bound, "must not bind for rejected={rejected}: {err}");
+        }
     }
 }
