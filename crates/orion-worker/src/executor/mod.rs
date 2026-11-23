@@ -1,3 +1,4 @@
+pub mod buck2_agent;
 pub mod fake;
 
 use std::path::PathBuf;
@@ -11,6 +12,12 @@ use crate::config::ExecutorKind;
 use crate::coordinator::TargetStatusUpdate;
 use crate::libra::CancellationToken;
 
+pub use buck2_agent::{
+    AGENT_DEGRADED_FILE, AGENT_INSTANCE_LOCK_FILE, AGENT_RECOVERY_LOCK_FILE, AgentDegradedRecord,
+    AgentErrorResponse, AgentExecEvent, AgentExecRequest, AgentHealthResponse, Buck2Agent,
+    Buck2AgentConfig, Buck2AgentError, ExecLifecycle, INFLIGHT_EXECS_DIR, InflightExecRecord,
+    PreLockSpawner, validate_attempt_iso, validate_exec_id, validate_worker_target,
+};
 pub use fake::{FakeBuck2Config, FakeBuck2Executor};
 
 /// Default bounded channel capacity for streaming `ExecutionEvent`s from a `BuildExecutor` to the
