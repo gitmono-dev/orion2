@@ -12,15 +12,20 @@ ISSUE_TOKEN_SCRIPT="${REPO_ROOT}/scripts/deploy/issue-token.py"
 usage() {
   cat >&2 <<'EOF'
 Usage:
-  RUN_ID=<id> bash scripts/deploy/worker-compose-smoke.sh
+  RUN_ID=<id> bash scripts/deploy/worker-compose-smoke.sh [--test-worker-recovery]
 EOF
 }
 
-if [[ $# -gt 0 ]]; then
+TEST_WORKER_RECOVERY=0
+while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help)
       usage
       exit 0
+      ;;
+    --test-worker-recovery)
+      TEST_WORKER_RECOVERY=1
+      shift
       ;;
     *)
       echo "ERROR: unknown argument: $1" >&2
@@ -28,7 +33,7 @@ if [[ $# -gt 0 ]]; then
       exit 2
       ;;
   esac
-fi
+done
 
 # 1. Validate RUN_ID before touching anything
 if [[ -z "${RUN_ID:-}" ]]; then
@@ -184,6 +189,8 @@ cleanup() {
       compose exec -T orion-worker sh -c 'ls -la /var/lib/orion-worker/auth; cat /var/lib/orion-worker/auth/.worker_dirty_workspaces.json 2>/dev/null || true' >&2 || true
       compose logs --tail=60 rustfs-init orion-server mst2-fixture scorpiofs buck2 orion-worker >&2 || true
     fi
+
+    docker rm -f "${PROJECT_NAME}-wk37-worker" "${PROJECT_NAME}-wk37-proxy" >/dev/null 2>&1 || true
 
     compose down -v --remove-orphans >&2
     local down_rc=$?
@@ -1014,5 +1021,563 @@ PY
 
 # 15. Final triple empty-state check after post-restart build (WK-24)
 verify_triple_empty_state "post-restart-build"
+
+# 16. Optional live worker restart, proxy stream-break, dual-restart preservation & hot recovery (WK-37)
+if [[ "${TEST_WORKER_RECOVERY}" -eq 1 ]]; then
+  echo "[wk37] starting live scorpiofs worker recovery verification (RUN_ID=${RUN_ID})"
+
+  assert_zero_orphan_buck2() {
+    local stage="$1"
+    local attempt orphan_pids=""
+    for attempt in $(seq 1 20); do
+      orphan_pids="$(compose exec -T buck2 sh -c '
+        for p in /proc/[0-9]*/comm; do
+          [ -r "$p" ] || continue
+          if [ "$(cat "$p" 2>/dev/null)" = "buck2" ]; then
+            printf "%s\n" "$p"
+          fi
+        done
+      ')"
+      if [[ -z "${orphan_pids}" ]]; then
+        return 0
+      fi
+      sleep 0.25
+    done
+    echo "ERROR: [${stage}] orphan buck2 process(es) detected: ${orphan_pids}" >&2
+    exit 1
+  }
+
+  cancel_smoke_task() {
+    local task_id="$1"
+    python3 - "http://127.0.0.1:${HOST_PORT}" "${TOKEN_DIR}" "${RUN_ID}" "${task_id}" <<'PY'
+import sys, time, urllib.error, urllib.request
+from pathlib import Path
+
+base_url, token_dir, run_id, task_id = sys.argv[1:5]
+tok_write = (Path(token_dir) / "task_write.jwt").read_text(encoding="utf-8").strip()
+req = urllib.request.Request(
+    f"{base_url}/v1/tasks/{task_id}/cancel",
+    data=b"{}",
+    headers={
+        "Authorization": f"Bearer {tok_write}",
+        "Content-Type": "application/json",
+        "X-Request-Id": f"req-{run_id}-cancel-{int(time.time()*1000)}",
+    },
+    method="POST",
+)
+try:
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        _ = resp.read()
+except urllib.error.HTTPError as err:
+    if err.code not in (404, 409):
+        raise SystemExit(f"cancel task {task_id} failed: HTTP {err.code} {err.read().decode('utf-8', errors='replace')}")
+PY
+  }
+
+  submit_smoke_task() {
+    local idem_suffix="$1"
+    local expect_status="$2"
+    python3 - "http://127.0.0.1:${HOST_PORT}" "${TOKEN_DIR}" "${ENVIRONMENT_ID}" "${FIXTURE_SCOPE}" "${FIXTURE_COMMIT_SHA}" "${RUN_ID}" "${idem_suffix}" "${expect_status}" <<'PY'
+import json
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+base_url, token_dir, env_id, repo_path, commit_sha, run_id, idem_suffix, expect_status = sys.argv[1:9]
+tok_write = (Path(token_dir) / "task_write.jwt").read_text(encoding="utf-8").strip()
+tok_read = (Path(token_dir) / "task_read.jwt").read_text(encoding="utf-8").strip()
+
+def http_json(method, path, token, payload=None, extra_headers=None):
+    headers = {"Authorization": f"Bearer {token}", "X-Request-Id": f"req-{run_id}-{idem_suffix}-{int(time.time()*1000)}"}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+_, created = http_json(
+    "POST",
+    "/v1/tasks",
+    tok_write,
+    payload={
+        "namespace": "orion.v1",
+        "version": 1,
+        "environment_id": env_id,
+        "targets": ["//smoke:ok"],
+        "source": {"repo_path": repo_path, "commit_sha": commit_sha},
+    },
+    extra_headers={"Idempotency-Key": f"idem-{run_id}-{idem_suffix}"},
+)
+task_id = created["task_id"]
+attempt_id = created["attempt_id"]
+print(f"[wk37] submitted task_id={task_id} attempt_id={attempt_id} (expect={expect_status})", file=sys.stderr)
+
+if expect_status == "async":
+    print(task_id)
+    sys.exit(0)
+
+if expect_status == "stays_queued":
+    time.sleep(3.0)
+    _, st = http_json("GET", f"/v1/tasks/{task_id}", tok_read)
+    if st.get("status") not in ("pending", "queued"):
+        raise SystemExit(f"expected degraded worker to refuse task {task_id} (stay pending/queued), got {st}")
+    print(f"[wk37] verified degraded worker refused task {task_id} (status={st.get('status')})", file=sys.stderr)
+    print(task_id)
+    sys.exit(0)
+
+deadline = time.monotonic() + 90.0
+final_task = None
+while time.monotonic() < deadline:
+    _, st = http_json("GET", f"/v1/tasks/{task_id}", tok_read)
+    if st.get("status") in ("succeeded", "failed", "cancelled"):
+        final_task = st
+        break
+    time.sleep(0.3)
+
+if final_task is None:
+    raise SystemExit(f"timed out waiting for task {task_id}")
+if expect_status != "any" and final_task.get("status") != expect_status:
+    raise SystemExit(f"expected task {task_id} status={expect_status}, got {final_task}")
+print(f"[wk37] task {task_id} finished status={final_task.get('status')}", file=sys.stderr)
+PY
+  }
+
+  WK37_PROXY_PL="${SMOKE_DIR}/wk37_proxy.pl"
+  cat >"${WK37_PROXY_PL}" <<'PERL'
+use strict;
+use warnings;
+use IO::Socket::INET;
+$SIG{CHLD} = 'IGNORE';
+$| = 1;
+my $mode = $ENV{PROXY_MODE} // 'drop_allow_cancel';
+my $server = IO::Socket::INET->new(
+    LocalAddr => '0.0.0.0',
+    LocalPort => 2730,
+    Proto     => 'tcp',
+    Listen    => 32,
+    ReuseAddr => 1,
+) or die "proxy listen failed: $!";
+print "PROXY_READY mode=$mode\n";
+
+while (my $client = $server->accept()) {
+    my $pid = fork();
+    next unless defined $pid;
+    if ($pid > 0) {
+        close($client);
+        next;
+    }
+    close($server);
+    binmode($client);
+    my $hdr = '';
+    while ($hdr !~ /\r\n\r\n/s) {
+        my $buf = '';
+        my $n = sysread($client, $buf, 4096);
+        last if !$n;
+        $hdr .= $buf;
+    }
+    my ($head, $body) = split(/\r\n\r\n/s, $hdr, 2);
+    exit 0 unless defined $head;
+    $body //= '';
+    my ($req_line) = split(/\r\n/, $head);
+    my ($method, $path) = split(/\s+/, $req_line);
+    my $cl = 0;
+    if ($head =~ /^Content-Length:\s*(\d+)/mi) {
+        $cl = $1;
+    }
+    while (length($body) < $cl) {
+        my $buf = '';
+        my $n = sysread($client, $buf, $cl - length($body));
+        last if !$n;
+        $body .= $buf;
+    }
+
+    if ($method eq 'POST' && $path =~ m{^/v1/exec/[^/]+/cancel$} && $mode eq 'drop_block_cancel') {
+        my $resp_body = '{"code":"PROXY_BLOCKED_CANCEL","message":"simulated blocked cancel"}';
+        my $resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: "
+            . length($resp_body) . "\r\nConnection: close\r\n\r\n$resp_body";
+        syswrite($client, $resp);
+        close($client);
+        print "PROXY_EVENT CANCEL_BLOCKED path=$path\n";
+        exit 0;
+    }
+
+    my $up = IO::Socket::INET->new(
+        PeerAddr => 'buck2',
+        PeerPort => 2730,
+        Proto    => 'tcp',
+        Timeout  => 15,
+    );
+    if (!$up) {
+        my $resp_body = '{"code":"PROXY_UPSTREAM_ERR","message":"cannot connect to buck2:2730"}';
+        syswrite($client, "HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: " . length($resp_body) . "\r\nConnection: close\r\n\r\n$resp_body");
+        close($client);
+        exit 0;
+    }
+    binmode($up);
+    if ($method eq 'POST' && $path eq '/v1/exec' && $mode eq 'drop_block_cancel') {
+        # Inject a deterministic slow CoW target into THIS attempt's private scorpiofs mount
+        # so the real buck2 process stays genuinely in-flight (materializing .inflight_execs
+        # and buck-out/<iso>) while /cancel is blocked and buck2 is SIGKILLed.
+        if ($body =~ /"cwd"\s*:\s*"([^"]+)"/) {
+            my $ws_cwd = $1;
+            my $buck_file = "$ws_cwd/smoke/BUCK";
+            if (open(my $bfh, '>>', $buck_file)) {
+                print $bfh "\nsmoke_cmd(\n    name = \"wk37_slow\",\n    out = \"slow.txt\",\n    cmd = \"sleep 20 && echo slow > \\\"\\\$1\\\"\",\n)\n";
+                close($bfh);
+                $body =~ s{"//smoke:ok"}{"//smoke:wk37_slow"}g;
+                $head =~ s/\r\nContent-Length:[^\r\n]*//ig;
+                $head .= "\r\nContent-Length: " . length($body);
+                print "PROXY_EVENT INJECTED_SLOW_TARGET cwd=$ws_cwd\n";
+            }
+        }
+    }
+    $head =~ s/\r\nConnection:[^\r\n]*//ig;
+    syswrite($up, "$head\r\nConnection: close\r\n\r\n$body");
+
+    if ($method eq 'POST' && $path eq '/v1/exec') {
+        my $resp_buf = '';
+        while ($resp_buf !~ /\r\n\r\n/s) {
+            my $chunk = '';
+            my $n = sysread($up, $chunk, 4096);
+            last if !$n;
+            $resp_buf .= $chunk;
+        }
+        my ($rhead, $rbody) = split(/\r\n\r\n/s, $resp_buf, 2);
+        $rbody //= '';
+        if ($rhead =~ m{^HTTP/\S+\s+200}) {
+            # Wait for at least one byte of NDJSON body (proving buck2 started)
+            while (length($rbody) == 0) {
+                my $chunk = '';
+                my $n = sysread($up, $chunk, 4096);
+                last if !$n;
+                $rbody .= $chunk;
+            }
+            # Truncate mid-stream and drop client socket!
+            my $partial = substr($rbody, 0, length($rbody) > 16 ? 16 : length($rbody));
+            syswrite($client, "$rhead\r\n\r\n$partial");
+            close($client);
+            print "PROXY_EVENT EXEC_STREAM_BROKEN mode=$mode\n";
+            if ($mode eq 'drop_block_cancel') {
+                # Keep upstream alive briefly while caller kills buck2 mid-flight
+                sleep 15;
+            }
+            close($up);
+            exit 0;
+        } else {
+            syswrite($client, $resp_buf);
+            while (1) {
+                my $chunk = '';
+                my $n = sysread($up, $chunk, 4096);
+                last if !$n;
+                syswrite($client, $chunk);
+            }
+            close($up);
+            close($client);
+            exit 0;
+        }
+    }
+
+    while (1) {
+        my $chunk = '';
+        my $n = sysread($up, $chunk, 4096);
+        last if !$n;
+        syswrite($client, $chunk);
+    }
+    if ($method eq 'POST' && $path =~ m{^/v1/exec/[^/]+/cancel$}) {
+        print "PROXY_EVENT CANCEL_FORWARDED path=$path\n";
+    }
+    close($up);
+    close($client);
+    exit 0;
+}
+PERL
+  chmod 644 "${WK37_PROXY_PL}"
+
+  WORKER_IMG="$(compose images -q orion-worker | head -n 1)"
+  WORKER_NET="${PROJECT_NAME}_orion-worker-net"
+  PROXY_NAME="${PROJECT_NAME}-wk37-proxy"
+  PROXY_WORKER_NAME="${PROJECT_NAME}-wk37-worker"
+
+  start_wk37_proxy_and_worker() {
+    local proxy_mode="$1"
+    compose stop orion-worker >&2
+    docker rm -f "${PROXY_WORKER_NAME}" "${PROXY_NAME}" >/dev/null 2>&1 || true
+    docker run -d --name "${PROXY_NAME}" \
+      --network "${WORKER_NET}" \
+      -e "PROXY_MODE=${proxy_mode}" \
+      -v "${WK37_PROXY_PL}:/tmp/wk37_proxy.pl:ro" \
+      --mount "type=bind,src=${STORE_DIR},dst=/var/lib/scorpiofs/store,bind-propagation=rslave" \
+      --entrypoint /usr/bin/perl \
+      "${WORKER_IMG}" /tmp/wk37_proxy.pl >/dev/null
+    for i in $(seq 1 40); do
+      if docker logs "${PROXY_NAME}" 2>&1 | grep -q "PROXY_READY"; then
+        break
+      fi
+      sleep 0.2
+    done
+    compose run -d --no-deps --name "${PROXY_WORKER_NAME}" \
+      -e "ORION_WORKER_BUCK2_AGENT_URL=http://${PROXY_NAME}:2730" \
+      orion-worker >/dev/null
+    for i in $(seq 1 60); do
+      if docker logs "${PROXY_WORKER_NAME}" 2>&1 | grep -q "orion-worker startup reconcile clean"; then
+        break
+      fi
+      if [[ "$i" -eq 60 ]]; then
+        echo "ERROR: proxy worker failed startup reconcile (mode=${proxy_mode})" >&2
+        docker logs "${PROXY_WORKER_NAME}" >&2 || true
+        exit 1
+      fi
+      sleep 0.3
+    done
+    sleep 1
+  }
+
+  stop_wk37_proxy_and_worker() {
+    docker rm -f "${PROXY_WORKER_NAME}" "${PROXY_NAME}" >/dev/null 2>&1 || true
+  }
+
+  # --- Scenario A: Mid-build single-container orion-worker restart ---
+  echo "[wk37-scp] Scenario A: mid-build single-container orion-worker restart"
+  # Create a real scorpiofs workspace, add a slow CoW target, launch a real buck2-agent /v1/exec
+  # under the current reconcile owner, confirm buck2 process + .inflight_execs are live, then
+  # restart ONLY orion-worker!
+  SCENA_WS_ID="$(compose exec -T buck2 sh -ec '
+    owner_json="$(cat /var/lib/orion-buck2-state/.reconcile_owner.json)"
+    sess_id="$(printf "%s" "$owner_json" | sed -n "s/.*\"session_id\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p")"
+    epoch="$(printf "%s" "$owner_json" | sed -n "s/.*\"agent_epoch\"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p")"
+    req_ws="{\"target\":{\"kind\":\"view\",\"view_id\":\"'"${COW_VIEW_ID}"'\"},\"scope\":\"'"${FIXTURE_SCOPE}"'\",\"delivery\":\"full\",\"upper_policy\":\"private\"}"
+    ws_resp="$(curl -fsS -X POST -H "Content-Type: application/json" -d "$req_ws" http://scorpiofs:2725/v3/workspaces)"
+    ws_id="$(printf "%s" "$ws_resp" | sed -n "s/.*\"workspace_id\":\"\([^\"]*\)\".*/\1/p")"
+    ws_mount="/var/lib/scorpiofs/store/workspaces-v3/${ws_id}/mount"
+    cat >> "${ws_mount}/smoke/BUCK" <<EOF
+
+smoke_cmd(
+    name = "wk37_slow",
+    out = "slow.txt",
+    cmd = "sleep 15 && echo slow > \"\$1\"",
+)
+EOF
+    exec_body="{\"exec_id\":\"exec-wk37-scp-restart\",\"attempt_iso\":\"wk37-scp-restart\",\"cwd\":\"${ws_mount}\",\"targets\":[\"//smoke:wk37_slow\"],\"session_id\":\"${sess_id}\",\"agent_epoch\":${epoch}}"
+    curl -sS -X POST -H "Content-Type: application/json" -d "$exec_body" http://127.0.0.1:2730/v1/exec >/dev/null 2>&1 &
+    for i in $(seq 1 40); do
+      if [ -f /var/lib/orion-buck2-state/.inflight_execs/exec-wk37-scp-restart.json ]; then
+        break
+      fi
+      sleep 0.2
+    done
+    test -f /var/lib/orion-buck2-state/.inflight_execs/exec-wk37-scp-restart.json
+    printf "%s" "$ws_id"
+  ')"
+  echo "[wk37-scp] Scenario A live build running in scorpiofs workspace=${SCENA_WS_ID}; restarting ONLY orion-worker"
+  compose restart orion-worker >&2
+  for i in $(seq 1 60); do
+    if compose logs --no-color orion-worker 2>&1 | grep -q "worker_boot_seq=3"; then
+      break
+    fi
+    if [[ "$i" -eq 60 ]]; then
+      echo "ERROR: [wk37-scp] Scenario A orion-worker did not complete startup reconcile (boot_seq=3)" >&2
+      exit 1
+    fi
+    sleep 0.5
+  done
+  assert_zero_orphan_buck2 "wk37-scp-scenario-a"
+  verify_triple_empty_state "wk37-scp-scenario-a"
+  sleep 1
+  submit_smoke_task "wk37-scp-post-restart" "succeeded"
+  verify_triple_empty_state "wk37-scp-post-restart"
+  echo "[wk37-scp] Scenario A PASSED"
+
+  # --- Scenario B: Live proxy NDJSON stream break WITH confirmed /cancel ---
+  echo "[wk37-scp] Scenario B: live proxy NDJSON stream break with confirmed /cancel"
+  start_wk37_proxy_and_worker "drop_allow_cancel"
+  submit_smoke_task "wk37-scp-break-allow" "failed"
+  if ! docker logs "${PROXY_NAME}" 2>&1 | grep -q "EXEC_STREAM_BROKEN"; then
+    echo "ERROR: [wk37-scp] Scenario B proxy did not observe EXEC_STREAM_BROKEN" >&2
+    exit 1
+  fi
+  if ! docker logs "${PROXY_NAME}" 2>&1 | grep -q "CANCEL_FORWARDED"; then
+    echo "ERROR: [wk37-scp] Scenario B proxy did not forward /cancel" >&2
+    exit 1
+  fi
+  assert_zero_orphan_buck2 "wk37-scp-scenario-b"
+  verify_triple_empty_state "wk37-scp-scenario-b"
+  stop_wk37_proxy_and_worker
+  compose start orion-worker >&2
+  sleep 2
+  submit_smoke_task "wk37-scp-post-break-ok" "succeeded"
+  verify_triple_empty_state "wk37-scp-post-break-ok"
+  echo "[wk37-scp] Scenario B PASSED"
+
+  # --- Scenario C: Live proxy stream break + blocked /cancel -> dual restart -> preserve -> guards -> hot clear -> clear-dirty -> recover ---
+  echo "[wk37-scp] Scenario C: live proxy stream break + blocked /cancel + dual restart + ordered recovery"
+  start_wk37_proxy_and_worker "drop_block_cancel"
+  SCENC_TASK_ID="$(submit_smoke_task "wk37-scp-break-block" "async")"
+  # Wait for proxy to inject slow target + block /cancel AND worker to persist .worker_dirty_workspaces.json
+  for i in $(seq 1 80); do
+    if docker logs "${PROXY_NAME}" 2>&1 | grep -q "INJECTED_SLOW_TARGET" \
+      && docker logs "${PROXY_NAME}" 2>&1 | grep -q "CANCEL_BLOCKED" \
+      && docker exec "${PROXY_WORKER_NAME}" test -f /var/lib/orion-worker/auth/.worker_dirty_workspaces.json; then
+      break
+    fi
+    if [[ "$i" -eq 80 ]]; then
+      echo "ERROR: [wk37-scp] Scenario C did not trigger INJECTED_SLOW_TARGET + CANCEL_BLOCKED + .worker_dirty_workspaces.json" >&2
+      docker logs "${PROXY_NAME}" >&2 || true
+      docker logs "${PROXY_WORKER_NAME}" >&2 || true
+      exit 1
+    fi
+    sleep 0.2
+  done
+
+  PRESERVED_WS_ID="$(compose exec -T scorpiofs sh -ec '
+    resp="$(curl -fsS http://127.0.0.1:2725/v3/workspaces)"
+    printf "%s" "$resp" | sed -n "s/.*\"workspace_id\":\"\([^\"]*\)\".*/\1/p"
+  ')"
+  if [[ -z "${PRESERVED_WS_ID}" ]]; then
+    echo "ERROR: [wk37-scp] Scenario C expected preserved scorpiofs workspace after UnconfirmedStop" >&2
+    exit 1
+  fi
+
+  # Verify organically materialized .inflight_execs AND residual buck-out/<iso> BEFORE crash-killing buck2
+  SCENC_SAW_ARTIFACTS=0
+  for i in $(seq 1 50); do
+    if compose exec -T buck2 sh -c '
+      ws_mount="/var/lib/scorpiofs/store/workspaces-v3/'"${PRESERVED_WS_ID}"'/mount"
+      [ -n "$(ls -A /var/lib/orion-buck2-state/.inflight_execs 2>/dev/null)" ] && [ -d "${ws_mount}/buck-out" ] && [ -n "$(ls -A "${ws_mount}/buck-out" 2>/dev/null)" ]
+    ' 2>/dev/null; then
+      SCENC_SAW_ARTIFACTS=1
+      break
+    fi
+    sleep 0.2
+  done
+  if [[ "${SCENC_SAW_ARTIFACTS}" -ne 1 ]]; then
+    echo "ERROR: [wk37-scp] Scenario C did not observe organic .inflight_execs and buck-out/<iso> before SIGKILL" >&2
+    exit 1
+  fi
+
+  # Crash-kill buck2 mid-flight so real startup converts .inflight_execs -> .agent_degraded.json (ZERO synthetic markers!)
+  compose kill -s SIGKILL buck2 >&2 || true
+  stop_wk37_proxy_and_worker
+  cancel_smoke_task "${SCENC_TASK_ID}"
+  echo "[wk37-scp] preserved scorpiofs workspace after UnconfirmedStop: ${PRESERVED_WS_ID}"
+
+  # Start BOTH buck2 and orion-worker (dual restart!) and require organic HTTP 503 + .agent_degraded.json
+  compose up -d --no-deps buck2 >&2
+  b_code=""
+  for i in $(seq 1 40); do
+    b_code="$(compose exec -T scorpiofs curl -s -o /dev/null -w '%{http_code}' http://buck2:2730/health || true)"
+    if [[ "${b_code}" == "503" ]]; then
+      break
+    fi
+    sleep 0.3
+  done
+  if [[ "${b_code}" != "503" ]]; then
+    echo "ERROR: [wk37-scp] expected buck2 /health == 503 organically after crash dual restart, got '${b_code}'" >&2
+    exit 1
+  fi
+  if ! compose exec -T buck2 test -f /var/lib/orion-buck2-state/.agent_degraded.json; then
+    echo "ERROR: [wk37-scp] expected organic .agent_degraded.json after buck2 crash restart" >&2
+    exit 1
+  fi
+  echo "[wk37-scp] verified buck2 organically restarted into persistent DEGRADED mode (HTTP 503 + .agent_degraded.json)"
+
+  # Start orion-worker (dual restart!) and verify it starts DEGRADED and preserves scorpiofs workspace
+  compose up -d --no-deps orion-worker >&2
+  for i in $(seq 1 60); do
+    if compose logs --no-color orion-worker 2>&1 | grep -q "orion-worker starting in DEGRADED mode:"; then
+      break
+    fi
+    if [[ "$i" -eq 60 ]]; then
+      echo "ERROR: [wk37-scp] orion-worker did not start in DEGRADED mode after dual restart" >&2
+      exit 1
+    fi
+    sleep 0.3
+  done
+  STILL_WS="$(compose exec -T scorpiofs curl -fsS http://127.0.0.1:2725/v3/workspaces)"
+  if [[ "${STILL_WS}" != *"${PRESERVED_WS_ID}"* ]]; then
+    echo "ERROR: [wk37-scp] preserved scorpiofs workspace ${PRESERVED_WS_ID} was destroyed during dual restart!" >&2
+    exit 1
+  fi
+  REFUSED_TASK_ID="$(submit_smoke_task "wk37-scp-degraded-refuse" "stays_queued")"
+  cancel_smoke_task "${REFUSED_TASK_ID}"
+  echo "[wk37-scp] verified dual restart preserved scorpiofs workspace ${PRESERVED_WS_ID} & degraded worker refused new task"
+
+  # Verify negative recovery guards live with explicit error-message assertions:
+  # 1) offline clear-degraded WITHOUT --agent-url while buck2 is live -> fails with EWOULDBLOCK
+  GUARD1_OUT=""
+  if GUARD1_OUT="$(compose exec -T buck2 /usr/local/bin/orion-worker buck2-agent --state-root /var/lib/orion-buck2-state clear-degraded --verify-clean 2>&1)"; then
+    echo "ERROR: [wk37-scp] offline clear-degraded without --agent-url unexpectedly succeeded while buck2 live" >&2
+    exit 1
+  fi
+  if [[ "${GUARD1_OUT}" != *"EWOULDBLOCK"* ]]; then
+    echo "ERROR: [wk37-scp] offline clear-degraded failed without EWOULDBLOCK: ${GUARD1_OUT}" >&2
+    exit 1
+  fi
+  # 2) online clear-dirty-state while orion-worker is live -> fails with EWOULDBLOCK
+  GUARD2_OUT=""
+  if GUARD2_OUT="$(compose exec -T orion-worker /usr/local/bin/orion-worker clear-dirty-state --verify-clean --buck2-agent-url http://buck2:2730 --work-root /var/lib/orion-worker --cache-root /var/cache/orion-worker --workspace-backend scorpiofs --scorpio-endpoint http://scorpiofs:2725 --scorpio-store-root /var/lib/scorpiofs/store 2>&1)"; then
+    echo "ERROR: [wk37-scp] online clear-dirty-state unexpectedly succeeded while worker live" >&2
+    exit 1
+  fi
+  if [[ "${GUARD2_OUT}" != *"EWOULDBLOCK"* ]]; then
+    echo "ERROR: [wk37-scp] online clear-dirty-state failed without EWOULDBLOCK: ${GUARD2_OUT}" >&2
+    exit 1
+  fi
+  # 3) Remove ONLY state_root/<iso> first so residual <cwd>/buck-out/<iso> is isolated,
+  #    then assert hot clear-degraded fails SPECIFICALLY citing buck-out!
+  compose exec -T buck2 sh -ec '
+    for e in /var/lib/orion-buck2-state/*; do
+      [ -e "$e" ] || continue
+      rm -rf "$e"
+    done
+  '
+  GUARD3_OUT=""
+  if GUARD3_OUT="$(compose exec -T buck2 /usr/local/bin/orion-worker buck2-agent --state-root /var/lib/orion-buck2-state clear-degraded --verify-clean --agent-url http://127.0.0.1:2730 2>&1)"; then
+    echo "ERROR: [wk37-scp] clear-degraded unexpectedly succeeded while residual buck-out existed" >&2
+    exit 1
+  fi
+  if [[ "${GUARD3_OUT}" != *"buck-out"* ]]; then
+    echo "ERROR: [wk37-scp] hot clear-degraded failed for unexpected reason instead of isolated residual buck-out: ${GUARD3_OUT}" >&2
+    exit 1
+  fi
+  echo "[wk37-scp] verified all 3 negative recovery guards with exact isolated error assertions (offline EWOULDBLOCK, online EWOULDBLOCK, isolated residual buck-out refusal)"
+
+  # Clean remaining residual buck-out/<iso> & preserved scorpiofs workspace
+  compose exec -T buck2 sh -ec '
+    ws_mount="/var/lib/scorpiofs/store/workspaces-v3/'"${PRESERVED_WS_ID}"'/mount"
+    rm -rf "${ws_mount}/buck-out"/* 2>/dev/null || true
+    curl -fsS -X POST -H "Content-Type: application/json" -d "{\"discard_dirty\":true}" "http://scorpiofs:2725/v3/workspaces/'"${PRESERVED_WS_ID}"'/destroy" >/dev/null
+  '
+  # Live hot clear-degraded WITHOUT restarting buck2 -> /health IMMEDIATELY returns 200!
+  compose exec -T buck2 /usr/local/bin/orion-worker buck2-agent --state-root /var/lib/orion-buck2-state clear-degraded --verify-clean --agent-url http://127.0.0.1:2730
+  HOT_CODE="$(compose exec -T buck2 curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:2730/health)"
+  if [[ "${HOT_CODE}" != "200" ]]; then
+    echo "ERROR: [wk37-scp] expected immediate HTTP 200 after hot clear-degraded without restart, got ${HOT_CODE}" >&2
+    exit 1
+  fi
+  echo "[wk37-scp] verified live hot clear-degraded immediately restored buck2 /health to HTTP 200 without restart"
+
+  # Stop orion-worker, run offline clear-dirty-state --verify-clean, restart orion-worker
+  compose stop orion-worker >&2
+  compose run --rm --no-deps --entrypoint /usr/local/bin/orion-worker orion-worker \
+    clear-dirty-state --verify-clean \
+    --buck2-agent-url http://buck2:2730 \
+    --work-root /var/lib/orion-worker \
+    --cache-root /var/cache/orion-worker \
+    --workspace-backend scorpiofs \
+    --scorpio-endpoint http://scorpiofs:2725 \
+    --scorpio-store-root /var/lib/scorpiofs/store
+  compose start orion-worker >&2
+  sleep 2
+  submit_smoke_task "wk37-scp-post-full-recovery" "succeeded"
+  assert_zero_orphan_buck2 "wk37-scp-post-full-recovery"
+  verify_triple_empty_state "wk37-scp-post-full-recovery"
+  echo "[wk37-scp] Scenario C PASSED — full dual-restart scorpiofs recovery verified"
+fi
 
 echo "OK: worker-compose-smoke.sh positive, negative, CoW isolation, and restart recovery flows passed (RUN_ID=${RUN_ID})"

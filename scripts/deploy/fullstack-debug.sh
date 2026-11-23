@@ -16,7 +16,7 @@ usage() {
 Usage:
   RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh up
   RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh down
-  RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh smoke [--backend scorpiofs|libra]
+  RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh smoke [--backend scorpiofs|libra] [--test-worker-recovery]
 EOF
 }
 
@@ -29,6 +29,7 @@ SUBCMD="$1"
 shift
 
 SMOKE_BACKEND="${ORION_WORKER_WORKSPACE_BACKEND:-scorpiofs}"
+TEST_WORKER_RECOVERY=0
 
 case "${SUBCMD}" in
   -h|--help)
@@ -56,6 +57,10 @@ case "${SUBCMD}" in
           ;;
         --backend=*)
           SMOKE_BACKEND="${1#*=}"
+          shift
+          ;;
+        --test-worker-recovery)
+          TEST_WORKER_RECOVERY=1
           shift
           ;;
         *)
@@ -522,6 +527,7 @@ smoke_cleanup() {
       run_compose "${RUNTIME_ENV}" ps -a >&2 || true
       run_compose "${RUNTIME_ENV}" logs --tail=40 mega2 megaui megaui-collab orion-server scorpiofs buck2 orion-worker >&2 || true
     fi
+    docker rm -f "${PROJECT_NAME}-wk37-worker" "${PROJECT_NAME}-wk37-proxy" >/dev/null 2>&1 || true
     if ! RUN_ID="${RUN_ID}" bash "${SCRIPT_PATH}" down; then
       echo "ERROR: fullstack-debug smoke teardown failed for RUN_ID=${RUN_ID}" >&2
       rc=1
@@ -907,6 +913,575 @@ PY
       exit 1
     fi
     echo "[smoke] libra dual-container cleanup verified (/var/lib/orion-buck2-state, shared /var/lib/orion-worker/attempts, private /var/lib/orion-worker/auth clean)"
+  fi
+
+  if [[ "${TEST_WORKER_RECOVERY}" -eq 1 ]]; then
+    if [[ "${SMOKE_BACKEND}" != "libra" ]]; then
+      echo "ERROR: fullstack-debug.sh --test-worker-recovery requires --backend libra" >&2
+      exit 2
+    fi
+    echo "[wk37-libra] starting live libra worker recovery verification (RUN_ID=${RUN_ID})"
+
+    # Push a deterministic slow target //smoke:wk37_slow to live mega2 /project for mid-build recovery tests
+    cat >> "${seed_dir}/smoke/BUCK" <<'BUCK'
+
+smoke_cmd(
+    name = "wk37_slow",
+    out = "slow.txt",
+    cmd = "sleep 15 && echo slow > \"$1\"",
+)
+BUCK
+    git -C "${seed_dir}" add -A
+    git -C "${seed_dir}" -c user.name="orion2-smoke" -c user.email="smoke@orion2.local" commit --quiet -m "add wk37_slow target (${RUN_ID})"
+    GIT_TERMINAL_PROMPT=0 git -C "${seed_dir}" -c pack.window=0 push --quiet origin HEAD:refs/heads/main
+    local slow_commit_sha=""
+    slow_commit_sha="$(GIT_TERMINAL_PROMPT=0 git ls-remote --quiet "http://127.0.0.1:${mega2_port}/project" refs/heads/main | awk 'NR==1 {print $1}')"
+    if [[ ! "${slow_commit_sha}" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+      echo "ERROR: [wk37-libra] failed to extract slow_commit_sha" >&2
+      exit 1
+    fi
+    echo "[wk37-libra] pushed //smoke:wk37_slow commit_sha=${slow_commit_sha}"
+
+    assert_libra_zero_orphan_buck2() {
+      local stage="$1"
+      local attempt orphan_pids=""
+      for attempt in $(seq 1 20); do
+        orphan_pids="$(run_compose "${RUNTIME_ENV}" exec -T buck2 sh -c '
+          for p in /proc/[0-9]*/comm; do
+            [ -r "$p" ] || continue
+            if [ "$(cat "$p" 2>/dev/null)" = "buck2" ]; then
+              printf "%s\n" "$p"
+            fi
+          done
+        ')"
+        if [[ -z "${orphan_pids}" ]]; then
+          return 0
+        fi
+        sleep 0.25
+      done
+      echo "ERROR: [${stage}] orphan buck2 process(es) detected: ${orphan_pids}" >&2
+      exit 1
+    }
+
+    assert_libra_dual_clean() {
+      local stage="$1"
+      local clean_ok=0
+      local j buck2_left="" attempts_w_left="" attempts_b_left="" auth_left=""
+      for j in $(seq 1 30); do
+        buck2_left="$(run_compose "${RUNTIME_ENV}" exec -T buck2 sh -c '
+          for e in /var/lib/orion-buck2-state/* /var/lib/orion-buck2-state/.*; do
+            b="$(basename -- "$e")"
+            case "$b" in .|..|\*|\.\*|.agent_instance.lock|.recovery.lock|.reconcile_owner.json|.inflight_execs) continue ;; esac
+            printf "%s\n" "$e"
+          done
+          if [ -d /var/lib/orion-buck2-state/.inflight_execs ]; then
+            for f in /var/lib/orion-buck2-state/.inflight_execs/* /var/lib/orion-buck2-state/.inflight_execs/.*; do
+              b="$(basename -- "$f")"
+              case "$b" in .|..|\*|\.\*) continue ;; esac
+              printf "%s\n" "$f"
+            done
+          fi
+        ')"
+        attempts_w_left="$(run_compose "${RUNTIME_ENV}" exec -T orion-worker sh -c 'ls -A /var/lib/orion-worker/attempts')"
+        attempts_b_left="$(run_compose "${RUNTIME_ENV}" exec -T buck2 sh -c 'ls -A /var/lib/orion-worker/attempts')"
+        auth_left="$(run_compose "${RUNTIME_ENV}" exec -T orion-worker sh -c '
+          for e in /var/lib/orion-worker/auth/* /var/lib/orion-worker/auth/.*; do
+            b="$(basename -- "$e")"
+            case "$b" in .|..|\*|\.\*|.boot_epoch|.boot_epoch.lock|.worker_instance.lock|.worker_recovery.lock) continue ;; esac
+            printf "%s\n" "$e"
+          done
+        ')"
+        if [[ -z "${buck2_left}" && -z "${attempts_w_left}" && -z "${attempts_b_left}" && -z "${auth_left}" ]]; then
+          clean_ok=1
+          break
+        fi
+        sleep 0.5
+      done
+      if [[ "${clean_ok}" -ne 1 ]]; then
+        echo "ERROR: [${stage}] residual libra state: buck2='${buck2_left}' worker_att='${attempts_w_left}' buck2_att='${attempts_b_left}' auth='${auth_left}'" >&2
+        exit 1
+      fi
+    }
+
+    cancel_libra_task() {
+      local task_id="$1"
+      python3 - "http://127.0.0.1:${orion_port}" "${token_dir}" "${RUN_ID}" "${task_id}" <<'PY'
+import sys, time, urllib.error, urllib.request
+from pathlib import Path
+
+base_url, token_dir, run_id, task_id = sys.argv[1:5]
+tok_write = (Path(token_dir) / "task_write.jwt").read_text(encoding="utf-8").strip()
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+req = urllib.request.Request(
+    f"{base_url}/v1/tasks/{task_id}/cancel",
+    data=b"{}",
+    headers={
+        "Authorization": f"Bearer {tok_write}",
+        "Content-Type": "application/json",
+        "X-Request-Id": f"req-{run_id}-cancel-{int(time.time()*1000)}",
+    },
+    method="POST",
+)
+try:
+    with opener.open(req, timeout=15) as resp:
+        _ = resp.read()
+except urllib.error.HTTPError as err:
+    if err.code not in (404, 409):
+        raise SystemExit(f"cancel task {task_id} failed: HTTP {err.code} {err.read().decode('utf-8', errors='replace')}")
+PY
+    }
+
+    submit_libra_task() {
+      local target="$1"
+      local sha="$2"
+      local idem_suffix="$3"
+      local expect_status="$4"
+      python3 - "http://127.0.0.1:${orion_port}" "${token_dir}" "${env_id}" "/project" "${sha}" "${RUN_ID}" "${target}" "${idem_suffix}" "${expect_status}" <<'PY'
+import json
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+base_url, token_dir, env_id, repo_path, commit_sha, run_id, target, idem_suffix, expect_status = sys.argv[1:10]
+tok_write = (Path(token_dir) / "task_write.jwt").read_text(encoding="utf-8").strip()
+tok_read = (Path(token_dir) / "task_read.jwt").read_text(encoding="utf-8").strip()
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+def http_json(method, path, token, payload=None, extra_headers=None):
+    headers = {"Authorization": f"Bearer {token}", "X-Request-Id": f"req-{run_id}-{idem_suffix}-{int(time.time()*1000)}"}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
+    with opener.open(req, timeout=15) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+_, created = http_json(
+    "POST",
+    "/v1/tasks",
+    tok_write,
+    payload={
+        "namespace": "orion.v1",
+        "version": 1,
+        "environment_id": env_id,
+        "targets": [target],
+        "source": {"repo_path": repo_path, "commit_sha": commit_sha, "ref_name": "main"},
+    },
+    extra_headers={"Idempotency-Key": f"idem-{run_id}-{idem_suffix}"},
+)
+task_id = created["task_id"]
+attempt_id = created["attempt_id"]
+print(f"[wk37-libra] submitted target={target} task_id={task_id} attempt_id={attempt_id} (expect={expect_status})", file=sys.stderr)
+if expect_status == "async":
+    print(f"{task_id} {attempt_id}")
+    sys.exit(0)
+
+if expect_status == "stays_queued":
+    time.sleep(3.0)
+    _, st = http_json("GET", f"/v1/tasks/{task_id}", tok_read)
+    if st.get("status") not in ("pending", "queued"):
+        raise SystemExit(f"expected degraded worker to refuse task {task_id} (stay pending/queued), got {st}")
+    print(f"[wk37-libra] verified degraded worker refused task {task_id} (status={st.get('status')})", file=sys.stderr)
+    print(task_id)
+    sys.exit(0)
+
+deadline = time.monotonic() + 90.0
+final_task = None
+while time.monotonic() < deadline:
+    _, st = http_json("GET", f"/v1/tasks/{task_id}", tok_read)
+    if st.get("status") in ("succeeded", "failed", "cancelled"):
+        final_task = st
+        break
+    time.sleep(0.3)
+
+if final_task is None:
+    raise SystemExit(f"timed out waiting for task {task_id}")
+if expect_status != "any" and final_task.get("status") != expect_status:
+    raise SystemExit(f"expected task {task_id} status={expect_status}, got {final_task}")
+print(f"[wk37-libra] task {task_id} finished status={final_task.get('status')}", file=sys.stderr)
+PY
+    }
+
+    local wk37_proxy_pl="${STATE_DIR}/wk37_proxy.pl"
+    cat >"${wk37_proxy_pl}" <<'PERL'
+use strict;
+use warnings;
+use IO::Socket::INET;
+$SIG{CHLD} = 'IGNORE';
+$| = 1;
+my $mode = $ENV{PROXY_MODE} // 'drop_allow_cancel';
+my $server = IO::Socket::INET->new(
+    LocalAddr => '0.0.0.0',
+    LocalPort => 2730,
+    Proto     => 'tcp',
+    Listen    => 32,
+    ReuseAddr => 1,
+) or die "proxy listen failed: $!";
+print "PROXY_READY mode=$mode\n";
+
+while (my $client = $server->accept()) {
+    my $pid = fork();
+    next unless defined $pid;
+    if ($pid > 0) {
+        close($client);
+        next;
+    }
+    close($server);
+    binmode($client);
+    my $hdr = '';
+    while ($hdr !~ /\r\n\r\n/s) {
+        my $buf = '';
+        my $n = sysread($client, $buf, 4096);
+        last if !$n;
+        $hdr .= $buf;
+    }
+    my ($head, $body) = split(/\r\n\r\n/s, $hdr, 2);
+    exit 0 unless defined $head;
+    $body //= '';
+    my ($req_line) = split(/\r\n/, $head);
+    my ($method, $path) = split(/\s+/, $req_line);
+    my $cl = 0;
+    if ($head =~ /^Content-Length:\s*(\d+)/mi) {
+        $cl = $1;
+    }
+    while (length($body) < $cl) {
+        my $buf = '';
+        my $n = sysread($client, $buf, $cl - length($body));
+        last if !$n;
+        $body .= $buf;
+    }
+
+    if ($method eq 'POST' && $path =~ m{^/v1/exec/[^/]+/cancel$} && $mode eq 'drop_block_cancel') {
+        my $resp_body = '{"code":"PROXY_BLOCKED_CANCEL","message":"simulated blocked cancel"}';
+        my $resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: "
+            . length($resp_body) . "\r\nConnection: close\r\n\r\n$resp_body";
+        syswrite($client, $resp);
+        close($client);
+        print "PROXY_EVENT CANCEL_BLOCKED path=$path\n";
+        exit 0;
+    }
+
+    my $up = IO::Socket::INET->new(
+        PeerAddr => 'buck2',
+        PeerPort => 2730,
+        Proto    => 'tcp',
+        Timeout  => 15,
+    );
+    if (!$up) {
+        my $resp_body = '{"code":"PROXY_UPSTREAM_ERR","message":"cannot connect to buck2:2730"}';
+        syswrite($client, "HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: " . length($resp_body) . "\r\nConnection: close\r\n\r\n$resp_body");
+        close($client);
+        exit 0;
+    }
+    binmode($up);
+    $head =~ s/^Connection:.*\r\n//mig;
+    syswrite($up, "$head\r\nConnection: close\r\n\r\n$body");
+
+    if ($method eq 'POST' && $path eq '/v1/exec') {
+        my $resp_buf = '';
+        while ($resp_buf !~ /\r\n\r\n/s) {
+            my $chunk = '';
+            my $n = sysread($up, $chunk, 4096);
+            last if !$n;
+            $resp_buf .= $chunk;
+        }
+        my ($rhead, $rbody) = split(/\r\n\r\n/s, $resp_buf, 2);
+        $rbody //= '';
+        if ($rhead =~ m{^HTTP/\S+\s+200}) {
+            while (length($rbody) == 0) {
+                my $chunk = '';
+                my $n = sysread($up, $chunk, 4096);
+                last if !$n;
+                $rbody .= $chunk;
+            }
+            my $partial = substr($rbody, 0, length($rbody) > 16 ? 16 : length($rbody));
+            syswrite($client, "$rhead\r\n\r\n$partial");
+            close($client);
+            print "PROXY_EVENT EXEC_STREAM_BROKEN mode=$mode\n";
+            if ($mode eq 'drop_block_cancel') {
+                sleep 15;
+            }
+            close($up);
+            exit 0;
+        } else {
+            syswrite($client, $resp_buf);
+            while (1) {
+                my $chunk = '';
+                my $n = sysread($up, $chunk, 4096);
+                last if !$n;
+                syswrite($client, $chunk);
+            }
+            close($up);
+            close($client);
+            exit 0;
+        }
+    }
+
+    while (1) {
+        my $chunk = '';
+        my $n = sysread($up, $chunk, 4096);
+        last if !$n;
+        syswrite($client, $chunk);
+    }
+    if ($method eq 'POST' && $path =~ m{^/v1/exec/[^/]+/cancel$}) {
+        print "PROXY_EVENT CANCEL_FORWARDED path=$path\n";
+    }
+    close($up);
+    close($client);
+    exit 0;
+}
+PERL
+    chmod 644 "${wk37_proxy_pl}"
+
+    local worker_img worker_net proxy_name proxy_worker_name
+    worker_img="$(run_compose "${RUNTIME_ENV}" images -q orion-worker | head -n 1)"
+    worker_net="${PROJECT_NAME}_fullstack-debug-net"
+    proxy_name="${PROJECT_NAME}-wk37-proxy"
+    proxy_worker_name="${PROJECT_NAME}-wk37-worker"
+
+    start_libra_proxy_and_worker() {
+      local proxy_mode="$1"
+      run_compose "${RUNTIME_ENV}" stop orion-worker >&2
+      docker rm -f "${proxy_worker_name}" "${proxy_name}" >/dev/null 2>&1 || true
+      docker run -d --name "${proxy_name}" \
+        --network "${worker_net}" \
+        -e "PROXY_MODE=${proxy_mode}" \
+        -v "${wk37_proxy_pl}:/tmp/wk37_proxy.pl:ro" \
+        --entrypoint /usr/bin/perl \
+        "${worker_img}" /tmp/wk37_proxy.pl >/dev/null
+      local k
+      for k in $(seq 1 40); do
+        if docker logs "${proxy_name}" 2>&1 | grep -q "PROXY_READY"; then
+          break
+        fi
+        sleep 0.2
+      done
+      run_compose "${RUNTIME_ENV}" run -d --no-deps --name "${proxy_worker_name}" \
+        -e "ORION_WORKER_BUCK2_AGENT_URL=http://${proxy_name}:2730" \
+        orion-worker >/dev/null
+      for k in $(seq 1 60); do
+        if docker logs "${proxy_worker_name}" 2>&1 | grep -q "orion-worker startup reconcile clean"; then
+          break
+        fi
+        if [[ "$k" -eq 60 ]]; then
+          echo "ERROR: [wk37-libra] proxy worker failed startup reconcile (mode=${proxy_mode})" >&2
+          docker logs "${proxy_worker_name}" >&2 || true
+          exit 1
+        fi
+        sleep 0.3
+      done
+      sleep 1
+    }
+
+    stop_libra_proxy_and_worker() {
+      docker rm -f "${proxy_worker_name}" "${proxy_name}" >/dev/null 2>&1 || true
+    }
+
+    # --- Scenario A: Mid-build single-container orion-worker restart ---
+    echo "[wk37-libra] Scenario A: mid-build single-container orion-worker restart"
+    local scena_task="" scena_att=""
+    read -r scena_task scena_att <<<"$(submit_libra_task "//smoke:wk37_slow" "${slow_commit_sha}" "wk37-libra-restart-slow" "async")"
+    for i in $(seq 1 80); do
+      if run_compose "${RUNTIME_ENV}" exec -T buck2 sh -c 'ls -A /var/lib/orion-buck2-state/.inflight_execs | grep -q .' 2>/dev/null; then
+        break
+      fi
+      if [[ "$i" -eq 80 ]]; then
+        echo "ERROR: [wk37-libra] Scenario A slow build never entered .inflight_execs (att=${scena_att})" >&2
+        exit 1
+      fi
+      sleep 0.25
+    done
+    echo "[wk37-libra] Scenario A live build running (att=${scena_att}); restarting ONLY orion-worker"
+    run_compose "${RUNTIME_ENV}" restart orion-worker >&2
+    cancel_libra_task "${scena_task}"
+    for i in $(seq 1 60); do
+      if run_compose "${RUNTIME_ENV}" logs --no-color orion-worker 2>&1 | grep -q "worker_boot_seq=2"; then
+        break
+      fi
+      if [[ "$i" -eq 60 ]]; then
+        echo "ERROR: [wk37-libra] Scenario A orion-worker did not complete startup reconcile (boot_seq=2)" >&2
+        exit 1
+      fi
+      sleep 0.5
+    done
+    assert_libra_zero_orphan_buck2 "wk37-libra-scenario-a"
+    assert_libra_dual_clean "wk37-libra-scenario-a"
+    sleep 1
+    submit_libra_task "//smoke:ok" "${slow_commit_sha}" "wk37-libra-post-restart" "succeeded"
+    assert_libra_dual_clean "wk37-libra-post-restart"
+    echo "[wk37-libra] Scenario A PASSED"
+
+    # --- Scenario B: Live proxy NDJSON stream break WITH confirmed /cancel ---
+    echo "[wk37-libra] Scenario B: live proxy NDJSON stream break with confirmed /cancel"
+    start_libra_proxy_and_worker "drop_allow_cancel"
+    submit_libra_task "//smoke:wk37_slow" "${slow_commit_sha}" "wk37-libra-break-allow" "failed"
+    if ! docker logs "${proxy_name}" 2>&1 | grep -q "EXEC_STREAM_BROKEN"; then
+      echo "ERROR: [wk37-libra] Scenario B proxy did not observe EXEC_STREAM_BROKEN" >&2
+      exit 1
+    fi
+    if ! docker logs "${proxy_name}" 2>&1 | grep -q "CANCEL_FORWARDED"; then
+      echo "ERROR: [wk37-libra] Scenario B proxy did not forward /cancel" >&2
+      exit 1
+    fi
+    assert_libra_zero_orphan_buck2 "wk37-libra-scenario-b"
+    stop_libra_proxy_and_worker
+    run_compose "${RUNTIME_ENV}" start orion-worker >&2
+    sleep 2
+    assert_libra_dual_clean "wk37-libra-scenario-b"
+    submit_libra_task "//smoke:ok" "${slow_commit_sha}" "wk37-libra-post-break-ok" "succeeded"
+    assert_libra_dual_clean "wk37-libra-post-break-ok"
+    echo "[wk37-libra] Scenario B PASSED"
+
+    # --- Scenario C: Live proxy stream break + blocked /cancel -> dual restart -> preserve -> guards -> hot clear -> clear-dirty -> recover ---
+    echo "[wk37-libra] Scenario C: live proxy stream break + blocked /cancel + dual restart + ordered recovery"
+    start_libra_proxy_and_worker "drop_block_cancel"
+    local scenc_task="" scenc_att=""
+    read -r scenc_task scenc_att <<<"$(submit_libra_task "//smoke:wk37_slow" "${slow_commit_sha}" "wk37-libra-break-block" "async")"
+    for i in $(seq 1 80); do
+      if docker logs "${proxy_name}" 2>&1 | grep -q "CANCEL_BLOCKED" \
+        && docker exec "${proxy_worker_name}" test -f /var/lib/orion-worker/auth/.worker_dirty_workspaces.json; then
+        break
+      fi
+      if [[ "$i" -eq 80 ]]; then
+        echo "ERROR: [wk37-libra] Scenario C did not trigger CANCEL_BLOCKED + .worker_dirty_workspaces.json" >&2
+        docker logs "${proxy_name}" >&2 || true
+        docker logs "${proxy_worker_name}" >&2 || true
+        exit 1
+      fi
+      sleep 0.25
+    done
+    # Wait and strictly assert buck2 organically materialized both .inflight_execs and buck-out/<iso> before crash-killing buck2
+    local saw_libra_artifacts=0
+    for i in $(seq 1 50); do
+      if run_compose "${RUNTIME_ENV}" exec -T buck2 sh -c "test -d /var/lib/orion-worker/attempts/${scenc_att}/src/buck-out/${scenc_att} && [ -n \"\$(ls -A /var/lib/orion-buck2-state/.inflight_execs 2>/dev/null)\" ]" 2>/dev/null; then
+        saw_libra_artifacts=1
+        break
+      fi
+      sleep 0.2
+    done
+    if [[ "${saw_libra_artifacts}" -ne 1 ]]; then
+      echo "ERROR: [wk37-libra] Scenario C did not observe organic .inflight_execs and buck-out/${scenc_att} before SIGKILL" >&2
+      exit 1
+    fi
+    run_compose "${RUNTIME_ENV}" kill -s SIGKILL buck2 >&2 || true
+    stop_libra_proxy_and_worker
+    cancel_libra_task "${scenc_task}"
+
+    # Dual restart: start BOTH buck2 and orion-worker!
+    run_compose "${RUNTIME_ENV}" up -d --no-deps buck2 >&2
+    local b_code=""
+    for i in $(seq 1 40); do
+      b_code="$(run_compose "${RUNTIME_ENV}" exec -T scorpiofs curl -s -o /dev/null -w '%{http_code}' http://buck2:2730/health || true)"
+      if [[ "${b_code}" == "503" ]]; then
+        break
+      fi
+      sleep 0.3
+    done
+    if [[ "${b_code}" != "503" ]]; then
+      echo "ERROR: [wk37-libra] expected buck2 /health == 503 after crash dual restart, got '${b_code}'" >&2
+      exit 1
+    fi
+    if ! run_compose "${RUNTIME_ENV}" exec -T buck2 test -f /var/lib/orion-buck2-state/.agent_degraded.json; then
+      echo "ERROR: [wk37-libra] expected organic .agent_degraded.json after buck2 crash restart" >&2
+      exit 1
+    fi
+    echo "[wk37-libra] verified buck2 organically restarted into persistent DEGRADED mode (HTTP 503 + .agent_degraded.json)"
+
+    run_compose "${RUNTIME_ENV}" up -d --no-deps orion-worker >&2
+    for i in $(seq 1 60); do
+      if run_compose "${RUNTIME_ENV}" logs --no-color orion-worker 2>&1 | grep -q "orion-worker starting in DEGRADED mode:"; then
+        break
+      fi
+      if [[ "$i" -eq 60 ]]; then
+        echo "ERROR: [wk37-libra] orion-worker did not start in DEGRADED mode after dual restart" >&2
+        exit 1
+      fi
+      sleep 0.3
+    done
+    if ! run_compose "${RUNTIME_ENV}" exec -T orion-worker test -d "/var/lib/orion-worker/attempts/${scenc_att}"; then
+      echo "ERROR: [wk37-libra] preserved shared /var/lib/orion-worker/attempts/${scenc_att} was lost during dual restart!" >&2
+      exit 1
+    fi
+    local refused_libra_task=""
+    refused_libra_task="$(submit_libra_task "//smoke:ok" "${slow_commit_sha}" "wk37-libra-degraded-refuse" "stays_queued")"
+    cancel_libra_task "${refused_libra_task}"
+    echo "[wk37-libra] verified dual restart preserved /var/lib/orion-worker/attempts/${scenc_att} & degraded worker refused new task"
+
+    # Negative recovery guards live with explicit error-message assertions:
+    local g1_out="" g2_out="" g3_out=""
+    if g1_out="$(run_compose "${RUNTIME_ENV}" exec -T buck2 /usr/local/bin/orion-worker buck2-agent --state-root /var/lib/orion-buck2-state clear-degraded --verify-clean 2>&1)"; then
+      echo "ERROR: [wk37-libra] offline clear-degraded without --agent-url unexpectedly succeeded while buck2 live" >&2
+      exit 1
+    fi
+    if [[ "${g1_out}" != *"EWOULDBLOCK"* ]]; then
+      echo "ERROR: [wk37-libra] offline clear-degraded failed without EWOULDBLOCK: ${g1_out}" >&2
+      exit 1
+    fi
+    if g2_out="$(run_compose "${RUNTIME_ENV}" exec -T orion-worker /usr/local/bin/orion-worker clear-dirty-state --verify-clean --buck2-agent-url http://buck2:2730 --work-root /var/lib/orion-worker --cache-root /var/cache/orion-worker --workspace-backend libra 2>&1)"; then
+      echo "ERROR: [wk37-libra] online clear-dirty-state unexpectedly succeeded while worker live" >&2
+      exit 1
+    fi
+    if [[ "${g2_out}" != *"EWOULDBLOCK"* ]]; then
+      echo "ERROR: [wk37-libra] online clear-dirty-state failed without EWOULDBLOCK: ${g2_out}" >&2
+      exit 1
+    fi
+    # Remove ONLY state_root/<iso> first so residual <cwd>/buck-out/<iso> is isolated,
+    # then assert hot clear-degraded fails SPECIFICALLY citing buck-out!
+    run_compose "${RUNTIME_ENV}" exec -T buck2 sh -ec '
+      for e in /var/lib/orion-buck2-state/*; do
+        [ -e "$e" ] || continue
+        rm -rf "$e"
+      done
+    '
+    if g3_out="$(run_compose "${RUNTIME_ENV}" exec -T buck2 /usr/local/bin/orion-worker buck2-agent --state-root /var/lib/orion-buck2-state clear-degraded --verify-clean --agent-url http://127.0.0.1:2730 2>&1)"; then
+      echo "ERROR: [wk37-libra] clear-degraded unexpectedly succeeded while residual buck-out existed" >&2
+      exit 1
+    fi
+    if [[ "${g3_out}" != *"buck-out"* ]]; then
+      echo "ERROR: [wk37-libra] hot clear-degraded failed for unexpected reason instead of isolated residual buck-out: ${g3_out}" >&2
+      exit 1
+    fi
+    echo "[wk37-libra] verified all 3 negative recovery guards with exact isolated error assertions (offline EWOULDBLOCK, online EWOULDBLOCK, isolated residual buck-out refusal)"
+
+    # Clean remaining shared /attempts/<att> (containing buck-out/<iso>)
+    run_compose "${RUNTIME_ENV}" exec -T buck2 sh -ec '
+      rm -rf "/var/lib/orion-worker/attempts/'"${scenc_att}"'"
+    '
+    # Live hot clear-degraded WITHOUT restarting buck2 -> /health IMMEDIATELY returns 200!
+    run_compose "${RUNTIME_ENV}" exec -T buck2 /usr/local/bin/orion-worker buck2-agent --state-root /var/lib/orion-buck2-state clear-degraded --verify-clean --agent-url http://127.0.0.1:2730
+    local hot_code=""
+    hot_code="$(run_compose "${RUNTIME_ENV}" exec -T buck2 curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:2730/health)"
+    if [[ "${hot_code}" != "200" ]]; then
+      echo "ERROR: [wk37-libra] expected immediate HTTP 200 after hot clear-degraded without restart, got ${hot_code}" >&2
+      exit 1
+    fi
+    echo "[wk37-libra] verified live hot clear-degraded immediately restored buck2 /health to HTTP 200 without restart"
+
+    # Stop orion-worker, run offline clear-dirty-state --verify-clean, start orion-worker
+    run_compose "${RUNTIME_ENV}" stop orion-worker >&2
+    run_compose "${RUNTIME_ENV}" run --rm --no-deps --entrypoint /usr/local/bin/orion-worker orion-worker \
+      clear-dirty-state --verify-clean \
+      --buck2-agent-url http://buck2:2730 \
+      --work-root /var/lib/orion-worker \
+      --cache-root /var/cache/orion-worker \
+      --workspace-backend libra
+    run_compose "${RUNTIME_ENV}" start orion-worker >&2
+    sleep 2
+    submit_libra_task "//smoke:ok" "${slow_commit_sha}" "wk37-libra-post-full-recovery" "succeeded"
+    assert_libra_zero_orphan_buck2 "wk37-libra-post-full-recovery"
+    assert_libra_dual_clean "wk37-libra-post-full-recovery"
+    echo "[wk37-libra] Scenario C PASSED — full dual-restart libra recovery verified"
   fi
 
   echo "OK: fullstack-debug.sh smoke 6-service health and e2e build passed (RUN_ID=${RUN_ID}, backend=${SMOKE_BACKEND})"

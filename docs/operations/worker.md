@@ -458,3 +458,60 @@ RUN_ID="wk35-libra" bash scripts/deploy/fullstack-debug.sh smoke --backend libra
   `orion-postgres`, `orion-rustfs`), writes `partial-up.marker`, prints
   `PARTIAL_UP_SIMULATED`, and exits with code `42` so operators and CI can
   verify clean recovery with `down` for the same `RUN_ID`.
+
+### Dual-Backend Restart, Generation Fence (`409`) & Stream-Break Recovery Verification (`--test-worker-recovery`)
+
+Both live Docker Compose harnesses support `--test-worker-recovery` to exercise
+mid-build single-container `orion-worker` restart, live HTTP/NDJSON proxy
+stream-break with confirmed `/cancel`, and blocked `/cancel` + crash dual
+restart with persistent dirty markers, negative recovery guards, and ordered
+`--verify-clean` recovery on real containers. Bidirectional generation fencing
+(`409 STALE_RECONCILE_EPOCH` / `409 STALE_WORKER_SESSION`) across both
+backends is verified by `cargo test -p orion-worker --test worker_recovery_dual_backend`:
+
+```bash
+# scorpiofs topology (deploy/compose.worker.yaml)
+RUN_ID="wk37-scp" bash scripts/deploy/worker-compose-smoke.sh --test-worker-recovery
+
+# libra shared-volume topology (deploy/compose.fullstack-debug.yaml)
+RUN_ID="wk37-libra" bash scripts/deploy/fullstack-debug.sh smoke --backend libra --test-worker-recovery
+```
+
+- **Bidirectional generation fence (`409 STALE_RECONCILE_EPOCH` / `409 STALE_WORKER_SESSION`)**:
+  `orion-worker` allocates a strictly monotonic `worker_boot_seq` under the
+  non-replaced `.boot_epoch.lock` on every boot and reconciles with `buck2-agent`
+  via `POST /v1/reconcile`. `buck2-agent` persists the active owner in
+  `.reconcile_owner.json` and checks ownership *before* inspecting active
+  executions, so delayed `/v1/reconcile` or `/v1/exec` requests from a
+  superseded worker (`boot_seq=1`) are atomically rejected with HTTP `409`
+  (`STALE_RECONCILE_EPOCH` / `STALE_WORKER_SESSION`, never `DEGRADED_PRESERVED`)
+  without disrupting an active build owned by the newer worker (`boot_seq=2`).
+- **Persistent dirty markers across dual restarts**:
+  If a build's NDJSON stream breaks and `/cancel` cannot confirm process-group
+  `ESRCH` stop + dual-directory cleanup (`UnconfirmedStop`), or if Stage 1
+  cleanup of `<cwd>/buck-out/<iso>` / `<state_root>/<iso>` fails
+  (`CleanupFailedDegraded`), or if `buck2-agent` crashes with leftover
+  `.inflight_execs/*.json` (`spawning` or `running`), both sides persist
+  fail-closed markers:
+  - `buck2-agent`: `/var/lib/orion-buck2-state/.agent_degraded.json` (serves
+    HTTP `503` on `/health` and `DEGRADED_PRESERVED` on `/v1/reconcile` across
+    restarts).
+  - `orion-worker`: `/var/lib/orion-worker/auth/.worker_dirty_workspaces.json`
+    (preserves the live `scorpiofs` workspace or shared
+    `/var/lib/orion-worker/attempts/<attempt_id>` directory across restarts and
+    refuses new tasks).
+- **Ordered `--verify-clean` recovery runbook (hot agent refresh + offline worker clear)**:
+  1. Confirm no residual `buck2` processes remain and remove residual
+     `buck-out/<iso>`, `<state_root>/<iso>`, and the preserved `scorpiofs`
+     workspace (or `/var/lib/orion-worker/attempts/<attempt_id>`).
+  2. While `buck2` stays running, run hot clear inside `buck2`:
+     `orion-worker buck2-agent --state-root /var/lib/orion-buck2-state clear-degraded --verify-clean --agent-url http://127.0.0.1:2730`
+     (note: omitting `--agent-url` while `buck2` is running fails closed with
+     `EWOULDBLOCK`; residual `buck-out/<iso>` or live `/proc` PIDs also refuse
+     clearing). `GET http://127.0.0.1:2730/health` immediately returns HTTP
+     `200` without restarting `buck2`.
+  3. Stop `orion-worker` (running `clear-dirty-state` while `orion-worker` holds
+     `.worker_instance.lock` fails closed with `EWOULDBLOCK`), then run:
+     - `scorpiofs`: `orion-worker clear-dirty-state --verify-clean --buck2-agent-url http://buck2:2730 --work-root /var/lib/orion-worker --cache-root /var/cache/orion-worker --workspace-backend scorpiofs --scorpio-endpoint http://scorpiofs:2725 --scorpio-store-root /var/lib/scorpiofs/store`
+     - `libra`: `orion-worker clear-dirty-state --verify-clean --buck2-agent-url http://buck2:2730 --work-root /var/lib/orion-worker --cache-root /var/cache/orion-worker --workspace-backend libra`
+  4. Start `orion-worker`; it reconciles clean and resumes accepting tasks.
