@@ -2901,7 +2901,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion2/deploy/compose.fullstack-debug.yaml` 加入獨立之 `orion-postgres`、`orion-rustfs`、`orion-rustfs-init` 與 `orion-server`（`ORION_ALLOW_CONTAINER_BRIDGE=1`、僅綁定 `127.0.0.1:8080`），嚴守 `GC-13` 與 `mega2` 資料庫及物件儲存完全分離，並依 `ER-06` 同卡更新 `docs/operations/worker.md`。
 
@@ -2915,17 +2915,17 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (6 atomic predicates + ER-06 doc gate):**
 
-- [ ] 在 `deploy/compose.fullstack-debug.yaml` 加入 `orion-postgres` 獨立資料庫服務與健康檢查（憑證參數化為 `${VAR:?}`）。
-- [ ] 加入 `orion-rustfs` 獨立物件儲存服務與健康檢查（憑證參數化為 `${VAR:?}`）。
-- [ ] 加入 `orion-rustfs-init` 一次性初始化服務建立 Orion2 專用 bucket。
-- [ ] 加入 `orion-server` 服務（`build.context: ..`、`Dockerfile.server`、`ORION_ALLOW_CONTAINER_BRIDGE=1`、掛載 `${ORION_SECRET_DIR:?}:/run/secrets:ro`、僅綁定 `127.0.0.1:8080`）。
-- [ ] 驗證 `orion-server` 與 `mega2` 嚴格分離資料庫實例與 S3 bucket，絕不共用（`GC-13`）。
-- [ ] 通過 `bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file ...` 驗證退出碼 0。
-- [ ] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/worker.md` 記錄全鏈路 `orion-server`（`127.0.0.1:8080`）與 `GC-13` 分庫分桶設計。
+- [x] 在 `deploy/compose.fullstack-debug.yaml` 加入 `orion-postgres` 獨立資料庫服務與健康檢查（憑證參數化為 `${VAR:?}`）。
+- [x] 加入 `orion-rustfs` 獨立物件儲存服務與健康檢查（憑證參數化為 `${VAR:?}`）。
+- [x] 加入 `orion-rustfs-init` 一次性初始化服務建立 Orion2 專用 bucket。
+- [x] 加入 `orion-server` 服務（`build.context: ..`、`Dockerfile.server`、`ORION_ALLOW_CONTAINER_BRIDGE=1`、掛載 `${ORION_SECRET_DIR:?}:/run/secrets:ro`、僅綁定 `127.0.0.1:8080`）。
+- [x] 驗證 `orion-server` 與 `mega2` 嚴格分離資料庫實例與 S3 bucket，絕不共用（`GC-13`）。
+- [x] 通過 `bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file ...` 驗證退出碼 0。
+- [x] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/worker.md` 記錄全鏈路 `orion-server`（`127.0.0.1:8080`）與 `GC-13` 分庫分桶設計。
 
 **Verification:**
 
-- [ ] 可複製之全鏈路 `mega2`＋`megaui`＋`orion-server` Compose 校驗：
+- [x] 可複製之全鏈路 `mega2`＋`megaui`＋`orion-server` Compose 校驗：
   ```bash
   bash -euo pipefail -c '
     TMP_ENV="$(mktemp)"
@@ -2945,8 +2945,8 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
     bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"
   '
   ```
-- [ ] `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` 退出碼 0。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` 退出碼 0。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3705,6 +3705,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 16:02:00 UTC | WK-24 | `bash -n scripts/deploy/worker-compose-smoke.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `RUN_ID=wk24-smoke bash scripts/deploy/worker-compose-smoke.sh` (exit 0, 37.515s: 含正向＋負向＋連續兩次 CoW 隔離實建驗證 `.wk24-cow-isolation-probe-wk24-smoke` 於 Build 2 不存在＋`post-cow-builds` 三處空態 `/v3/workspaces=[]`/`workspaces-v3` 空/`/var/lib/orion-buck2-state` 無孤兒＋`scorpiofs` 重啟植入未掛載孤兒 `wk24-orphan-wk24-smoke` 後重啟 `orion-worker` `worker_boot_seq=2` 磁碟掃描自動清除並跑通重啟後 `//smoke:ok` `task-ff4d7645afd4dce11b164520af3fc0e2` `status=succeeded`＋`post-restart-build` 三處空態＋全數容器／卷／網路／鎖網路與暫存目錄零殘留); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 擴展 `scripts/deploy/worker-compose-smoke.sh` 實機 CoW 隔離（連續兩次實建零交叉污染）、三處空態核驗（`GET /v3/workspaces == []`、`<store>/workspaces-v3` 為空、`/var/lib/orion-buck2-state` 零孤兒與空 `.inflight_execs`）及 `scorpiofs`＋`orion-worker` 重啟磁碟掃描恢復演練，並同卡更新 `docs/operations/worker.md` 補齊 `scorpiofs` 重啟恢復、可選 `libra` 後端切換與長期運行 store 清理指引 |
 | 2026-11-23 16:08:25 UTC | WK-13 | `docker compose -f deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV" config --quiet` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"` (`OK: compose static check passed (deploy/compose.fullstack-debug.yaml, 5 services)`); `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 新增全鏈路調試 `deploy/compose.fullstack-debug.yaml` 單一隔離橋接網路（`fullstack-debug-net`，零 `network_mode: host` 與 `docker.sock`）與 `mega2` 5 服務組（`mega2-postgres`、`mega2-redis`、`mega2-rustfs`、`mega2-rustfs-init`、`mega2` 啟用 `MEGA_MST2__ENABLED=true` 並僅綁定 `127.0.0.1:9000`），全部憑證參數化為 `${VAR:?}`，並同卡更新 `docs/operations/worker.md` |
 | 2026-11-23 16:13:22 UTC | WK-33 | `bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"` (`OK: compose static check passed (deploy/compose.fullstack-debug.yaml, 8 services)`); `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 補齊 `deploy/compose.fullstack-debug.yaml` `megaui` 三服務組（`megaui-db-init` 一次性建庫＋遷移、`megaui-collab` 僅綁定 `127.0.0.1:7002`＋健康檢查、`megaui` 僅綁定 `127.0.0.1:7001`＋健康檢查），全部新增憑證參數化為 `${VAR:?}`（零 `network_mode: host`／硬編碼密鑰），並同卡更新 `docs/operations/worker.md` 記錄 `7001`/`7002` 與 `INT-14`～`INT-20` 接軌邊界 |
+| 2026-11-23 16:23:39 UTC | WK-34 | `bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"` (`OK: compose static check passed (deploy/compose.fullstack-debug.yaml, 12 services)`); `GC-13` 分庫分桶隔離結構校驗 (`OK: GC-13 strict DB and S3 isolation verified`); `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 補齊 `deploy/compose.fullstack-debug.yaml` `orion-server` 4 服務組（`orion-postgres`、`orion-rustfs`、`orion-rustfs-init` 複用 `bootstrap-storage.sh` 建立專用 `orion2` bucket、`orion-server` 啟用 `ORION_ALLOW_CONTAINER_BRIDGE=1` 與唯讀 `/run/secrets:ro` 僅綁定 `127.0.0.1:8080`），嚴守 `GC-13` 與 `mega2` 資料庫及物件儲存完全分離，並同卡更新 `docs/operations/worker.md` |
 
 ## 完成判據
 

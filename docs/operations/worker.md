@@ -318,3 +318,21 @@ only to `127.0.0.1`.
   full-stack debug infrastructure and health readiness for `megaui` /
   `megaui-collab`; browser build-page to Orion2 BFF wiring is tracked separately
   under `plan-20261119-mega-integration.md` (`INT-14`～`INT-20`).
+
+### `orion-server` Service Group (`127.0.0.1:8080`, `GC-13` Isolated Storage)
+
+- **`orion-postgres`**, **`orion-rustfs`**, and **`orion-rustfs-init`**:
+  strictly separated from `mega2-postgres` and `mega2-rustfs` (`GC-13`), using
+  dedicated volumes (`orion-pgdata`, `orion-rustfsdata`), dedicated credentials
+  (`${ORION_PG_PASSWORD:?}`, `${ORION_S3_ACCESS_KEY:?}`,
+  `${ORION_S3_SECRET_KEY:?}`), and dedicated bucket `orion2` by default
+  (overridable via `ORION_S3_BUCKET`, initialized via
+  `scripts/deploy/bootstrap-storage.sh` against `http://orion-rustfs:9000`,
+  never shared with `mega2`).
+- **`orion-server`** (built from `deploy/Dockerfile.server`): enables
+  `ORION_ALLOW_CONTAINER_BRIDGE=1`, mounts `${ORION_SECRET_DIR:?}:/run/secrets:ro`,
+  enforces `GC-13` at startup by verifying `ORION_DATABASE_URL_FILE` targets
+  strictly `orion-postgres:5432` before `exec /usr/local/bin/orion-server`,
+  uses dedicated `http://orion-rustfs:9000`, and publishes only
+  `127.0.0.1:8080` (overridable via `ORION_SERVER_HOST_PORT`) with readiness
+  probe `orion-server health-check --ready` (`GET /v1/ready`).

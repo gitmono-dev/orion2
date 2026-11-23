@@ -11,6 +11,8 @@ volumes:
   mega2-redisdata:
   mega2-rustfsdata:
   mega2-data:
+  orion-pgdata:
+  orion-rustfsdata:
 
 services:
   mega2-postgres:
@@ -234,3 +236,126 @@ services:
       timeout: 5s
       start_period: 20s
       retries: 40
+
+  # ---- Orion2 control plane (GC-13: strictly separate DB and S3 bucket from mega2) ----
+
+  orion-postgres:
+    image: postgres:15-alpine@sha256:fe0737ba566a2c5b2a28f34433c0a423261900ec17b9bf7ad115e1aae7e57f1b
+    networks:
+      - fullstack-debug-net
+    environment:
+      POSTGRES_USER: ${ORION_PG_USER:-orion2}
+      POSTGRES_DB: ${ORION_PG_DB:-orion2}
+      POSTGRES_PASSWORD: ${ORION_PG_PASSWORD:?ORION_PG_PASSWORD is required}
+    volumes:
+      - orion-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ORION_PG_USER:-orion2} -d ${ORION_PG_DB:-orion2}"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  orion-rustfs:
+    image: rustfs/rustfs@sha256:84ce557a0245a06a9aae5516f55ee0f007fca78d41df356f419306fdc0cb168c
+    networks:
+      - fullstack-debug-net
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_ACCESS_KEY: ${ORION_S3_ACCESS_KEY:?ORION_S3_ACCESS_KEY is required}
+      RUSTFS_SECRET_KEY: ${ORION_S3_SECRET_KEY:?ORION_S3_SECRET_KEY is required}
+      RUSTFS_UNSAFE_BYPASS_DISK_CHECK: "true"
+    volumes:
+      - orion-rustfsdata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-s", "-o", "/dev/null", "--max-time", "2", "http://127.0.0.1:9000/"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  orion-rustfs-init:
+    image: rustfs/rc:v0.1.36@sha256:ab024bfebee49a750ce886b4c70963ccd9ddaa03f491704a90710641d7a26699
+    user: "0:0"
+    networks:
+      - fullstack-debug-net
+    depends_on:
+      orion-rustfs:
+        condition: service_healthy
+    environment:
+      ORION_STORAGE_ADMIN_ACCESS_KEY_FILE: /run/secrets/orion_s3_admin_access_key
+      ORION_STORAGE_ADMIN_SECRET_KEY_FILE: /run/secrets/orion_s3_admin_secret_key
+      ORION_STORAGE_SERVER_ACCESS_KEY_FILE: /run/secrets/orion_s3_access_key_id
+      ORION_STORAGE_SERVER_SECRET_KEY_FILE: /run/secrets/orion_s3_secret_access_key
+      ORION_STORAGE_BUCKET: ${ORION_S3_BUCKET:-orion2}
+      ORION_STORAGE_POLICY_NAME: orion2-server
+      ORION_STORAGE_ENDPOINT: http://orion-rustfs:9000
+    volumes:
+      - ${ORION_SECRET_DIR:?ORION_SECRET_DIR is required}:/run/secrets:ro
+      - ../scripts/deploy/bootstrap-storage.sh:/opt/orion2/bootstrap-storage.sh:ro
+    entrypoint: ["/bin/sh", "/opt/orion2/bootstrap-storage.sh"]
+
+  orion-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    networks:
+      - fullstack-debug-net
+    depends_on:
+      orion-postgres:
+        condition: service_healthy
+      orion-rustfs-init:
+        condition: service_completed_successfully
+    environment:
+      ORION_ALLOW_CONTAINER_BRIDGE: "1"
+      ORION_LISTEN: 0.0.0.0:8080
+      ORION_S3_ENDPOINT: http://orion-rustfs:9000
+      ORION_S3_BUCKET: ${ORION_S3_BUCKET:-orion2}
+      ORION_DB_MAX_CONNECTIONS: "10"
+      ORION_MIGRATION_TIMEOUT_SECONDS: "60"
+      ORION_SHUTDOWN_TIMEOUT_SECONDS: "30"
+      ORION_LOCK_KEY: ${ORION_LOCK_KEY:-orion2-fullstack-debug}
+      ORION_JWT_ISSUER: ${ORION_JWT_ISSUER:-https://orion2.internal/issuer}
+      ORION_JWT_AUDIENCE: ${ORION_JWT_AUDIENCE:-orion.v1.server}
+      ORION_JWT_CURRENT_KEY_ID: ${ORION_JWT_CURRENT_KEY_ID:-orion2-current}
+      ORION_DATABASE_URL_FILE: /run/secrets/orion_database_url
+      ORION_JWT_HMAC_SECRET_FILE: /run/secrets/orion_jwt_hmac_secret
+      ORION_S3_ACCESS_KEY_ID_FILE: /run/secrets/orion_s3_access_key_id
+      ORION_S3_SECRET_ACCESS_KEY_FILE: /run/secrets/orion_s3_secret_access_key
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        db_url="$$(tr -d '\r\n' < "$$ORION_DATABASE_URL_FILE")"
+        case "$$db_url" in
+          postgres://*|postgresql://*) ;;
+          *)
+            echo "ERROR: GC-13 violation: ORION_DATABASE_URL_FILE must use postgres:// or postgresql://" >&2
+            exit 1
+            ;;
+        esac
+        case "$$db_url" in
+          *'?'*|*'#'*)
+            echo "ERROR: GC-13 violation: ORION_DATABASE_URL_FILE must not include query parameters or fragments" >&2
+            exit 1
+            ;;
+        esac
+        rest="$${db_url#*://}"
+        authority="$${rest%%/*}"
+        path_part="$${rest#$$authority}"
+        hostport="$${authority##*@}"
+        if [ "$$hostport" != "orion-postgres:5432" ] || [ -z "$$path_part" ] || [ "$$path_part" = "/" ]; then
+          echo "ERROR: GC-13 violation: ORION_DATABASE_URL_FILE must target orion-postgres:5432/<db>" >&2
+          exit 1
+        fi
+        exec /usr/local/bin/orion-server
+    volumes:
+      - ${ORION_SECRET_DIR:?ORION_SECRET_DIR is required}:/run/secrets:ro
+    ports:
+      - "127.0.0.1:${ORION_SERVER_HOST_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/orion-server", "health-check", "--ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 20
