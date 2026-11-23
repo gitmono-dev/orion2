@@ -9,9 +9,21 @@ RUN apt-get update \
         pkg-config \
         libssl-dev \
         libsqlite3-dev \
+        libfontconfig1-dev \
+        libfreetype-dev \
+        libxkbcommon-dev \
+        libxkbcommon-x11-dev \
+        libxcb1-dev \
+        libxcb-xkb-dev \
+        libxcb-shape0-dev \
+        libxcb-xfixes0-dev \
+        libwayland-dev \
+        libbz2-dev \
         clang \
         libclang-dev \
         cmake \
+        make \
+        perl \
         ca-certificates \
         git \
     && rm -rf /var/lib/apt/lists/*
@@ -24,6 +36,7 @@ COPY --from=libra Cargo.toml Cargo.lock build.rs /src/libra/
 COPY --from=libra src /src/libra/src
 COPY --from=libra sql /src/libra/sql
 COPY --from=libra template /src/libra/template
+COPY --from=libra docs /src/libra/docs
 
 ARG TARGETARCH
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=orion2-cargo-registry-${TARGETARCH},sharing=locked \
@@ -52,6 +65,12 @@ RUN apt-get update \
         git \
         libssl3 \
         libsqlite3-0 \
+        libfontconfig1 \
+        libxcb1 \
+        libxcb-xkb1 \
+        libxkbcommon0 \
+        libxkbcommon-x11-0 \
+        libbz2-1.0 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /out/orion-worker /usr/local/bin/orion-worker
