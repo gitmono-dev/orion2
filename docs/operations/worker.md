@@ -167,10 +167,93 @@ What it verifies:
     never falling back to `latest`), and confirms `orion-worker` immediately
     destroys the leftover `MountState::Failed` entry (`GET /v3/workspaces`
     returns `[]`).
+- Exercises CoW isolation, triple empty-state verification, and restart recovery:
+  - Runs two consecutive builds against the same fixed MST/2 `view_id`, writing
+    a temporary probe file into Build 1's CoW workspace and verifying Build 2
+    sees zero cross-build residue.
+  - Verifies triple empty state after task completion: `GET /v3/workspaces`
+    returns `[]`, `<store>/workspaces-v3` is empty, and `buck2`'s
+    `/var/lib/orion-buck2-state` has zero attempt isolation subdirs, zero
+    `.agent_degraded.json`, and an empty `.inflight_execs` directory.
+  - Restarts `scorpiofs` (clearing in-memory workspace entries), seeds an
+    unmounted orphan directory under `<store>/workspaces-v3/`, restarts
+    `orion-worker` (`worker_boot_seq=2`), confirms startup disk-scan
+    reconciliation removes the unmounted orphan, runs a post-restart
+    `//smoke:ok` build to `status=succeeded`, and re-verifies the triple empty
+    state.
 - On both success and failure, an `EXIT`/`INT`/`TERM` trap tears down the stack
   with `docker compose -p "orion2-${RUN_ID}" --env-file ... down -v --remove-orphans`,
   verifies zero leftover containers/volumes/networks, and removes the temporary
   `.tmp/test-infra/worker-smoke/${RUN_ID}/` directory.
+
+### `scorpiofs` Restart Recovery & Long-Running Store Maintenance
+
+- **After a `scorpiofs` container crash or restart**: `scorpiofs` keeps its
+  `/v3/workspaces` registry in memory, so restarting `scorpiofs` clears
+  `GET /v3/workspaces` even if directories or stale FUSE mounts remain on disk
+  under `<store>/workspaces-v3/`. Always restart `orion-worker` after restarting
+  `scorpiofs`: `orion-worker` first runs `POST /v1/reconcile` against
+  `buck2-agent`, then executes `reconcile_startup(true)` to sweep
+  `<store>/workspaces-v3/`.
+  - Unmounted residual directories under `<store>/workspaces-v3/` are removed
+    automatically, allowing subsequent builds to proceed normally.
+  - Any live (`FUSE_SUPER_MAGIC`) or stale (`ENOTCONN`) FUSE mount detected on
+    disk fails closed into `Degraded` and refuses new tasks until cleared. To
+    recover, either tear down and recreate the isolated stack with
+    `docker compose -p "orion2-${RUN_ID}" --env-file ... -f deploy/compose.worker.yaml down -v --remove-orphans`,
+    or run the offline recovery sequence:
+    1. Stop `orion-worker` first (`docker compose ... stop orion-worker`) so
+       `.worker_instance.lock` is released (running `clear-dirty-state` while
+       `orion-worker` is live is refused with `EWOULDBLOCK`).
+    2. On the host, lazy-unmount any stale FUSE mount under
+       `${SCORPIO_HOST_STORE_DIR}/workspaces-v3/` (`umount -l <mountpoint>`),
+       remove the residual unmounted directory, and confirm
+       `GET http://scorpiofs:2725/v3/workspaces` returns `[]` (if `buck2-agent`
+       is also degraded, clear any leftover build directories and run
+       `docker compose ... exec -T buck2 orion-worker buck2-agent clear-degraded --verify-clean --agent-url http://127.0.0.1:2730`
+       first).
+    3. Run offline dirty-state verification and cleanup while `orion-worker` is
+       stopped:
+       ```bash
+       docker compose -p "orion2-${RUN_ID}" --env-file "${RUNTIME_ENV}" -f deploy/compose.worker.yaml \
+         run --rm --no-deps orion-worker \
+         clear-dirty-state --verify-clean \
+         --buck2-agent-url http://buck2:2730 \
+         --work-root /var/lib/orion-worker \
+         --workspace-backend scorpiofs \
+         --scorpio-endpoint http://scorpiofs:2725 \
+         --scorpio-store-root /var/lib/scorpiofs/store
+       ```
+    4. Start `orion-worker` again (`docker compose ... start orion-worker`).
+- **Long-running `scorpiofs` store cleanup**: per-task FUSE workspaces,
+  `<cwd>/buck-out/<attempt_iso>`, and `/var/lib/orion-buck2-state/<attempt_iso>`
+  are destroyed at the end of every cleanly stopped attempt and do not
+  accumulate. Only the shared read-only MST/2 blob/snapshot cache under
+  `${SCORPIO_HOST_STORE_DIR}/mst2-cache/` grows slowly with unique historical
+  commits. To reclaim disk space during a maintenance window:
+  1. Stop `orion-worker` so no new workspaces are created.
+  2. While `scorpiofs` is still running, confirm `GET http://scorpiofs:2725/v3/workspaces`
+     returns `[]` (no active workspaces).
+  3. Stop `scorpiofs`, and confirm no FUSE mounts remain under
+     `${SCORPIO_HOST_STORE_DIR}/workspaces-v3/`.
+  4. Remove `${SCORPIO_HOST_STORE_DIR}/mst2-cache/`.
+  5. Start `scorpiofs` (wait until healthy), then start `orion-worker`.
+
+### Switching to the Optional `libra` Workspace Backend
+
+For unpublished historical commits or unmerged CLs not served by upstream MST/2,
+`orion-worker` supports switching from the default `scorpiofs` backend to
+`libra`:
+
+1. Set `ORION_WORKER_WORKSPACE_BACKEND=libra` and configure
+   `ORION_WORKER_MEGA2_BASE_URL` (plus optional `ORION_WORKER_MEGA2_USERNAME`
+   and `ORION_WORKER_MEGA2_TOKEN_FILE` pointing to a `0600` token file).
+2. Keep the shared volume `orion-worker-attempts` mounted at
+   `/var/lib/orion-worker/attempts` on both `orion-worker` and `buck2`, and keep
+   the private volume `orion-worker-auth` mounted at `/var/lib/orion-worker/auth`
+   exclusively on `orion-worker` (never shared with `buck2`).
+3. Validate the env file before starting with
+   `orion-worker check-env-file <env-file>`.
 
 ### Troubleshooting
 

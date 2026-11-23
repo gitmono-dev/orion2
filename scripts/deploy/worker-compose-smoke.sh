@@ -757,4 +757,262 @@ if data != []:
 print("[smoke] verified GET /v3/workspaces == [] (MountState::Failed cleaned)")
 PY
 
-echo "OK: worker-compose-smoke.sh positive and negative flows passed (RUN_ID=${RUN_ID})"
+# Helper: wait (up to 15s) for post-task triple empty-state verification (WK-24)
+verify_triple_empty_state() {
+  local label="$1"
+  local attempt=0
+  local max_attempts=75
+  while true; do
+    attempt=$((attempt + 1))
+    local ws_json="" ws_dir_entries="" buck2_check=""
+    ws_json="$(compose exec -T buck2 curl -fsS http://scorpiofs:2725/v3/workspaces 2>/dev/null || echo "__ERR__")"
+    ws_dir_entries="$(compose exec -T buck2 sh -c 'if [ -d /var/lib/scorpiofs/store/workspaces-v3 ]; then ls -A /var/lib/scorpiofs/store/workspaces-v3; fi' 2>/dev/null || echo "__ERR__")"
+    buck2_check="$(compose exec -T buck2 sh -c '
+      set -eu
+      root=/var/lib/orion-buck2-state
+      if [ ! -d "$root" ]; then
+        echo "OK"
+        exit 0
+      fi
+      bad=""
+      for entry in "$root"/* "$root"/.[!.]* "$root"/..?*; do
+        [ -e "$entry" ] || continue
+        name="$(basename -- "$entry")"
+        case "$name" in
+          .agent_instance.lock|.recovery.lock|.reconcile_owner.json)
+            ;;
+          .inflight_execs)
+            if [ -n "$(ls -A "$entry" 2>/dev/null)" ]; then
+              bad="${bad} .inflight_execs:$(ls -A "$entry" | tr "\n" ",")"
+            fi
+            ;;
+          *)
+            bad="${bad} ${name}"
+            ;;
+        esac
+      done
+      if [ -n "$bad" ]; then
+        printf "LEFTOVER:%s\n" "$bad"
+      else
+        echo "OK"
+      fi
+    ' 2>/dev/null || echo "__ERR__")"
+
+    if [[ "${ws_json}" == "[]" && -z "${ws_dir_entries}" && "${buck2_check}" == "OK" ]]; then
+      echo "[smoke] triple empty-state verified (${label}): /v3/workspaces=[], workspaces-v3 empty, /var/lib/orion-buck2-state clean"
+      return 0
+    fi
+
+    if [[ "${attempt}" -ge "${max_attempts}" ]]; then
+      echo "ERROR: triple empty-state check failed (${label}): workspaces_api='${ws_json}' workspaces_v3='${ws_dir_entries}' buck2_state='${buck2_check}'" >&2
+      return 1
+    fi
+    sleep 0.2
+  done
+}
+
+# 12. CoW isolation across two consecutive builds (WK-24):
+#     Build 1 writes a probe file into its CoW workspace and runs real buck2 //smoke:ok;
+#     Build 2 mounts a fresh CoW workspace for the same view_id and verifies zero residue.
+echo "[smoke] verifying CoW isolation across two consecutive builds (WK-24)"
+COW_VIEW_ID="$(python3 - "${FIXTURE_COMMIT_SHA}" <<'PY'
+import hashlib
+import sys
+commit_sha = sys.argv[1].encode("utf-8")
+digest = hashlib.sha256(b"mega.mst2.namespaceview\0" + commit_sha).hexdigest()
+print(f"sha256:{digest}")
+PY
+)"
+
+compose exec -T buck2 sh -eu -c '
+  view_id="$1"
+  scope="$2"
+  run_id="$3"
+  probe_name=".wk24-cow-isolation-probe-${run_id}"
+  state_root="/var/lib/orion-buck2-state"
+  ws1_id=""
+  ws2_id=""
+  cleanup_cow() {
+    set +e
+    if [ -n "$ws1_id" ]; then
+      rm -rf "/var/lib/scorpiofs/store/workspaces-v3/${ws1_id}/mount/buck-out/wk24-cow-1" 2>/dev/null || true
+      curl -fsS -X POST -H "Content-Type: application/json" -d "{\"discard_dirty\":true}" "http://scorpiofs:2725/v3/workspaces/${ws1_id}/destroy" >/dev/null 2>&1 || true
+    fi
+    if [ -n "$ws2_id" ]; then
+      rm -rf "/var/lib/scorpiofs/store/workspaces-v3/${ws2_id}/mount/buck-out/wk24-cow-2" 2>/dev/null || true
+      curl -fsS -X POST -H "Content-Type: application/json" -d "{\"discard_dirty\":true}" "http://scorpiofs:2725/v3/workspaces/${ws2_id}/destroy" >/dev/null 2>&1 || true
+    fi
+    rm -rf "${state_root}/wk24-cow-1" "${state_root}/wk24-cow-2" 2>/dev/null || true
+  }
+  trap cleanup_cow EXIT
+
+  req_body="{\"target\":{\"kind\":\"view\",\"view_id\":\"${view_id}\"},\"scope\":\"${scope}\",\"delivery\":\"full\",\"upper_policy\":\"private\"}"
+
+  # Consecutive Build 1: mount, write temp probe file inside workspace, run buck2 //smoke:ok, destroy
+  ws1_resp="$(curl -fsS -X POST -H "Content-Type: application/json" -d "$req_body" http://scorpiofs:2725/v3/workspaces)"
+  ws1_id="$(printf "%s" "$ws1_resp" | sed -n "s/.*\"workspace_id\":\"\([^\"]*\)\".*/\1/p")"
+  if [ -z "$ws1_id" ]; then
+    echo "ERROR: failed to parse ws1_id from ${ws1_resp}" >&2
+    exit 1
+  fi
+  ws1_mount="/var/lib/scorpiofs/store/workspaces-v3/${ws1_id}/mount"
+  printf "build1-temp-residue-%s\n" "$run_id" > "${ws1_mount}/${probe_name}"
+  test -f "${ws1_mount}/${probe_name}"
+  mkdir -p "${state_root}/wk24-cow-1"
+  (
+    cd "$ws1_mount"
+    HOME="${state_root}/wk24-cow-1" buck2 --isolation-dir wk24-cow-1 build //smoke:ok >/dev/null 2>&1
+    HOME="${state_root}/wk24-cow-1" buck2 --isolation-dir wk24-cow-1 kill >/dev/null 2>&1 || true
+  )
+  rm -rf "${ws1_mount}/buck-out/wk24-cow-1" "${state_root}/wk24-cow-1"
+  curl -fsS -X POST -H "Content-Type: application/json" -d "{\"discard_dirty\":true}" "http://scorpiofs:2725/v3/workspaces/${ws1_id}/destroy" >/dev/null
+  ws1_id=""
+
+  # Consecutive Build 2: mount fresh workspace for same view_id, verify zero residue from Build 1, run buck2 //smoke:ok, destroy
+  ws2_resp="$(curl -fsS -X POST -H "Content-Type: application/json" -d "$req_body" http://scorpiofs:2725/v3/workspaces)"
+  ws2_id="$(printf "%s" "$ws2_resp" | sed -n "s/.*\"workspace_id\":\"\([^\"]*\)\".*/\1/p")"
+  if [ -z "$ws2_id" ]; then
+    echo "ERROR: failed to parse ws2_id from ${ws2_resp}" >&2
+    exit 1
+  fi
+  ws2_mount="/var/lib/scorpiofs/store/workspaces-v3/${ws2_id}/mount"
+  if [ -e "${ws2_mount}/${probe_name}" ]; then
+    echo "ERROR: CoW isolation violated; Build 1 probe file ${probe_name} leaked into Build 2 workspace ${ws2_id}" >&2
+    exit 1
+  fi
+  mkdir -p "${state_root}/wk24-cow-2"
+  (
+    cd "$ws2_mount"
+    HOME="${state_root}/wk24-cow-2" buck2 --isolation-dir wk24-cow-2 build //smoke:ok >/dev/null 2>&1
+    HOME="${state_root}/wk24-cow-2" buck2 --isolation-dir wk24-cow-2 kill >/dev/null 2>&1 || true
+  )
+  rm -rf "${ws2_mount}/buck-out/wk24-cow-2" "${state_root}/wk24-cow-2"
+  curl -fsS -X POST -H "Content-Type: application/json" -d "{\"discard_dirty\":true}" "http://scorpiofs:2725/v3/workspaces/${ws2_id}/destroy" >/dev/null
+  ws2_id=""
+  echo "[smoke] CoW isolation verified across consecutive builds (probe=${probe_name} absent in Build 2)"
+' -- "${COW_VIEW_ID}" "${FIXTURE_SCOPE}" "${RUN_ID}"
+
+# 13. Verify triple empty state after consecutive builds (WK-24)
+verify_triple_empty_state "post-cow-builds"
+
+# 14. Restart scorpiofs (wiping in-memory entries) + seed unmounted orphan dir + restart orion-worker (WK-24)
+echo "[smoke] restarting scorpiofs and seeding unmounted orphan dir to verify startup disk-scan recovery (WK-24)"
+compose restart scorpiofs >&2
+for i in $(seq 1 60); do
+  if compose exec -T buck2 curl -fsS http://scorpiofs:2725/health >/dev/null 2>&1; then
+    break
+  fi
+  if [[ "$i" -eq 60 ]]; then
+    echo "ERROR: scorpiofs did not become healthy after restart" >&2
+    exit 1
+  fi
+  sleep 0.5
+done
+
+ORPHAN_DIR_NAME="wk24-orphan-${RUN_ID}"
+compose exec -T scorpiofs mkdir -p "/var/lib/scorpiofs/store/workspaces-v3/${ORPHAN_DIR_NAME}"
+compose exec -T buck2 test -d "/var/lib/scorpiofs/store/workspaces-v3/${ORPHAN_DIR_NAME}"
+
+echo "[smoke] restarting orion-worker to trigger startup disk scan and reconciliation"
+compose restart orion-worker >&2
+for i in $(seq 1 60); do
+  if compose logs --no-color orion-worker 2>&1 | grep -q "worker_boot_seq=2"; then
+    break
+  fi
+  if [[ "$i" -eq 60 ]]; then
+    echo "ERROR: orion-worker did not complete startup reconcile (worker_boot_seq=2) after restart" >&2
+    exit 1
+  fi
+  sleep 0.5
+done
+
+if compose exec -T buck2 test -e "/var/lib/scorpiofs/store/workspaces-v3/${ORPHAN_DIR_NAME}"; then
+  echo "ERROR: orion-worker startup disk scan did not remove unmounted orphan directory ${ORPHAN_DIR_NAME}" >&2
+  exit 1
+fi
+echo "[smoke] verified orion-worker startup disk scan removed unmounted orphan ${ORPHAN_DIR_NAME} after scorpiofs restart"
+
+# Allow restarted worker to finish WS registration, then run post-restart //smoke:ok build
+sleep 2
+python3 - "http://127.0.0.1:${HOST_PORT}" "${TOKEN_DIR}" "${ENVIRONMENT_ID}" "${FIXTURE_SCOPE}" "${FIXTURE_COMMIT_SHA}" "${RUN_ID}" <<'PY'
+import json
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+base_url = sys.argv[1]
+token_dir = Path(sys.argv[2])
+env_id = sys.argv[3]
+repo_path = sys.argv[4]
+commit_sha = sys.argv[5]
+run_id = sys.argv[6]
+
+tok_write = (token_dir / "task_write.jwt").read_text(encoding="utf-8").strip()
+tok_read = (token_dir / "task_read.jwt").read_text(encoding="utf-8").strip()
+
+
+def http_json(method: str, path: str, token: str, payload=None, extra_headers=None):
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "X-Request-Id": f"req-{run_id}-restart-{int(time.time() * 1000)}",
+    }
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        body = err.read().decode("utf-8", errors="replace")
+        raise SystemExit(f"HTTP {err.code} on {method} {path}: {body}")
+
+
+status, created = http_json(
+    "POST",
+    "/v1/tasks",
+    tok_write,
+    payload={
+        "namespace": "orion.v1",
+        "version": 1,
+        "environment_id": env_id,
+        "targets": ["//smoke:ok"],
+        "source": {
+            "repo_path": repo_path,
+            "commit_sha": commit_sha,
+        },
+    },
+    extra_headers={"Idempotency-Key": f"idem-{run_id}-post-restart"},
+)
+if status not in (200, 201, 202):
+    raise SystemExit(f"unexpected post-restart create_task HTTP status: {status}")
+task_id = created["task_id"]
+print(f"[smoke] created post-restart //smoke:ok task_id={task_id}")
+
+deadline = time.monotonic() + 60.0
+final_task = None
+last_task = None
+while time.monotonic() < deadline:
+    _, task_state = http_json("GET", f"/v1/tasks/{task_id}", tok_read)
+    last_task = task_state
+    if task_state.get("status") in ("succeeded", "failed", "cancelled"):
+        final_task = task_state
+        break
+    time.sleep(0.5)
+
+if final_task is None:
+    raise SystemExit(f"timed out waiting for post-restart task {task_id} (last_state={last_task})")
+if final_task.get("status") != "succeeded":
+    raise SystemExit(f"expected post-restart //smoke:ok status=succeeded, got {final_task}")
+print(f"[smoke] post-restart //smoke:ok task {task_id} reached status=succeeded")
+PY
+
+# 15. Final triple empty-state check after post-restart build (WK-24)
+verify_triple_empty_state "post-restart-build"
+
+echo "OK: worker-compose-smoke.sh positive, negative, CoW isolation, and restart recovery flows passed (RUN_ID=${RUN_ID})"
