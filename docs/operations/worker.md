@@ -298,4 +298,23 @@ only to `127.0.0.1`.
   `MEGA_MST2__ENABLED=true`, trunk push policy, and local anonymous Git HTTP on
   the isolated bridge network (`http://mega2:8000`), published only to
   `127.0.0.1:9000` (overridable via `MEGA2_HOST_PORT`) with health probe
-  `GET /api/v2/snapshots/capabilities`.
+  `GET /api/v2/snapshots/capabilities`. Supply URI-safe (e.g., hex/alphanumeric)
+  values for `MEGA2_PG_PASSWORD` since it is interpolated into PostgreSQL
+  connection URIs.
+
+### `megaui` Service Group (`127.0.0.1:7001` & `127.0.0.1:7002`)
+
+- **`megaui-db-init`** (built from `../megaui/apps/web/Dockerfile`, target
+  `db-init`): one-shot database bootstrap creating the `megaui` database on
+  `mega2-postgres` and running `drizzle-kit migrate`.
+- **`megaui-collab`** (built from `../megaui/apps/collab-server/Dockerfile`):
+  collaboration server published only to `127.0.0.1:7002` (health probe
+  `GET /health`), parameterized via `${MEGAUI_COLLAB_TOKEN:?}`.
+- **`megaui`** (built from `../megaui/apps/web/Dockerfile`, target `runner`):
+  Next.js standalone web app published only to `127.0.0.1:7001` (health probe
+  `GET /api/health`), parameterized via `${MEGAUI_AUTH_SECRET:?}`,
+  `${MEGAUI_COLLAB_TOKEN:?}`, and `${MEGAUI_MAIL_BEARER:?}`.
+- **Boundary with `INT-14`～`INT-20`**: this Compose topology delivers local
+  full-stack debug infrastructure and health readiness for `megaui` /
+  `megaui-collab`; browser build-page to Orion2 BFF wiring is tracked separately
+  under `plan-20261119-mega-integration.md` (`INT-14`～`INT-20`).

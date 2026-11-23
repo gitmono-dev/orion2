@@ -112,6 +112,7 @@ services:
       MEGA_OBJECT_STORAGE__S3__SECRET_ACCESS_KEY: ${MEGA2_S3_SECRET_KEY:?MEGA2_S3_SECRET_KEY is required}
       MEGA_OBJECT_STORAGE__S3__ENDPOINT_URL: http://mega2-rustfs:9000
       MEGA_OCI__ENABLED: "true"
+      MEGA_OAUTH__WEBSITE_API_BASE_URL: http://megaui:7001
       MEGA_LOG__PRINT_STD: "true"
     command: ["--config", "/etc/mega2/config.toml", "service", "http", "--host", "0.0.0.0", "-p", "8000"]
     volumes:
@@ -123,4 +124,113 @@ services:
       interval: 3s
       timeout: 5s
       start_period: 15s
+      retries: 40
+
+  megaui-db-init:
+    build:
+      context: ../../megaui
+      dockerfile: apps/web/Dockerfile
+      target: db-init
+    networks:
+      - fullstack-debug-net
+    depends_on:
+      mega2-postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${MEGA2_PG_USER:-mega2}:${MEGA2_PG_PASSWORD:?MEGA2_PG_PASSWORD is required}@mega2-postgres:5432/${MEGAUI_PG_DB:-megaui}
+      DATABASE_ADMIN_URL: postgresql://${MEGA2_PG_USER:-mega2}:${MEGA2_PG_PASSWORD:?MEGA2_PG_PASSWORD is required}@mega2-postgres:5432/postgres
+      MEGAUI_PG_DB: ${MEGAUI_PG_DB:-megaui}
+    working_dir: /app
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        node - <<'JS'
+        const { createRequire } = require('module');
+        const requireFromDb = createRequire('/app/packages/database/package.json');
+        const { Client } = requireFromDb('pg');
+        (async () => {
+          const dbName = process.env.MEGAUI_PG_DB || 'megaui';
+          if (!/^[a-zA-Z0-9_]+$/.test(dbName)) {
+            throw new Error('invalid MEGAUI_PG_DB: ' + dbName);
+          }
+          const admin = new Client({ connectionString: process.env.DATABASE_ADMIN_URL });
+          await admin.connect();
+          const { rowCount } = await admin.query('SELECT 1 FROM pg_database WHERE datname = $$1', [dbName]);
+          if (rowCount === 0) await admin.query('CREATE DATABASE "' + dbName + '"');
+          await admin.end();
+        })().catch((error) => { console.error(error); process.exit(1); });
+        JS
+        cd /app/packages/database && pnpm exec drizzle-kit migrate
+
+  megaui-collab:
+    build:
+      context: ../../megaui
+      dockerfile: apps/collab-server/Dockerfile
+    networks:
+      - fullstack-debug-net
+    depends_on:
+      megaui-db-init:
+        condition: service_completed_successfully
+    environment:
+      MEGA_COLLAB_PORT: "7002"
+      MEGA_COLLAB_BIND: 0.0.0.0
+      MEGA_COLLAB_QUIET: "1"
+      MEGA_COLLAB_INTERNAL_TOKEN: ${MEGAUI_COLLAB_TOKEN:?MEGAUI_COLLAB_TOKEN is required}
+      MEGA_COLLAB_DEV_ALLOW_AUTHENTICATED: "1"
+    ports:
+      - "127.0.0.1:${MEGAUI_COLLAB_HOST_PORT:-7002}:7002"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7002/health"]
+      interval: 3s
+      timeout: 5s
+      start_period: 10s
+      retries: 40
+
+  megaui:
+    build:
+      context: ../../megaui
+      dockerfile: apps/web/Dockerfile
+      target: runner
+      args:
+        NEXT_PUBLIC_MEGA_COLLAB_PUBLIC_URL: ws://127.0.0.1:${MEGAUI_COLLAB_HOST_PORT:-7002}
+    networks:
+      - fullstack-debug-net
+    depends_on:
+      mega2:
+        condition: service_healthy
+      megaui-collab:
+        condition: service_healthy
+      mega2-rustfs-init:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://${MEGA2_PG_USER:-mega2}:${MEGA2_PG_PASSWORD:?MEGA2_PG_PASSWORD is required}@mega2-postgres:5432/${MEGAUI_PG_DB:-megaui}
+      APP_BASE_URL: http://127.0.0.1:${MEGAUI_HOST_PORT:-7001}
+      BETTER_AUTH_URL: http://127.0.0.1:${MEGAUI_HOST_PORT:-7001}
+      BETTER_AUTH_TRUSTED_ORIGINS: "http://localhost:${MEGAUI_HOST_PORT:-7001},http://127.0.0.1:${MEGAUI_HOST_PORT:-7001}"
+      BETTER_AUTH_SECRET: ${MEGAUI_AUTH_SECRET:?MEGAUI_AUTH_SECRET is required}
+      MEGA2_PUBLIC_BASE_URL: http://mega2:8000
+      MEGA_CODE_DATA_BACKEND: mega2
+      MEGA2_INTERNAL_MAIL_BEARER: ${MEGAUI_MAIL_BEARER:?MEGAUI_MAIL_BEARER is required}
+      EMAIL_PROVIDER: test
+      EMAIL_DEFAULT_FROM: noreply@mega2-local.test
+      S3_REGION: us-east-1
+      S3_ACCESS_KEY_ID: ${MEGA2_S3_ACCESS_KEY:?MEGA2_S3_ACCESS_KEY is required}
+      S3_ACCESS_KEY_SECRET: ${MEGA2_S3_SECRET_KEY:?MEGA2_S3_SECRET_KEY is required}
+      S3_BUCKET: ${MEGA2_S3_BUCKET:-mega2}
+      S3_ENDPOINT: http://mega2-rustfs:9000
+      S3_PUBLIC_URL: http://mega2-rustfs:9000/${MEGA2_S3_BUCKET:-mega2}
+      S3_FORCE_PATH_STYLE: "true"
+      MEGA_COLLAB_INTERNAL_URL: http://megaui-collab:7002
+      MEGA_COLLAB_INTERNAL_TOKEN: ${MEGAUI_COLLAB_TOKEN:?MEGAUI_COLLAB_TOKEN is required}
+      NEXT_PUBLIC_MEGA_COLLAB_PUBLIC_URL: ws://127.0.0.1:${MEGAUI_COLLAB_HOST_PORT:-7002}
+      PORT: "7001"
+      HOSTNAME: 0.0.0.0
+    ports:
+      - "127.0.0.1:${MEGAUI_HOST_PORT:-7001}:7001"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:7001/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 3s
+      timeout: 5s
+      start_period: 20s
       retries: 40
