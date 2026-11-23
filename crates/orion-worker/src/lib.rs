@@ -4,6 +4,7 @@ pub mod config;
 pub mod coordinator;
 pub mod executor;
 pub mod libra;
+pub mod mst2_fixture;
 pub mod parser;
 pub mod scorpio;
 pub mod shutdown;
@@ -37,6 +38,12 @@ pub use executor::{
 pub use libra::{
     CancellationToken, DEFAULT_LIBRA_FETCH_TIMEOUT_SECS, LibraCheckoutResult, LibraError,
     LibraFetcher, compose_trusted_remote_url, validate_repo_path_strict,
+};
+pub use mst2_fixture::{
+    CanonicalErrorDetail, CanonicalErrorEnvelope, DEFAULT_FIXTURE_INSTANCE_ID, FixtureBlob,
+    FixtureDirectory, MAX_FIXTURE_FILE_BYTES, MAX_JSON_REQUEST_BYTES, Mst2CapabilitiesResponse,
+    Mst2DescriptorWire, Mst2Fixture, Mst2FixtureError, Mst2HealthResponse, Mst2ResolveRequest,
+    Mst2ResolveResponse, Mst2ResolveTarget,
 };
 pub use parser::{
     MAX_PARSER_LINE_BYTES, TargetParsingExecutor, TargetStatusParser, to_ws_target_status,

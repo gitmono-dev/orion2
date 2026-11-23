@@ -20,6 +20,7 @@ hex = "0.4"
 http = "1"
 jsonwebtoken.workspace = true
 libc = "0.2"
+mst2-codec = { git = "https://github.com/gitmono-dev/mst2-codec", rev = "dc5ec7650a221ec07a62f4dea4be9ddf17ad924e", version = "=0.4.0" }
 orion-contracts.workspace = true
 reqwest = { version = "0.13.5", features = ["json", "stream"] }
 rustls = { version = "0.23.44", default-features = false, features = ["ring", "std", "tls12"] }

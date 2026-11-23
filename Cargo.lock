@@ -1830,6 +1830,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mst2-codec"
+version = "0.4.0"
+source = "git+https://github.com/gitmono-dev/mst2-codec?rev=dc5ec7650a221ec07a62f4dea4be9ddf17ad924e#dc5ec7650a221ec07a62f4dea4be9ddf17ad924e"
+dependencies = [
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1999,6 +2007,7 @@ dependencies = [
  "http 1.5.0",
  "jsonwebtoken",
  "libc",
+ "mst2-codec",
  "orion-contracts",
  "orion-test-support",
  "reqwest",
