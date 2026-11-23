@@ -1,0 +1,13 @@
+load(":rules.bzl", "smoke_cmd")
+
+smoke_cmd(
+    name = "ok",
+    out = "ok.txt",
+    cmd = 'printf "orion2 buck2 smoke ok\\n" > "$1"',
+)
+
+smoke_cmd(
+    name = "fail",
+    out = "fail.txt",
+    cmd = 'printf "orion2 buck2 smoke intentional failure\\n" >&2; exit 1',
+)

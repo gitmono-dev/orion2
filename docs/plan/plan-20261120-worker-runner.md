@@ -1711,7 +1711,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion2/crates/orion-worker/tests/fixtures/minimal_buck2/` 交付純離線最小 Buck2 專案（`.buckconfig`、自訂 Starlark `smoke/rules.bzl` `smoke_cmd` 與 `smoke/BUCK` 定義 `//smoke:ok` 及 `//smoke:fail`，零外部 prelude 與網路下載），並於具備 `buck2` 之主機在嚴格 `set -euo pipefail` 腳本內以隔離暫存目錄與單層 `--isolation-dir` 實機驗證成功與失敗目標（缺 `buck2` 時回退結構與零 URL 檢查）。
 
@@ -1725,19 +1725,19 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (5 atomic predicates):**
 
-- [ ] 新增 `.buckconfig` 定義本機 `root = .` cell，零外部 repository 設定。
-- [ ] 新增 `smoke/rules.bzl` 以純 Starlark `ctx.actions.run` 定義 `smoke_cmd` 規則，零外部 prelude import。
-- [ ] 新增 `smoke/BUCK` 定義 `//smoke:ok`（退出碼 0 並產出檔案）與 `//smoke:fail`（輸出診斷訊息至 stderr 並回非零退出碼）。
-- [ ] 全部 fixture 檔案零 `http://` 或 `https://` 外部下載位址。
-- [ ] 條件實機驗證（`set -euo pipefail`）：若主機存在 `buck2`，每個準備步驟與 `//smoke:ok` 皆強制退出碼 0，且 `//smoke:fail` 強制非零退出碼，並於退出後清除暫存工作區與 `HOME`；缺 `buck2` 時僅走結構與零 URL 回退檢查。
+- [x] 新增 `.buckconfig` 定義本機 `root = .` cell，零外部 repository 設定。
+- [x] 新增 `smoke/rules.bzl` 以純 Starlark `ctx.actions.run` 定義 `smoke_cmd` 規則，零外部 prelude import。
+- [x] 新增 `smoke/BUCK` 定義 `//smoke:ok`（退出碼 0 並產出檔案）與 `//smoke:fail`（輸出診斷訊息至 stderr 並回非零退出碼）。
+- [x] 全部 fixture 檔案零 `http://` 或 `https://` 外部下載位址。
+- [x] 條件實機驗證（`set -euo pipefail`）：若主機存在 `buck2`，每個準備步驟與 `//smoke:ok` 皆強制退出碼 0，且 `//smoke:fail` 強制非零退出碼，並於退出後清除暫存工作區與 `HOME`；缺 `buck2` 時僅走結構與零 URL 回退檢查。
 
 **Verification:**
 
-- [ ] 檔案結構與零外部 URL 檢查：
+- [x] 檔案結構與零外部 URL 檢查：
   ```bash
   python3 -c 'import pathlib; root=pathlib.Path("crates/orion-worker/tests/fixtures/minimal_buck2"); req=[".buckconfig","smoke/rules.bzl","smoke/BUCK"]; assert all((root/p).is_file() for p in req); txt="\n".join((root/p).read_text() for p in req); assert "http://" not in txt and "https://" not in txt; print("OK: offline fixture files")'
   ```
-- [ ] 嚴格 `set -euo pipefail` 條件實機 `buck2` 建置驗證（單一暫存父目錄＋立即 `trap`，不可掩蔽任何準備步驟或 `//smoke:ok` 失敗）：
+- [x] 嚴格 `set -euo pipefail` 條件實機 `buck2` 建置驗證（單一暫存父目錄＋立即 `trap`，不可掩蔽任何準備步驟或 `//smoke:ok` 失敗）：
   ```bash
   bash -euo pipefail -c '
     if command -v buck2 >/dev/null 2>&1; then
@@ -1758,7 +1758,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
     fi
   '
   ```
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3694,6 +3694,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 11:42:10 UTC | WK-19 | `cargo test -p orion-server --lib config` (12 passed, 0 failed); `cargo test -p orion-server --bin orion-server` (2 passed, 0 failed); `cargo test -p orion-logs --lib s3` (4 passed, 0 failed); `cargo build -p orion-server --bin orion-server`; `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成 `orion-server` 與 `orion-logs` 隔離容器橋接測試網路顯式 opt-in（`ORION_ALLOW_CONTAINER_BRIDGE=1`）：預設（未設或非 `1`）原樣保留既有 `parse_loopback_listen`／`validate_loopback_endpoint` 與 `127.0.0.1` 嚴格拒絕；設為 `1` 時 `ServerConfig` 額外允許 `0.0.0.0:<非零埠>`（嚴拒 0 埠／前導 0／`+`／其他非 loopback 位址）、`orion-server health-check [--ready]` 將 `0.0.0.0:<port>` 映射至 `127.0.0.1:<port>` 探測以保持 `/v1/ready` loopback peer 防護、`AwsS3Store` 額外允許 `http://<RFC1123主機名>:<非零埠>`（依 WHATWG §3.5 / RFC 3696 §2 嚴拒 userinfo／路徑／query／fragment／0 埠／前導 0／`+`／十進位、八進位與十六進位替代 IPv4 字面量如 `0xa9fea9fe`／IPv6 字面量／非法字元），並同步更新 `docs/operations/server.md` 標明僅限隔離容器橋接測試網路 |
 | 2026-11-23 11:59:20 UTC | WK-20 | `cargo test -p orion-worker --test mst2_fixture_server resolve_known_and_unknown_view_id -- --exact` (1 passed); `cargo test -p orion-worker --test mst2_fixture_server` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成規範 MST/2 Fixture 核心（`crates/orion-worker/Cargo.toml` 鎖定 `mst2-codec = "=0.4.0"` rev `dc5ec7650a221ec07a62f4dea4be9ddf17ad924e` 並刷新 `Cargo.lock`；`src/mst2_fixture.rs` 只讀遞迴建構 canonical MTP2 `Page`（支援一般檔／可執行檔／符號連結／空目錄與 `>128` 條目 Branch page，對全部條目計入 `scope` 前綴嚴守 `<= 256` 元件與 `<= 4096` 位元組上限）、`ServingDescriptor` 與 `view_id = derive_mst2_view_id(commit_sha)`，提供 `GET /health`、`GET /api/v2/snapshots/capabilities`（完全符合 `scorpiofs` canonical v2 profile，`frame_encodings: ["identity"]`）及有界請求體 `POST /api/v2/snapshots/resolve` 命中固定 `view_id` 回傳 canonical descriptor＋lease、未知 `view_id` 回傳定長有界 canonical `404 VIEW_NOT_FOUND`、錯 scope 回 `400 SCOPE_INVALID`、不支援 codec 回 `422 UNSUPPORTED_CODEC`），並以 6 項整合測試覆蓋超長輸入錯誤信封邊界與 256/257 元件及 4096/4097 位元組精確邊界 |
 | 2026-11-23 12:07:00 UTC | WK-28 | `cargo test -p orion-worker --test mst2_fixture_server` (10 passed, 0 failed); `cargo build -p orion-worker --bin orion-mst2-fixture`; `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成規範 MST/2 Fixture 內容端點與獨立二進位：`src/mst2_fixture.rs` 實作 `POST /api/v2/snapshots/{sid}/metadata/pages`（依 `Page::pages_along_route` 組裝去重 `MetaPayload`＋`EndPayload` treeframe v2、`application/vnd.mega.treeframe;version=2`、`x-mega-snapshot-id` 與 `x-mega-request-digest` 標頭）、`POST /api/v2/snapshots/{sid}/objects`（嚴驗規範路徑與 `expected_digest`、去重 `ObjectPayload`＋`EndPayload` 分幀與 256 KiB／8 MiB 限制）、`GET /api/v2/snapshots/{sid}/blob`（嚴驗規範路徑與 `expected_digest` 並回傳精確位元組與強 `ETag`）及租約續約／釋放端點；新增 `src/bin/orion-mst2-fixture.rs`（`--root`、`--commit-sha`、`--scope`、`--listen` 含 `SIGTERM`/`SIGINT` 優雅關機），並於 `tests/mst2_fixture_server.rs`（10 項全綠）覆蓋 treeframe v2 串流解析、寬目錄路由、去重、越界路徑／摘要不符／未知快照拒絕與獨立二進位活體啟動及 `/health`／`/blob`／`SIGTERM` |
+| 2026-11-23 12:11:00 UTC | WK-22 | `python3` 離線結構與零 `http://`/`https://` 檢查 (`OK: offline fixture files`); 實機 `buck2 2026-10-31-e8edae33cd7cbc6d042c58bb55a2a900ac6ad489` 隔離暫存目錄建置 `//smoke:ok` (`BUILD SUCCEEDED`, exit 0) 與 `//smoke:fail` (`BUILD FAILED`＋stderr 輸出診斷訊息, exit nonzero, `OK: real buck2 ok=0 fail=nonzero`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成純離線最小 Starlark Buck2 fixture（`crates/orion-worker/tests/fixtures/minimal_buck2/{.buckconfig,smoke/rules.bzl,smoke/BUCK}`）：僅定義本機 `root = .` cell 與純 Starlark `ctx.actions.run` `smoke_cmd` 規則、零外部 prelude 與網路位址，並於本機真實 `buck2 2026-10-31` 嚴格 `set -euo pipefail` 腳本驗證 `//smoke:ok` 產出檔案且 `//smoke:fail` 輸出診斷並回非零退出碼 |
 
 ## 完成判據
 
