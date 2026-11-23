@@ -387,7 +387,21 @@ RUN_ID="debug-local-1" bash scripts/deploy/fullstack-debug.sh up
 # Tear down from the same or a clean new shell (removes containers, volumes,
 # networks, shared scorpio-store directory, and runtime state directory)
 RUN_ID="debug-local-1" bash scripts/deploy/fullstack-debug.sh down
+
+# Run the automated 6-service health smoke test with automatic trap teardown
+RUN_ID="wk25-health" bash scripts/deploy/fullstack-debug.sh smoke
 ```
+
+- **`smoke` 6-service health probes & automatic cleanup**: `smoke` launches the
+  isolated stack via `up`, binds an `EXIT`/`INT`/`TERM` trap that invokes
+  `RUN_ID="${RUN_ID}" bash scripts/deploy/fullstack-debug.sh down` on both
+  success and failure, and asserts HTTP `200` on all six core health endpoints:
+  1. `mega2`: `GET http://127.0.0.1:9000/api/v2/snapshots/capabilities`
+  2. `megaui`: `GET http://127.0.0.1:7001/api/health`
+  3. `megaui-collab`: `GET http://127.0.0.1:7002/health`
+  4. `orion-server`: `GET http://127.0.0.1:8080/v1/ready`
+  5. `scorpiofs`: `GET http://127.0.0.1:2725/health`
+  6. `buck2` (internal bridge network): `GET http://buck2:2730/health`
 
 - **Fresh-shell and partial-startup cleanup**: `down` reads
   `.tmp/test-infra/fullstack-debug/${RUN_ID}/runtime.env` (or generates a

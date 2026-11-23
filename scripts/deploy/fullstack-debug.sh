@@ -14,6 +14,7 @@ usage() {
 Usage:
   RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh up
   RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh down
+  RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh smoke
 EOF
 }
 
@@ -30,7 +31,7 @@ case "${SUBCMD}" in
     usage
     exit 0
     ;;
-  up|down)
+  up|down|smoke)
     if [[ $# -gt 0 ]]; then
       echo "ERROR: unexpected argument for '${SUBCMD}': $1" >&2
       usage
@@ -436,7 +437,169 @@ EOF
   echo "OK: fullstack-debug teardown complete (project=${PROJECT_NAME})"
 }
 
+LOCK_NET="${PROJECT_NAME}__smoke_lock"
+SMOKE_OWNED_LOCK_NET=0
+SMOKE_OWNED=0
+SMOKE_IN_ACQUIRE=0
+SMOKE_DEFER_SIGNAL=""
+SMOKE_SIGNAL_RC=0
+SMOKE_CLEANUP_DONE=0
+
+smoke_on_signal() {
+  local sig="$1"
+  if [[ "${SMOKE_IN_ACQUIRE}" -eq 1 ]]; then
+    SMOKE_DEFER_SIGNAL="${sig}"
+    return
+  fi
+  case "${sig}" in
+    INT)  SMOKE_SIGNAL_RC=130 ;;
+    TERM) SMOKE_SIGNAL_RC=143 ;;
+    *)    SMOKE_SIGNAL_RC=1 ;;
+  esac
+  exit "${SMOKE_SIGNAL_RC}"
+}
+
+smoke_check_deferred_signal() {
+  if [[ -n "${SMOKE_DEFER_SIGNAL}" ]]; then
+    local sig="${SMOKE_DEFER_SIGNAL}"
+    SMOKE_DEFER_SIGNAL=""
+    smoke_on_signal "${sig}"
+  fi
+}
+
+smoke_cleanup() {
+  local rc=$?
+  if [[ "${SMOKE_CLEANUP_DONE}" -eq 1 ]]; then
+    return
+  fi
+  SMOKE_CLEANUP_DONE=1
+  trap - EXIT INT TERM
+  set +e
+
+  if [[ "${SMOKE_SIGNAL_RC}" -ne 0 ]]; then
+    rc="${SMOKE_SIGNAL_RC}"
+  fi
+
+  if [[ "${SMOKE_OWNED}" -eq 1 ]]; then
+    if [[ "${rc}" -ne 0 && -f "${RUNTIME_ENV}" ]]; then
+      echo "=== fullstack-debug smoke failure diagnostics (project=${PROJECT_NAME}) ===" >&2
+      run_compose "${RUNTIME_ENV}" ps -a >&2 || true
+      run_compose "${RUNTIME_ENV}" logs --tail=40 mega2 megaui megaui-collab orion-server scorpiofs buck2 orion-worker >&2 || true
+    fi
+    if ! RUN_ID="${RUN_ID}" bash "${SCRIPT_PATH}" down; then
+      echo "ERROR: fullstack-debug smoke teardown failed for RUN_ID=${RUN_ID}" >&2
+      rc=1
+    fi
+  fi
+
+  if [[ "${SMOKE_OWNED_LOCK_NET}" -eq 1 ]]; then
+    if ! docker network rm "${LOCK_NET}" >/dev/null 2>&1; then
+      echo "ERROR: failed to release smoke lock network '${LOCK_NET}'" >&2
+      rc=1
+    fi
+  fi
+
+  exit "${rc}"
+}
+
+probe_host_http_200() {
+  local label="$1"
+  local url="$2"
+  python3 - "${label}" "${url}" <<'PY'
+import sys
+import urllib.error
+import urllib.request
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+label = sys.argv[1]
+url = sys.argv[2]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+req = urllib.request.Request(url, method="GET")
+try:
+    with opener.open(req, timeout=10) as resp:
+        code = resp.status
+except urllib.error.HTTPError as err:
+    code = err.code
+except Exception as err:
+    raise SystemExit(f"ERROR: {label} health probe failed for {url}: {err}")
+
+if code != 200:
+    raise SystemExit(f"ERROR: {label} health probe {url} returned HTTP {code} (expected 200)")
+print(f"[smoke] {label} health probe OK (HTTP 200): {url}")
+PY
+}
+
+cmd_smoke() {
+  check_dep_02
+  local store_dir
+  if [[ -n "${SCORPIO_HOST_STORE_DIR:-}" ]]; then
+    store_dir="${SCORPIO_HOST_STORE_DIR%/}/orion2-${RUN_ID}"
+  else
+    store_dir="${STATE_DIR}/scorpio-store"
+  fi
+  check_dep_wk_04 "${store_dir}"
+  check_dep_wk_05
+
+  trap 'smoke_on_signal INT' INT
+  trap 'smoke_on_signal TERM' TERM
+  trap smoke_cleanup EXIT
+
+  # Atomically reserve RUN_ID daemon-wide before checking pre-existing state or arming teardown
+  SMOKE_IN_ACQUIRE=1
+  if docker network create --driver bridge --internal "${LOCK_NET}" >/dev/null 2>&1; then
+    SMOKE_OWNED_LOCK_NET=1
+    SMOKE_IN_ACQUIRE=0
+    smoke_check_deferred_signal
+  else
+    SMOKE_IN_ACQUIRE=0
+    smoke_check_deferred_signal
+    echo "ERROR: RUN_ID '${RUN_ID}' smoke lock '${LOCK_NET}' already exists; concurrent run or stale lock detected" >&2
+    exit 1
+  fi
+
+  local existing_containers existing_volumes existing_networks
+  existing_containers="$(docker ps -aq --filter "label=com.docker.compose.project=${PROJECT_NAME}")"
+  existing_volumes="$(docker volume ls -q --filter "label=com.docker.compose.project=${PROJECT_NAME}")"
+  existing_networks="$(docker network ls -q --filter "label=com.docker.compose.project=${PROJECT_NAME}")"
+  if [[ -n "${existing_containers}" || -n "${existing_volumes}" || -n "${existing_networks}" || -e "${STATE_DIR}" || -e "${store_dir}" ]]; then
+    echo "ERROR: RUN_ID '${RUN_ID}' already has existing Docker resources or directories; refusing to clobber" >&2
+    exit 1
+  fi
+
+  SMOKE_OWNED=1
+
+  cmd_up
+
+  local megaui_port collab_port orion_port mega2_port scorpio_port
+  megaui_port="$(sed -n 's/^MEGAUI_HOST_PORT=//p' "${RUNTIME_ENV}" | head -n 1)"
+  collab_port="$(sed -n 's/^MEGAUI_COLLAB_HOST_PORT=//p' "${RUNTIME_ENV}" | head -n 1)"
+  orion_port="$(sed -n 's/^ORION_SERVER_HOST_PORT=//p' "${RUNTIME_ENV}" | head -n 1)"
+  mega2_port="$(sed -n 's/^MEGA2_HOST_PORT=//p' "${RUNTIME_ENV}" | head -n 1)"
+  scorpio_port="$(sed -n 's/^SCORPIO_HOST_PORT=//p' "${RUNTIME_ENV}" | head -n 1)"
+
+  echo "[smoke] verifying all 6 core service health endpoints"
+  probe_host_http_200 "mega2" "http://127.0.0.1:${mega2_port}/api/v2/snapshots/capabilities"
+  probe_host_http_200 "megaui" "http://127.0.0.1:${megaui_port}/api/health"
+  probe_host_http_200 "megaui-collab" "http://127.0.0.1:${collab_port}/health"
+  probe_host_http_200 "orion-server" "http://127.0.0.1:${orion_port}/v1/ready"
+  probe_host_http_200 "scorpiofs" "http://127.0.0.1:${scorpio_port}/health"
+
+  local buck2_http_code=""
+  buck2_http_code="$(run_compose "${RUNTIME_ENV}" exec -T scorpiofs curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://buck2:2730/health)"
+  if [[ "${buck2_http_code}" != "200" ]]; then
+    echo "ERROR: buck2 internal health probe http://buck2:2730/health returned HTTP ${buck2_http_code} (expected 200)" >&2
+    exit 1
+  fi
+  echo "[smoke] buck2 internal health probe OK (HTTP 200): http://buck2:2730/health"
+
+  echo "OK: fullstack-debug.sh smoke 6-service health probes passed (RUN_ID=${RUN_ID})"
+}
+
 case "${SUBCMD}" in
-  up)   cmd_up ;;
-  down) cmd_down ;;
+  up)    cmd_up ;;
+  down)  cmd_down ;;
+  smoke) cmd_smoke ;;
 esac
