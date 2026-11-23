@@ -184,6 +184,27 @@ run_orion_support_test() {
   fi
 }
 
+run_orion_worker_test() {
+  local name="$1"
+  local log="${ARTIFACT}/logs/${name}.txt"
+  local rc=0
+  if (( ORIG != 0 )); then
+    return 0
+  fi
+  set +e
+  set -o pipefail
+  cargo test -p orion-worker --test "${name}" -- --ignored --nocapture \
+    2>&1 | tee "${log}"
+  rc=${PIPESTATUS[0]}
+  set +o pipefail
+  set -e
+  python3 "${ROOT}/scripts/ci/sanitize.py" --root "${ROOT}" "${log}"
+  if (( rc != 0 )); then
+    ORIG="${rc}"
+    echo "orion-worker ${name} failed with ${ORIG}" >&2
+  fi
+}
+
 run_step setup "${SCRIPTS}/setup.sh"
 run_step ready "${SCRIPTS}/check-ready.sh"
 run_step init "${SCRIPTS}/init-bucket.sh"
@@ -283,6 +304,7 @@ run_orion_server_test production_healthcheck
 run_step staging-server-build cargo build -p orion-server --bin orion-server
 export ORION_SERVER_BIN="${ROOT}/target/debug/orion-server"
 run_orion_support_test staging_worker
+run_orion_worker_test coordinator_lifecycle
 run_step local-restore-db-lifecycle "${SCRIPTS}/restore-db-lifecycle-smoke.sh"
 run_step local-restore-rto "${SCRIPTS}/restore-rto-smoke.py"
 

@@ -1,14 +1,15 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use orion_contracts::{ORION_V1_NAMESPACE, ORION_V1_SCHEMA_VERSION, WsMessage, decode_ws_message};
 use thiserror::Error;
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue, StatusCode};
@@ -259,10 +260,79 @@ impl ManagedWsHandle {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionTermination {
+    AuthExpired,
+    Disconnected(&'static str),
+}
+
+/// Managed WS handle whose single event channel carries indivisible `(generation, ManagedWsEvent)`
+/// pairs, making generation desynchronization structurally impossible.
+pub struct TaggedManagedWsHandle {
+    events: mpsc::Receiver<(u64, ManagedWsEvent)>,
+    current_session_rx: watch::Receiver<Option<ActiveManagedSession>>,
+    termination_rx: watch::Receiver<Option<(u64, SessionTermination)>>,
+    shutdown_tx: watch::Sender<bool>,
+}
+
+impl TaggedManagedWsHandle {
+    pub fn shutdown(&self) {
+        self.shutdown_tx.send_replace(true);
+    }
+
+    pub async fn recv_with_generation(&mut self) -> Option<(u64, ManagedWsEvent)> {
+        self.events.recv().await
+    }
+
+    pub fn try_recv_with_generation(
+        &mut self,
+    ) -> Result<(u64, ManagedWsEvent), mpsc::error::TryRecvError> {
+        self.events.try_recv()
+    }
+
+    pub fn current_session(&self) -> Option<ActiveManagedSession> {
+        self.current_session_rx.borrow().clone()
+    }
+
+    pub fn subscribe_session(&self) -> watch::Receiver<Option<ActiveManagedSession>> {
+        self.current_session_rx.clone()
+    }
+
+    /// Subscribes to non-droppable `(generation, SessionTermination)` records updated strictly
+    /// before `current_session_rx` transitions to `None`.
+    pub fn subscribe_termination(&self) -> watch::Receiver<Option<(u64, SessionTermination)>> {
+        self.termination_rx.clone()
+    }
+}
+
+fn business_frame_lease_id(msg: &WsMessage) -> Option<&str> {
+    match msg {
+        WsMessage::Output { lease_id, .. }
+        | WsMessage::TargetStatus { lease_id, .. }
+        | WsMessage::Complete { lease_id, .. } => Some(lease_id.as_str()),
+        _ => None,
+    }
+}
+
+fn is_lease_in_fence(fenced_leases: &StdRwLock<HashSet<String>>, lease_id: &str) -> bool {
+    fenced_leases
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(lease_id)
+}
+
+struct OutboundCommand {
+    msg: WsMessage,
+    flushed_tx: Option<oneshot::Sender<Result<(), WsError>>>,
+}
+
 #[derive(Clone)]
 pub struct WsOutboundHandle {
-    tx: mpsc::Sender<WsMessage>,
+    tx: mpsc::Sender<OutboundCommand>,
     fenced: Arc<AtomicBool>,
+    fenced_leases: Arc<StdRwLock<HashSet<String>>>,
+    lease_fence_tx: watch::Sender<u64>,
+    shutdown_tx: watch::Sender<bool>,
 }
 
 impl fmt::Debug for WsOutboundHandle {
@@ -278,8 +348,39 @@ impl WsOutboundHandle {
         self.fenced.load(Ordering::Acquire)
     }
 
-    pub async fn send_message(&self, msg: WsMessage) -> Result<(), WsError> {
+    pub fn fence_session(&self) {
+        self.fenced.store(true, Ordering::Release);
+    }
+
+    /// Fences all outbound business frames AND signals the live WebSocket I/O loop to close
+    /// the underlying socket immediately so managed reconnect / server recovery proceeds.
+    pub fn close_session(&self) {
+        self.fenced.store(true, Ordering::Release);
+        self.shutdown_tx.send_replace(true);
+    }
+
+    /// Permanently fences an aborted/discarded `lease_id` on this outbound transport so future
+    /// sends, queued frames, AND any in-flight socket write for that lease are interrupted.
+    pub fn fence_lease(&self, lease_id: &str) {
+        self.fenced_leases
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(lease_id.to_owned());
+        self.lease_fence_tx
+            .send_modify(|seq| *seq = seq.saturating_add(1));
+    }
+
+    pub fn is_lease_fenced(&self, lease_id: &str) -> bool {
+        is_lease_in_fence(&self.fenced_leases, lease_id)
+    }
+
+    fn check_send_preconditions(&self, msg: &WsMessage) -> Result<(), WsError> {
         if self.is_fenced() {
+            return Err(WsError::FencedForRenewal);
+        }
+        if let Some(lid) = business_frame_lease_id(msg)
+            && self.is_lease_fenced(lid)
+        {
             return Err(WsError::FencedForRenewal);
         }
         msg.validate()
@@ -287,7 +388,38 @@ impl WsOutboundHandle {
         if self.is_fenced() {
             return Err(WsError::FencedForRenewal);
         }
-        self.tx.send(msg).await.map_err(|_| WsError::Closed)
+        if let Some(lid) = business_frame_lease_id(msg)
+            && self.is_lease_fenced(lid)
+        {
+            return Err(WsError::FencedForRenewal);
+        }
+        Ok(())
+    }
+
+    pub async fn send_message(&self, msg: WsMessage) -> Result<(), WsError> {
+        self.check_send_preconditions(&msg)?;
+        self.tx
+            .send(OutboundCommand {
+                msg,
+                flushed_tx: None,
+            })
+            .await
+            .map_err(|_| WsError::Closed)
+    }
+
+    /// Sends a message and awaits confirmation from the WebSocket I/O loop that the frame was
+    /// actually written/flushed to the socket (not merely enqueued in the internal channel).
+    pub async fn send_message_flushed(&self, msg: WsMessage) -> Result<(), WsError> {
+        self.check_send_preconditions(&msg)?;
+        let (flushed_tx, flushed_rx) = oneshot::channel();
+        self.tx
+            .send(OutboundCommand {
+                msg,
+                flushed_tx: Some(flushed_tx),
+            })
+            .await
+            .map_err(|_| WsError::Closed)?;
+        flushed_rx.await.unwrap_or(Err(WsError::Closed))
     }
 }
 
@@ -348,6 +480,13 @@ async fn wait_watch_true(rx: &mut watch::Receiver<bool>) {
     let _ = rx.wait_for(|v| *v).await;
 }
 
+struct ManagedLoopChannels<T> {
+    events: mpsc::Receiver<T>,
+    current_session_rx: watch::Receiver<Option<ActiveManagedSession>>,
+    termination_rx: watch::Receiver<Option<(u64, SessionTermination)>>,
+    shutdown_tx: watch::Sender<bool>,
+}
+
 impl WsClient {
     pub fn from_config(
         config: &WorkerConfig,
@@ -388,10 +527,37 @@ impl WsClient {
     /// with bounded jittered exponential backoff upon HTTP 401/5xx, `conflict`, `unavailable`,
     /// `invalid_jwt`, transport disconnect, or `AuthExpired` (after closing the old socket).
     pub fn start_managed(&self, backoff: ReconnectBackoff) -> ManagedWsHandle {
+        let ch = self.spawn_managed_loop(backoff, |_generation, ev| ev);
+        ManagedWsHandle {
+            events: ch.events,
+            current_session_rx: ch.current_session_rx,
+            shutdown_tx: ch.shutdown_tx,
+        }
+    }
+
+    /// Spawns the same managed reconnect loop, emitting indivisible `(generation, ManagedWsEvent)`
+    /// tuples on a single channel for generation-safe coordinator consumption.
+    pub fn start_managed_tagged(&self, backoff: ReconnectBackoff) -> TaggedManagedWsHandle {
+        let ch = self.spawn_managed_loop(backoff, |generation, ev| (generation, ev));
+        TaggedManagedWsHandle {
+            events: ch.events,
+            current_session_rx: ch.current_session_rx,
+            termination_rx: ch.termination_rx,
+            shutdown_tx: ch.shutdown_tx,
+        }
+    }
+
+    fn spawn_managed_loop<T, F>(&self, backoff: ReconnectBackoff, wrap: F) -> ManagedLoopChannels<T>
+    where
+        T: Send + 'static,
+        F: Fn(u64, ManagedWsEvent) -> T + Send + Sync + 'static,
+    {
         let client = self.clone();
         let (event_tx, event_rx) = mpsc::channel(OUTBOUND_CHANNEL_CAPACITY);
         let (current_session_tx, current_session_rx) =
             watch::channel::<Option<ActiveManagedSession>>(None);
+        let (termination_tx, termination_rx) =
+            watch::channel::<Option<(u64, SessionTermination)>>(None);
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
 
         tokio::spawn(async move {
@@ -407,9 +573,12 @@ impl WsClient {
                     Err(err) => {
                         if !err.should_reconnect_with_backoff() {
                             current_session_tx.send_replace(None);
-                            let _ = event_tx.try_send(ManagedWsEvent::Disconnected {
-                                reason: "fatal_connect_error",
-                            });
+                            let _ = event_tx.try_send(wrap(
+                                generation,
+                                ManagedWsEvent::Disconnected {
+                                    reason: "fatal_connect_error",
+                                },
+                            ));
                             return;
                         }
                         let delay = backoff.next_delay();
@@ -448,12 +617,15 @@ impl WsClient {
 
                 // Never allow a full managed event queue to block connection lifecycle or renewal;
                 // callers can always obtain the newest handle via `current_session()` / `wait_for_session_after()`.
-                let _ = event_tx.try_send(ManagedWsEvent::Connected {
-                    outbound,
-                    request_id,
-                    credential_exp,
-                    renewal_deadline,
-                });
+                let _ = event_tx.try_send(wrap(
+                    generation,
+                    ManagedWsEvent::Connected {
+                        outbound,
+                        request_id,
+                        credential_exp,
+                        renewal_deadline,
+                    },
+                ));
 
                 let need_backoff;
                 let mut healthy_frame_seen = false;
@@ -468,26 +640,49 @@ impl WsClient {
                         }
                         _ = wait_watch_true(&mut auth_expired_rx) => {
                             backoff.reset();
-                            current_session_tx.send_replace(None);
                             wait_watch_true(&mut io_done_rx).await;
-                            let _ = event_tx.try_send(ManagedWsEvent::AuthExpired);
+                            termination_tx.send_replace(Some((
+                                generation,
+                                SessionTermination::AuthExpired,
+                            )));
+                            let _ = event_tx.try_send(wrap(
+                                generation,
+                                ManagedWsEvent::AuthExpired,
+                            ));
+                            current_session_tx.send_replace(None);
                             need_backoff = false;
                             break;
                         }
                         _ = wait_watch_true(&mut io_done_rx) => {
-                            current_session_tx.send_replace(None);
                             if let Some(code) = *fatal_error_rx.borrow() {
-                                let _ = event_tx.try_send(ManagedWsEvent::Frame(
-                                    IncomingFrame::ServerError(code),
+                                termination_tx.send_replace(Some((
+                                    generation,
+                                    SessionTermination::Disconnected(code.as_str()),
+                                )));
+                                let _ = event_tx.try_send(wrap(
+                                    generation,
+                                    ManagedWsEvent::Frame(IncomingFrame::ServerError(code)),
                                 ));
                             } else {
                                 while let Ok(WsSessionEvent::Frame(frame)) = events.try_recv() {
-                                    let _ = event_tx.try_send(ManagedWsEvent::Frame(frame));
+                                    let _ = event_tx.try_send(wrap(
+                                        generation,
+                                        ManagedWsEvent::Frame(frame),
+                                    ));
                                 }
+                                let reason = (*disconnect_reason_rx.borrow()).unwrap_or("closed");
+                                termination_tx.send_replace(Some((
+                                    generation,
+                                    SessionTermination::Disconnected(reason),
+                                )));
                                 if let Some(reason) = *disconnect_reason_rx.borrow() {
-                                    let _ = event_tx.try_send(ManagedWsEvent::Disconnected { reason });
+                                    let _ = event_tx.try_send(wrap(
+                                        generation,
+                                        ManagedWsEvent::Disconnected { reason },
+                                    ));
                                 }
                             }
+                            current_session_tx.send_replace(None);
                             need_backoff = true;
                             break;
                         }
@@ -502,11 +697,18 @@ impl WsClient {
                                         }
                                         _ => None,
                                     };
-                                    if reconnect_code.is_some() {
-                                        current_session_tx.send_replace(None);
+                                    if let Some(code) = reconnect_code {
                                         session_close.send_replace(true);
                                         wait_watch_true(&mut io_done_rx).await;
-                                        let _ = event_tx.try_send(ManagedWsEvent::Frame(frame));
+                                        termination_tx.send_replace(Some((
+                                            generation,
+                                            SessionTermination::Disconnected(code.as_str()),
+                                        )));
+                                        let _ = event_tx.try_send(wrap(
+                                            generation,
+                                            ManagedWsEvent::Frame(frame),
+                                        ));
+                                        current_session_tx.send_replace(None);
                                         need_backoff = true;
                                         break;
                                     }
@@ -524,25 +726,54 @@ impl WsClient {
                                         }
                                         _ = wait_watch_true(&mut auth_expired_rx) => {
                                             backoff.reset();
-                                            current_session_tx.send_replace(None);
                                             wait_watch_true(&mut io_done_rx).await;
-                                            let _ = event_tx.try_send(ManagedWsEvent::AuthExpired);
+                                            termination_tx.send_replace(Some((
+                                                generation,
+                                                SessionTermination::AuthExpired,
+                                            )));
+                                            let _ = event_tx.try_send(wrap(
+                                                generation,
+                                                ManagedWsEvent::AuthExpired,
+                                            ));
+                                            current_session_tx.send_replace(None);
                                             need_backoff = false;
                                             break;
                                         }
                                         _ = wait_watch_true(&mut io_done_rx) => {
-                                            current_session_tx.send_replace(None);
                                             if let Some(code) = *fatal_error_rx.borrow() {
-                                                let _ = event_tx.try_send(ManagedWsEvent::Frame(
-                                                    IncomingFrame::ServerError(code),
+                                                termination_tx.send_replace(Some((
+                                                    generation,
+                                                    SessionTermination::Disconnected(code.as_str()),
+                                                )));
+                                                let _ = event_tx.try_send(wrap(
+                                                    generation,
+                                                    ManagedWsEvent::Frame(
+                                                        IncomingFrame::ServerError(code),
+                                                    ),
                                                 ));
-                                            } else if let Some(reason) = *disconnect_reason_rx.borrow() {
-                                                let _ = event_tx.try_send(ManagedWsEvent::Disconnected { reason });
+                                            } else {
+                                                let reason = (*disconnect_reason_rx.borrow())
+                                                    .unwrap_or("closed");
+                                                termination_tx.send_replace(Some((
+                                                    generation,
+                                                    SessionTermination::Disconnected(reason),
+                                                )));
+                                                if let Some(reason) = *disconnect_reason_rx.borrow()
+                                                {
+                                                    let _ = event_tx.try_send(wrap(
+                                                        generation,
+                                                        ManagedWsEvent::Disconnected { reason },
+                                                    ));
+                                                }
                                             }
+                                            current_session_tx.send_replace(None);
                                             need_backoff = true;
                                             break;
                                         }
-                                        res = event_tx.send(ManagedWsEvent::Frame(frame)) => {
+                                        res = event_tx.send(wrap(
+                                            generation,
+                                            ManagedWsEvent::Frame(frame),
+                                        )) => {
                                             if res.is_err() {
                                                 current_session_tx.send_replace(None);
                                                 session_close.send_replace(true);
@@ -554,22 +785,40 @@ impl WsClient {
                                 }
                                 Some(WsSessionEvent::AuthExpired) => {
                                     backoff.reset();
-                                    current_session_tx.send_replace(None);
                                     wait_watch_true(&mut io_done_rx).await;
-                                    let _ = event_tx.try_send(ManagedWsEvent::AuthExpired);
+                                    termination_tx.send_replace(Some((
+                                        generation,
+                                        SessionTermination::AuthExpired,
+                                    )));
+                                    let _ = event_tx.try_send(wrap(
+                                        generation,
+                                        ManagedWsEvent::AuthExpired,
+                                    ));
+                                    current_session_tx.send_replace(None);
                                     need_backoff = false;
                                     break;
                                 }
                                 Some(WsSessionEvent::Disconnected { reason }) => {
-                                    current_session_tx.send_replace(None);
                                     wait_watch_true(&mut io_done_rx).await;
-                                    let _ = event_tx.try_send(ManagedWsEvent::Disconnected { reason });
+                                    termination_tx.send_replace(Some((
+                                        generation,
+                                        SessionTermination::Disconnected(reason),
+                                    )));
+                                    let _ = event_tx.try_send(wrap(
+                                        generation,
+                                        ManagedWsEvent::Disconnected { reason },
+                                    ));
+                                    current_session_tx.send_replace(None);
                                     need_backoff = true;
                                     break;
                                 }
                                 None => {
-                                    current_session_tx.send_replace(None);
                                     wait_watch_true(&mut io_done_rx).await;
+                                    termination_tx.send_replace(Some((
+                                        generation,
+                                        SessionTermination::Disconnected("event_stream_closed"),
+                                    )));
+                                    current_session_tx.send_replace(None);
                                     need_backoff = true;
                                     break;
                                 }
@@ -592,9 +841,10 @@ impl WsClient {
             }
         });
 
-        ManagedWsHandle {
+        ManagedLoopChannels {
             events: event_rx,
             current_session_rx,
+            termination_rx,
             shutdown_tx,
         }
     }
@@ -714,7 +964,8 @@ impl WsClient {
         })?
         .map_err(|_| WsError::RegisterFailed)?;
 
-        let (outbound_tx, outbound_rx) = mpsc::channel::<WsMessage>(OUTBOUND_CHANNEL_CAPACITY);
+        let (outbound_tx, outbound_rx) =
+            mpsc::channel::<OutboundCommand>(OUTBOUND_CHANNEL_CAPACITY);
         // Reserve 1 dedicated slot for AuthExpired so a full event queue can NEVER block delivery.
         let (event_tx, event_rx) = mpsc::channel::<WsSessionEvent>(OUTBOUND_CHANNEL_CAPACITY + 1);
         let auth_expired_permit = event_tx
@@ -730,6 +981,8 @@ impl WsClient {
         let (io_done_tx, io_done_rx) = watch::channel(false);
         let auth_expired_rx = deadline_rx.clone();
         let fenced = Arc::new(AtomicBool::new(false));
+        let fenced_leases = Arc::new(StdRwLock::new(HashSet::new()));
+        let (lease_fence_tx, lease_fence_rx) = watch::channel(0u64);
 
         // Dedicated watchdog task guarantees immediate fencing at exact sub-second deadline_instant
         // even if the I/O loop is inside a slow write or channel operation.
@@ -749,6 +1002,7 @@ impl WsClient {
         let loop_worker_id = self.worker_id.clone();
         let loop_hb = self.heartbeat_interval;
         let loop_fenced = Arc::clone(&fenced);
+        let loop_fenced_leases = Arc::clone(&fenced_leases);
 
         tokio::spawn(async move {
             run_ws_io_loop(
@@ -756,6 +1010,8 @@ impl WsClient {
                 loop_worker_id,
                 loop_hb,
                 loop_fenced,
+                loop_fenced_leases,
+                lease_fence_rx,
                 deadline_rx,
                 outbound_rx,
                 event_tx,
@@ -772,6 +1028,9 @@ impl WsClient {
             outbound: WsOutboundHandle {
                 tx: outbound_tx,
                 fenced,
+                fenced_leases,
+                lease_fence_tx,
+                shutdown_tx: shutdown_tx.clone(),
             },
             events: event_rx,
             request_id,
@@ -818,6 +1077,7 @@ enum SendOutcome {
     Sent,
     AuthExpired,
     Shutdown,
+    LeaseFenced,
     Failed,
 }
 
@@ -847,14 +1107,62 @@ async fn send_socket_cancellable(
     }
 }
 
+async fn send_socket_for_lease_cancellable(
+    socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
+    msg: Message,
+    lease_id: Option<&str>,
+    fenced_leases: &StdRwLock<HashSet<String>>,
+    lease_fence_rx: &mut watch::Receiver<u64>,
+    deadline_rx: &mut watch::Receiver<bool>,
+    shutdown_rx: &mut watch::Receiver<bool>,
+) -> SendOutcome {
+    if *deadline_rx.borrow() {
+        return SendOutcome::AuthExpired;
+    }
+    if *shutdown_rx.borrow() {
+        return SendOutcome::Shutdown;
+    }
+    if let Some(lid) = lease_id
+        && is_lease_in_fence(fenced_leases, lid)
+    {
+        return SendOutcome::LeaseFenced;
+    }
+    let send_fut = socket.send(msg);
+    tokio::pin!(send_fut);
+    loop {
+        tokio::select! {
+            biased;
+            _ = deadline_rx.changed() => return SendOutcome::AuthExpired,
+            _ = shutdown_rx.changed() => return SendOutcome::Shutdown,
+            res = lease_fence_rx.changed(), if lease_id.is_some() => {
+                if res.is_ok()
+                    && let Some(lid) = lease_id
+                    && is_lease_in_fence(fenced_leases, lid)
+                {
+                    return SendOutcome::LeaseFenced;
+                }
+            }
+            res = &mut send_fut => {
+                return if res.is_ok() {
+                    SendOutcome::Sent
+                } else {
+                    SendOutcome::Failed
+                };
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_ws_io_loop(
     mut socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     worker_id: String,
     heartbeat_interval: Duration,
     fenced: Arc<AtomicBool>,
+    fenced_leases: Arc<StdRwLock<HashSet<String>>>,
+    mut lease_fence_rx: watch::Receiver<u64>,
     mut deadline_rx: watch::Receiver<bool>,
-    mut outbound_rx: mpsc::Receiver<WsMessage>,
+    mut outbound_rx: mpsc::Receiver<OutboundCommand>,
     event_tx: mpsc::Sender<WsSessionEvent>,
     auth_expired_permit: mpsc::OwnedPermit<WsSessionEvent>,
     fatal_error_tx: watch::Sender<Option<ServerErrorCode>>,
@@ -922,34 +1230,78 @@ async fn run_ws_io_loop(
                 }
             }
             maybe_out = outbound_rx.recv(), if !outbound_closed => {
-                let Some(msg) = maybe_out else {
+                let Some(cmd) = maybe_out else {
                     outbound_closed = true;
                     continue;
                 };
+                let OutboundCommand { msg, flushed_tx } = cmd;
+                let notify_flush = |tx: Option<oneshot::Sender<Result<(), WsError>>>, res| {
+                    if let Some(tx) = tx {
+                        let _ = tx.send(res);
+                    }
+                };
                 if fenced.load(Ordering::Acquire) {
+                    notify_flush(flushed_tx, Err(WsError::FencedForRenewal));
+                    continue;
+                }
+                if let Some(lid) = business_frame_lease_id(&msg)
+                    && is_lease_in_fence(&fenced_leases, lid)
+                {
+                    notify_flush(flushed_tx, Err(WsError::FencedForRenewal));
                     continue;
                 }
                 let Ok(json) = serde_json::to_string(&msg) else {
+                    notify_flush(flushed_tx, Err(WsError::Protocol("serialize_error")));
                     emit_disconnect("serialize_error");
                     return;
                 };
                 if json.len() > MAX_WS_MESSAGE_BYTES {
+                    notify_flush(
+                        flushed_tx,
+                        Err(WsError::Protocol("outbound_frame_too_large")),
+                    );
                     emit_disconnect("outbound_frame_too_large");
                     return;
                 }
-                match send_socket_cancellable(&mut socket, Message::Text(json.into()), &mut deadline_rx, &mut shutdown_rx).await {
-                    SendOutcome::Sent => {}
+                let msg_lease = business_frame_lease_id(&msg).map(str::to_owned);
+                match send_socket_for_lease_cancellable(
+                    &mut socket,
+                    Message::Text(json.into()),
+                    msg_lease.as_deref(),
+                    &fenced_leases,
+                    &mut lease_fence_rx,
+                    &mut deadline_rx,
+                    &mut shutdown_rx,
+                )
+                .await
+                {
+                    SendOutcome::Sent => {
+                        notify_flush(flushed_tx, Ok(()));
+                    }
                     SendOutcome::AuthExpired => {
+                        notify_flush(flushed_tx, Err(WsError::FencedForRenewal));
                         close_for_auth_expired(socket, fenced, auth_expired_permit).await;
                         return;
                     }
+                    SendOutcome::LeaseFenced => {
+                        // A lease was fenced while its frame was mid-write on the TCP stream;
+                        // drop the socket immediately so neither the fenced frame completes nor
+                        // partial WS framing corrupts the connection.
+                        notify_flush(flushed_tx, Err(WsError::FencedForRenewal));
+                        fenced.store(true, Ordering::Release);
+                        drop(socket);
+                        emit_disconnect("lease_fenced_mid_write");
+                        return;
+                    }
                     SendOutcome::Shutdown => {
+                        notify_flush(flushed_tx, Err(WsError::Closed));
                         fenced.store(true, Ordering::Release);
                         let _ = tokio::time::timeout(RENEWAL_CLOSE_TIMEOUT, socket.close(None)).await;
                         emit_disconnect("local_shutdown");
                         return;
                     }
                     SendOutcome::Failed => {
+                        notify_flush(flushed_tx, Err(WsError::Closed));
                         emit_disconnect("outbound_send_failed");
                         return;
                     }
@@ -973,7 +1325,7 @@ async fn run_ws_io_loop(
                             close_for_auth_expired(socket, fenced, auth_expired_permit).await;
                             return;
                         }
-                        SendOutcome::Shutdown => {
+                        SendOutcome::Shutdown | SendOutcome::LeaseFenced => {
                             fenced.store(true, Ordering::Release);
                             let _ = tokio::time::timeout(RENEWAL_CLOSE_TIMEOUT, socket.close(None)).await;
                             emit_disconnect("local_shutdown");
@@ -1007,9 +1359,50 @@ async fn run_ws_io_loop(
                                 drop(socket);
                                 return;
                             }
+                            Ok(IncomingFrame::ServerError(ServerErrorCode::StaleLease)) => {
+                                // Preserve strict wire FIFO order for `stale_lease` alongside
+                                // `Task` / `Cancel` frames: never drop it on queue saturation.
+                                // Adjacent duplicate `stale_lease` floods coalesce in `pending_event`
+                                // so renewal deadlines are never prematurely closed; if a business
+                                // message already occupies `pending_event`, fail closed immediately.
+                                let stale_ev = WsSessionEvent::Frame(IncomingFrame::ServerError(
+                                    ServerErrorCode::StaleLease,
+                                ));
+                                if let Some(pending) = &pending_event {
+                                    if matches!(
+                                        pending,
+                                        WsSessionEvent::Frame(IncomingFrame::ServerError(
+                                            ServerErrorCode::StaleLease
+                                        ))
+                                    ) {
+                                        // Adjacent duplicate `stale_lease` already queued in exact order.
+                                    } else {
+                                        fenced.store(true, Ordering::Release);
+                                        let _ = tokio::time::timeout(
+                                            RENEWAL_CLOSE_TIMEOUT,
+                                            socket.close(None),
+                                        )
+                                        .await;
+                                        drop(socket);
+                                        emit_disconnect("inbound_queue_overflow");
+                                        return;
+                                    }
+                                } else {
+                                    match event_tx.try_send(stale_ev) {
+                                        Ok(()) => {}
+                                        Err(mpsc::error::TrySendError::Full(ev)) => {
+                                            pending_event = Some(ev);
+                                        }
+                                        Err(mpsc::error::TrySendError::Closed(_)) => {
+                                            emit_disconnect("event_consumer_closed");
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
                             Ok(IncomingFrame::ServerError(code)) => {
-                                // Non-fatal server rejections (`stale_lease`, `not_found`, `invalid_request`)
-                                // must never stall the socket reader from observing subsequent fatal errors or Close.
+                                // Other non-fatal server rejections (`not_found`, `invalid_request`)
+                                // must never stall the socket reader from observing fatal errors or Close.
                                 let _ = event_tx.try_send(WsSessionEvent::Frame(
                                     IncomingFrame::ServerError(code),
                                 ));
@@ -1048,7 +1441,7 @@ async fn run_ws_io_loop(
                                 close_for_auth_expired(socket, fenced, auth_expired_permit).await;
                                 return;
                             }
-                            SendOutcome::Shutdown => {
+                            SendOutcome::Shutdown | SendOutcome::LeaseFenced => {
                                 fenced.store(true, Ordering::Release);
                                 let _ = tokio::time::timeout(RENEWAL_CLOSE_TIMEOUT, socket.close(None)).await;
                                 emit_disconnect("local_shutdown");

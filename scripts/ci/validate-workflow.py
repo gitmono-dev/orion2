@@ -54,6 +54,8 @@ ORION_SERVER_TARGETS = (
 
 ORION_TEST_SUPPORT_TARGETS = ("staging_worker",)
 
+ORION_WORKER_TARGETS = ("coordinator_lifecycle",)
+
 PINNED_ACTION = re.compile(
     r"uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}\b"
 )
@@ -175,6 +177,11 @@ def main() -> int:
         helper = f"run_orion_support_test {name}"
         if needle not in integration_text and helper not in integration_text:
             fail(f"run-integration.sh must run cargo test -p orion-test-support --test {name}")
+    for name in ORION_WORKER_TARGETS:
+        needle = f"cargo test -p orion-worker --test {name}"
+        helper = f"run_orion_worker_test {name}"
+        if needle not in integration_text and helper not in integration_text:
+            fail(f"run-integration.sh must run cargo test -p orion-worker --test {name}")
     if 'ORION_SERVER_BIN="${ROOT}/target/debug/orion-server"' not in integration_text:
         fail("staging_worker must use an explicit server binary")
     print("workflow ok")

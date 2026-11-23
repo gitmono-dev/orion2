@@ -720,7 +720,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 實作 `TaskCoordinator` 管理單併發任務生命週期（`Task` → `Ack` → `Output`/`TargetStatus` → `Complete`），強制 `lease_id` 與單調 `sequence`，響應 `WsMessage::Cancel`、`stale_lease`、WS 斷線與 `renewal_deadline`；同卡交付真實 `orion-server` ignored 整合測試並接入 `scripts/ci/` 與 `docs/operations/ci.md`（嚴守 `GC-06`、`ER-14`）。
 
@@ -730,24 +730,24 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 | 事實 | 證據 |
 |---|---|
-| `WsMessage::Task`/`Ack`/`Output`/`TargetStatus`/`Complete` 綁定 `lease_id`，`sequence >= 1`；`TaskSourceRef` 於 `INT-05`、`Cancel` DTO 於 `INT-25`、取消交付於 `INT-08` 定義 | `orion2/crates/orion-contracts/src/ws.rs:25-80`、`orion2/docs/plan/plan-20261119-mega-integration.md:136` |
+| `crates/orion-worker/src/coordinator.rs` 已實作 `TaskCoordinator`/`LeaseBoundEmitter`/`FrameSink`/`TaskRunner`（含 `ws.rs` per-lease 出站／寫入中斷柵欄、嚴格 FIFO 不丟棄 `stale_lease`＋高優先級 `ctrl_tx` 飽和斷線即時中斷、generation-stamped `StampedEvent`/`min_live_generation` 防舊世代覆寫、`deliver_connected` 飽和搶佔、真實 socket flush 確認與 `close_session` 實關連線、以及不可拆分 `(generation, ManagedWsEvent)` 單通道 `TaggedManagedWsHandle`）；`coordinator_lifecycle` 非 ignored 19/19、真實 `orion-server` ignored 3/3、`ws_session` 10/10、`validate-workflow.py` 與 `RUN_ID=wk04-verify bash scripts/ci/run-integration.sh`（38 targets、`evidence ok`）全通過 | `orion2/crates/orion-worker/src/coordinator.rs`、`orion2/crates/orion-worker/src/ws.rs`、`orion2/crates/orion-worker/tests/coordinator_lifecycle.rs`、`orion2/scripts/ci/run-integration.sh`、`orion2/docs/operations/ci.md` |
 
 **Acceptance criteria (6 atomic predicates):**
 
-- [ ] 收到 `WsMessage::Task` 僅於 `worker_id`/`environment_id` 吻合、空閒且非 `Degraded` 時回送 `Ack(accepted=true)`，否則 `Ack(accepted=false)`。
-- [ ] 活躍 attempt 強制嚴格單調 `sequence >= 1`、拒絕空 `chunk` 且全部業務幀鎖定當前 `lease_id`。
-- [ ] 匹配 `lease_id` 的 `WsMessage::Cancel` 立即中止執行且不送 `Complete`；不匹配者忽略。
-- [ ] 收到純文字 `stale_lease` 或 WS 斷線立即中止執行並捨棄舊 `lease_id`，重連後不補送舊幀。
-- [ ] 繁忙中抵達 `AuthExpired` 先關閉舊 WS 再清理活躍 attempt（清理失敗轉 `Degraded`），清理完成前不接新 lease。
-- [ ] 交付 `#[ignore = "requires test infrastructure"]` 真實 `orion-server` 測試 `coordinator_lifecycle` 並同卡接入 `scripts/ci/{run-integration.sh,collect-evidence.sh,check-evidence.sh,validate-workflow.py}`（同步 `docs/operations/ci.md` 屬 ER-06 不計入）。
+- [x] 收到 `WsMessage::Task` 僅於 `worker_id`/`environment_id` 吻合、空閒且非 `Degraded` 時回送 `Ack(accepted=true)`，否則 `Ack(accepted=false)`。
+- [x] 活躍 attempt 強制嚴格單調 `sequence >= 1`、拒絕空 `chunk` 且全部業務幀鎖定當前 `lease_id`。
+- [x] 匹配 `lease_id` 的 `WsMessage::Cancel` 立即中止執行且不送 `Complete`；不匹配者忽略。
+- [x] 收到純文字 `stale_lease` 或 WS 斷線立即中止執行並捨棄舊 `lease_id`，重連後不補送舊幀。
+- [x] 繁忙中抵達 `AuthExpired` 先關閉舊 WS 再清理活躍 attempt（清理失敗轉 `Degraded`），清理完成前不接新 lease。
+- [x] 交付 `#[ignore = "requires test infrastructure"]` 真實 `orion-server` 測試 `coordinator_lifecycle` 並同卡接入 `scripts/ci/{run-integration.sh,collect-evidence.sh,check-evidence.sh,validate-workflow.py}`（同步 `docs/operations/ci.md` 屬 ER-06 不計入）。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-worker --test coordinator_lifecycle cancel_and_stale_lease_drop_old_frames -- --exact`（`passed = 1`）。
-- [ ] `cargo test -p orion-worker --test coordinator_lifecycle`（`passed >= 6, failed = 0`，非 ignored 單元／模擬測試）。
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出碼 0。
-- [ ] `RUN_ID=wk04-verify bash scripts/ci/run-integration.sh` 退出碼 0（執行 `-- --ignored` `coordinator_lifecycle` `passed >= 3, failed = 0`、`evidence ok` 與清理通過）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` 退出碼 0。
+- [x] `cargo test -p orion-worker --test coordinator_lifecycle cancel_and_stale_lease_drop_old_frames -- --exact`（`passed = 1`）。
+- [x] `cargo test -p orion-worker --test coordinator_lifecycle`（`passed >= 6, failed = 0`，非 ignored 單元／模擬測試）。
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` 退出碼 0。
+- [x] `RUN_ID=wk04-verify bash scripts/ci/run-integration.sh` 退出碼 0（執行 `-- --ignored` `coordinator_lifecycle` `passed >= 3, failed = 0`、`evidence ok` 與清理通過）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` 退出碼 0。
 
 **Full-suite trigger:** `T-4: 更新 scripts/ci/**`
 
@@ -755,11 +755,11 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Deliverables:** `N/A`
 
-**Implementation write set:** `orion2/crates/orion-worker/src/coordinator.rs`、`orion2/crates/orion-worker/src/lib.rs`、`orion2/crates/orion-worker/tests/coordinator_lifecycle.rs`、`orion2/scripts/ci/run-integration.sh`、`orion2/scripts/ci/collect-evidence.sh`、`orion2/scripts/ci/check-evidence.sh`、`orion2/scripts/ci/validate-workflow.py`、`orion2/docs/operations/ci.md`、`orion2/docs/plan/plan-status.md`、`orion2/docs/plan/plan-20261120-worker-runner.md`
+**Implementation write set:** `orion2/crates/orion-worker/src/coordinator.rs`、`orion2/crates/orion-worker/src/ws.rs`、`orion2/crates/orion-worker/src/lib.rs`、`orion2/crates/orion-worker/tests/coordinator_lifecycle.rs`、`orion2/scripts/ci/run-integration.sh`、`orion2/scripts/ci/collect-evidence.sh`、`orion2/scripts/ci/check-evidence.sh`、`orion2/scripts/ci/validate-workflow.py`、`orion2/docs/operations/ci.md`、`orion2/docs/plan/plan-status.md`、`orion2/docs/plan/plan-20261120-worker-runner.md`
 
 **Release write set:** `N/A`
 
-**Files likely touched:** 同上 10 檔（生產檔案 6 檔）
+**Files likely touched:** 同上 11 檔（生產檔案 7 檔）
 
 **Docs and compatibility impact:** `更新 orion2/docs/operations/ci.md 登記 coordinator_lifecycle`
 
@@ -3676,6 +3676,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-21 08:18:07 UTC | WK-15 | `cargo test -p orion-worker --lib config::tests::rejects_invalid_backend_executor_and_endpoints -- --exact` (1 passed); `cargo test -p orion-worker --lib config::tests::rejects_unrecognized_worker_env_keys -- --exact` (1 passed); `cargo test -p orion-worker --lib config` (13 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `WorkspaceBackend`、`ExecutorKind`、HTTP(S) 端點 URL 校驗、各項正整數有界上限及 `WorkerConfig::SUPPORTED_ENV_KEYS` 註冊表與未識別鍵 fail-closed 拒絕 |
 | 2026-11-21 08:30:22 UTC | WK-02 | `cargo test -p orion-worker --lib auth::tests::file_atomic_rename_rotation -- --exact` (1 passed); `cargo test -p orion-worker --lib auth::tests::local_hs256_signing_passes_server_policy -- --exact` (1 passed); `cargo test -p orion-worker --lib` (20 passed: auth 7 + config 13, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `CredentialProvider`（JWT 檔原子 `rename` 輪換、本機 HS256 簽發符合 `SERVER_RUNNER_JWT_POLICY`、雙模式互斥、claims 驗證、`Debug`/`Error` 脫敏及 `ORION_WORKER_JWT_*`/`ORION_JWT_*` 註冊） |
 | 2026-11-21 09:51:58 UTC | WK-03 | `cargo test -p orion-worker --test ws_session ws_plaintext_error_codes_and_register_conflict -- --exact` (1 passed); `cargo test -p orion-worker --test ws_session ws_deadline_closes_old_socket_and_reconnects -- --exact` (1 passed); `cargo test -p orion-worker --test ws_session` (10 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成 `WsClient`/`start_managed`/`ActiveManagedSession`/`tls.rs`（真實 `wss://` 自訂 CA 握手與拒絕、`ws://` 內網 IP 核驗、64 KiB 幀限、6 種純文字錯誤碼與 JSON 雙解碼、Heartbeat/Ping-Pong、`conflict`/`unavailable`/`invalid_jwt`/HTTP 401 自動退避重連＋憑證重載、滿載佇列不阻塞錯誤/期限重連且透過 `watch` 暴露新連線 handle、亞秒精度 `renewal_deadline` `>= deadline && <= 100ms` 關閉柵欄） |
+| 2026-11-23 02:17:20 UTC | WK-04 | `cargo test -p orion-worker --test coordinator_lifecycle cancel_and_stale_lease_drop_old_frames -- --exact` (1 passed); `cargo test -p orion-worker --test coordinator_lifecycle` (18 passed, 0 failed, 3 ignored); `cargo test -p orion-worker --test ws_session` (10 passed, 0 failed); `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml` (workflow ok); `RUN_ID=wk04-verify bash scripts/ci/run-integration.sh` + `collect-evidence.sh` + `check-evidence.sh` (38 targets, `coordinator_lifecycle` 3 passed, `evidence ok`, `isolation-test passed`) & `RUN_ID=wk04-r8-focused` re-verified `coordinator_lifecycle` 3/3; `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成 `TaskCoordinator`/`LeaseBoundEmitter`/`FrameSink`/`TaskRunner` 及 `ws.rs` per-lease 出站與寫入中斷柵欄、嚴格 FIFO 不丟棄 `stale_lease`（相鄰合併＋滿載 fail-closed）、`SessionTermination`＋優先 `ctrl_tx` 飽和斷線即時中斷、`send_message_flushed` socket 落寫確認、`WsOutboundHandle::close_session` 實關連線與 `TaggedManagedWsHandle`（單併發生命週期、無淘汰 `terminal_leases` 永久拒重跑已中止／突變終態 lease、依 `session_seq` 阻擋重連後舊清理回寫快取、單通道不可拆分 `(generation, ManagedWsEvent)` 防止世代錯配、前插高優先級中斷＋有界 256 延遲佇列、`orion-worker` 零控制面儲存依賴）與 CI/文檔接線 |
 
 ## 完成判據
 

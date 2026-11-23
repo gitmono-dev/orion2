@@ -37,10 +37,12 @@ scripts/ci/check-evidence.sh "artifacts/pt01/${RUN_ID}"
 asserts `public` is empty again, creates `artifacts/pt01/${RUN_ID}/logs`, and
 tees every `orion-db` ignored target (`migrate`, `tasks`, `leases`,
 `target_status`, `images`, `log_cursor`, `crash_windows`, `forward_upgrade`,
-`log_lease`), `orion-logs` ignored target (`append`, `hub`, `resume`, `rustfs`),
-and `orion-server` ignored target (`http`, `ws`, `ws_ack`, `ws_output`, `sse`,
-`targets`, `janitor`, `app_state`, `production_bootstrap`,
-`production_healthcheck`) before teardown.
+`source_binding`, `cancel_and_lock_order`, `log_lease`), `orion-logs` ignored
+target (`append`, `hub`, `resume`, `rustfs`), `orion-server` ignored target
+(`http`, `task_source_binding`, `task_cancel`, `ws`, `ws_ack`, `ws_output`,
+`sse`, `targets`, `janitor`, `app_state`, `production_bootstrap`,
+`production_healthcheck`), `orion-test-support` ignored target (`staging_worker`),
+and `orion-worker` ignored target (`coordinator_lifecycle`) before teardown.
 `collect-evidence.sh` parses those existing logs and does not re-run ignored
 tests. `check-evidence.sh` requires non-zero passes for each target.
 `sanitize.py` reads the tracked example's non-comment values for redaction, and
