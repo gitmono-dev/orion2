@@ -1,0 +1,126 @@
+# Full-stack local debug Compose topology (single isolated bridge network).
+# Always launch with `-p "orion2-${RUN_ID}" --env-file ...` (never host networking or docker.sock).
+# Credentials are strictly parameterized via `${VAR:?}`; all host debug ports bind only to 127.0.0.1.
+
+networks:
+  fullstack-debug-net:
+    driver: bridge
+
+volumes:
+  mega2-pgdata:
+  mega2-redisdata:
+  mega2-rustfsdata:
+  mega2-data:
+
+services:
+  mega2-postgres:
+    image: postgres:15-alpine@sha256:fe0737ba566a2c5b2a28f34433c0a423261900ec17b9bf7ad115e1aae7e57f1b
+    networks:
+      - fullstack-debug-net
+    environment:
+      POSTGRES_USER: ${MEGA2_PG_USER:-mega2}
+      POSTGRES_DB: ${MEGA2_PG_DB:-mega2}
+      POSTGRES_PASSWORD: ${MEGA2_PG_PASSWORD:?MEGA2_PG_PASSWORD is required}
+    volumes:
+      - mega2-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${MEGA2_PG_USER:-mega2} -d ${MEGA2_PG_DB:-mega2}"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  mega2-redis:
+    image: redis:8.10.1-alpine3.23
+    networks:
+      - fullstack-debug-net
+    volumes:
+      - mega2-redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  mega2-rustfs:
+    image: rustfs/rustfs@sha256:84ce557a0245a06a9aae5516f55ee0f007fca78d41df356f419306fdc0cb168c
+    networks:
+      - fullstack-debug-net
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_ACCESS_KEY: ${MEGA2_S3_ACCESS_KEY:?MEGA2_S3_ACCESS_KEY is required}
+      RUSTFS_SECRET_KEY: ${MEGA2_S3_SECRET_KEY:?MEGA2_S3_SECRET_KEY is required}
+      RUSTFS_UNSAFE_BYPASS_DISK_CHECK: "true"
+    volumes:
+      - mega2-rustfsdata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-s", "-o", "/dev/null", "--max-time", "2", "http://127.0.0.1:9000/"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  mega2-rustfs-init:
+    image: rustfs/rc:v0.1.36@sha256:ab024bfebee49a750ce886b4c70963ccd9ddaa03f491704a90710641d7a26699
+    networks:
+      - fullstack-debug-net
+    depends_on:
+      mega2-rustfs:
+        condition: service_healthy
+    environment:
+      HOME: /tmp
+      MEGA2_S3_BUCKET: ${MEGA2_S3_BUCKET:-mega2}
+      MEGA2_S3_ACCESS_KEY: ${MEGA2_S3_ACCESS_KEY:?MEGA2_S3_ACCESS_KEY is required}
+      MEGA2_S3_SECRET_KEY: ${MEGA2_S3_SECRET_KEY:?MEGA2_S3_SECRET_KEY is required}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        /usr/bin/rc alias set local http://mega2-rustfs:9000 "$$MEGA2_S3_ACCESS_KEY" "$$MEGA2_S3_SECRET_KEY"
+        /usr/bin/rc mb --ignore-existing "local/$$MEGA2_S3_BUCKET"
+
+  mega2:
+    build:
+      context: ../../mega2
+      dockerfile: Dockerfile
+    networks:
+      - fullstack-debug-net
+    depends_on:
+      mega2-postgres:
+        condition: service_healthy
+      mega2-redis:
+        condition: service_healthy
+      mega2-rustfs-init:
+        condition: service_completed_successfully
+    environment:
+      MEGA_BASE_DIR: /var/lib/mega2
+      MEGA_CONFIG: /etc/mega2/config.toml
+      MEGA_DATABASE__DB_TYPE: postgres
+      MEGA_DATABASE__DB_URL: postgres://${MEGA2_PG_USER:-mega2}:${MEGA2_PG_PASSWORD:?MEGA2_PG_PASSWORD is required}@mega2-postgres:5432/${MEGA2_PG_DB:-mega2}
+      MEGA_DATABASE__MIN_CONNECTION: "1"
+      MEGA_REDIS__URL: redis://mega2-redis:6379
+      MEGA_MONOREPO__PUSH_POLICY: trunk
+      MEGA_CEDAR__ENFORCEMENT: "off"
+      MEGA_GIT__ANONYMOUS_ACCESS: "true"
+      MEGA_GIT__PUSH_AUTH: none
+      MEGA_GIT__SSH_RECEIVE_PACK: "false"
+      MEGA_MST2__ENABLED: "true"
+      MEGA_OBJECT_STORAGE__STORAGE_TYPE: s3compatible
+      MEGA_OBJECT_STORAGE__S3__REGION: us-east-1
+      MEGA_OBJECT_STORAGE__S3__BUCKET: ${MEGA2_S3_BUCKET:-mega2}
+      MEGA_OBJECT_STORAGE__S3__ACCESS_KEY_ID: ${MEGA2_S3_ACCESS_KEY:?MEGA2_S3_ACCESS_KEY is required}
+      MEGA_OBJECT_STORAGE__S3__SECRET_ACCESS_KEY: ${MEGA2_S3_SECRET_KEY:?MEGA2_S3_SECRET_KEY is required}
+      MEGA_OBJECT_STORAGE__S3__ENDPOINT_URL: http://mega2-rustfs:9000
+      MEGA_OCI__ENABLED: "true"
+      MEGA_LOG__PRINT_STD: "true"
+    command: ["--config", "/etc/mega2/config.toml", "service", "http", "--host", "0.0.0.0", "-p", "8000"]
+    volumes:
+      - mega2-data:/var/lib/mega2
+    ports:
+      - "127.0.0.1:${MEGA2_HOST_PORT:-9000}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "3", "http://127.0.0.1:8000/api/v2/snapshots/capabilities"]
+      interval: 3s
+      timeout: 5s
+      start_period: 15s
+      retries: 40

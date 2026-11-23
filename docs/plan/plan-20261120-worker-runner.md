@@ -2742,7 +2742,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 新增 `orion2/deploy/compose.fullstack-debug.yaml` 並建立單一隔離橋接網路與 `mega2` 服務組（`mega2-postgres`、`mega2-redis`、`mega2-rustfs`、`mega2-rustfs-init`、`mega2` 含 `MEGA_MST2__ENABLED=true`、僅綁定 `127.0.0.1:9000`），所有憑證參數化為 `${VAR:?}`，並依 `ER-06` 同卡更新 `docs/operations/worker.md`。
 
@@ -2756,18 +2756,18 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (7 atomic predicates + ER-06 doc gate):**
 
-- [ ] 在 `deploy/compose.fullstack-debug.yaml` 宣告單一隔離橋接網路並配置 `mega2-postgres` 服務與健康檢查（零 `network_mode: host`）。
-- [ ] 配置 `mega2-redis` 服務與健康檢查。
-- [ ] 配置 `mega2-rustfs` 服務與健康檢查。
-- [ ] 配置 `mega2-rustfs-init` 一次性初始化服務建立 Mega2 專用 S3 bucket。
-- [ ] 配置 `mega2` 服務（`build.context: ../../mega2`、`MEGA_MST2__ENABLED=true`、依賴上述資料面就緒、僅綁定 `127.0.0.1:9000`）。
-- [ ] 驗證本階段所有 `mega2` 憑證參數化為 `${VAR:?}`（零硬編碼密鑰與私有路徑）。
-- [ ] `docker compose -f deploy/compose.fullstack-debug.yaml --env-file ... config --quiet` 驗證本階段語法退出碼 0。
-- [ ] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/worker.md` 記錄全鏈路調試 `mega2`（MST/2）服務組與 `127.0.0.1:9000` 調試端口。
+- [x] 在 `deploy/compose.fullstack-debug.yaml` 宣告單一隔離橋接網路並配置 `mega2-postgres` 服務與健康檢查（零 `network_mode: host`）。
+- [x] 配置 `mega2-redis` 服務與健康檢查。
+- [x] 配置 `mega2-rustfs` 服務與健康檢查。
+- [x] 配置 `mega2-rustfs-init` 一次性初始化服務建立 Mega2 專用 S3 bucket。
+- [x] 配置 `mega2` 服務（`build.context: ../../mega2`、`MEGA_MST2__ENABLED=true`、依賴上述資料面就緒、僅綁定 `127.0.0.1:9000`）。
+- [x] 驗證本階段所有 `mega2` 憑證參數化為 `${VAR:?}`（零硬編碼密鑰與私有路徑）。
+- [x] `docker compose -f deploy/compose.fullstack-debug.yaml --env-file ... config --quiet` 驗證本階段語法退出碼 0。
+- [x] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/worker.md` 記錄全鏈路調試 `mega2`（MST/2）服務組與 `127.0.0.1:9000` 調試端口。
 
 **Verification:**
 
-- [ ] 可複製之全鏈路 `mega2` Compose 語法與衛生驗證：
+- [x] 可複製之全鏈路 `mega2` Compose 語法與衛生驗證：
   ```bash
   bash -euo pipefail -c '
     TMP_ENV="$(mktemp)"
@@ -2780,8 +2780,8 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
     bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"
   '
   ```
-- [ ] `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` 退出碼 0。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` 退出碼 0。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3703,6 +3703,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 15:21:45 UTC | WK-12 | `bash -n scripts/deploy/worker-compose-smoke.sh` (exit 0); Docker daemon 鎖網路碰撞與既有 `SMOKE_DIR`／外部 `STORE_DIR` 保護測試 (`OK: daemon lock, collision guards, and live smoke all passed`); `RUN_ID=wk12-smoke bash scripts/deploy/worker-compose-smoke.sh` (exit 0, 26.636s: `/etc/scorpiofs/scorpio.toml: OK`, `deploy/worker-scorpio.toml.example: OK`, `task-5daea5dd194a495c7918d0dd9010dbdf` `status=succeeded`, `targets` API `//smoke:ok` `status=success`, SSE `3110 chars` `complete=True`, `buck2` `rslave` 實見 `/var/lib/scorpiofs/store/workspaces-v3/feb0f762-1b18-4a4c-b13e-ecc4183cb81a/mount fuse`, 全部 8 容器／6 卷／1 網路／鎖網路與 `.tmp/test-infra/worker-smoke/wk12-smoke` 零殘留回收); `bash scripts/deploy/check-worker-deploy.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md && bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 交付四容器離線實機煙霧腳本 `scripts/deploy/worker-compose-smoke.sh` 正向主流程：啟動前嚴驗 `RUN_ID` 與 `DEP-02`/`DEP-WK-04`（`/dev/fuse`、同層 `scorpiofs`/`libra`、`findmnt` `shared` 且排除 `/var/lib/docker/volumes`，缺失即輸出 `BLOCKED: <dep>`），於 `IN_ACQUIRE`/`DEFER_SIGNAL` 保護下以 Docker daemon 級原子鎖網路 `orion2-${RUN_ID}__smoke_lock` 預占專案名，並原子獨佔取得 `SMOKE_DIR`（`0700`）與 `STORE_DIR` 所有權防止跨 checkout 同 `RUN_ID` 競爭或誤毀既有資源，動態生成 `0600` 憑證、`runtime.env` 與受保護 fd JWT，以 `-p "orion2-${RUN_ID}"` 一次性拉起 `deploy/compose.worker.yaml` 並於實建 `scorpiofs` 容器實測 `scorpio config validate`，實機驗證 `//smoke:ok` `succeeded`、`targets` `success`、SSE 非空完整串流與 `buck2` `rslave` FUSE 掛載可見性，並以分離之 `INT`/`TERM`/`EXIT` `trap`（強制非零信號退出碼與嚴驗三項 `docker` 查詢退出碼後方刪除自建目錄並釋放鎖網路）確保成功或失敗皆零殘留回收（含啟動前失敗清理外部 `STORE_DIR` 與 root 屬主 `mst2-cache` 無網路輔助清除）；實測同步修復 `Dockerfile.worker` 缺 `libra` 編譯／執行依賴與 `compose.worker.yaml` `rustfs-init` 讀取 `0600` 密鑰權限，並同卡更新 `docs/operations/worker.md` |
 | 2026-11-23 15:57:30 UTC | WK-30 | `bash -n scripts/deploy/worker-compose-smoke.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `RUN_ID=wk30-smoke bash scripts/deploy/worker-compose-smoke.sh` (exit 0, 29.242s: `//smoke:ok` `succeeded`, `//smoke:fail` `status=failed` ＋ SSE 診斷 `4697 chars` `complete=True` 含 `orion2 buck2 smoke intentional failure`, 未知 `commit_sha` `task-8480bc96b5167f981f9115f421d91263`/`att-a3bbb21a6946ab0bb2f69cda05fda865` `status=failed` fail-closed 且專屬 SSE 精確記錄 `HTTP 500` `SNAPSHOT_ERROR` 失敗工作區 `2f62963b-3723-4437-abfe-8a9d9dff7bec`, `GET /v3/workspaces == []`, 全部容器／卷／網路／鎖網路與暫存目錄零殘留回收); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 擴展 `scripts/deploy/worker-compose-smoke.sh` 實機負向路徑斷言（`//smoke:fail` `status=failed` 與 SSE 失敗診斷日誌、未知 `commit_sha` 實機透過該 attempt 專屬 SSE 精確關聯驗證 `scorpiofs create failed (HTTP 500, code=Some("SNAPSHOT_ERROR")): workspace <uuid>:` fail-closed 絕不退回 `latest` 及 `GET /v3/workspaces == []` 驗證 `MountState::Failed` 隨即清除），實測同步發現並單獨修復 `crates/orion-worker/src/coordinator.rs`（`27894fe`）工作區準備失敗未發送診斷輸出致 `orion-logs::finalize_logs` 拒收空日誌之實機問題，並同卡更新 `docs/operations/worker.md` 記錄負向排障指引 |
 | 2026-11-23 16:02:00 UTC | WK-24 | `bash -n scripts/deploy/worker-compose-smoke.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `RUN_ID=wk24-smoke bash scripts/deploy/worker-compose-smoke.sh` (exit 0, 37.515s: 含正向＋負向＋連續兩次 CoW 隔離實建驗證 `.wk24-cow-isolation-probe-wk24-smoke` 於 Build 2 不存在＋`post-cow-builds` 三處空態 `/v3/workspaces=[]`/`workspaces-v3` 空/`/var/lib/orion-buck2-state` 無孤兒＋`scorpiofs` 重啟植入未掛載孤兒 `wk24-orphan-wk24-smoke` 後重啟 `orion-worker` `worker_boot_seq=2` 磁碟掃描自動清除並跑通重啟後 `//smoke:ok` `task-ff4d7645afd4dce11b164520af3fc0e2` `status=succeeded`＋`post-restart-build` 三處空態＋全數容器／卷／網路／鎖網路與暫存目錄零殘留); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 擴展 `scripts/deploy/worker-compose-smoke.sh` 實機 CoW 隔離（連續兩次實建零交叉污染）、三處空態核驗（`GET /v3/workspaces == []`、`<store>/workspaces-v3` 為空、`/var/lib/orion-buck2-state` 零孤兒與空 `.inflight_execs`）及 `scorpiofs`＋`orion-worker` 重啟磁碟掃描恢復演練，並同卡更新 `docs/operations/worker.md` 補齊 `scorpiofs` 重啟恢復、可選 `libra` 後端切換與長期運行 store 清理指引 |
+| 2026-11-23 16:08:25 UTC | WK-13 | `docker compose -f deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV" config --quiet` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"` (`OK: compose static check passed (deploy/compose.fullstack-debug.yaml, 5 services)`); `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 新增全鏈路調試 `deploy/compose.fullstack-debug.yaml` 單一隔離橋接網路（`fullstack-debug-net`，零 `network_mode: host` 與 `docker.sock`）與 `mega2` 5 服務組（`mega2-postgres`、`mega2-redis`、`mega2-rustfs`、`mega2-rustfs-init`、`mega2` 啟用 `MEGA_MST2__ENABLED=true` 並僅綁定 `127.0.0.1:9000`），全部憑證參數化為 `${VAR:?}`，並同卡更新 `docs/operations/worker.md` |
 
 ## 完成判據
 

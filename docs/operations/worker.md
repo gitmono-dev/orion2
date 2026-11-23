@@ -280,3 +280,22 @@ For unpublished historical commits or unmerged CLs not served by upstream MST/2,
 - On unexpected test failure, the trap automatically prints `compose ps -a` and
   recent logs from `orion-server`, `mst2-fixture`, `scorpiofs`, `buck2`, and
   `orion-worker` before tearing down the isolated project.
+
+## Full-Stack Local Debug Compose (`deploy/compose.fullstack-debug.yaml`)
+
+`deploy/compose.fullstack-debug.yaml` defines a single isolated Docker bridge
+network (`fullstack-debug-net`, zero `network_mode: host`, zero `docker.sock`)
+for local multi-repository debugging. All credentials are strictly parameterized
+via `${VAR:?}` (injected via `--env-file`), and every host-published port binds
+only to `127.0.0.1`.
+
+### `mega2` Service Group (MST/2 Enabled)
+
+- **`mega2-postgres`**, **`mega2-redis`**, **`mega2-rustfs`**, and
+  **`mega2-rustfs-init`**: dedicated data-plane backing services for `mega2`
+  with health checks and one-shot bucket initialization (`mega2`).
+- **`mega2`** (built from sibling `../mega2/Dockerfile`): runs with
+  `MEGA_MST2__ENABLED=true`, trunk push policy, and local anonymous Git HTTP on
+  the isolated bridge network (`http://mega2:8000`), published only to
+  `127.0.0.1:9000` (overridable via `MEGA2_HOST_PORT`) with health probe
+  `GET /api/v2/snapshots/capabilities`.
