@@ -4,7 +4,9 @@ pub mod config;
 pub mod coordinator;
 pub mod executor;
 pub mod libra;
+pub mod parser;
 pub mod scorpio;
+pub mod shutdown;
 pub mod tls;
 pub mod workspace;
 pub mod ws;
@@ -24,13 +26,20 @@ pub use coordinator::{
     WorkspaceBackendRunner,
 };
 pub use executor::{
-    BuildExecutor, DEFAULT_EXEC_EVENT_CHANNEL_CAPACITY, ExecError, ExecutionEvent,
-    ExecutionOutcome, ExecutionRequest, FakeBuck2Config, FakeBuck2Executor,
-    create_fake_executor_if_explicit,
+    BuildExecutor, ChunkAccumulator, DEFAULT_EXEC_EVENT_CHANNEL_CAPACITY, DEFAULT_FLUSH_INTERVAL,
+    DEFAULT_MAX_AGENT_RESPONSE_BYTES, DEFAULT_MAX_CHUNK_BYTES, DEFAULT_MAX_NDJSON_LINE_BYTES,
+    DEFAULT_MAX_TOTAL_OUTPUT_BYTES, DEFAULT_REMOTE_AGENT_CANCEL_TIMEOUT,
+    DEFAULT_REMOTE_AGENT_CONNECT_TIMEOUT, DEFAULT_REMOTE_AGENT_RECONCILE_TIMEOUT, ExecError,
+    ExecutionEvent, ExecutionOutcome, ExecutionRequest, FakeBuck2Config, FakeBuck2Executor,
+    MIN_CHUNK_BYTES, OUTPUT_TRUNCATION_NOTICE, OutputChunker, OutputChunkerConfig,
+    OutputChunkerStats, RemoteBuck2Config, RemoteBuck2Executor, create_fake_executor_if_explicit,
 };
 pub use libra::{
     CancellationToken, DEFAULT_LIBRA_FETCH_TIMEOUT_SECS, LibraCheckoutResult, LibraError,
     LibraFetcher, compose_trusted_remote_url, validate_repo_path_strict,
+};
+pub use parser::{
+    MAX_PARSER_LINE_BYTES, TargetParsingExecutor, TargetStatusParser, to_ws_target_status,
 };
 pub use scorpio::{
     DEFAULT_SCORPIO_HTTP_TIMEOUT_SECS, MAX_SCORPIO_RESPONSE_BYTES, MST2_NAMESPACE_VIEW_DOMAIN,
@@ -38,6 +47,12 @@ pub use scorpio::{
     ScorpioHealthResponse, ScorpioHydrationState, ScorpioLeaseState, ScorpioMountState,
     ScorpioPinState, ScorpioWorkspaceProvider, ScorpioWorkspaceStatus, derive_mst2_view_id,
     validate_workspace_id,
+};
+pub use shutdown::{
+    AgentShutdownState, BootEpochError, DEFAULT_SHUTDOWN_GRACE_PERIOD, ShutdownController,
+    StartupReconcileError, StartupReconcileReport, allocate_worker_boot_seq,
+    drain_agent_on_shutdown, run_coordinator_until_shutdown, run_worker_startup_reconcile,
+    wait_for_os_signal,
 };
 pub use tls::{TlsError, build_client_tls_config};
 pub use workspace::{
