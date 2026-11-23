@@ -13,6 +13,10 @@ volumes:
   mega2-data:
   orion-pgdata:
   orion-rustfsdata:
+  orion-buck2-state:
+  orion-worker-attempts:
+  orion-worker-auth:
+  orion-worker-cache:
 
 services:
   mega2-postgres:
@@ -359,3 +363,115 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 20
+
+  # ---- Runner & FUSE execution plane (scorpiofs -> mega2 MST/2, buck2, orion-worker) ----
+
+  scorpiofs:
+    build:
+      context: ../../scorpiofs
+    networks:
+      - fullstack-debug-net
+    depends_on:
+      mega2:
+        condition: service_healthy
+    environment:
+      SCORPIO_MST2_BASE_URL: ${SCORPIO_MST2_BASE_URL:-http://mega2:8000}
+      SCORPIO_STORE_PATH: /var/lib/scorpiofs/store
+      SCORPIO_LOG_LEVEL: ${SCORPIO_LOG_LEVEL:-info}
+    devices:
+      - /dev/fuse
+    cap_add:
+      - SYS_ADMIN
+      - DAC_READ_SEARCH
+    security_opt:
+      - apparmor:unconfined
+    volumes:
+      - type: bind
+        source: ${SCORPIO_HOST_STORE_DIR:?SCORPIO_HOST_STORE_DIR is required}
+        target: /var/lib/scorpiofs/store
+        bind:
+          propagation: rshared
+    ports:
+      - "127.0.0.1:${SCORPIO_HOST_PORT:-2725}:2725"
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "2", "http://127.0.0.1:2725/health"]
+      interval: 3s
+      timeout: 5s
+      start_period: 10s
+      retries: 20
+
+  buck2:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.buck2
+    networks:
+      - fullstack-debug-net
+    depends_on:
+      scorpiofs:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ${SCORPIO_HOST_STORE_DIR:?SCORPIO_HOST_STORE_DIR is required}
+        target: /var/lib/scorpiofs/store
+        bind:
+          propagation: rslave
+      - orion-buck2-state:/var/lib/orion-buck2-state
+      - orion-worker-attempts:/var/lib/orion-worker/attempts
+    stop_grace_period: 25s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "2", "http://127.0.0.1:2730/health"]
+      interval: 3s
+      timeout: 3s
+      start_period: 5s
+      retries: 20
+
+  orion-worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.worker
+      additional_contexts:
+        libra: ../../libra
+    networks:
+      - fullstack-debug-net
+    depends_on:
+      orion-server:
+        condition: service_healthy
+      mega2:
+        condition: service_healthy
+      scorpiofs:
+        condition: service_healthy
+      buck2:
+        condition: service_healthy
+    environment:
+      ORION_ALLOW_CONTAINER_BRIDGE: "1"
+      ORION_WORKER_SERVER_WS_URL: ws://orion-server:8080/v1/workers
+      ORION_WORKER_ID: ${ORION_WORKER_ID:-worker-fullstack-1}
+      ORION_WORKER_ENVIRONMENT_ID: ${ORION_WORKER_ENVIRONMENT_ID:-env-fullstack-1}
+      ORION_WORKER_HOSTNAME: ${ORION_WORKER_HOSTNAME:-orion-worker}
+      ORION_WORKER_WORK_ROOT: /var/lib/orion-worker
+      ORION_WORKER_CACHE_ROOT: /var/cache/orion-worker
+      ORION_WORKER_SCORPIO_STORE_ROOT: /var/lib/scorpiofs/store
+      ORION_WORKER_WORKSPACE_BACKEND: ${ORION_WORKER_WORKSPACE_BACKEND:-scorpiofs}
+      ORION_WORKER_EXECUTOR: ${ORION_WORKER_EXECUTOR:-buck2}
+      ORION_WORKER_SCORPIO_ENDPOINT: http://scorpiofs:2725
+      ORION_WORKER_BUCK2_AGENT_URL: http://buck2:2730
+      ORION_WORKER_MEGA2_BASE_URL: ${ORION_WORKER_MEGA2_BASE_URL:-http://mega2:8000}
+      ORION_WORKER_UPLOAD_ARTIFACTS: ${ORION_WORKER_UPLOAD_ARTIFACTS:-false}
+      ORION_WORKER_LOCAL_SIGNING: "1"
+      ORION_WORKER_JWT_HMAC_SECRET_FILE: /run/secrets/orion_jwt_hmac_secret
+      ORION_WORKER_JWT_TTL_SECS: ${ORION_WORKER_JWT_TTL_SECS:-300}
+      ORION_JWT_ISSUER: ${ORION_JWT_ISSUER:-https://orion2.internal/issuer}
+      ORION_JWT_AUDIENCE: ${ORION_JWT_AUDIENCE:-orion.v1.server}
+      ORION_JWT_CURRENT_KEY_ID: ${ORION_JWT_CURRENT_KEY_ID:-orion2-current}
+    volumes:
+      - ${ORION_SECRET_DIR:?ORION_SECRET_DIR is required}:/run/secrets:ro
+      - type: bind
+        source: ${SCORPIO_HOST_STORE_DIR:?SCORPIO_HOST_STORE_DIR is required}
+        target: /var/lib/scorpiofs/store
+        bind:
+          propagation: rslave
+      - orion-worker-attempts:/var/lib/orion-worker/attempts
+      - orion-worker-auth:/var/lib/orion-worker/auth
+      - orion-worker-cache:/var/cache/orion-worker
+    stop_grace_period: 30s

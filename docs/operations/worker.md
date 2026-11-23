@@ -336,3 +336,39 @@ only to `127.0.0.1`.
   uses dedicated `http://orion-rustfs:9000`, and publishes only
   `127.0.0.1:8080` (overridable via `ORION_SERVER_HOST_PORT`) with readiness
   probe `orion-server health-check --ready` (`GET /v1/ready`).
+
+### Runner & FUSE Service Group (`scorpiofs`, `buck2`, `orion-worker`)
+
+- **`scorpiofs`** (built from `../../scorpiofs`): connects upstream to live
+  `SCORPIO_MST2_BASE_URL=http://mega2:8000`, mounts `${SCORPIO_HOST_STORE_DIR:?}`
+  at `/var/lib/scorpiofs/store` with `rshared` propagation (`/dev/fuse`,
+  `SYS_ADMIN`, `DAC_READ_SEARCH`, `apparmor:unconfined`), and publishes only
+  `127.0.0.1:2725` (overridable via `SCORPIO_HOST_PORT`).
+- **`buck2`** (built from `deploy/Dockerfile.buck2`): mounts
+  `${SCORPIO_HOST_STORE_DIR:?}` with `rslave` propagation, persists agent
+  control state in named volume `orion-buck2-state:/var/lib/orion-buck2-state`,
+  and shares `orion-worker-attempts:/var/lib/orion-worker/attempts` with
+  `orion-worker` (internal-only `http://buck2:2730/health`, not published to the
+  host).
+- **`orion-worker`** (built from `deploy/Dockerfile.worker` with named context
+  `libra: ../../libra`): mounts `${SCORPIO_HOST_STORE_DIR:?}` (`rslave`),
+  shared `orion-worker-attempts:/var/lib/orion-worker/attempts`, and private
+  persistent volume `orion-worker-auth:/var/lib/orion-worker/auth` (storing
+  `.boot_epoch` and `.worker_dirty_workspaces.json`, never mounted in `buck2`).
+  Connects to `ws://orion-server:8080/v1/workers`, `http://scorpiofs:2725`,
+  `http://buck2:2730`, and `http://mega2:8000` (for optional `libra` backend).
+
+### Full-Stack Loopback Debug Ports (All Bound to `127.0.0.1`)
+
+| Service | Default Host Address | Container Port | Health / Readiness Endpoint |
+|---|---|---|---|
+| `megaui` | `127.0.0.1:7001` | `7001` | `GET /api/health` |
+| `megaui-collab` | `127.0.0.1:7002` | `7002` | `GET /health` |
+| `orion-server` | `127.0.0.1:8080` | `8080` | `GET /v1/ready` |
+| `mega2` | `127.0.0.1:9000` | `8000` | `GET /api/v2/snapshots/capabilities` |
+| `scorpiofs` | `127.0.0.1:2725` | `2725` | `GET /health` |
+
+All other services (`mega2-postgres`, `mega2-redis`, `mega2-rustfs`,
+`orion-postgres`, `orion-rustfs`, `buck2`, `orion-worker`) remain strictly
+internal to `fullstack-debug-net` with zero host port exposure, zero
+`/var/run/docker.sock` mounts, and zero `network_mode: host`.
