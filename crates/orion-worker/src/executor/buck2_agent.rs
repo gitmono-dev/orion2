@@ -1,17 +1,17 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{CString, OsStr};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -40,11 +40,17 @@ pub const RESERVED_STATE_CONTROL_FILES: &[&str] = &[
 
 pub const AGENT_DEGRADED_SCHEMA_VERSION: u32 = 1;
 pub const INFLIGHT_EXEC_SCHEMA_VERSION: u32 = 1;
+pub const RECONCILE_OWNER_SCHEMA_VERSION: u32 = 1;
 pub const MAX_ATTEMPT_ISO_LEN: usize = 64;
 
 const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_POST_EXIT_PGID_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_EXEC_ERR_EOF_TIMEOUT: Duration = Duration::from_secs(5);
+pub const DEFAULT_CANCEL_SIGTERM_GRACE: Duration = Duration::from_secs(3);
+pub const DEFAULT_CANCEL_TOTAL_TIMEOUT: Duration = Duration::from_secs(6);
+const DEFAULT_RECONCILE_QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_RECONCILE_DRAIN_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_RECENT_EXEC_OUTCOMES: usize = 256;
 const STREAM_CHUNK_BYTES: usize = 8 * 1024;
 const NDJSON_CHANNEL_CAPACITY: usize = 64;
 
@@ -243,6 +249,58 @@ pub struct InflightExecRecord {
     pub recorded_at_utc: String,
 }
 
+/// Persistent `.reconcile_owner.json` record enforcing monotonic `(worker_boot_seq, session_id,
+/// reconcile_seq)` ownership and strictly incrementing `agent_epoch` across restarts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReconcileOwnerRecord {
+    pub schema_version: u32,
+    pub worker_boot_seq: u64,
+    pub session_id: String,
+    pub reconcile_seq: u64,
+    pub agent_epoch: u64,
+    pub updated_at_utc: String,
+}
+
+/// Pure two-state terminal outcome recorded ONLY for tracked reconcile batches (no `Pending`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExecTerminalOutcome {
+    Clean,
+    Degraded(String),
+}
+
+/// HTTP `POST /v1/reconcile` request body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReconcileRequest {
+    pub worker_boot_seq: u64,
+    pub session_id: String,
+    pub reconcile_seq: u64,
+}
+
+/// HTTP `POST /v1/reconcile` success response body (`200 clean`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReconcileResponse {
+    pub status: String,
+    pub worker_boot_seq: u64,
+    pub session_id: String,
+    pub reconcile_seq: u64,
+    pub agent_epoch: u64,
+}
+
+/// HTTP `POST /v1/exec/{exec_id}/cancel` success response body (`200`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CancelExecResponse {
+    pub exec_id: String,
+    pub status: String,
+    pub cleanup_ok: bool,
+}
+
+/// HTTP `POST /v1/recover/clear-degraded` success response body (`200`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClearDegradedResponse {
+    pub status: String,
+}
+
 /// HTTP `POST /v1/exec` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentExecRequest {
@@ -250,6 +308,10 @@ pub struct AgentExecRequest {
     pub attempt_iso: String,
     pub cwd: PathBuf,
     pub targets: Vec<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub agent_epoch: Option<u64>,
 }
 
 /// NDJSON event streamed by `POST /v1/exec`.
@@ -301,6 +363,14 @@ pub struct Buck2AgentTestHooks {
     pub last_err_pipe_eof_ms: StdMutex<Option<u128>>,
     /// Optional notification signaled immediately when `pgid_esrch` is confirmed.
     pub pgid_esrch_notified: Option<Arc<tokio::sync::Notify>>,
+    /// Optional delay before settling an execution (used to test reconcile timeout revocation &
+    /// late settlement double-zero invariants).
+    pub pre_settle_delay: StdMutex<Option<Duration>>,
+    /// Optional path prefix for which `verify_path_absent_fail_closed` injects `EIO`.
+    pub inject_eio_path: StdMutex<Option<PathBuf>>,
+    /// Optional per-call FIFO wait timeout overrides for `cancel_exec` (tests overlapping
+    /// cancel-timeout sticky Degraded behavior deterministically).
+    pub cancel_wait_timeout_overrides: StdMutex<VecDeque<Duration>>,
 }
 
 #[cfg(test)]
@@ -322,6 +392,10 @@ pub struct Buck2AgentConfig {
     pub handshake_timeout: Duration,
     pub post_exit_pgid_timeout: Duration,
     pub exec_err_eof_timeout: Duration,
+    pub cancel_sigterm_grace: Duration,
+    pub cancel_total_timeout: Duration,
+    pub reconcile_queue_timeout: Duration,
+    pub reconcile_drain_timeout: Duration,
     #[cfg(test)]
     pub test_hooks: Option<Arc<Buck2AgentTestHooks>>,
 }
@@ -334,6 +408,10 @@ impl Buck2AgentConfig {
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             post_exit_pgid_timeout: DEFAULT_POST_EXIT_PGID_TIMEOUT,
             exec_err_eof_timeout: DEFAULT_EXEC_ERR_EOF_TIMEOUT,
+            cancel_sigterm_grace: DEFAULT_CANCEL_SIGTERM_GRACE,
+            cancel_total_timeout: DEFAULT_CANCEL_TOTAL_TIMEOUT,
+            reconcile_queue_timeout: DEFAULT_RECONCILE_QUEUE_TIMEOUT,
+            reconcile_drain_timeout: DEFAULT_RECONCILE_DRAIN_TIMEOUT,
             #[cfg(test)]
             test_hooks: None,
         }
@@ -634,27 +712,98 @@ enum SpawnWaitError {
     Io(#[source] io::Error),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ActiveReconcile {
+    op_gen: u64,
+}
+
 struct ActiveExecEntry {
     attempt_iso: String,
     lifecycle: ExecLifecycle,
     aborted: bool,
-    #[cfg_attr(not(test), allow(dead_code))]
+    tracked_by_reconcile_gen: Option<u64>,
     go_w: Arc<StdMutex<Option<OwnedFd>>>,
-    #[cfg_attr(not(test), allow(dead_code))]
     cancel_tx: watch::Sender<bool>,
+    done_tx: Arc<watch::Sender<Option<ExecTerminalOutcome>>>,
 }
 
 struct AdmissionState {
     persistent_degraded: Option<AgentDegradedRecord>,
+    reconcile_owner: Option<ReconcileOwnerRecord>,
+    active_reconcile: Option<ActiveReconcile>,
+    next_reconcile_gen: u64,
     active_execs: HashMap<String, ActiveExecEntry>,
+    /// Bounded pure terminal-outcome map: populated ONLY when an execution settles while
+    /// `tracked_by_reconcile_gen.is_some()` AND matching `active_reconcile.op_gen`, and ALWAYS
+    /// cleared for that batch before `POST /v1/reconcile` exits (200, 500, or timeout).
+    reconcile_outcomes: HashMap<String, ExecTerminalOutcome>,
+    /// Bounded recent execution outcomes for idempotent `POST /v1/exec/{id}/cancel` queries.
+    recent_exec_outcomes: HashMap<String, ExecTerminalOutcome>,
+    recent_exec_order: VecDeque<String>,
 }
 
-/// Core resident `buck2-agent` service implementing `GET /health` and `POST /v1/exec`.
+impl AdmissionState {
+    /// Records a terminal outcome for `exec_id` in the bounded cache and returns the **effective**
+    /// sticky outcome. Once `exec_id` is recorded as `Degraded(_)`, a later `Clean` settlement
+    /// NEVER overwrites it — returning the sticky `Degraded(_)` so watchers and callers observe
+    /// a single consistent terminal outcome.
+    fn record_recent_outcome(
+        &mut self,
+        exec_id: String,
+        outcome: ExecTerminalOutcome,
+    ) -> ExecTerminalOutcome {
+        if let Some(existing @ ExecTerminalOutcome::Degraded(_)) =
+            self.recent_exec_outcomes.get(&exec_id)
+            && matches!(outcome, ExecTerminalOutcome::Clean)
+        {
+            return existing.clone();
+        }
+        if !self.recent_exec_outcomes.contains_key(&exec_id) {
+            self.recent_exec_order.push_back(exec_id.clone());
+        }
+        self.recent_exec_outcomes.insert(exec_id, outcome.clone());
+        while self.recent_exec_order.len() > MAX_RECENT_EXEC_OUTCOMES {
+            if let Some(oldest) = self.recent_exec_order.pop_front() {
+                self.recent_exec_outcomes.remove(&oldest);
+            }
+        }
+        outcome
+    }
+}
+
+/// RAII guard guaranteeing `done_tx` always observes a terminal outcome if an execution task exits
+/// unexpectedly before calling `settle_exec`.
+struct ExecSettlementGuard {
+    done_tx: Arc<watch::Sender<Option<ExecTerminalOutcome>>>,
+}
+
+impl ExecSettlementGuard {
+    fn new(done_tx: Arc<watch::Sender<Option<ExecTerminalOutcome>>>) -> Self {
+        Self { done_tx }
+    }
+}
+
+impl Drop for ExecSettlementGuard {
+    fn drop(&mut self) {
+        if self.done_tx.borrow().is_none() {
+            let _ = self.done_tx.send(Some(ExecTerminalOutcome::Degraded(
+                "execution task terminated unexpectedly before settlement".to_owned(),
+            )));
+        }
+    }
+}
+
+/// Core resident `buck2-agent` service implementing `GET /health`, `POST /v1/exec`,
+/// `POST /v1/exec/{exec_id}/cancel`, `POST /v1/reconcile`, and `POST /v1/recover/clear-degraded`.
+///
+/// Global lock partial order (strictly enforced on every path):
+/// `.agent_instance.lock -> reconcile_queue -> admission -> .recovery.lock`
 pub struct Buck2Agent {
     config: Buck2AgentConfig,
     agent_pid: i32,
     spawner: PreLockSpawner,
     _instance_lock_file: File,
+    reconcile_queue: AsyncMutex<()>,
     admission: AsyncMutex<AdmissionState>,
 }
 
@@ -674,9 +823,10 @@ impl Buck2Agent {
     /// 2. Open `<state_root>/.agent_instance.lock` with `O_CLOEXEC` and `flock(LOCK_EX | LOCK_NB)`.
     ///    On failure, drop/reap `PreLockSpawner` and fail immediately.
     /// 3. Enable `prctl(PR_SET_CHILD_SUBREAPER, 1)`.
-    /// 4. Under `.recovery.lock` (`O_CLOEXEC`), inspect `.agent_degraded.json` and leftover
-    ///    `.inflight_execs/*` (ONLY at startup): convert leftover inflight records to persistent
-    ///    `.agent_degraded.json` (`503`), or when clean remove orphan `<state_root>/*` entries.
+    /// 4. Under `.recovery.lock` (`O_CLOEXEC`), load `.reconcile_owner.json` (if present) and
+    ///    inspect `.agent_degraded.json` and leftover `.inflight_execs/*` (ONLY at startup):
+    ///    convert leftover inflight records to persistent `.agent_degraded.json` (`503`), or when
+    ///    clean remove orphan `<state_root>/*` entries.
     pub fn start(config: Buck2AgentConfig) -> Result<Arc<Self>, Buck2AgentError> {
         // Step 1: Spawn PreLockSpawner strictly BEFORE opening `.agent_instance.lock`.
         let spawner = PreLockSpawner::spawn()?;
@@ -700,8 +850,8 @@ impl Buck2Agent {
             });
         }
 
-        // Step 4: Under `.recovery.lock` (`O_CLOEXEC`), inspect startup state ONLY ONCE at boot.
-        let persistent_degraded = startup_reconcile_state(&config)?;
+        // Step 4: Under `.recovery.lock` (`O_CLOEXEC`), load owner & inspect startup state ONCE.
+        let (persistent_degraded, reconcile_owner) = startup_reconcile_state(&config)?;
 
         // SAFETY: `getpid` is always safe.
         let agent_pid = unsafe { libc::getpid() };
@@ -711,9 +861,16 @@ impl Buck2Agent {
             agent_pid,
             spawner,
             _instance_lock_file: instance_lock_file,
+            reconcile_queue: AsyncMutex::new(()),
             admission: AsyncMutex::new(AdmissionState {
                 persistent_degraded,
+                reconcile_owner,
+                active_reconcile: None,
+                next_reconcile_gen: 1,
                 active_execs: HashMap::new(),
+                reconcile_outcomes: HashMap::new(),
+                recent_exec_outcomes: HashMap::new(),
+                recent_exec_order: VecDeque::new(),
             }),
         }))
     }
@@ -726,12 +883,26 @@ impl Buck2Agent {
         self.spawner.pid()
     }
 
-    /// Builds the Axum HTTP router exposing `GET /health` and `POST /v1/exec`.
+    /// Builds the Axum HTTP router exposing `/health`, `/v1/exec`, `/v1/exec/{exec_id}/cancel`,
+    /// `/v1/reconcile`, and `/v1/recover/clear-degraded`.
     pub fn router(self: Arc<Self>) -> Router {
         Router::new()
             .route("/health", get(handle_health))
             .route("/v1/exec", post(handle_exec))
+            .route("/v1/exec/{exec_id}/cancel", post(handle_cancel_exec))
+            .route("/v1/reconcile", post(handle_reconcile))
+            .route("/v1/recover/clear-degraded", post(handle_clear_degraded))
             .with_state(self)
+    }
+
+    #[cfg(test)]
+    pub async fn reconcile_outcomes_len(&self) -> usize {
+        self.admission.lock().await.reconcile_outcomes.len()
+    }
+
+    #[cfg(test)]
+    pub async fn recent_exec_outcomes_len(&self) -> usize {
+        self.admission.lock().await.recent_exec_outcomes.len()
     }
 
     /// Checks whether the agent is currently degraded (in-memory or on-disk `.agent_degraded.json`).
@@ -764,6 +935,625 @@ impl Buck2Agent {
             return true;
         }
         false
+    }
+
+    /// Implements `POST /v1/reconcile { worker_boot_seq, session_id, reconcile_seq }` strictly
+    /// adhering to `.agent_instance.lock -> reconcile_queue -> admission -> .recovery.lock`,
+    /// monotonic ownership fencing, generational tracking (`tracked_by_reconcile_gen`), bounded
+    /// `reconcile_outcomes`, pre-200 re-verification, and unconditional revocation/cleanup.
+    ///
+    /// Executes in an independent spawned task so dropping the caller/HTTP request future
+    /// mid-drain NEVER abandons `active_reconcile` or leaks `tracked_by_reconcile_gen` /
+    /// `reconcile_outcomes`.
+    pub async fn reconcile(
+        self: &Arc<Self>,
+        req: ReconcileRequest,
+    ) -> Result<ReconcileResponse, (StatusCode, AgentErrorResponse)> {
+        let agent = Arc::clone(self);
+        tokio::spawn(async move { agent.reconcile_inner(req).await })
+            .await
+            .map_err(|join_err| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    AgentErrorResponse {
+                        code: "RECONCILE_TASK_FAILED".to_owned(),
+                        message: format!("reconcile task terminated unexpectedly: {join_err}"),
+                    },
+                )
+            })?
+    }
+
+    async fn reconcile_inner(
+        self: &Arc<Self>,
+        req: ReconcileRequest,
+    ) -> Result<ReconcileResponse, (StatusCode, AgentErrorResponse)> {
+        if req.worker_boot_seq == 0 {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                AgentErrorResponse {
+                    code: "INVALID_REQUEST".to_owned(),
+                    message: "worker_boot_seq must be >= 1".to_owned(),
+                },
+            ));
+        }
+        if req.reconcile_seq == 0 {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                AgentErrorResponse {
+                    code: "INVALID_REQUEST".to_owned(),
+                    message: "reconcile_seq must be >= 1".to_owned(),
+                },
+            ));
+        }
+        if let Err(err) = orion_contracts::ids::validate_id("session_id", &req.session_id) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                AgentErrorResponse {
+                    code: "INVALID_REQUEST".to_owned(),
+                    message: err.error.message,
+                },
+            ));
+        }
+
+        // Serialize reconcile operations with bounded wait (`reconcile_queue -> admission`).
+        let _queue_guard = tokio::time::timeout(
+            self.config.reconcile_queue_timeout,
+            self.reconcile_queue.lock(),
+        )
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::CONFLICT,
+                AgentErrorResponse {
+                    code: "RECONCILE_IN_PROGRESS".to_owned(),
+                    message: "timed out waiting for active reconcile to finish".to_owned(),
+                },
+            )
+        })?;
+
+        // Enter admission_mutex: (a) monotonic ownership check FIRST, (b) degraded check,
+        // (c) persist `.reconcile_owner.json` (`agent_epoch += 1`), (d) allocate `my_op_gen`,
+        // (e) mark ALL active_execs aborted + `tracked_by_reconcile_gen = Some(my_op_gen)` +
+        // close visible `go_w` + subscribe `done_tx.subscribe()` BEFORE releasing lock.
+        let (my_op_gen, new_owner, mut waiters) = {
+            let mut adm = self.admission.lock().await;
+
+            // (a) STEP 1: Strictly verify monotonic ownership BEFORE touching any active build.
+            if let Some(ref owner) = adm.reconcile_owner {
+                if req.worker_boot_seq < owner.worker_boot_seq {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        AgentErrorResponse {
+                            code: "STALE_RECONCILE_EPOCH".to_owned(),
+                            message: format!(
+                                "worker_boot_seq {} < owner_boot_seq {}",
+                                req.worker_boot_seq, owner.worker_boot_seq
+                            ),
+                        },
+                    ));
+                }
+                if req.worker_boot_seq == owner.worker_boot_seq
+                    && req.session_id != owner.session_id
+                {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        AgentErrorResponse {
+                            code: "CONFLICT_WORKER_SESSION".to_owned(),
+                            message: format!(
+                                "session_id '{}' conflicts with active session '{}' for boot_seq {}",
+                                req.session_id, owner.session_id, req.worker_boot_seq
+                            ),
+                        },
+                    ));
+                }
+                if req.worker_boot_seq == owner.worker_boot_seq
+                    && req.session_id == owner.session_id
+                    && req.reconcile_seq <= owner.reconcile_seq
+                {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        AgentErrorResponse {
+                            code: "REPLAYED_RECONCILE".to_owned(),
+                            message: format!(
+                                "reconcile_seq {} <= owner_reconcile_seq {} for boot_seq {}",
+                                req.reconcile_seq, owner.reconcile_seq, req.worker_boot_seq
+                            ),
+                        },
+                    ));
+                }
+            }
+
+            // (b) Check in-memory and on-disk `.agent_degraded.json`.
+            if let Some(ref degraded) = adm.persistent_degraded {
+                return Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    AgentErrorResponse {
+                        code: "DEGRADED_PRESERVED".to_owned(),
+                        message: format!("agent is degraded: {}", degraded.reason),
+                    },
+                ));
+            }
+            if let Some(disk_degraded) = read_degraded_file_if_present(&self.config.state_root) {
+                adm.persistent_degraded = Some(disk_degraded.clone());
+                return Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    AgentErrorResponse {
+                        code: "DEGRADED_PRESERVED".to_owned(),
+                        message: format!("agent is degraded: {}", disk_degraded.reason),
+                    },
+                ));
+            }
+
+            // (c) Persist updated `.reconcile_owner.json` (`agent_epoch += 1`) under `.recovery.lock`.
+            let next_epoch = adm
+                .reconcile_owner
+                .as_ref()
+                .map_or(1, |o| o.agent_epoch.saturating_add(1));
+            let owner_record = ReconcileOwnerRecord {
+                schema_version: RECONCILE_OWNER_SCHEMA_VERSION,
+                worker_boot_seq: req.worker_boot_seq,
+                session_id: req.session_id.clone(),
+                reconcile_seq: req.reconcile_seq,
+                agent_epoch: next_epoch,
+                updated_at_utc: now_rfc3339_utc(),
+            };
+            if let Err(err) =
+                persist_reconcile_owner_under_recovery_lock(&self.config.state_root, &owner_record)
+            {
+                return Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    AgentErrorResponse {
+                        code: "RECONCILE_OWNER_PERSIST_FAILED".to_owned(),
+                        message: err.to_string(),
+                    },
+                ));
+            }
+            adm.reconcile_owner = Some(owner_record.clone());
+
+            // (d) Allocate unique `my_op_gen` and mark reconcile active.
+            let op_gen = adm.next_reconcile_gen;
+            adm.next_reconcile_gen = adm.next_reconcile_gen.saturating_add(1);
+            adm.active_reconcile = Some(ActiveReconcile { op_gen });
+
+            // (e) Mark ALL active executions aborted, stamp `tracked_by_reconcile_gen`, close
+            // visible `go_w`, notify cancellation, and subscribe to `done_tx` BEFORE releasing
+            // `admission_mutex`.
+            let mut batch_waiters = Vec::with_capacity(adm.active_execs.len());
+            for (exec_id, entry) in adm.active_execs.iter_mut() {
+                entry.aborted = true;
+                entry.tracked_by_reconcile_gen = Some(op_gen);
+                close_go_w_slot(&entry.go_w);
+                let _ = entry.cancel_tx.send(true);
+                batch_waiters.push((exec_id.clone(), entry.done_tx.subscribe()));
+            }
+            (op_gen, owner_record, batch_waiters)
+        };
+
+        let batch_ids: Vec<String> = waiters.iter().map(|(id, _)| id.clone()).collect();
+        let drain_deadline = Instant::now() + self.config.reconcile_drain_timeout;
+        let mut drain_error: Option<String> = None;
+
+        // Drain all tracked executions within bounded `reconcile_drain_timeout` and re-check in a
+        // `while` loop under `admission_mutex` that every `id` is absent from `active_execs` and
+        // present in `reconcile_outcomes`.
+        'drain: loop {
+            for (exec_id, rx) in &mut waiters {
+                let remaining = drain_deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    drain_error = Some(format!(
+                        "reconcile drain_timeout expired waiting for exec '{exec_id}' to settle"
+                    ));
+                    break 'drain;
+                }
+                match tokio::time::timeout(remaining, rx.wait_for(|o| o.is_some())).await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(_)) => {
+                        drain_error = Some(format!(
+                            "exec '{exec_id}' done channel closed unexpectedly during reconcile drain"
+                        ));
+                        break 'drain;
+                    }
+                    Err(_) => {
+                        drain_error = Some(format!(
+                            "reconcile drain_timeout expired waiting for exec '{exec_id}' to settle"
+                        ));
+                        break 'drain;
+                    }
+                }
+            }
+
+            // Re-acquire `admission_mutex` and verify every batch entry is settled in
+            // `reconcile_outcomes` and absent from `active_execs`.
+            let mut adm = self.admission.lock().await;
+            let mut still_pending = Vec::new();
+            for id in &batch_ids {
+                if adm.active_execs.contains_key(id) || !adm.reconcile_outcomes.contains_key(id) {
+                    if let Some(entry) = adm.active_execs.get(id) {
+                        still_pending.push((id.clone(), entry.done_tx.subscribe()));
+                    } else if !adm.reconcile_outcomes.contains_key(id) {
+                        drain_error = Some(format!(
+                            "exec '{id}' exited active_execs without recording reconcile outcome"
+                        ));
+                        break;
+                    }
+                }
+            }
+            if drain_error.is_some() || still_pending.is_empty() {
+                // Perform mandatory pre-200 re-check AND unconditional revocation/cleanup inside
+                // the SAME `admission_mutex` critical section!
+                let mut failure_reason = drain_error.take();
+
+                if failure_reason.is_none()
+                    && adm.active_reconcile != Some(ActiveReconcile { op_gen: my_op_gen })
+                {
+                    failure_reason =
+                        Some("active_reconcile op_gen mismatch during pre-200 check".to_owned());
+                }
+                if failure_reason.is_none()
+                    && let Some(ref deg) = adm.persistent_degraded
+                {
+                    failure_reason = Some(format!(
+                        "agent entered persistent degraded state during reconcile: {}",
+                        deg.reason
+                    ));
+                }
+                if failure_reason.is_none()
+                    && let Some(disk_deg) = read_degraded_file_if_present(&self.config.state_root)
+                {
+                    adm.persistent_degraded = Some(disk_deg.clone());
+                    failure_reason = Some(format!(
+                        "disk .agent_degraded.json present during reconcile: {}",
+                        disk_deg.reason
+                    ));
+                }
+                if failure_reason.is_none() {
+                    for id in &batch_ids {
+                        match adm.reconcile_outcomes.get(id) {
+                            Some(ExecTerminalOutcome::Clean) => {}
+                            Some(ExecTerminalOutcome::Degraded(reason)) => {
+                                failure_reason = Some(format!(
+                                    "exec '{id}' degraded during reconcile drain: {reason}"
+                                ));
+                                break;
+                            }
+                            None => {
+                                failure_reason = Some(format!(
+                                    "missing terminal outcome for exec '{id}' during pre-200 check"
+                                ));
+                                break;
+                            }
+                        }
+                    }
+                }
+                if failure_reason.is_none()
+                    && let Err(reason) =
+                        ensure_no_leftover_inflight_markers(&self.config.state_root)
+                {
+                    failure_reason = Some(reason);
+                }
+
+                // If anything failed, fail-closed: persist `.agent_degraded.json` and set
+                // in-memory `persistent_degraded`.
+                if let Some(ref reason) = failure_reason {
+                    let rec = AgentDegradedRecord {
+                        schema_version: AGENT_DEGRADED_SCHEMA_VERSION,
+                        reason: reason.clone(),
+                        preserved_paths: vec![
+                            self.config.state_root.to_string_lossy().into_owned(),
+                        ],
+                        recorded_at_utc: now_rfc3339_utc(),
+                    };
+                    if let Err(err) =
+                        persist_degraded_record_under_recovery_lock(&self.config.state_root, &rec)
+                    {
+                        tracing::error!(error = %err, "failed persisting .agent_degraded.json during reconcile");
+                    }
+                    adm.persistent_degraded = Some(rec);
+                }
+
+                // UNCONDITIONAL CLEANUP (for 200, 500, and timeout):
+                // (1) Revoke `tracked_by_reconcile_gen` on any still-active entries for `my_op_gen`,
+                // (2) Remove all batch entries from `reconcile_outcomes`,
+                // (3) Clear `active_reconcile = None`.
+                if adm.active_reconcile == Some(ActiveReconcile { op_gen: my_op_gen }) {
+                    for entry in adm.active_execs.values_mut() {
+                        if entry.tracked_by_reconcile_gen == Some(my_op_gen) {
+                            entry.tracked_by_reconcile_gen = None;
+                        }
+                    }
+                    for id in &batch_ids {
+                        adm.reconcile_outcomes.remove(id);
+                    }
+                    adm.active_reconcile = None;
+                }
+
+                if let Some(reason) = failure_reason {
+                    return Err((
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        AgentErrorResponse {
+                            code: "DEGRADED_PRESERVED".to_owned(),
+                            message: reason,
+                        },
+                    ));
+                }
+
+                return Ok(ReconcileResponse {
+                    status: "clean".to_owned(),
+                    worker_boot_seq: new_owner.worker_boot_seq,
+                    session_id: new_owner.session_id,
+                    reconcile_seq: new_owner.reconcile_seq,
+                    agent_epoch: new_owner.agent_epoch,
+                });
+            }
+
+            waiters = still_pending;
+        }
+
+        // Timeout or RecvError path: acquire `admission_mutex`, persist `.agent_degraded.json`,
+        // revoke `tracked_by_reconcile_gen = None` on still-active entries, clear batch
+        // `reconcile_outcomes`, and clear `active_reconcile = None`.
+        let reason = drain_error.unwrap_or_else(|| "reconcile drain failed".to_owned());
+        {
+            let mut adm = self.admission.lock().await;
+            let rec = AgentDegradedRecord {
+                schema_version: AGENT_DEGRADED_SCHEMA_VERSION,
+                reason: reason.clone(),
+                preserved_paths: vec![self.config.state_root.to_string_lossy().into_owned()],
+                recorded_at_utc: now_rfc3339_utc(),
+            };
+            if let Err(err) =
+                persist_degraded_record_under_recovery_lock(&self.config.state_root, &rec)
+            {
+                tracing::error!(error = %err, "failed persisting .agent_degraded.json on reconcile timeout");
+            }
+            adm.persistent_degraded = Some(rec);
+
+            if adm.active_reconcile == Some(ActiveReconcile { op_gen: my_op_gen }) {
+                for entry in adm.active_execs.values_mut() {
+                    if entry.tracked_by_reconcile_gen == Some(my_op_gen) {
+                        entry.tracked_by_reconcile_gen = None;
+                    }
+                }
+                for id in &batch_ids {
+                    adm.reconcile_outcomes.remove(id);
+                }
+                adm.active_reconcile = None;
+            }
+        }
+        Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            AgentErrorResponse {
+                code: "DEGRADED_PRESERVED".to_owned(),
+                message: reason,
+            },
+        ))
+    }
+
+    /// Implements `POST /v1/exec/{exec_id}/cancel`: stops the entire process group via
+    /// `confirm_pgid_stopped`, cleans both directories and `.inflight_execs/<exec_id>.json`,
+    /// and caches the terminal outcome for repeat queries.
+    pub async fn cancel_exec(
+        self: &Arc<Self>,
+        exec_id: &str,
+    ) -> Result<CancelExecResponse, (StatusCode, AgentErrorResponse)> {
+        validate_exec_id(exec_id).map_err(|err| {
+            (
+                StatusCode::BAD_REQUEST,
+                AgentErrorResponse {
+                    code: "INVALID_REQUEST".to_owned(),
+                    message: err.to_string(),
+                },
+            )
+        })?;
+
+        let mut done_rx = {
+            let mut adm = self.admission.lock().await;
+            if let Some(ExecTerminalOutcome::Degraded(reason)) =
+                adm.recent_exec_outcomes.get(exec_id).cloned()
+            {
+                return Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    AgentErrorResponse {
+                        code: "DEGRADED_PRESERVED".to_owned(),
+                        message: reason,
+                    },
+                ));
+            }
+            if let Some(entry) = adm.active_execs.get_mut(exec_id) {
+                entry.aborted = true;
+                close_go_w_slot(&entry.go_w);
+                let _ = entry.cancel_tx.send(true);
+                entry.done_tx.subscribe()
+            } else {
+                if let Some(outcome) = adm.recent_exec_outcomes.get(exec_id).cloned() {
+                    return match outcome {
+                        ExecTerminalOutcome::Clean => Ok(CancelExecResponse {
+                            exec_id: exec_id.to_owned(),
+                            status: "cancelled".to_owned(),
+                            cleanup_ok: true,
+                        }),
+                        ExecTerminalOutcome::Degraded(reason) => Err((
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            AgentErrorResponse {
+                                code: "DEGRADED_PRESERVED".to_owned(),
+                                message: reason,
+                            },
+                        )),
+                    };
+                }
+                if let Some(ref deg) = adm.persistent_degraded {
+                    return Err((
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        AgentErrorResponse {
+                            code: "DEGRADED_PRESERVED".to_owned(),
+                            message: format!("agent is degraded: {}", deg.reason),
+                        },
+                    ));
+                }
+                if inflight_exec_path(&self.config.state_root, exec_id).exists() {
+                    return Err((
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        AgentErrorResponse {
+                            code: "DEGRADED_PRESERVED".to_owned(),
+                            message: format!(
+                                "inflight marker for '{exec_id}' still exists without active entry"
+                            ),
+                        },
+                    ));
+                }
+                return Err((
+                    StatusCode::NOT_FOUND,
+                    AgentErrorResponse {
+                        code: "EXEC_NOT_FOUND".to_owned(),
+                        message: format!("exec_id '{exec_id}' not found"),
+                    },
+                ));
+            }
+        };
+
+        let default_wait = self.config.handshake_timeout
+            + self.config.cancel_total_timeout
+            + Duration::from_secs(2);
+        #[cfg(test)]
+        let wait_timeout = self
+            .config
+            .test_hooks
+            .as_ref()
+            .and_then(|h| {
+                h.cancel_wait_timeout_overrides
+                    .lock()
+                    .ok()
+                    .and_then(|mut q| q.pop_front())
+            })
+            .unwrap_or(default_wait);
+        #[cfg(not(test))]
+        let wait_timeout = default_wait;
+        let wait_res = tokio::time::timeout(wait_timeout, async {
+            done_rx.wait_for(|o| o.is_some()).await.map(|r| r.clone())
+        })
+        .await;
+        let outcome = match wait_res {
+            Ok(Ok(val)) => val.unwrap_or_else(|| {
+                ExecTerminalOutcome::Degraded("missing terminal outcome".to_owned())
+            }),
+            Ok(Err(_)) => {
+                ExecTerminalOutcome::Degraded("exec done channel closed unexpectedly".to_owned())
+            }
+            Err(_) => {
+                let reason =
+                    format!("cancel timed out waiting for exec '{exec_id}' to stop and clean up");
+                let rec = AgentDegradedRecord {
+                    schema_version: AGENT_DEGRADED_SCHEMA_VERSION,
+                    reason: reason.clone(),
+                    preserved_paths: vec![self.config.state_root.to_string_lossy().into_owned()],
+                    recorded_at_utc: now_rfc3339_utc(),
+                };
+                let mut adm = self.admission.lock().await;
+                let _ = persist_degraded_record_under_recovery_lock(&self.config.state_root, &rec);
+                adm.persistent_degraded = Some(rec);
+                adm.record_recent_outcome(
+                    exec_id.to_owned(),
+                    ExecTerminalOutcome::Degraded(reason.clone()),
+                );
+                ExecTerminalOutcome::Degraded(reason)
+            }
+        };
+
+        // Reconcile the watcher outcome with the sticky cached outcome and persistent degraded
+        // state under `admission_mutex` before returning `200`.
+        let final_outcome = match outcome {
+            ExecTerminalOutcome::Degraded(reason) => ExecTerminalOutcome::Degraded(reason),
+            ExecTerminalOutcome::Clean => {
+                let adm = self.admission.lock().await;
+                if let Some(ExecTerminalOutcome::Degraded(reason)) =
+                    adm.recent_exec_outcomes.get(exec_id)
+                {
+                    ExecTerminalOutcome::Degraded(reason.clone())
+                } else if let Some(ref deg) = adm.persistent_degraded {
+                    ExecTerminalOutcome::Degraded(format!("agent is degraded: {}", deg.reason))
+                } else {
+                    ExecTerminalOutcome::Clean
+                }
+            }
+        };
+
+        match final_outcome {
+            ExecTerminalOutcome::Clean => Ok(CancelExecResponse {
+                exec_id: exec_id.to_owned(),
+                status: "cancelled".to_owned(),
+                cleanup_ok: true,
+            }),
+            ExecTerminalOutcome::Degraded(reason) => Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                AgentErrorResponse {
+                    code: "DEGRADED_PRESERVED".to_owned(),
+                    message: reason,
+                },
+            )),
+        }
+    }
+
+    /// Implements live hot-recovery endpoint `POST /v1/recover/clear-degraded` strictly following
+    /// `.agent_instance.lock -> admission_mutex -> .recovery.lock`.
+    ///
+    /// Rejects with `409 AGENT_BUSY_ACTIVE_EXECS` whenever `active_reconcile.is_some()` or
+    /// `!active_execs.is_empty()` (covering `ReservedSpawning`, `HandshakePending`, `WaitingGate`,
+    /// and `Running`). On clean verification, removes `.agent_degraded.json`/`.inflight_execs/*`
+    /// and synchronously resets in-memory `persistent_degraded = None` inside the same
+    /// `admission_mutex` critical section so `/health` immediately returns `200` and `/v1/reconcile`
+    /// returns `200 clean` without restarting the container.
+    pub async fn clear_degraded_live(
+        self: &Arc<Self>,
+    ) -> Result<ClearDegradedResponse, (StatusCode, AgentErrorResponse)> {
+        let mut adm = self.admission.lock().await;
+        if adm.active_reconcile.is_some() || !adm.active_execs.is_empty() {
+            return Err((
+                StatusCode::CONFLICT,
+                AgentErrorResponse {
+                    code: "AGENT_BUSY_ACTIVE_EXECS".to_owned(),
+                    message: "cannot clear degraded state while reconcile or executions are active"
+                        .to_owned(),
+                },
+            ));
+        }
+
+        let _recovery_lock = acquire_blocking_recovery_lock_cloexec(&self.config.state_root)
+            .map_err(|err| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    AgentErrorResponse {
+                        code: "RECOVERY_LOCK_FAILED".to_owned(),
+                        message: err.to_string(),
+                    },
+                )
+            })?;
+
+        #[cfg(test)]
+        let inject_eio = self
+            .config
+            .test_hooks
+            .as_ref()
+            .and_then(|h| h.inject_eio_path.lock().ok().and_then(|g| g.clone()));
+        #[cfg(not(test))]
+        let inject_eio: Option<PathBuf> = None;
+
+        verify_clean_and_clear_degraded_locked_impl(&self.config.state_root, inject_eio.as_deref())
+            .map_err(|err| {
+                (
+                    StatusCode::CONFLICT,
+                    AgentErrorResponse {
+                        code: "CLEAR_DEGRADED_PRECONDITION_FAILED".to_owned(),
+                        message: err.to_string(),
+                    },
+                )
+            })?;
+
+        // Synchronously reset in-memory degraded state inside the SAME `admission_mutex`!
+        adm.persistent_degraded = None;
+
+        Ok(ClearDegradedResponse {
+            status: "cleared".to_owned(),
+        })
     }
 
     /// Starts a validated execution and returns a bounded receiver of [`AgentExecEvent`]s.
@@ -821,9 +1611,13 @@ impl Buck2Agent {
             )
         })?;
 
-        // 2. Lock #1: verify not degraded and reserve `exec_id` in `ReservedSpawning`.
+        // 2. Lock #1: verify not degraded, no active reconcile, matching `(session_id,
+        // agent_epoch)` generation fence, unique `exec_id`/`attempt_iso`, and reserve in
+        // `ReservedSpawning`.
         let go_w_slot = Arc::new(StdMutex::new(None));
         let (cancel_tx, cancel_rx) = watch::channel(false);
+        let (done_tx, _done_rx) = watch::channel(None);
+        let done_tx = Arc::new(done_tx);
         {
             let mut adm = self.admission.lock().await;
             if let Some(ref degraded) = adm.persistent_degraded {
@@ -844,6 +1638,46 @@ impl Buck2Agent {
                         message: format!("agent is degraded: {}", disk_degraded.reason),
                     },
                 ));
+            }
+            if adm.active_reconcile.is_some() {
+                return Err((
+                    StatusCode::CONFLICT,
+                    AgentErrorResponse {
+                        code: "RECONCILE_IN_PROGRESS".to_owned(),
+                        message: "reconcile is currently in progress".to_owned(),
+                    },
+                ));
+            }
+            match &adm.reconcile_owner {
+                Some(owner)
+                    if request.session_id.as_deref() == Some(owner.session_id.as_str())
+                        && request.agent_epoch == Some(owner.agent_epoch) => {}
+                Some(owner) => {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        AgentErrorResponse {
+                            code: "STALE_WORKER_SESSION".to_owned(),
+                            message: format!(
+                                "session/epoch ({:?}, {:?}) does not match current owner ('{}', {})",
+                                request.session_id,
+                                request.agent_epoch,
+                                owner.session_id,
+                                owner.agent_epoch
+                            ),
+                        },
+                    ));
+                }
+                None => {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        AgentErrorResponse {
+                            code: "STALE_WORKER_SESSION".to_owned(),
+                            message:
+                                "no reconciled worker session owner; call POST /v1/reconcile first"
+                                    .to_owned(),
+                        },
+                    ));
+                }
             }
             if adm.active_execs.contains_key(&request.exec_id) {
                 return Err((
@@ -876,8 +1710,10 @@ impl Buck2Agent {
                     attempt_iso: request.attempt_iso.clone(),
                     lifecycle: ExecLifecycle::ReservedSpawning,
                     aborted: false,
+                    tracked_by_reconcile_gen: None,
                     go_w: Arc::clone(&go_w_slot),
                     cancel_tx,
+                    done_tx: Arc::clone(&done_tx),
                 },
             );
         }
@@ -895,7 +1731,8 @@ impl Buck2Agent {
             recorded_at_utc: now_rfc3339_utc(),
         };
         if let Err(err) = persist_inflight_record(&inflight_path, &spawning_record) {
-            self.remove_active_exec(&request.exec_id).await;
+            self.settle_exec(&request.exec_id, ExecTerminalOutcome::Clean, None)
+                .await;
             return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
                 AgentErrorResponse {
@@ -907,7 +1744,8 @@ impl Buck2Agent {
 
         if let Err(err) = fs::create_dir_all(&state_home) {
             let _ = remove_file_and_fsync_parent(&inflight_path);
-            self.remove_active_exec(&request.exec_id).await;
+            self.settle_exec(&request.exec_id, ExecTerminalOutcome::Clean, None)
+                .await;
             return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
                 AgentErrorResponse {
@@ -931,6 +1769,7 @@ impl Buck2Agent {
                     inflight_path,
                     go_w_slot,
                     cancel_rx,
+                    done_tx,
                     tx,
                 )
                 .await;
@@ -951,8 +1790,10 @@ impl Buck2Agent {
         inflight_path: PathBuf,
         go_w_slot: Arc<StdMutex<Option<OwnedFd>>>,
         mut cancel_rx: watch::Receiver<bool>,
+        done_tx: Arc<watch::Sender<Option<ExecTerminalOutcome>>>,
         tx: mpsc::Sender<AgentExecEvent>,
     ) {
+        let _settlement_guard = ExecSettlementGuard::new(done_tx);
         let preserved_paths = vec![
             buck_out_iso.to_string_lossy().into_owned(),
             state_home.to_string_lossy().into_owned(),
@@ -1131,24 +1972,30 @@ impl Buck2Agent {
         let pgid = child_pid;
 
         // Transition HandshakePending -> WaitingGate { pgid }.
-        {
+        let aborted_at_waiting_gate = {
             let mut adm = self.admission.lock().await;
             if let Some(entry) = adm.active_execs.get_mut(&request.exec_id) {
-                if entry.aborted {
-                    drop(adm);
-                    close_go_w_slot(&go_w_slot);
-                    self.degrade_and_emit_failure(
-                        &request.exec_id,
-                        "execution aborted before entering WaitingGate",
-                        preserved_paths,
-                        None,
-                        &tx,
-                    )
-                    .await;
-                    return;
-                }
                 entry.lifecycle = ExecLifecycle::WaitingGate { pgid };
+                entry.aborted
+            } else {
+                true
             }
+        };
+        if aborted_at_waiting_gate || *cancel_rx.borrow() {
+            // Handshake HAS completed (`setpgid(0, 0)`, `'P'`, and adoption confirmed), so closing
+            // `go_w` + running `confirm_pgid_stopped(pgid)` + dual-dir cleanup settles cleanly!
+            close_go_w_slot(&go_w_slot);
+            self.finish_cancelled_pgid(
+                &request.exec_id,
+                pgid,
+                &buck_out_iso,
+                &state_home,
+                &inflight_path,
+                preserved_paths,
+                &tx,
+            )
+            .await;
+            return;
         }
 
         // Persist `.inflight_execs/<exec_id>.json` with `state = "running"`, `pgid`, and
@@ -1186,14 +2033,29 @@ impl Buck2Agent {
                 .get(&request.exec_id)
                 .map(|e| e.aborted)
                 .unwrap_or(true);
-            if degraded_now || aborted_now {
+            if degraded_now {
                 drop(adm);
                 close_go_w_slot(&go_w_slot);
                 self.degrade_and_emit_failure(
                     &request.exec_id,
-                    "execution aborted or degraded at Lock #3 before releasing 'G'",
+                    "agent degraded at Lock #3 before releasing 'G'",
                     preserved_paths,
                     None,
+                    &tx,
+                )
+                .await;
+                return;
+            }
+            if aborted_now || *cancel_rx.borrow() {
+                drop(adm);
+                close_go_w_slot(&go_w_slot);
+                self.finish_cancelled_pgid(
+                    &request.exec_id,
+                    pgid,
+                    &buck_out_iso,
+                    &state_home,
+                    &inflight_path,
+                    preserved_paths,
                     &tx,
                 )
                 .await;
@@ -1314,18 +2176,24 @@ impl Buck2Agent {
             }
         };
 
-        // Wait for leader exit and then within bounded `post_exit_pgid_timeout` confirm
-        // `waitpid(-pgid, WNOHANG) == ECHILD` AND `kill(-pgid, 0) == ESRCH`.
-        let pgid_exit =
-            wait_for_leader_then_pgid_esrch(child_pid, pgid, self.config.post_exit_pgid_timeout)
-                .await;
+        // Wait for leader exit (and post-exit `ESRCH`) OR live cancellation (`/cancel` or
+        // `/v1/reconcile`). On cancellation, immediately invoke `confirm_pgid_stopped(pgid)`.
+        let pgid_exit = wait_for_leader_or_cancel_then_pgid_esrch(
+            child_pid,
+            pgid,
+            self.config.post_exit_pgid_timeout,
+            self.config.cancel_sigterm_grace,
+            self.config.cancel_total_timeout,
+            &mut cancel_rx,
+        )
+        .await;
 
-        let exit_code = match pgid_exit {
-            Ok(code) => {
-                // Process group is confirmed ESRCH so all pipe write ends in `-pgid` are closed.
-                // Notify pump tasks so they enforce bounded pipe-EOF checks while still respecting
-                // arbitrary downstream consumer backpressure, and join BOTH tasks to completion so
-                // zero output can ever arrive after `Exit`.
+        let (exit_code, was_cancelled) = match pgid_exit {
+            Ok((code, false)) => {
+                // Normal exit: process group is confirmed ESRCH so all pipe write ends in `-pgid`
+                // are closed. Notify pump tasks so they enforce bounded pipe-EOF checks while
+                // respecting arbitrary downstream consumer backpressure, and join BOTH tasks to
+                // completion so zero output can ever arrive after `Exit`.
                 let _ = pgid_esrch_tx.send(true);
                 #[cfg(test)]
                 if let Some(ref hooks) = self.config.test_hooks
@@ -1359,7 +2227,17 @@ impl Buck2Agent {
                     .await;
                     return;
                 }
-                code
+                (code, false)
+            }
+            Ok((code, true)) => {
+                // Cancelled exit: `confirm_pgid_stopped(pgid)` confirmed full `-pgid` `ESRCH`.
+                // Abort and await pump tasks immediately so a stalled `/v1/exec` HTTP consumer
+                // cannot block `/cancel` or `/v1/reconcile` settlement and zero output follows Exit.
+                out_task.abort();
+                err_task.abort();
+                let _ = out_task.await;
+                let _ = err_task.await;
+                (code, true)
             }
             Err(reason) => {
                 // Abort AND await both pump tasks before emitting terminal `Exit` so zero output
@@ -1382,6 +2260,114 @@ impl Buck2Agent {
             }
         };
 
+        // Optional test-only delay before settlement (tests reconcile timeout revocation &
+        // late settlement double-zero invariants).
+        #[cfg(test)]
+        if let Some(ref hooks) = self.config.test_hooks
+            && let Some(delay) = hooks.pre_settle_delay.lock().ok().and_then(|g| *g)
+        {
+            sleep(delay).await;
+        }
+
+        // Dual-directory post-exit cleanup + inflight removal.
+        if let Err(reason) =
+            self.cleanup_dual_dirs_and_inflight(&buck_out_iso, &state_home, &inflight_path)
+        {
+            self.degrade_and_emit_failure(
+                &request.exec_id,
+                &reason,
+                preserved_paths,
+                exit_code,
+                &tx,
+            )
+            .await;
+            return;
+        }
+
+        self.settle_exec(&request.exec_id, ExecTerminalOutcome::Clean, None)
+            .await;
+
+        let success = !was_cancelled && execve_error.is_none() && exit_code == Some(0);
+        if let Some(err) = execve_error {
+            let _ = tx
+                .send(AgentExecEvent::Stderr {
+                    data: format!("buck2-agent execve failed: {err}\n"),
+                })
+                .await;
+        }
+        let exit_ev = AgentExecEvent::Exit {
+            success,
+            exit_code,
+            cleanup_ok: true,
+            cleanup_error: None,
+        };
+        if was_cancelled {
+            let _ = tokio::time::timeout(Duration::from_millis(200), tx.send(exit_ev)).await;
+        } else {
+            let _ = tx.send(exit_ev).await;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_cancelled_pgid(
+        &self,
+        exec_id: &str,
+        pgid: i32,
+        buck_out_iso: &Path,
+        state_home: &Path,
+        inflight_path: &Path,
+        preserved_paths: Vec<String>,
+        tx: &mpsc::Sender<AgentExecEvent>,
+    ) {
+        let stop_res = confirm_pgid_stopped(
+            pgid,
+            self.config.cancel_sigterm_grace,
+            self.config.cancel_total_timeout,
+        )
+        .await;
+        let exit_code = match stop_res {
+            Ok(code) => code,
+            Err(reason) => {
+                self.degrade_and_emit_failure(
+                    exec_id,
+                    &format!("confirm_pgid_stopped({pgid}) failed during cancel: {reason}"),
+                    preserved_paths,
+                    None,
+                    tx,
+                )
+                .await;
+                return;
+            }
+        };
+
+        if let Err(reason) =
+            self.cleanup_dual_dirs_and_inflight(buck_out_iso, state_home, inflight_path)
+        {
+            self.degrade_and_emit_failure(exec_id, &reason, preserved_paths, exit_code, tx)
+                .await;
+            return;
+        }
+
+        self.settle_exec(exec_id, ExecTerminalOutcome::Clean, None)
+            .await;
+        let _ = tokio::time::timeout(
+            Duration::from_millis(200),
+            tx.send(AgentExecEvent::Exit {
+                success: false,
+                exit_code,
+                cleanup_ok: true,
+                cleanup_error: None,
+            }),
+        )
+        .await;
+    }
+
+    fn cleanup_dual_dirs_and_inflight(
+        &self,
+        buck_out_iso: &Path,
+        state_home: &Path,
+        inflight_path: &Path,
+    ) -> Result<(), String> {
         // Dual-directory post-exit cleanup:
         // 1) `<cwd>/buck-out/<attempt_iso>`
         // 2) `<state_root>/<attempt_iso>`
@@ -1411,7 +2397,7 @@ impl Buck2Agent {
                 "injected cleanup failure removing buck-out dir '{}'",
                 buck_out_iso.display()
             ));
-        } else if let Err(err) = remove_dir_if_exists(&buck_out_iso) {
+        } else if let Err(err) = remove_dir_if_exists(buck_out_iso) {
             cleanup_errors.push(format!(
                 "failed removing buck-out dir '{}': {err}",
                 buck_out_iso.display()
@@ -1423,7 +2409,7 @@ impl Buck2Agent {
                 "injected cleanup failure removing state home dir '{}'",
                 state_home.display()
             ));
-        } else if let Err(err) = remove_dir_if_exists(&state_home) {
+        } else if let Err(err) = remove_dir_if_exists(state_home) {
             cleanup_errors.push(format!(
                 "failed removing state home dir '{}': {err}",
                 state_home.display()
@@ -1431,58 +2417,42 @@ impl Buck2Agent {
         }
 
         if !cleanup_errors.is_empty() {
-            let reason = cleanup_errors.join("; ");
-            self.degrade_and_emit_failure(
-                &request.exec_id,
-                &reason,
-                preserved_paths,
-                exit_code,
-                &tx,
-            )
-            .await;
-            return;
+            return Err(cleanup_errors.join("; "));
         }
 
         // Both directories cleaned cleanly: now remove `.inflight_execs/<exec_id>.json`.
-        if let Err(err) = remove_file_and_fsync_parent(&inflight_path) {
-            let reason = format!(
+        remove_file_and_fsync_parent(inflight_path).map_err(|err| {
+            format!(
                 "failed removing inflight marker '{}': {err}",
                 inflight_path.display()
-            );
-            self.degrade_and_emit_failure(
-                &request.exec_id,
-                &reason,
-                preserved_paths,
-                exit_code,
-                &tx,
             )
-            .await;
-            return;
-        }
-
-        self.remove_active_exec(&request.exec_id).await;
-
-        let success = execve_error.is_none() && exit_code == Some(0);
-        if let Some(err) = execve_error {
-            let _ = tx
-                .send(AgentExecEvent::Stderr {
-                    data: format!("buck2-agent execve failed: {err}\n"),
-                })
-                .await;
-        }
-        let _ = tx
-            .send(AgentExecEvent::Exit {
-                success,
-                exit_code,
-                cleanup_ok: true,
-                cleanup_error: None,
-            })
-            .await;
+        })
     }
 
-    async fn remove_active_exec(&self, exec_id: &str) {
+    async fn settle_exec(
+        &self,
+        exec_id: &str,
+        outcome: ExecTerminalOutcome,
+        degraded_record: Option<AgentDegradedRecord>,
+    ) {
         let mut adm = self.admission.lock().await;
-        adm.active_execs.remove(exec_id);
+        if let Some(rec) = degraded_record {
+            if let Err(err) =
+                persist_degraded_record_under_recovery_lock(&self.config.state_root, &rec)
+            {
+                tracing::error!(error = %err, "failed persisting .agent_degraded.json during settlement");
+            }
+            adm.persistent_degraded = Some(rec);
+        }
+        let effective_outcome = adm.record_recent_outcome(exec_id.to_owned(), outcome);
+        if let Some(entry) = adm.active_execs.remove(exec_id) {
+            let owner_gen = entry.tracked_by_reconcile_gen;
+            if owner_gen.is_some() && adm.active_reconcile.map(|r| r.op_gen) == owner_gen {
+                adm.reconcile_outcomes
+                    .insert(exec_id.to_owned(), effective_outcome.clone());
+            }
+            let _ = entry.done_tx.send(Some(effective_outcome));
+        }
     }
 
     async fn degrade_and_emit_failure(
@@ -1499,20 +2469,22 @@ impl Buck2Agent {
             preserved_paths,
             recorded_at_utc: now_rfc3339_utc(),
         };
-        {
-            let mut adm = self.admission.lock().await;
-            let _ = persist_degraded_record_under_recovery_lock(&self.config.state_root, &record);
-            adm.persistent_degraded = Some(record);
-            adm.active_execs.remove(exec_id);
-        }
-        let _ = tx
-            .send(AgentExecEvent::Exit {
+        self.settle_exec(
+            exec_id,
+            ExecTerminalOutcome::Degraded(reason.to_owned()),
+            Some(record),
+        )
+        .await;
+        let _ = tokio::time::timeout(
+            Duration::from_millis(200),
+            tx.send(AgentExecEvent::Exit {
                 success: false,
                 exit_code,
                 cleanup_ok: false,
                 cleanup_error: Some(reason.to_owned()),
-            })
-            .await;
+            }),
+        )
+        .await;
     }
 }
 
@@ -1565,6 +2537,33 @@ async fn handle_exec(
         HeaderValue::from_static("application/x-ndjson"),
     );
     resp
+}
+
+async fn handle_cancel_exec(
+    State(agent): State<Arc<Buck2Agent>>,
+    AxumPath(exec_id): AxumPath<String>,
+) -> Response {
+    match agent.cancel_exec(&exec_id).await {
+        Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
+        Err((status, err)) => (status, Json(err)).into_response(),
+    }
+}
+
+async fn handle_reconcile(
+    State(agent): State<Arc<Buck2Agent>>,
+    Json(request): Json<ReconcileRequest>,
+) -> Response {
+    match agent.reconcile(request).await {
+        Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
+        Err((status, err)) => (status, Json(err)).into_response(),
+    }
+}
+
+async fn handle_clear_degraded(State(agent): State<Arc<Buck2Agent>>) -> Response {
+    match agent.clear_degraded_live().await {
+        Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
+        Err((status, err)) => (status, Json(err)).into_response(),
+    }
 }
 
 fn validate_exec_request(req: &AgentExecRequest) -> Result<(), Buck2AgentError> {
@@ -1759,12 +2758,34 @@ fn acquire_blocking_recovery_lock_cloexec(state_root: &Path) -> Result<File, Buc
 
 fn startup_reconcile_state(
     config: &Buck2AgentConfig,
-) -> Result<Option<AgentDegradedRecord>, Buck2AgentError> {
+) -> Result<(Option<AgentDegradedRecord>, Option<ReconcileOwnerRecord>), Buck2AgentError> {
     let _recovery_lock = acquire_blocking_recovery_lock_cloexec(&config.state_root)?;
+
+    // Load persisted `.reconcile_owner.json` if present; corrupt owner state fails closed into
+    // `AgentDegraded`.
+    let reconcile_owner = match read_reconcile_owner_if_present(&config.state_root) {
+        Ok(owner) => owner,
+        Err(reason) => {
+            let rec = AgentDegradedRecord {
+                schema_version: AGENT_DEGRADED_SCHEMA_VERSION,
+                reason,
+                preserved_paths: vec![
+                    config
+                        .state_root
+                        .join(RECONCILE_OWNER_FILE)
+                        .to_string_lossy()
+                        .into_owned(),
+                ],
+                recorded_at_utc: now_rfc3339_utc(),
+            };
+            persist_degraded_record_locked(&config.state_root, &rec)?;
+            return Ok((Some(rec), None));
+        }
+    };
 
     // 1. Existing `.agent_degraded.json` -> stay degraded across restarts (`503`).
     if let Some(existing) = read_degraded_file_if_present(&config.state_root) {
-        return Ok(Some(existing));
+        return Ok((Some(existing), reconcile_owner));
     }
 
     // 2. Leftover `.inflight_execs/*` from a previous crashed run -> convert to
@@ -1787,7 +2808,7 @@ fn startup_reconcile_state(
                                 recorded_at_utc: now_rfc3339_utc(),
                             };
                             persist_degraded_record_locked(&config.state_root, &rec)?;
-                            return Ok(Some(rec));
+                            return Ok((Some(rec), reconcile_owner));
                         }
                     }
                 }
@@ -1803,7 +2824,7 @@ fn startup_reconcile_state(
                         recorded_at_utc: now_rfc3339_utc(),
                     };
                     persist_degraded_record_locked(&config.state_root, &rec)?;
-                    return Ok(Some(rec));
+                    return Ok((Some(rec), reconcile_owner));
                 }
             }
             Err(err) => {
@@ -1814,7 +2835,7 @@ fn startup_reconcile_state(
                     recorded_at_utc: now_rfc3339_utc(),
                 };
                 persist_degraded_record_locked(&config.state_root, &rec)?;
-                return Ok(Some(rec));
+                return Ok((Some(rec), reconcile_owner));
             }
         }
     }
@@ -1838,7 +2859,7 @@ fn startup_reconcile_state(
                 recorded_at_utc: now_rfc3339_utc(),
             };
             persist_degraded_record_locked(&config.state_root, &rec)?;
-            return Ok(Some(rec));
+            return Ok((Some(rec), reconcile_owner));
         }
     };
 
@@ -1853,7 +2874,7 @@ fn startup_reconcile_state(
                     recorded_at_utc: now_rfc3339_utc(),
                 };
                 persist_degraded_record_locked(&config.state_root, &rec)?;
-                return Ok(Some(rec));
+                return Ok((Some(rec), reconcile_owner));
             }
         };
         let name = entry.file_name();
@@ -1880,11 +2901,605 @@ fn startup_reconcile_state(
                 recorded_at_utc: now_rfc3339_utc(),
             };
             persist_degraded_record_locked(&config.state_root, &rec)?;
-            return Ok(Some(rec));
+            return Ok((Some(rec), reconcile_owner));
         }
     }
 
-    Ok(None)
+    Ok((None, reconcile_owner))
+}
+
+fn read_reconcile_owner_if_present(
+    state_root: &Path,
+) -> Result<Option<ReconcileOwnerRecord>, String> {
+    let path = state_root.join(RECONCILE_OWNER_FILE);
+    match fs::read(&path) {
+        Ok(bytes) => {
+            let rec: ReconcileOwnerRecord = serde_json::from_slice(&bytes).map_err(|err| {
+                format!(
+                    "corrupt .reconcile_owner.json at '{}': {err}",
+                    path.display()
+                )
+            })?;
+            if rec.schema_version != RECONCILE_OWNER_SCHEMA_VERSION
+                || rec.worker_boot_seq == 0
+                || rec.reconcile_seq == 0
+                || rec.agent_epoch == 0
+                || orion_contracts::ids::validate_id("session_id", &rec.session_id).is_err()
+            {
+                return Err(format!(
+                    "invalid .reconcile_owner.json contents at '{}'",
+                    path.display()
+                ));
+            }
+            Ok(Some(rec))
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!(
+            "unreadable .reconcile_owner.json at '{}': {err}",
+            path.display()
+        )),
+    }
+}
+
+fn persist_reconcile_owner_under_recovery_lock(
+    state_root: &Path,
+    record: &ReconcileOwnerRecord,
+) -> Result<(), Buck2AgentError> {
+    let _recovery_lock = acquire_blocking_recovery_lock_cloexec(state_root)?;
+    let path = state_root.join(RECONCILE_OWNER_FILE);
+    let payload = serde_json::to_vec_pretty(record).map_err(|err| Buck2AgentError::Io {
+        context: "serialize .reconcile_owner.json".to_owned(),
+        source: io::Error::other(err.to_string()),
+    })?;
+    atomic_write_and_fsync(&path, &payload)
+}
+
+fn ensure_no_leftover_inflight_markers(state_root: &Path) -> Result<(), String> {
+    let inflight_dir = state_root.join(INFLIGHT_EXECS_DIR);
+    match fs::read_dir(&inflight_dir) {
+        Ok(iter) => {
+            let mut leftover = Vec::new();
+            for entry in iter {
+                let e = entry.map_err(|err| {
+                    format!("failed reading .inflight_execs entry during reconcile: {err}")
+                })?;
+                leftover.push(e.file_name().to_string_lossy().into_owned());
+            }
+            if !leftover.is_empty() {
+                leftover.sort();
+                return Err(format!(
+                    "leftover .inflight_execs markers remain after reconcile drain: {}",
+                    leftover.join(", ")
+                ));
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!(
+            "failed scanning .inflight_execs during reconcile: {err}"
+        )),
+    }
+}
+
+/// Offline recovery helper (`clear-degraded --verify-clean` without `--agent-url`).
+///
+/// Acquires `<state_root>/.agent_instance.lock` with `LOCK_EX | LOCK_NB` FIRST: if a resident
+/// `buck2-agent` is alive, fails closed with [`Buck2AgentError::InstanceLockHeld`] (`EWOULDBLOCK`)
+/// instructing the operator to use `--agent-url` (`POST /v1/recover/clear-degraded`). Only after
+/// obtaining exclusive `.agent_instance.lock` and `.recovery.lock` does it invoke
+/// [`verify_clean_and_clear_degraded_locked`].
+pub fn verify_clean_and_clear_degraded(state_root: &Path) -> Result<(), Buck2AgentError> {
+    let instance_lock_path = state_root.join(AGENT_INSTANCE_LOCK_FILE);
+    let _instance_lock = acquire_nonblocking_lock_cloexec(&instance_lock_path)?;
+    let _recovery_lock = acquire_blocking_recovery_lock_cloexec(state_root)?;
+    verify_clean_and_clear_degraded_locked(state_root)
+}
+
+/// Verifies all degraded and inflight evidence is structurally valid and completely cleaned up
+/// (process groups gone, same-UID `/proc` clean, `<state_root>/<iso>` & `<cwd>/buck-out/<iso>`
+/// absent) before removing `.inflight_execs/*` and `.agent_degraded.json`.
+///
+/// Caller MUST hold either:
+/// - Online: `.agent_instance.lock -> admission_mutex (with active_reconcile.is_none() &&
+///   active_execs.is_empty()) -> .recovery.lock`, OR
+/// - Offline: exclusive `.agent_instance.lock (LOCK_EX | LOCK_NB)` + `.recovery.lock`.
+pub fn verify_clean_and_clear_degraded_locked(state_root: &Path) -> Result<(), Buck2AgentError> {
+    verify_clean_and_clear_degraded_locked_impl(state_root, None)
+}
+
+fn verify_clean_and_clear_degraded_locked_impl(
+    state_root: &Path,
+    inject_eio_path: Option<&Path>,
+) -> Result<(), Buck2AgentError> {
+    let degraded_path = state_root.join(AGENT_DEGRADED_FILE);
+    let inflight_dir = state_root.join(INFLIGHT_EXECS_DIR);
+
+    // 1. Validate `.agent_degraded.json` if present (corrupt JSON / invalid schema -> fail-closed!).
+    let degraded_record = match fs::read(&degraded_path) {
+        Ok(bytes) => {
+            let rec: AgentDegradedRecord =
+                serde_json::from_slice(&bytes).map_err(|err| Buck2AgentError::Degraded {
+                    reason: format!(
+                        "refusing clear-degraded: corrupt .agent_degraded.json at '{}': {err}",
+                        degraded_path.display()
+                    ),
+                })?;
+            if rec.schema_version != AGENT_DEGRADED_SCHEMA_VERSION
+                || rec.reason.trim().is_empty()
+                || rec.recorded_at_utc.trim().is_empty()
+            {
+                return Err(Buck2AgentError::Degraded {
+                    reason: format!(
+                        "refusing clear-degraded: invalid .agent_degraded.json fields at '{}'",
+                        degraded_path.display()
+                    ),
+                });
+            }
+            Some(rec)
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => {
+            return Err(Buck2AgentError::Degraded {
+                reason: format!(
+                    "refusing clear-degraded: failed reading '{}': {err}",
+                    degraded_path.display()
+                ),
+            });
+        }
+    };
+
+    // 2. Validate EVERY `.inflight_execs/*` record strictly (`running` vs 4-factor `spawning`).
+    let mut inflight_files_to_remove = Vec::new();
+    match fs::read_dir(&inflight_dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(|err| Buck2AgentError::Degraded {
+                    reason: format!(
+                        "refusing clear-degraded: failed reading .inflight_execs entry: {err}"
+                    ),
+                })?;
+                let path = entry.path();
+                let bytes = fs::read(&path).map_err(|err| Buck2AgentError::Degraded {
+                    reason: format!(
+                        "refusing clear-degraded: unreadable inflight file '{}': {err}",
+                        path.display()
+                    ),
+                })?;
+                let rec: InflightExecRecord =
+                    serde_json::from_slice(&bytes).map_err(|err| Buck2AgentError::Degraded {
+                        reason: format!(
+                            "refusing clear-degraded: corrupt inflight JSON '{}': {err}",
+                            path.display()
+                        ),
+                    })?;
+                if rec.schema_version != INFLIGHT_EXEC_SCHEMA_VERSION
+                    || rec.recorded_at_utc.trim().is_empty()
+                    || rec.cwd.trim().is_empty()
+                {
+                    return Err(Buck2AgentError::Degraded {
+                        reason: format!(
+                            "refusing clear-degraded: missing/invalid metadata in '{}'",
+                            path.display()
+                        ),
+                    });
+                }
+                validate_exec_id(&rec.exec_id)?;
+                validate_attempt_iso(&rec.attempt_iso)?;
+                let cwd_path = PathBuf::from(&rec.cwd);
+                if !cwd_path.is_absolute()
+                    || cwd_path
+                        .components()
+                        .any(|c| matches!(c, Component::ParentDir))
+                {
+                    return Err(Buck2AgentError::Degraded {
+                        reason: format!(
+                            "refusing clear-degraded: invalid cwd '{}' in '{}'",
+                            rec.cwd,
+                            path.display()
+                        ),
+                    });
+                }
+
+                let state_home = state_root.join(&rec.attempt_iso);
+                let buck_out_iso = cwd_path.join("buck-out").join(&rec.attempt_iso);
+
+                match rec.state.as_str() {
+                    "running" => {
+                        let pgid = match rec.pgid {
+                            Some(p) if p > 0 => p,
+                            _ => {
+                                return Err(Buck2AgentError::Degraded {
+                                    reason: format!(
+                                        "refusing clear-degraded: running record '{}' is missing valid pgid",
+                                        path.display()
+                                    ),
+                                });
+                            }
+                        };
+                        if rec.leader_start_ticks.is_none_or(|t| t == 0) {
+                            return Err(Buck2AgentError::Degraded {
+                                reason: format!(
+                                    "refusing clear-degraded: running record '{}' is missing leader_start_ticks",
+                                    path.display()
+                                ),
+                            });
+                        }
+                        // Confirm `kill(-pgid, 0) == ESRCH`.
+                        // SAFETY: signal 0 probes process group existence.
+                        let kill_rc = unsafe { libc::kill(-pgid, 0) };
+                        if kill_rc == 0
+                            || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+                        {
+                            return Err(Buck2AgentError::Degraded {
+                                reason: format!(
+                                    "refusing clear-degraded: process group -{pgid} for '{}' is still alive or unverified",
+                                    rec.exec_id
+                                ),
+                            });
+                        }
+                        verify_no_matching_same_uid_proc(
+                            &rec.exec_id,
+                            &rec.attempt_iso,
+                            &state_home,
+                            &rec.recorded_at_utc,
+                        )?;
+                        verify_dual_dirs_absent_fail_closed(
+                            &state_home,
+                            &cwd_path,
+                            &buck_out_iso,
+                            inject_eio_path,
+                        )?;
+                    }
+                    "spawning" => {
+                        // Four-factor proof for valid crash-time `spawning` record:
+                        // (i) structurally valid `state == "spawning"` (and `pgid.is_none()`)
+                        if rec.pgid.is_some() {
+                            return Err(Buck2AgentError::Degraded {
+                                reason: format!(
+                                    "refusing clear-degraded: spawning record '{}' unexpectedly contains pgid",
+                                    path.display()
+                                ),
+                            });
+                        }
+                        // (ii) caller holds online admission_mutex (no active execs/reconcile) or
+                        //      offline exclusive `.agent_instance.lock` (guaranteed by entrypoints)
+                        // (iii) full same-UID `/proc` scan succeeds (non-ESRCH failure fails closed)
+                        //       with zero live processes matching ORION_EXEC_ID / HOME / --isolation-dir
+                        verify_no_matching_same_uid_proc(
+                            &rec.exec_id,
+                            &rec.attempt_iso,
+                            &state_home,
+                            &rec.recorded_at_utc,
+                        )?;
+                        // (iv) `<state_root>/<iso>` and (if `cwd` exists) `<cwd>/buck-out/<iso>`
+                        //      absent (`EIO`/`ENOTCONN` fail closed)
+                        verify_dual_dirs_absent_fail_closed(
+                            &state_home,
+                            &cwd_path,
+                            &buck_out_iso,
+                            inject_eio_path,
+                        )?;
+                    }
+                    other => {
+                        return Err(Buck2AgentError::Degraded {
+                            reason: format!(
+                                "refusing clear-degraded: unknown state '{other}' in '{}'",
+                                path.display()
+                            ),
+                        });
+                    }
+                }
+                inflight_files_to_remove.push(path);
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(Buck2AgentError::Degraded {
+                reason: format!("refusing clear-degraded: failed reading .inflight_execs: {err}"),
+            });
+        }
+    }
+
+    // 3. Verify non-control preserved paths listed in `.agent_degraded.json` are absent.
+    if let Some(ref rec) = degraded_record {
+        for p_str in &rec.preserved_paths {
+            let p = Path::new(p_str);
+            // Skip `.inflight_execs` / `.inflight_execs/*` (validated & removed above) and
+            // `state_root` itself or reserved control files.
+            if p == state_root || p == inflight_dir || p.starts_with(&inflight_dir) {
+                continue;
+            }
+            if p.parent() == Some(state_root) && p.file_name().is_some_and(is_reserved_control_name)
+            {
+                continue;
+            }
+            verify_path_absent_fail_closed(p, inject_eio_path)?;
+        }
+    }
+
+    // 4. All verifications passed: delete `.inflight_execs/*` and `.agent_degraded.json` with fsync.
+    for path in &inflight_files_to_remove {
+        remove_file_and_fsync_parent(path).map_err(|source| Buck2AgentError::Io {
+            context: format!("remove verified inflight marker '{}'", path.display()),
+            source,
+        })?;
+    }
+    if degraded_path.exists() {
+        remove_file_and_fsync_parent(&degraded_path).map_err(|source| Buck2AgentError::Io {
+            context: format!(
+                "remove verified degraded marker '{}'",
+                degraded_path.display()
+            ),
+            source,
+        })?;
+    }
+
+    Ok(())
+}
+
+fn verify_dual_dirs_absent_fail_closed(
+    state_home: &Path,
+    cwd: &Path,
+    buck_out_iso: &Path,
+    inject_eio_path: Option<&Path>,
+) -> Result<(), Buck2AgentError> {
+    verify_path_absent_fail_closed(state_home, inject_eio_path)?;
+    if let Some(eio_target) = inject_eio_path
+        && (cwd.starts_with(eio_target) || buck_out_iso.starts_with(eio_target))
+    {
+        return Err(Buck2AgentError::Degraded {
+            reason: format!(
+                "refusing clear-degraded: I/O error (EIO) probing '{}'",
+                buck_out_iso.display()
+            ),
+        });
+    }
+    match fs::symlink_metadata(cwd) {
+        Ok(_) => verify_path_absent_fail_closed(buck_out_iso, inject_eio_path),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(Buck2AgentError::Degraded {
+            reason: format!(
+                "refusing clear-degraded: failed probing cwd '{}' (EIO/ENOTCONN fail-closed): {err}",
+                cwd.display()
+            ),
+        }),
+    }
+}
+
+fn verify_path_absent_fail_closed(
+    path: &Path,
+    inject_eio_path: Option<&Path>,
+) -> Result<(), Buck2AgentError> {
+    if let Some(eio_target) = inject_eio_path
+        && path.starts_with(eio_target)
+    {
+        return Err(Buck2AgentError::Degraded {
+            reason: format!(
+                "refusing clear-degraded: I/O error (EIO) probing '{}'",
+                path.display()
+            ),
+        });
+    }
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(Buck2AgentError::Degraded {
+            reason: format!(
+                "refusing clear-degraded: preserved path '{}' still exists",
+                path.display()
+            ),
+        }),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(Buck2AgentError::Degraded {
+            reason: format!(
+                "refusing clear-degraded: failed probing '{}' (fail-closed): {err}",
+                path.display()
+            ),
+        }),
+    }
+}
+
+/// Scans `/proc` for all processes owned by the current UID (excluding self), failing closed on
+/// any non-`ESRCH`/`ENOENT` read error, and rejects if ANY live process carries:
+/// - `ORION_EXEC_ID=<exec_id>` in `/proc/<pid>/environ`, OR
+/// - `HOME=<state_home>` in `/proc/<pid>/environ`, OR
+/// - `--isolation-dir <attempt_iso>` / `--isolation-dir=<attempt_iso>` in `/proc/<pid>/cmdline`.
+///
+/// On systemd-based Linux hosts, privileged-origin login daemons owned by the same UID (such as
+/// `systemd --user` with elevated `CapPrm` or login-time `(sd-pam)` with `PR_SET_DUMPABLE=0`) may
+/// return `EACCES` on `/proc/<pid>/environ`. Such an `EACCES` is exempted ONLY when:
+/// - `/proc/<pid>/cmdline` is readable and does NOT match `--isolation-dir`, AND
+/// - EITHER the process is an ancestor of self / holds permitted capabilities exceeding self's
+///   `CapPrm`, OR its kernel start time (`btime + starttime / CLK_TCK`) is strictly > 60 seconds
+///   earlier than `recorded_at_utc` (proving it predates the execution record).
+///
+/// Any other error (including recently started non-dumpable processes or `EIO`) fails closed.
+fn verify_no_matching_same_uid_proc(
+    exec_id: &str,
+    attempt_iso: &str,
+    state_home: &Path,
+    recorded_at_utc: &str,
+) -> Result<(), Buck2AgentError> {
+    // SAFETY: `geteuid` and `getpid` are always safe.
+    let my_uid = unsafe { libc::geteuid() };
+    let my_pid = unsafe { libc::getpid() };
+    let self_ancestors = collect_self_ancestors(my_pid);
+    let self_cap_prm = read_proc_cap_prm(my_pid).unwrap_or(0);
+    let boot_time_secs = read_system_boot_time_secs();
+    let clk_tck = read_clock_ticks_per_sec();
+    let record_epoch_secs = chrono::DateTime::parse_from_rfc3339(recorded_at_utc)
+        .ok()
+        .map(|dt| dt.timestamp());
+
+    let mut expected_exec_env = Vec::with_capacity("ORION_EXEC_ID=".len() + exec_id.len());
+    expected_exec_env.extend_from_slice(b"ORION_EXEC_ID=");
+    expected_exec_env.extend_from_slice(exec_id.as_bytes());
+
+    let state_home_bytes = state_home.as_os_str().as_bytes();
+    let mut expected_home_env = Vec::with_capacity("HOME=".len() + state_home_bytes.len());
+    expected_home_env.extend_from_slice(b"HOME=");
+    expected_home_env.extend_from_slice(state_home_bytes);
+
+    let mut expected_iso_eq = Vec::with_capacity("--isolation-dir=".len() + attempt_iso.len());
+    expected_iso_eq.extend_from_slice(b"--isolation-dir=");
+    expected_iso_eq.extend_from_slice(attempt_iso.as_bytes());
+
+    let proc_entries = fs::read_dir("/proc").map_err(|err| Buck2AgentError::Degraded {
+        reason: format!("refusing clear-degraded: failed scanning /proc: {err}"),
+    })?;
+
+    for entry in proc_entries {
+        let entry = entry.map_err(|err| Buck2AgentError::Degraded {
+            reason: format!("refusing clear-degraded: failed reading /proc entry: {err}"),
+        })?;
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        let Ok(pid) = name_str.parse::<i32>() else {
+            continue;
+        };
+        if pid <= 0 || pid == my_pid {
+            continue;
+        }
+        let proc_dir = entry.path();
+        let meta = match fs::metadata(&proc_dir) {
+            Ok(m) => m,
+            Err(err) if is_proc_gone_err(&err) => continue,
+            Err(err) => {
+                return Err(Buck2AgentError::Degraded {
+                    reason: format!("refusing clear-degraded: failed stating '/proc/{pid}': {err}"),
+                });
+            }
+        };
+        if meta.uid() != my_uid {
+            continue;
+        }
+
+        // Read `/proc/<pid>/cmdline` FIRST (fail-closed on any non-ESRCH/ENOENT error!).
+        match fs::read(proc_dir.join("cmdline")) {
+            Ok(cmd_bytes) => {
+                let args: Vec<&[u8]> = cmd_bytes
+                    .split(|&b| b == 0)
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                for (idx, arg) in args.iter().enumerate() {
+                    if *arg == expected_iso_eq.as_slice()
+                        || (*arg == b"--isolation-dir"
+                            && args.get(idx + 1).copied() == Some(attempt_iso.as_bytes()))
+                    {
+                        return Err(Buck2AgentError::Degraded {
+                            reason: format!(
+                                "refusing clear-degraded: live same-UID process pid {pid} still carries --isolation-dir '{attempt_iso}'"
+                            ),
+                        });
+                    }
+                }
+            }
+            Err(err) if is_proc_gone_err(&err) => continue,
+            Err(err) => {
+                return Err(Buck2AgentError::Degraded {
+                    reason: format!(
+                        "refusing clear-degraded: failed reading '/proc/{pid}/cmdline' (fail-closed): {err}"
+                    ),
+                });
+            }
+        }
+
+        // Read `/proc/<pid>/environ` (fail-closed on non-ESRCH/ENOENT errors except provably
+        // unspawnable privileged-origin/ancestor or pre-record host login daemons).
+        match fs::read(proc_dir.join("environ")) {
+            Ok(env_bytes) => {
+                for item in env_bytes.split(|&b| b == 0) {
+                    if item == expected_exec_env.as_slice() || item == expected_home_env.as_slice()
+                    {
+                        return Err(Buck2AgentError::Degraded {
+                            reason: format!(
+                                "refusing clear-degraded: live same-UID process pid {pid} still carries matching ORION_EXEC_ID/HOME for '{exec_id}'"
+                            ),
+                        });
+                    }
+                }
+            }
+            Err(err) if is_proc_gone_err(&err) => continue,
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                let is_ancestor = self_ancestors.contains(&pid);
+                let has_higher_caps =
+                    read_proc_cap_prm(pid).is_some_and(|cap_prm| (cap_prm & !self_cap_prm) != 0);
+                let started_well_before_record = match (boot_time_secs, clk_tck, record_epoch_secs)
+                {
+                    (Some(btime), Some(tck), Some(rec_ts)) if tck > 0 => read_proc_stat(pid)
+                        .ok()
+                        .map(|st| btime.saturating_add((st.start_ticks / tck) as i64))
+                        .is_some_and(|proc_ts| proc_ts < rec_ts.saturating_sub(60)),
+                    _ => false,
+                };
+                if is_ancestor || has_higher_caps || started_well_before_record {
+                    continue;
+                }
+                return Err(Buck2AgentError::Degraded {
+                    reason: format!(
+                        "refusing clear-degraded: failed reading '/proc/{pid}/environ' (fail-closed): {err}"
+                    ),
+                });
+            }
+            Err(err) => {
+                return Err(Buck2AgentError::Degraded {
+                    reason: format!(
+                        "refusing clear-degraded: failed reading '/proc/{pid}/environ' (fail-closed): {err}"
+                    ),
+                });
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn collect_self_ancestors(start_pid: i32) -> Vec<i32> {
+    let mut ancestors = Vec::new();
+    let mut cur = start_pid;
+    for _ in 0..64 {
+        let Ok(info) = read_proc_stat(cur) else {
+            break;
+        };
+        if info.ppid <= 1 || info.ppid == cur || ancestors.contains(&info.ppid) {
+            break;
+        }
+        ancestors.push(info.ppid);
+        cur = info.ppid;
+    }
+    ancestors
+}
+
+fn read_proc_cap_prm(pid: i32) -> Option<u64> {
+    let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    for line in status.lines() {
+        if let Some(hex_val) = line.strip_prefix("CapPrm:") {
+            return u64::from_str_radix(hex_val.trim(), 16).ok();
+        }
+    }
+    None
+}
+
+fn read_system_boot_time_secs() -> Option<i64> {
+    let stat = fs::read_to_string("/proc/stat").ok()?;
+    for line in stat.lines() {
+        if let Some(rest) = line.strip_prefix("btime ") {
+            return rest.trim().parse::<i64>().ok();
+        }
+    }
+    None
+}
+
+fn read_clock_ticks_per_sec() -> Option<u64> {
+    // SAFETY: standard POSIX sysconf query for `_SC_CLK_TCK`.
+    let val = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if val > 0 { Some(val as u64) } else { None }
+}
+
+fn is_proc_gone_err(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::NotFound
+        || err.raw_os_error() == Some(libc::ESRCH)
+        || err.raw_os_error() == Some(libc::ENOENT)
 }
 
 fn is_reserved_control_name(name: &OsStr) -> bool {
@@ -2519,15 +4134,108 @@ async fn pump_pipe_to_events(
     }
 }
 
-async fn wait_for_leader_then_pgid_esrch(
+/// Terminates an entire process group (`-pgid`) and verifies complete stop:
+/// 1. Sends `SIGTERM` to `-pgid`.
+/// 2. Reaps all children/descendants via `waitpid(-pgid, WNOHANG)` until `ECHILD`.
+/// 3. Escalates to `SIGKILL` after `sigterm_grace` (default 3s).
+/// 4. Confirms BOTH `waitpid(-pgid, WNOHANG) == ECHILD` AND `kill(-pgid, 0) == ESRCH` before
+///    returning `Ok(leader_exit_code)`. Fails closed on timeout.
+pub async fn confirm_pgid_stopped(
+    pgid: i32,
+    sigterm_grace: Duration,
+    total_timeout: Duration,
+) -> Result<Option<i32>, String> {
+    if pgid <= 0 {
+        return Err(format!("invalid pgid {pgid} for confirm_pgid_stopped"));
+    }
+
+    let start = Instant::now();
+    let kill_at = start + sigterm_grace;
+    let deadline = start + total_timeout.max(sigterm_grace + Duration::from_millis(50));
+    let mut sigkill_sent = false;
+    let mut leader_exit_code: Option<i32> = None;
+
+    // Step 1: send SIGTERM to the entire process group `-pgid`.
+    // SAFETY: `pgid > 0`, so `-pgid` targets the dedicated execution process group.
+    let _ = unsafe { libc::kill(-pgid, libc::SIGTERM) };
+
+    loop {
+        // Step 2: reap any exited process in `-pgid` (PR_SET_CHILD_SUBREAPER reparents all
+        // descendants to this agent).
+        loop {
+            let mut status = 0 as libc::c_int;
+            // SAFETY: valid waitpid(-pgid, ..., WNOHANG) call.
+            let waited = unsafe { libc::waitpid(-pgid, &mut status, libc::WNOHANG) };
+            if waited > 0 {
+                if waited == pgid {
+                    leader_exit_code = decode_wait_status(status);
+                }
+                continue;
+            }
+            if waited == 0 {
+                break;
+            }
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            if err.raw_os_error() == Some(libc::ECHILD) {
+                // Verify `kill(-pgid, 0) == ESRCH`!
+                // SAFETY: signal 0 probes existence of process group `-pgid`.
+                let probe = unsafe { libc::kill(-pgid, 0) };
+                if probe != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                    return Ok(leader_exit_code);
+                }
+                break;
+            }
+            return Err(format!("waitpid(-{pgid}) failed: {err}"));
+        }
+
+        let now = Instant::now();
+        if !sigkill_sent && now >= kill_at {
+            sigkill_sent = true;
+            // SAFETY: escalate to SIGKILL for the entire process group `-pgid`.
+            let _ = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+            // Also wake any SIGSTOPped member in `-pgid` so SIGKILL takes effect immediately.
+            let _ = unsafe { libc::kill(-pgid, libc::SIGCONT) };
+        }
+
+        let remaining = deadline.saturating_duration_since(now);
+        if remaining.is_zero() {
+            // SAFETY: signal 0 check for diagnostics.
+            let probe = unsafe { libc::kill(-pgid, 0) };
+            let diag = if probe == 0 {
+                "still alive (kill(-pgid, 0) == 0)".to_owned()
+            } else {
+                format!("kill(-pgid, 0) errno={}", io::Error::last_os_error())
+            };
+            return Err(format!(
+                "confirm_pgid_stopped(-{pgid}) timed out without ECHILD+ESRCH ({diag})"
+            ));
+        }
+
+        sleep(remaining.min(Duration::from_millis(10))).await;
+    }
+}
+
+async fn wait_for_leader_or_cancel_then_pgid_esrch(
     leader_pid: i32,
     pgid: i32,
     post_exit_timeout: Duration,
-) -> Result<Option<i32>, String> {
+    cancel_sigterm_grace: Duration,
+    cancel_total_timeout: Duration,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> Result<(Option<i32>, bool), String> {
     let mut leader_exit_code: Option<i32> = None;
     let mut post_exit_deadline: Option<Instant> = None;
 
     loop {
+        if *cancel_rx.borrow() {
+            let code =
+                confirm_pgid_stopped(pgid, cancel_sigterm_grace, cancel_total_timeout).await?;
+            return Ok((code.or(leader_exit_code), true));
+        }
+
         // Reap any exited process in `-pgid` (remember PR_SET_CHILD_SUBREAPER reparents all
         // descendants to us).
         loop {
@@ -2555,7 +4263,7 @@ async fn wait_for_leader_then_pgid_esrch(
                 // SAFETY: signal 0 probes existence of process group `-pgid`.
                 let kill_rc = unsafe { libc::kill(-pgid, 0) };
                 if kill_rc != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
-                    return Ok(leader_exit_code);
+                    return Ok((leader_exit_code, false));
                 }
                 if post_exit_deadline.is_none() {
                     post_exit_deadline = Some(Instant::now() + post_exit_timeout);
@@ -2565,7 +4273,7 @@ async fn wait_for_leader_then_pgid_esrch(
             return Err(format!("waitpid(-{pgid}) failed: {err}"));
         }
 
-        if let Some(deadline) = post_exit_deadline {
+        let step = if let Some(deadline) = post_exit_deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 // SAFETY: signal 0 check for diagnostics.
@@ -2579,9 +4287,17 @@ async fn wait_for_leader_then_pgid_esrch(
                     "timed out waiting for waitpid(-{pgid})==ECHILD and kill(-{pgid}, 0)==ESRCH ({kill_err})"
                 ));
             }
-            sleep(remaining.min(Duration::from_millis(10))).await;
+            remaining.min(Duration::from_millis(10))
         } else {
-            sleep(Duration::from_millis(10)).await;
+            Duration::from_millis(10)
+        };
+
+        tokio::select! {
+            _ = sleep(step) => {}
+            _ = wait_cancelled(cancel_rx) => {
+                let code = confirm_pgid_stopped(pgid, cancel_sigterm_grace, cancel_total_timeout).await?;
+                return Ok((code.or(leader_exit_code), true));
+            }
         }
     }
 }
@@ -3623,6 +5339,79 @@ mod tests {
         (status, parsed)
     }
 
+    async fn start_reconciled_agent(cfg: Buck2AgentConfig) -> (Arc<Buck2Agent>, ReconcileResponse) {
+        let agent = Buck2Agent::start(cfg).expect("start agent");
+        let rec = agent
+            .reconcile(ReconcileRequest {
+                worker_boot_seq: 1,
+                session_id: "test-session-1".to_owned(),
+                reconcile_seq: 1,
+            })
+            .await
+            .expect("initial test reconcile");
+        (agent, rec)
+    }
+
+    fn exec_req_with_session(
+        exec_id: &str,
+        attempt_iso: &str,
+        cwd: PathBuf,
+        targets: Vec<&str>,
+        rec: &ReconcileResponse,
+    ) -> AgentExecRequest {
+        AgentExecRequest {
+            exec_id: exec_id.to_owned(),
+            attempt_iso: attempt_iso.to_owned(),
+            cwd,
+            targets: targets.into_iter().map(str::to_owned).collect(),
+            session_id: Some(rec.session_id.clone()),
+            agent_epoch: Some(rec.agent_epoch),
+        }
+    }
+
+    async fn http_reconcile(router: &Router, req: &ReconcileRequest) -> (StatusCode, String) {
+        let srv = TestServer::start(router.clone()).await;
+        let client = reqwest::Client::new();
+        let resp = client
+            .post(format!("{}/v1/reconcile", srv.base_url))
+            .json(req)
+            .send()
+            .await
+            .expect("reconcile response");
+        let status = StatusCode::from_u16(resp.status().as_u16()).expect("status");
+        let raw = resp.text().await.expect("reconcile body");
+        srv.shutdown().await;
+        (status, raw)
+    }
+
+    async fn http_cancel(router: &Router, exec_id: &str) -> (StatusCode, String) {
+        let srv = TestServer::start(router.clone()).await;
+        let client = reqwest::Client::new();
+        let resp = client
+            .post(format!("{}/v1/exec/{exec_id}/cancel", srv.base_url))
+            .send()
+            .await
+            .expect("cancel response");
+        let status = StatusCode::from_u16(resp.status().as_u16()).expect("status");
+        let raw = resp.text().await.expect("cancel body");
+        srv.shutdown().await;
+        (status, raw)
+    }
+
+    async fn http_clear_degraded(router: &Router) -> (StatusCode, String) {
+        let srv = TestServer::start(router.clone()).await;
+        let client = reqwest::Client::new();
+        let resp = client
+            .post(format!("{}/v1/recover/clear-degraded", srv.base_url))
+            .send()
+            .await
+            .expect("clear-degraded response");
+        let status = StatusCode::from_u16(resp.status().as_u16()).expect("status");
+        let raw = resp.text().await.expect("clear-degraded body");
+        srv.shutdown().await;
+        (status, raw)
+    }
+
     async fn http_exec_ndjson(
         router: &Router,
         req: &AgentExecRequest,
@@ -3740,14 +5529,15 @@ exit 0
         let mut cfg = Buck2AgentConfig::new(state_root.clone());
         cfg.buck2_bin = stub;
         cfg.test_hooks = Some(Arc::clone(&hooks));
-        let agent = Buck2Agent::start(cfg).expect("start agent");
+        let (agent, rec) = start_reconciled_agent(cfg).await;
 
-        let req = AgentExecRequest {
-            exec_id: "exec-barrier-01".to_owned(),
-            attempt_iso: "iso-barrier-01".to_owned(),
-            cwd: work_dir.clone(),
-            targets: vec!["//smoke:ok".to_owned()],
-        };
+        let req = exec_req_with_session(
+            "exec-barrier-01",
+            "iso-barrier-01",
+            work_dir.clone(),
+            vec!["//smoke:ok"],
+            &rec,
+        );
         let rx = agent.start_exec(req).await.expect("start_exec");
 
         // 1. M stops at `test_m_pre_exit_gate` and reports `(m_pid, child_pid)`.
@@ -3912,15 +5702,16 @@ exit 0
                     ..Default::default()
                 }));
             }
-            let agent = Buck2Agent::start(cfg).expect("start A");
+            let (agent, rec) = start_reconciled_agent(cfg).await;
             let router = agent.clone().router();
 
-            let req = AgentExecRequest {
-                exec_id: "exec-clean-a".to_owned(),
-                attempt_iso: "iso-clean-a".to_owned(),
-                cwd: work_dir.clone(),
-                targets: vec!["//smoke:ok".to_owned()],
-            };
+            let req = exec_req_with_session(
+                "exec-clean-a",
+                "iso-clean-a",
+                work_dir.clone(),
+                vec!["//smoke:ok"],
+                &rec,
+            );
             let (status, events, _) = http_exec_ndjson(&router, &req).await;
             assert_eq!(status, StatusCode::OK);
             match events.last() {
@@ -3962,12 +5753,13 @@ exit 0
             assert_eq!(rh_status, StatusCode::SERVICE_UNAVAILABLE);
             let (re_status, _, _) = http_exec_ndjson(
                 &r_router,
-                &AgentExecRequest {
-                    exec_id: "exec-clean-a2".to_owned(),
-                    attempt_iso: "iso-clean-a2".to_owned(),
-                    cwd: work_dir.clone(),
-                    targets: vec!["//smoke:ok".to_owned()],
-                },
+                &exec_req_with_session(
+                    "exec-clean-a2",
+                    "iso-clean-a2",
+                    work_dir.clone(),
+                    vec!["//smoke:ok"],
+                    &rec,
+                ),
             )
             .await;
             assert_eq!(re_status, StatusCode::SERVICE_UNAVAILABLE);
@@ -4008,15 +5800,16 @@ exit 0
                     ..Default::default()
                 }));
             }
-            let agent = Buck2Agent::start(cfg).expect("start B");
+            let (agent, rec) = start_reconciled_agent(cfg).await;
             let router = agent.clone().router();
 
-            let req = AgentExecRequest {
-                exec_id: "exec-clean-b".to_owned(),
-                attempt_iso: "iso-clean-b".to_owned(),
-                cwd: work_dir.clone(),
-                targets: vec!["//smoke:ok".to_owned()],
-            };
+            let req = exec_req_with_session(
+                "exec-clean-b",
+                "iso-clean-b",
+                work_dir.clone(),
+                vec!["//smoke:ok"],
+                &rec,
+            );
             let (status, events, _) = http_exec_ndjson(&router, &req).await;
             assert_eq!(status, StatusCode::OK);
             match events.last() {
@@ -4067,7 +5860,16 @@ exit 0
         fs::create_dir_all(state_root.join("orphan-iso-1")).expect("orphan dir");
         fs::write(state_root.join("orphan-iso-1/data"), b"junk").expect("orphan file");
         fs::write(state_root.join("orphan-file"), b"junk").expect("orphan flat file");
-        fs::write(state_root.join(RECONCILE_OWNER_FILE), b"{}").expect("control file");
+        let valid_owner = serde_json::to_vec(&ReconcileOwnerRecord {
+            schema_version: RECONCILE_OWNER_SCHEMA_VERSION,
+            worker_boot_seq: 1,
+            session_id: "owner-init".to_owned(),
+            reconcile_seq: 1,
+            agent_epoch: 1,
+            updated_at_utc: now_rfc3339_utc(),
+        })
+        .expect("owner json");
+        fs::write(state_root.join(RECONCILE_OWNER_FILE), valid_owner).expect("control file");
 
         let agent = Buck2Agent::start(Buck2AgentConfig::new(state_root.clone())).expect("start");
         assert!(!state_root.join("orphan-iso-1").exists());
@@ -4183,15 +5985,16 @@ exit 0
 
         let mut cfg = Buck2AgentConfig::new(state_root.clone());
         cfg.buck2_bin = stub;
-        let agent = Buck2Agent::start(cfg).expect("start");
+        let (agent, rec) = start_reconciled_agent(cfg).await;
         let router = agent.router();
 
-        let req = AgentExecRequest {
-            exec_id: "exec-ok-01".to_owned(),
-            attempt_iso: "iso-ok-01".to_owned(),
-            cwd: work_dir.clone(),
-            targets: vec!["//smoke:ok".to_owned(), "//smoke:extra".to_owned()],
-        };
+        let req = exec_req_with_session(
+            "exec-ok-01",
+            "iso-ok-01",
+            work_dir.clone(),
+            vec!["//smoke:ok", "//smoke:extra"],
+            &rec,
+        );
         let (status, events, _) = http_exec_ndjson(&router, &req).await;
         assert_eq!(status, StatusCode::OK);
 
@@ -4254,17 +6057,18 @@ exit 3
 
         let mut cfg = Buck2AgentConfig::new(state_root.clone());
         cfg.buck2_bin = stub;
-        let agent = Buck2Agent::start(cfg).expect("start");
+        let (agent, rec) = start_reconciled_agent(cfg).await;
         let router = agent.router();
 
         let (status, events, _) = http_exec_ndjson(
             &router,
-            &AgentExecRequest {
-                exec_id: "exec-fail-01".to_owned(),
-                attempt_iso: "iso-fail-01".to_owned(),
-                cwd: work_dir.clone(),
-                targets: vec!["//smoke:fail".to_owned()],
-            },
+            &exec_req_with_session(
+                "exec-fail-01",
+                "iso-fail-01",
+                work_dir.clone(),
+                vec!["//smoke:fail"],
+                &rec,
+            ),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -4299,15 +6103,16 @@ printf 'HOME=%s\nID=%s\nLAST=%s\n' "$HOME" "$ORION_EXEC_ID" "${@: -1}"
 
         let mut cfg = Buck2AgentConfig::new(state_root.clone());
         cfg.buck2_bin = stub;
-        let agent = Buck2Agent::start(cfg).expect("start");
+        let (agent, rec) = start_reconciled_agent(cfg).await;
         let rx = agent
-            .start_exec(AgentExecRequest {
-                exec_id: "exec-env-01".to_owned(),
-                attempt_iso: "iso-env-01".to_owned(),
-                cwd: work_dir,
+            .start_exec(exec_req_with_session(
+                "exec-env-01",
+                "iso-env-01",
+                work_dir,
                 // Target containing shell metacharacters that must be passed verbatim via execve.
-                targets: vec!["//smoke:$(echo_pwned);id".to_owned()],
-            })
+                vec!["//smoke:$(echo_pwned);id"],
+                &rec,
+            ))
             .await
             .expect("start_exec");
 
@@ -4338,18 +6143,19 @@ printf 'HOME=%s\nID=%s\nLAST=%s\n' "$HOME" "$ORION_EXEC_ID" "${@: -1}"
         let stub = write_executable_script(tmp.path(), "stub_sleep.sh", "#!/bin/sh\nsleep 0.3\n");
         let mut cfg = Buck2AgentConfig::new(state_root);
         cfg.buck2_bin = stub;
-        let agent = Buck2Agent::start(cfg).expect("start");
+        let (agent, rec) = start_reconciled_agent(cfg).await;
         let router = agent.clone().router();
 
         // Relative cwd rejected
         let (s_rel, _, _) = http_exec_ndjson(
             &router,
-            &AgentExecRequest {
-                exec_id: "exec-rel".to_owned(),
-                attempt_iso: "iso-rel".to_owned(),
-                cwd: PathBuf::from("relative/path"),
-                targets: vec!["//smoke:ok".to_owned()],
-            },
+            &exec_req_with_session(
+                "exec-rel",
+                "iso-rel",
+                PathBuf::from("relative/path"),
+                vec!["//smoke:ok"],
+                &rec,
+            ),
         )
         .await;
         assert_eq!(s_rel, StatusCode::BAD_REQUEST);
@@ -4357,34 +6163,31 @@ printf 'HOME=%s\nID=%s\nLAST=%s\n' "$HOME" "$ORION_EXEC_ID" "${@: -1}"
         // Empty targets rejected
         let (s_empty, _, _) = http_exec_ndjson(
             &router,
-            &AgentExecRequest {
-                exec_id: "exec-empty".to_owned(),
-                attempt_iso: "iso-empty".to_owned(),
-                cwd: work_dir.clone(),
-                targets: vec![],
-            },
+            &exec_req_with_session("exec-empty", "iso-empty", work_dir.clone(), vec![], &rec),
         )
         .await;
         assert_eq!(s_empty, StatusCode::BAD_REQUEST);
 
         // Duplicate active exec_id rejected with 409
         let rx = agent
-            .start_exec(AgentExecRequest {
-                exec_id: "exec-dup".to_owned(),
-                attempt_iso: "iso-dup".to_owned(),
-                cwd: work_dir.clone(),
-                targets: vec!["//smoke:ok".to_owned()],
-            })
+            .start_exec(exec_req_with_session(
+                "exec-dup",
+                "iso-dup",
+                work_dir.clone(),
+                vec!["//smoke:ok"],
+                &rec,
+            ))
             .await
             .expect("first start");
         let (s_dup, _, _) = http_exec_ndjson(
             &router,
-            &AgentExecRequest {
-                exec_id: "exec-dup".to_owned(),
-                attempt_iso: "iso-dup-2".to_owned(),
-                cwd: work_dir.clone(),
-                targets: vec!["//smoke:ok".to_owned()],
-            },
+            &exec_req_with_session(
+                "exec-dup",
+                "iso-dup-2",
+                work_dir.clone(),
+                vec!["//smoke:ok"],
+                &rec,
+            ),
         )
         .await;
         assert_eq!(s_dup, StatusCode::CONFLICT);
@@ -4392,12 +6195,13 @@ printf 'HOME=%s\nID=%s\nLAST=%s\n' "$HOME" "$ORION_EXEC_ID" "${@: -1}"
         // Distinct exec_id reusing the same active attempt_iso MUST also be rejected with 409!
         let (s_dup_iso, _, raw_dup_iso) = http_exec_ndjson(
             &router,
-            &AgentExecRequest {
-                exec_id: "exec-dup-different-id".to_owned(),
-                attempt_iso: "iso-dup".to_owned(),
-                cwd: work_dir,
-                targets: vec!["//smoke:ok".to_owned()],
-            },
+            &exec_req_with_session(
+                "exec-dup-different-id",
+                "iso-dup",
+                work_dir,
+                vec!["//smoke:ok"],
+                &rec,
+            ),
         )
         .await;
         assert_eq!(s_dup_iso, StatusCode::CONFLICT);
@@ -4417,15 +6221,16 @@ printf 'HOME=%s\nID=%s\nLAST=%s\n' "$HOME" "$ORION_EXEC_ID" "${@: -1}"
 
         let mut cfg = Buck2AgentConfig::new(state_root.clone());
         cfg.buck2_bin = tmp.path().join("nonexistent-buck2-binary");
-        let agent = Buck2Agent::start(cfg).expect("start");
+        let (agent, rec) = start_reconciled_agent(cfg).await;
 
         let rx = agent
-            .start_exec(AgentExecRequest {
-                exec_id: "exec-enoent".to_owned(),
-                attempt_iso: "iso-enoent".to_owned(),
-                cwd: work_dir,
-                targets: vec!["//smoke:ok".to_owned()],
-            })
+            .start_exec(exec_req_with_session(
+                "exec-enoent",
+                "iso-enoent",
+                work_dir,
+                vec!["//smoke:ok"],
+                &rec,
+            ))
             .await
             .expect("start_exec");
         let events = collect_events(rx).await;
@@ -4470,15 +6275,16 @@ printf 'HOME=%s\nID=%s\nLAST=%s\n' "$HOME" "$ORION_EXEC_ID" "${@: -1}"
         cfg.buck2_bin = stub;
         cfg.handshake_timeout = Duration::from_millis(250);
         cfg.test_hooks = Some(hooks);
-        let agent = Buck2Agent::start(cfg).expect("start");
+        let (agent, rec) = start_reconciled_agent(cfg).await;
 
         let rx = agent
-            .start_exec(AgentExecRequest {
-                exec_id: "exec-m-timeout".to_owned(),
-                attempt_iso: "iso-m-timeout".to_owned(),
-                cwd: work_dir,
-                targets: vec!["//smoke:ok".to_owned()],
-            })
+            .start_exec(exec_req_with_session(
+                "exec-m-timeout",
+                "iso-m-timeout",
+                work_dir,
+                vec!["//smoke:ok"],
+                &rec,
+            ))
             .await
             .expect("start_exec");
 
@@ -4553,17 +6359,18 @@ printf 'HOME=%s\nID=%s\nLAST=%s\n' "$HOME" "$ORION_EXEC_ID" "${@: -1}"
                 Duration::from_secs(5)
             };
             cfg.test_hooks = Some(hooks);
-            let agent = Buck2Agent::start(cfg).expect("start");
+            let (agent, rec) = start_reconciled_agent(cfg).await;
 
             let exec_id = format!("exec-pgid-{mode}");
             let iso = format!("iso-pgid-{mode}");
             let rx = agent
-                .start_exec(AgentExecRequest {
-                    exec_id: exec_id.clone(),
-                    attempt_iso: iso.clone(),
-                    cwd: work_dir,
-                    targets: vec!["//smoke:ok".to_owned()],
-                })
+                .start_exec(exec_req_with_session(
+                    &exec_id,
+                    &iso,
+                    work_dir,
+                    vec!["//smoke:ok"],
+                    &rec,
+                ))
                 .await
                 .expect("start_exec");
 
@@ -4670,14 +6477,15 @@ printf 'HOME=%s\nID=%s\nLAST=%s\n' "$HOME" "$ORION_EXEC_ID" "${@: -1}"
                     pre_setpgid_gate: StdMutex::new(Some((pn_w, pr_r))),
                     ..Default::default()
                 }));
-                let agent = Buck2Agent::start(cfg).expect("helper start agent");
+                let (agent, rec) = start_reconciled_agent(cfg).await;
                 let _rx = agent
-                    .start_exec(AgentExecRequest {
-                        exec_id: "exec-sigkill-01".to_owned(),
-                        attempt_iso: "iso-sigkill-01".to_owned(),
-                        cwd: work_dir,
-                        targets: vec!["//smoke:ok".to_owned()],
-                    })
+                    .start_exec(exec_req_with_session(
+                        "exec-sigkill-01",
+                        "iso-sigkill-01",
+                        work_dir,
+                        vec!["//smoke:ok"],
+                        &rec,
+                    ))
                     .await
                     .expect("helper start_exec");
 
@@ -4832,16 +6640,17 @@ exit 0
         let mut cfg = Buck2AgentConfig::new(state_root.clone());
         cfg.buck2_bin = stub;
         cfg.post_exit_pgid_timeout = Duration::from_millis(250);
-        let agent = Buck2Agent::start(cfg).expect("start");
+        let (agent, rec) = start_reconciled_agent(cfg).await;
 
         let started = Instant::now();
         let rx = agent
-            .start_exec(AgentExecRequest {
-                exec_id: "exec-linger-01".to_owned(),
-                attempt_iso: "iso-linger-01".to_owned(),
-                cwd: work_dir.clone(),
-                targets: vec!["//smoke:ok".to_owned()],
-            })
+            .start_exec(exec_req_with_session(
+                "exec-linger-01",
+                "iso-linger-01",
+                work_dir.clone(),
+                vec!["//smoke:ok"],
+                &rec,
+            ))
             .await
             .expect("start_exec");
         let events = tokio::time::timeout(Duration::from_secs(3), collect_events(rx))
@@ -4930,15 +6739,16 @@ exit 0
             pgid_esrch_notified: Some(Arc::clone(&esrch_notify)),
             ..Default::default()
         }));
-        let agent = Buck2Agent::start(cfg).expect("start");
+        let (agent, rec) = start_reconciled_agent(cfg).await;
 
         let mut rx = agent
-            .start_exec(AgentExecRequest {
-                exec_id: "exec-slow-01".to_owned(),
-                attempt_iso: "iso-slow-01".to_owned(),
-                cwd: work_dir.clone(),
-                targets: vec!["//smoke:ok".to_owned()],
-            })
+            .start_exec(exec_req_with_session(
+                "exec-slow-01",
+                "iso-slow-01",
+                work_dir.clone(),
+                vec!["//smoke:ok"],
+                &rec,
+            ))
             .await
             .expect("start_exec");
 
@@ -5020,5 +6830,1323 @@ exit 0
         assert_eq!(info.ppid, 100);
         assert_eq!(info.pgrp, 12345);
         assert_eq!(info.start_ticks, 987_654);
+    }
+
+    // -----------------------------------------------------------------------
+    // WK-36 Tests (confirm_pgid_stopped, /cancel, /v1/reconcile,
+    // /v1/recover/clear-degraded, offline EWOULDBLOCK, H1/H2 endpoints, 500+)
+    // -----------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn live_clear_degraded_refreshes_memory_and_spawning_recovery_enforces_proof() {
+        let tmp = TempDir::new().expect("tmp");
+        let state_root = tmp.path().join("state");
+        let work_dir = tmp.path().join("work");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+
+        // 1. Live degraded agent -> hot recovery via `POST /v1/recover/clear-degraded` refreshes
+        //    in-memory `persistent_degraded = None` so `/health` immediately returns 200 and
+        //    `/v1/reconcile` returns 200 clean WITHOUT restarting the agent!
+        let stub = write_executable_script(
+            tmp.path(),
+            "stub_degrade.sh",
+            r#"#!/bin/sh
+set -eu
+mkdir -p "buck-out/$ORION_ATTEMPT_ISO"
+echo "artifact" > "buck-out/$ORION_ATTEMPT_ISO/out.txt"
+echo "home" > "$HOME/h.txt"
+exit 0
+"#,
+        );
+        let mut cfg = Buck2AgentConfig::new(state_root.clone());
+        cfg.buck2_bin = stub;
+        cfg.test_hooks = Some(Arc::new(Buck2AgentTestHooks {
+            fail_buck_out_cleanup: true,
+            ..Default::default()
+        }));
+        let (agent, rec) = start_reconciled_agent(cfg).await;
+        let router = agent.clone().router();
+
+        // Trigger degraded state via cleanup failure.
+        let (s_exec, events, _) = http_exec_ndjson(
+            &router,
+            &exec_req_with_session(
+                "exec-hot-1",
+                "iso-hot-1",
+                work_dir.clone(),
+                vec!["//smoke:ok"],
+                &rec,
+            ),
+        )
+        .await;
+        assert_eq!(s_exec, StatusCode::OK);
+        assert!(matches!(
+            events.last(),
+            Some(AgentExecEvent::Exit {
+                cleanup_ok: false,
+                ..
+            })
+        ));
+        let (h_deg, _) = http_health(&router).await;
+        assert_eq!(h_deg, StatusCode::SERVICE_UNAVAILABLE);
+
+        // Offline clear-degraded MUST fail closed with `InstanceLockHeld` (`EWOULDBLOCK`) while
+        // the resident agent is still alive!
+        let offline_err = verify_clean_and_clear_degraded(&state_root)
+            .expect_err("offline clear-degraded must fail with EWOULDBLOCK while agent is alive");
+        assert!(matches!(
+            offline_err,
+            Buck2AgentError::InstanceLockHeld { .. }
+        ));
+
+        // Live `POST /v1/recover/clear-degraded` refuses while preserved buck-out dir still exists.
+        let (c_before, raw_before) = http_clear_degraded(&router).await;
+        assert_eq!(c_before, StatusCode::CONFLICT, "body={raw_before}");
+        assert!(state_root.join(AGENT_DEGRADED_FILE).exists());
+
+        // Operator cleans preserved directories manually, then invokes live clear-degraded.
+        remove_dir_if_exists(&work_dir.join("buck-out/iso-hot-1")).expect("clean buck-out");
+        remove_dir_if_exists(&state_root.join("iso-hot-1")).expect("clean state home");
+        let (c_after, raw_after) = http_clear_degraded(&router).await;
+        assert_eq!(c_after, StatusCode::OK, "body={raw_after}");
+        assert!(!state_root.join(AGENT_DEGRADED_FILE).exists());
+        assert!(!inflight_exec_path(&state_root, "exec-hot-1").exists());
+
+        // IMMEDIATELY (no restart!): `/health` is 200 OK and `/v1/reconcile` is 200 clean!
+        let (h_ok, health) = http_health(&router).await;
+        assert_eq!(h_ok, StatusCode::OK);
+        assert_eq!(health.status, "ok");
+        let (r_ok, r_raw) = http_reconcile(
+            &router,
+            &ReconcileRequest {
+                worker_boot_seq: 1,
+                session_id: "test-session-1".to_owned(),
+                reconcile_seq: 2,
+            },
+        )
+        .await;
+        assert_eq!(r_ok, StatusCode::OK, "reconcile body={r_raw}");
+        let rec2: ReconcileResponse = serde_json::from_str(&r_raw).expect("parse reconcile");
+        assert_eq!(rec2.status, "clean");
+        assert_eq!(rec2.agent_epoch, 2);
+
+        drop(router);
+        drop_agent_cleanly(agent).await;
+
+        // 2. Offline evidence fail-closed tests & 4-factor `spawning` proof:
+        let degraded_path = state_root.join(AGENT_DEGRADED_FILE);
+
+        // 2a. Corrupt `.agent_degraded.json` -> fail-closed refused.
+        fs::write(&degraded_path, b"{corrupt").expect("write corrupt degraded");
+        assert!(verify_clean_and_clear_degraded(&state_root).is_err());
+        fs::remove_file(&degraded_path).expect("rm corrupt");
+
+        // 2b. Corrupt `.inflight_execs/*.json` -> fail-closed refused.
+        let bad_inflight = inflight_exec_path(&state_root, "bad-json");
+        fs::create_dir_all(state_root.join(INFLIGHT_EXECS_DIR)).expect("mkdir inflight");
+        fs::write(&bad_inflight, b"{not-json").expect("write corrupt inflight");
+        assert!(verify_clean_and_clear_degraded(&state_root).is_err());
+        fs::remove_file(&bad_inflight).expect("rm bad inflight");
+
+        // 2c. `state == "running"` missing `pgid` -> fail-closed refused.
+        let running_no_pgid = inflight_exec_path(&state_root, "run-no-pgid");
+        persist_inflight_record(
+            &running_no_pgid,
+            &InflightExecRecord {
+                schema_version: INFLIGHT_EXEC_SCHEMA_VERSION,
+                exec_id: "run-no-pgid".to_owned(),
+                attempt_iso: "iso-run-no-pgid".to_owned(),
+                cwd: work_dir.to_string_lossy().into_owned(),
+                state: "running".to_owned(),
+                pgid: None,
+                leader_start_ticks: Some(123),
+                recorded_at_utc: now_rfc3339_utc(),
+            },
+        )
+        .expect("write running no pgid");
+        assert!(verify_clean_and_clear_degraded(&state_root).is_err());
+        fs::remove_file(&running_no_pgid).expect("rm");
+
+        // 2d. `state == "running"` missing `leader_start_ticks` -> fail-closed refused.
+        let running_no_ticks = inflight_exec_path(&state_root, "run-no-ticks");
+        persist_inflight_record(
+            &running_no_ticks,
+            &InflightExecRecord {
+                schema_version: INFLIGHT_EXEC_SCHEMA_VERSION,
+                exec_id: "run-no-ticks".to_owned(),
+                attempt_iso: "iso-run-no-ticks".to_owned(),
+                cwd: work_dir.to_string_lossy().into_owned(),
+                state: "running".to_owned(),
+                pgid: Some(999_998),
+                leader_start_ticks: None,
+                recorded_at_utc: now_rfc3339_utc(),
+            },
+        )
+        .expect("write running no ticks");
+        assert!(verify_clean_and_clear_degraded(&state_root).is_err());
+        fs::remove_file(&running_no_ticks).expect("rm");
+
+        // 2e. Valid `state == "spawning"` record:
+        let spawning_path = inflight_exec_path(&state_root, "spawn-crash-01");
+        persist_inflight_record(
+            &spawning_path,
+            &InflightExecRecord {
+                schema_version: INFLIGHT_EXEC_SCHEMA_VERSION,
+                exec_id: "spawn-crash-01".to_owned(),
+                attempt_iso: "iso-spawn-01".to_owned(),
+                cwd: work_dir.to_string_lossy().into_owned(),
+                state: "spawning".to_owned(),
+                pgid: None,
+                leader_start_ticks: None,
+                recorded_at_utc: now_rfc3339_utc(),
+            },
+        )
+        .expect("write spawning");
+        persist_degraded_record_under_recovery_lock(
+            &state_root,
+            &AgentDegradedRecord {
+                schema_version: AGENT_DEGRADED_SCHEMA_VERSION,
+                reason: "spawning crash".to_owned(),
+                preserved_paths: vec![spawning_path.to_string_lossy().into_owned()],
+                recorded_at_utc: now_rfc3339_utc(),
+            },
+        )
+        .expect("write degraded");
+
+        // (iii) Live same-UID process carrying `ORION_EXEC_ID=spawn-crash-01` -> MUST refuse!
+        let mut live_proc = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("sleep 30")
+            .env("ORION_EXEC_ID", "spawn-crash-01")
+            .spawn()
+            .expect("spawn matching proc");
+        let proc_err = verify_clean_and_clear_degraded(&state_root)
+            .expect_err("must refuse when live same-UID /proc carries ORION_EXEC_ID");
+        assert!(proc_err.to_string().contains("ORION_EXEC_ID"));
+        let _ = live_proc.kill();
+        let _ = live_proc.wait();
+
+        // (iv-a) Residual `<cwd>/buck-out/<iso>` -> MUST refuse!
+        let leftover_buck = work_dir.join("buck-out/iso-spawn-01");
+        fs::create_dir_all(&leftover_buck).expect("mkdir leftover buck-out");
+        assert!(verify_clean_and_clear_degraded(&state_root).is_err());
+        fs::remove_dir_all(&leftover_buck).expect("rm leftover buck-out");
+
+        // (iv-b) EIO probing `<cwd>/buck-out/<iso>` -> MUST fail-closed refuse!
+        let eio_err = verify_clean_and_clear_degraded_locked_impl(
+            &state_root,
+            Some(&work_dir.join("buck-out")),
+        )
+        .expect_err("EIO probing buck-out must fail closed");
+        assert!(eio_err.to_string().contains("EIO"));
+
+        // All 4 factors satisfied -> offline `verify_clean_and_clear_degraded` SUCCEEDS and
+        // removes both `.inflight_execs/spawn-crash-01.json` and `.agent_degraded.json`!
+        verify_clean_and_clear_degraded(&state_root).expect("4-factor spawning proof passes");
+        assert!(!spawning_path.exists());
+        assert!(!degraded_path.exists());
+    }
+
+    #[tokio::test]
+    async fn overlapping_reconcile_mid_drain_degrade_and_persistent_outcome_guard() {
+        // Part A: Overlapping reconciles serialize via `reconcile_queue_mutex` and keep
+        // `reconcile_outcomes` strictly empty upon return.
+        {
+            let tmp = TempDir::new().expect("tmp A");
+            let state_root = tmp.path().join("state");
+            let work_dir = tmp.path().join("work");
+            fs::create_dir_all(&work_dir).expect("mkdir work");
+            let stub = write_executable_script(tmp.path(), "stub_sleep.sh", "#!/bin/sh\nsleep 5\n");
+
+            let mut cfg = Buck2AgentConfig::new(state_root);
+            cfg.buck2_bin = stub;
+            cfg.cancel_sigterm_grace = Duration::from_millis(100);
+            cfg.cancel_total_timeout = Duration::from_secs(2);
+            let (agent, rec1) = start_reconciled_agent(cfg).await;
+
+            let _rx = agent
+                .start_exec(exec_req_with_session(
+                    "exec-ov-1",
+                    "iso-ov-1",
+                    work_dir,
+                    vec!["//smoke:ok"],
+                    &rec1,
+                ))
+                .await
+                .expect("start exec");
+            let dl = Instant::now() + Duration::from_secs(3);
+            while !matches!(
+                agent.exec_lifecycle("exec-ov-1").await,
+                Some(ExecLifecycle::Running { .. })
+            ) {
+                assert!(Instant::now() < dl);
+                sleep(Duration::from_millis(10)).await;
+            }
+
+            let a1 = Arc::clone(&agent);
+            let a2 = Arc::clone(&agent);
+            let f1 = tokio::spawn(async move {
+                a1.reconcile(ReconcileRequest {
+                    worker_boot_seq: 1,
+                    session_id: "test-session-1".to_owned(),
+                    reconcile_seq: 2,
+                })
+                .await
+            });
+            sleep(Duration::from_millis(20)).await;
+            let f2 = tokio::spawn(async move {
+                a2.reconcile(ReconcileRequest {
+                    worker_boot_seq: 1,
+                    session_id: "test-session-1".to_owned(),
+                    reconcile_seq: 3,
+                })
+                .await
+            });
+
+            let r1 = f1.await.expect("join 1").expect("reconcile 2 clean");
+            let r2 = f2.await.expect("join 2").expect("reconcile 3 clean");
+            assert_eq!(r1.status, "clean");
+            assert_eq!(r2.status, "clean");
+            assert!(r2.agent_epoch > r1.agent_epoch);
+            assert_eq!(agent.reconcile_outcomes_len().await, 0);
+        }
+
+        // Part B: Mid-drain degrade (active exec fails cleanup during reconcile drain) MUST refuse
+        // `200 clean`, persist `.agent_degraded.json`, return `500 DEGRADED_PRESERVED`, and leave
+        // `reconcile_outcomes` empty (`0`).
+        {
+            let tmp = TempDir::new().expect("tmp B");
+            let state_root = tmp.path().join("state");
+            let work_dir = tmp.path().join("work");
+            fs::create_dir_all(&work_dir).expect("mkdir work");
+            let stub = write_executable_script(
+                tmp.path(),
+                "stub_mid_deg.sh",
+                r#"#!/bin/sh
+mkdir -p "buck-out/$ORION_ATTEMPT_ISO"
+echo "x" > "buck-out/$ORION_ATTEMPT_ISO/f"
+sleep 5
+"#,
+            );
+            let mut cfg = Buck2AgentConfig::new(state_root.clone());
+            cfg.buck2_bin = stub;
+            cfg.cancel_sigterm_grace = Duration::from_millis(100);
+            cfg.cancel_total_timeout = Duration::from_secs(2);
+            cfg.test_hooks = Some(Arc::new(Buck2AgentTestHooks {
+                fail_buck_out_cleanup: true,
+                ..Default::default()
+            }));
+            let (agent, rec1) = start_reconciled_agent(cfg).await;
+
+            let _rx = agent
+                .start_exec(exec_req_with_session(
+                    "exec-mid-deg",
+                    "iso-mid-deg",
+                    work_dir,
+                    vec!["//smoke:ok"],
+                    &rec1,
+                ))
+                .await
+                .expect("start exec");
+            let dl = Instant::now() + Duration::from_secs(3);
+            while !matches!(
+                agent.exec_lifecycle("exec-mid-deg").await,
+                Some(ExecLifecycle::Running { .. })
+            ) {
+                assert!(Instant::now() < dl);
+                sleep(Duration::from_millis(10)).await;
+            }
+
+            let err = agent
+                .reconcile(ReconcileRequest {
+                    worker_boot_seq: 2,
+                    session_id: "sess-2".to_owned(),
+                    reconcile_seq: 1,
+                })
+                .await
+                .expect_err("mid-drain cleanup failure must refuse 200 clean");
+            assert_eq!(err.0, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(err.1.code, "DEGRADED_PRESERVED");
+            assert!(state_root.join(AGENT_DEGRADED_FILE).exists());
+            assert_eq!(agent.reconcile_outcomes_len().await, 0);
+        }
+
+        // Part C: Timeout revocation & late-settlement double-zero guard — reconcile times out,
+        // revokes `tracked_by_reconcile_gen = None`, empties `reconcile_outcomes`, clears
+        // `active_reconcile`, and the late settlement writes ZERO entries into `reconcile_outcomes`!
+        {
+            let tmp = TempDir::new().expect("tmp C");
+            let state_root = tmp.path().join("state");
+            let work_dir = tmp.path().join("work");
+            fs::create_dir_all(&work_dir).expect("mkdir work");
+            let stub = write_executable_script(tmp.path(), "stub_late.sh", "#!/bin/sh\nsleep 5\n");
+
+            let mut cfg = Buck2AgentConfig::new(state_root.clone());
+            cfg.buck2_bin = stub;
+            cfg.cancel_sigterm_grace = Duration::from_millis(50);
+            cfg.cancel_total_timeout = Duration::from_secs(2);
+            cfg.reconcile_drain_timeout = Duration::from_millis(120);
+            cfg.test_hooks = Some(Arc::new(Buck2AgentTestHooks {
+                pre_settle_delay: StdMutex::new(Some(Duration::from_millis(320))),
+                ..Default::default()
+            }));
+            let (agent, rec1) = start_reconciled_agent(cfg).await;
+
+            let _rx = agent
+                .start_exec(exec_req_with_session(
+                    "exec-late-1",
+                    "iso-late-1",
+                    work_dir,
+                    vec!["//smoke:ok"],
+                    &rec1,
+                ))
+                .await
+                .expect("start exec");
+            let dl = Instant::now() + Duration::from_secs(3);
+            while !matches!(
+                agent.exec_lifecycle("exec-late-1").await,
+                Some(ExecLifecycle::Running { .. })
+            ) {
+                assert!(Instant::now() < dl);
+                sleep(Duration::from_millis(10)).await;
+            }
+
+            let err = agent
+                .reconcile(ReconcileRequest {
+                    worker_boot_seq: 2,
+                    session_id: "sess-late".to_owned(),
+                    reconcile_seq: 1,
+                })
+                .await
+                .expect_err("drain timeout must fail closed");
+            assert_eq!(err.0, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(err.1.code, "DEGRADED_PRESERVED");
+            assert!(state_root.join(AGENT_DEGRADED_FILE).exists());
+            assert_eq!(agent.reconcile_outcomes_len().await, 0);
+
+            // Wait past `pre_settle_delay` so the slow exec settles LATE, then assert
+            // `reconcile_outcomes` is STILL strictly `0` (revoked gen wrote nothing!).
+            sleep(Duration::from_millis(450)).await;
+            assert_eq!(
+                agent.reconcile_outcomes_len().await,
+                0,
+                "late settlement after reconcile timeout MUST NOT pollute reconcile_outcomes"
+            );
+            assert!(agent.exec_lifecycle("exec-late-1").await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn confirm_pgid_stopped_reaps_delayed_descendant_after_leader_exits() {
+        let tmp = TempDir::new().expect("tmp");
+        let state_root = tmp.path().join("state");
+        let work_dir = tmp.path().join("work");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+
+        // Leader spawns a grandchild that traps/ignores SIGTERM and sleeps 30s, then leader exits
+        // immediately! `confirm_pgid_stopped` must escalate to SIGKILL, reap the grandchild, and
+        // confirm `kill(-pgid, 0) == ESRCH`.
+        let stub = write_executable_script(
+            tmp.path(),
+            "stub_trap_term.sh",
+            r#"#!/bin/sh
+(trap '' TERM; sleep 30) &
+echo "SPAWNED_GRANDCHILD"
+exit 0
+"#,
+        );
+        let mut cfg = Buck2AgentConfig::new(state_root.clone());
+        cfg.buck2_bin = stub;
+        cfg.cancel_sigterm_grace = Duration::from_millis(150);
+        cfg.cancel_total_timeout = Duration::from_secs(3);
+        // Set long post_exit timeout so we trigger `/cancel` while grandchild is still alive!
+        cfg.post_exit_pgid_timeout = Duration::from_secs(10);
+        let (agent, rec) = start_reconciled_agent(cfg).await;
+        let router = agent.clone().router();
+
+        let _rx = agent
+            .start_exec(exec_req_with_session(
+                "exec-grandchild-1",
+                "iso-grandchild-1",
+                work_dir.clone(),
+                vec!["//smoke:ok"],
+                &rec,
+            ))
+            .await
+            .expect("start");
+        let dl = Instant::now() + Duration::from_secs(3);
+        let pgid = loop {
+            if let Some(ExecLifecycle::Running { pgid }) =
+                agent.exec_lifecycle("exec-grandchild-1").await
+            {
+                break pgid;
+            }
+            assert!(Instant::now() < dl);
+            sleep(Duration::from_millis(10)).await;
+        };
+        // Give leader time to spawn grandchild and exit while grandchild ignores SIGTERM.
+        sleep(Duration::from_millis(150)).await;
+        unsafe {
+            assert_eq!(
+                libc::kill(-pgid, 0),
+                0,
+                "grandchild in -pgid must still be alive before /cancel"
+            );
+        }
+
+        let (c_status, c_raw) = http_cancel(&router, "exec-grandchild-1").await;
+        assert_eq!(c_status, StatusCode::OK, "cancel body={c_raw}");
+        unsafe {
+            assert_eq!(libc::kill(-pgid, 0), -1);
+            assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+        }
+        assert!(!state_root.join("iso-grandchild-1").exists());
+        assert!(!work_dir.join("buck-out/iso-grandchild-1").exists());
+        assert!(!inflight_exec_path(&state_root, "exec-grandchild-1").exists());
+    }
+
+    #[tokio::test]
+    async fn cancel_endpoint_stops_running_pgid_cleans_both_dirs_and_caches_outcome() {
+        // Case 1: clean cancel + cached repeat 200.
+        {
+            let tmp = TempDir::new().expect("tmp 1");
+            let state_root = tmp.path().join("state");
+            let work_dir = tmp.path().join("work");
+            fs::create_dir_all(&work_dir).expect("mkdir work");
+            let stub = write_executable_script(
+                tmp.path(),
+                "stub_c1.sh",
+                r#"#!/bin/sh
+mkdir -p "buck-out/$ORION_ATTEMPT_ISO"
+echo "a" > "buck-out/$ORION_ATTEMPT_ISO/a"
+echo "h" > "$HOME/h"
+sleep 30
+"#,
+            );
+            let mut cfg = Buck2AgentConfig::new(state_root.clone());
+            cfg.buck2_bin = stub;
+            cfg.cancel_sigterm_grace = Duration::from_millis(100);
+            cfg.cancel_total_timeout = Duration::from_secs(2);
+            let (agent, rec) = start_reconciled_agent(cfg).await;
+            let router = agent.clone().router();
+
+            let _rx = agent
+                .start_exec(exec_req_with_session(
+                    "exec-cancel-ok",
+                    "iso-cancel-ok",
+                    work_dir.clone(),
+                    vec!["//smoke:ok"],
+                    &rec,
+                ))
+                .await
+                .expect("start");
+            let dl = Instant::now() + Duration::from_secs(3);
+            while !work_dir.join("buck-out/iso-cancel-ok/a").exists() {
+                assert!(Instant::now() < dl);
+                sleep(Duration::from_millis(10)).await;
+            }
+
+            let (s1, raw1) = http_cancel(&router, "exec-cancel-ok").await;
+            assert_eq!(s1, StatusCode::OK, "body={raw1}");
+            assert!(!work_dir.join("buck-out/iso-cancel-ok").exists());
+            assert!(!state_root.join("iso-cancel-ok").exists());
+            assert!(!inflight_exec_path(&state_root, "exec-cancel-ok").exists());
+
+            // Repeat cancel query returns cached 200 outcome!
+            let (s2, raw2) = http_cancel(&router, "exec-cancel-ok").await;
+            assert_eq!(s2, StatusCode::OK, "cached repeat body={raw2}");
+        }
+
+        // Case 2: cleanup failure during cancel -> 500 + `.agent_degraded.json` + cached 500.
+        {
+            let tmp = TempDir::new().expect("tmp 2");
+            let state_root = tmp.path().join("state");
+            let work_dir = tmp.path().join("work");
+            fs::create_dir_all(&work_dir).expect("mkdir work");
+            let stub = write_executable_script(tmp.path(), "stub_c2.sh", "#!/bin/sh\nsleep 30\n");
+
+            let mut cfg = Buck2AgentConfig::new(state_root.clone());
+            cfg.buck2_bin = stub;
+            cfg.cancel_sigterm_grace = Duration::from_millis(100);
+            cfg.cancel_total_timeout = Duration::from_secs(2);
+            cfg.test_hooks = Some(Arc::new(Buck2AgentTestHooks {
+                fail_state_home_cleanup: true,
+                ..Default::default()
+            }));
+            let (agent, rec) = start_reconciled_agent(cfg).await;
+            let router = agent.clone().router();
+
+            let _rx = agent
+                .start_exec(exec_req_with_session(
+                    "exec-cancel-deg",
+                    "iso-cancel-deg",
+                    work_dir,
+                    vec!["//smoke:ok"],
+                    &rec,
+                ))
+                .await
+                .expect("start");
+            let dl = Instant::now() + Duration::from_secs(3);
+            while !matches!(
+                agent.exec_lifecycle("exec-cancel-deg").await,
+                Some(ExecLifecycle::Running { .. })
+            ) {
+                assert!(Instant::now() < dl);
+                sleep(Duration::from_millis(10)).await;
+            }
+
+            let (s1, raw1) = http_cancel(&router, "exec-cancel-deg").await;
+            assert_eq!(s1, StatusCode::INTERNAL_SERVER_ERROR, "body={raw1}");
+            assert!(state_root.join(AGENT_DEGRADED_FILE).exists());
+            let (s2, _) = http_cancel(&router, "exec-cancel-deg").await;
+            assert_eq!(s2, StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    async fn run_h1_endpoint_scenario(use_reconcile: bool) {
+        let tmp = TempDir::new().expect("tmp H1");
+        let state_root = tmp.path().join("state");
+        let work_dir = tmp.path().join("work");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+        let stub = write_executable_script(tmp.path(), "stub_h1.sh", "#!/bin/sh\nexit 0\n");
+
+        let (mn_r, mn_w) = create_cloexec_pipe().expect("m notify");
+        let (mr_r, mr_w) = create_cloexec_pipe().expect("m release");
+
+        let mut cfg = Buck2AgentConfig::new(state_root.clone());
+        cfg.buck2_bin = stub;
+        cfg.handshake_timeout = Duration::from_secs(10);
+        cfg.test_hooks = Some(Arc::new(Buck2AgentTestHooks {
+            m_pre_exit_gate: StdMutex::new(Some((mn_w, mr_r))),
+            ..Default::default()
+        }));
+        let (agent, rec) = start_reconciled_agent(cfg).await;
+        let router = agent.clone().router();
+
+        let _rx = agent
+            .start_exec(exec_req_with_session(
+                "exec-h1",
+                "iso-h1",
+                work_dir,
+                vec!["//smoke:ok"],
+                &rec,
+            ))
+            .await
+            .expect("start");
+
+        // Receive `(m_pid, child_pid)` while M is blocked at `test_m_pre_exit_gate`.
+        let mn_raw = mn_r.as_raw_fd();
+        let m_buf = tokio::task::spawn_blocking(move || {
+            let mut b = [0u8; 8];
+            read_exact_raw(mn_raw, &mut b).then_some(b)
+        })
+        .await
+        .expect("join m")
+        .expect("read m_gate");
+        let m_pid = i32::from_le_bytes([m_buf[0], m_buf[1], m_buf[2], m_buf[3]]);
+        let child_pid = i32::from_le_bytes([m_buf[4], m_buf[5], m_buf[6], m_buf[7]]);
+        assert_eq!(
+            agent.exec_lifecycle("exec-h1").await,
+            Some(ExecLifecycle::ReservedSpawning)
+        );
+
+        // SIGSTOP BOTH `M` and `child` and confirm `/proc` shows `'T'` for BOTH!
+        unsafe {
+            assert_eq!(libc::kill(m_pid, libc::SIGSTOP), 0);
+            assert_eq!(libc::kill(child_pid, libc::SIGSTOP), 0);
+        }
+        let m_st = wait_for_proc_state(m_pid, 'T', Duration::from_secs(2)).await;
+        let c_st = wait_for_proc_state(child_pid, 'T', Duration::from_secs(2)).await;
+        assert_eq!(m_st.state, 'T');
+        assert_eq!(c_st.state, 'T');
+
+        // Trigger the real HTTP endpoint (`/cancel` or `/v1/reconcile`).
+        let (status, body) = if use_reconcile {
+            http_reconcile(
+                &router,
+                &ReconcileRequest {
+                    worker_boot_seq: 2,
+                    session_id: "sess-h1".to_owned(),
+                    reconcile_seq: 1,
+                },
+            )
+            .await
+        } else {
+            http_cancel(&router, "exec-h1").await
+        };
+        assert_eq!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "H1 endpoint must refuse 200 clean and degrade, body={body}"
+        );
+        assert!(state_root.join(AGENT_DEGRADED_FILE).exists());
+        assert!(state_root.join("iso-h1").exists());
+        assert!(inflight_exec_path(&state_root, "exec-h1").exists());
+        assert_eq!(agent.reconcile_outcomes_len().await, 0);
+
+        // Clean up SIGSTOPped M and child.
+        drop(mr_w);
+        drop(mn_r);
+        unsafe {
+            let _ = libc::kill(child_pid, libc::SIGKILL);
+            let _ = libc::kill(child_pid, libc::SIGCONT);
+            let _ = libc::kill(m_pid, libc::SIGKILL);
+            let _ = libc::kill(m_pid, libc::SIGCONT);
+        }
+    }
+
+    #[tokio::test]
+    async fn cancel_endpoint_h1_reserved_spawning_sigstop_degrades_and_refuses_200() {
+        run_h1_endpoint_scenario(false).await;
+    }
+
+    #[tokio::test]
+    async fn reconcile_endpoint_h1_reserved_spawning_sigstop_degrades_and_refuses_200() {
+        run_h1_endpoint_scenario(true).await;
+    }
+
+    async fn run_h2_endpoint_scenario(use_reconcile: bool) {
+        let tmp = TempDir::new().expect("tmp H2");
+        let state_root = tmp.path().join("state");
+        let work_dir = tmp.path().join("work");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+        let stub = write_executable_script(tmp.path(), "stub_h2.sh", "#!/bin/sh\nexit 0\n");
+
+        let (mn_r, mn_w) = create_cloexec_pipe().expect("m notify");
+        let (mr_r, mr_w) = create_cloexec_pipe().expect("m release");
+        let (pn_r, pn_w) = create_cloexec_pipe().expect("pgid notify");
+        let (pr_r, pr_w) = create_cloexec_pipe().expect("pgid release");
+
+        let mut cfg = Buck2AgentConfig::new(state_root.clone());
+        cfg.buck2_bin = stub;
+        cfg.handshake_timeout = Duration::from_secs(10);
+        cfg.test_hooks = Some(Arc::new(Buck2AgentTestHooks {
+            m_pre_exit_gate: StdMutex::new(Some((mn_w, mr_r))),
+            pre_setpgid_gate: StdMutex::new(Some((pn_w, pr_r))),
+            ..Default::default()
+        }));
+        let (agent, rec) = start_reconciled_agent(cfg).await;
+        let router = agent.clone().router();
+
+        let _rx = agent
+            .start_exec(exec_req_with_session(
+                "exec-h2",
+                "iso-h2",
+                work_dir,
+                vec!["//smoke:ok"],
+                &rec,
+            ))
+            .await
+            .expect("start");
+
+        let mn_raw = mn_r.as_raw_fd();
+        let m_buf = tokio::task::spawn_blocking(move || {
+            let mut b = [0u8; 8];
+            read_exact_raw(mn_raw, &mut b).then_some(b)
+        })
+        .await
+        .expect("join m")
+        .expect("read m_gate");
+        let child_pid = i32::from_le_bytes([m_buf[4], m_buf[5], m_buf[6], m_buf[7]]);
+
+        // Confirm child hit `'B'` BEFORE `setpgid(0, 0)` and `'P'`.
+        let pn_raw = pn_r.as_raw_fd();
+        let b = tokio::task::spawn_blocking(move || {
+            wait_read_one_byte_blocking(pn_raw, Duration::from_secs(3))
+        })
+        .await
+        .expect("join pn")
+        .expect("read 'B'");
+        assert_eq!(b, Some(b'B'));
+        let st_before = read_proc_stat(child_pid).expect("child stat before");
+        assert_ne!(st_before.pgrp, child_pid);
+
+        // Release M with `'R'` -> wait for `HandshakePending { child_pid }`.
+        write_all_raw(mr_w.as_raw_fd(), b"R").expect("release M");
+        drop(mr_w);
+        drop(mn_r);
+        let dl = Instant::now() + Duration::from_secs(3);
+        while agent.exec_lifecycle("exec-h2").await
+            != Some(ExecLifecycle::HandshakePending { child_pid })
+        {
+            assert!(Instant::now() < dl, "never entered HandshakePending");
+            sleep(Duration::from_millis(5)).await;
+        }
+
+        // SIGSTOP child and confirm `'T'` in `/proc` (still `pgrp != child_pid`, no `'P'`).
+        unsafe {
+            assert_eq!(libc::kill(child_pid, libc::SIGSTOP), 0);
+        }
+        let stopped = wait_for_proc_state(child_pid, 'T', Duration::from_secs(2)).await;
+        assert_eq!(stopped.state, 'T');
+        assert_ne!(stopped.pgrp, child_pid);
+
+        // Trigger the real HTTP endpoint (`/cancel` or `/v1/reconcile`).
+        let (status, body) = if use_reconcile {
+            http_reconcile(
+                &router,
+                &ReconcileRequest {
+                    worker_boot_seq: 2,
+                    session_id: "sess-h2".to_owned(),
+                    reconcile_seq: 1,
+                },
+            )
+            .await
+        } else {
+            http_cancel(&router, "exec-h2").await
+        };
+        assert_eq!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "H2 endpoint must refuse 200 clean and degrade, body={body}"
+        );
+        assert!(state_root.join(AGENT_DEGRADED_FILE).exists());
+        assert!(state_root.join("iso-h2").exists());
+        assert!(inflight_exec_path(&state_root, "exec-h2").exists());
+        assert_eq!(agent.reconcile_outcomes_len().await, 0);
+
+        // Clean up SIGSTOPped child.
+        drop(pr_w);
+        drop(pn_r);
+        unsafe {
+            let _ = libc::kill(child_pid, libc::SIGKILL);
+            let _ = libc::kill(child_pid, libc::SIGCONT);
+            let mut st = 0;
+            let _ = libc::waitpid(child_pid, &mut st, 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn cancel_endpoint_h2_handshake_pending_sigstop_degrades_and_refuses_200() {
+        run_h2_endpoint_scenario(false).await;
+    }
+
+    #[tokio::test]
+    async fn reconcile_endpoint_h2_handshake_pending_sigstop_degrades_and_refuses_200() {
+        run_h2_endpoint_scenario(true).await;
+    }
+
+    #[tokio::test]
+    async fn reconcile_monotonic_ownership_fence_rejects_stale_conflict_replay_and_stale_exec() {
+        let tmp = TempDir::new().expect("tmp");
+        let state_root = tmp.path().join("state");
+        let work_dir = tmp.path().join("work");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+        let stub = write_executable_script(
+            tmp.path(),
+            "stub_fence.sh",
+            "#!/bin/sh\nsleep 0.35\nexit 0\n",
+        );
+
+        let mut cfg = Buck2AgentConfig::new(state_root.clone());
+        cfg.buck2_bin = stub.clone();
+        let agent = Buck2Agent::start(cfg).expect("start");
+        let router = agent.clone().router();
+
+        // /v1/exec before any reconcile -> 409 STALE_WORKER_SESSION.
+        let (s_unrec, _, raw_unrec) = http_exec_ndjson(
+            &router,
+            &AgentExecRequest {
+                exec_id: "exec-unrec".to_owned(),
+                attempt_iso: "iso-unrec".to_owned(),
+                cwd: work_dir.clone(),
+                targets: vec!["//smoke:ok".to_owned()],
+                session_id: Some("sess-a".to_owned()),
+                agent_epoch: Some(1),
+            },
+        )
+        .await;
+        assert_eq!(s_unrec, StatusCode::CONFLICT);
+        assert!(
+            raw_unrec.contains("STALE_WORKER_SESSION"),
+            "raw={raw_unrec}"
+        );
+
+        // Establish owner `(boot_seq=2, session="sess-b", reconcile_seq=2)`.
+        let (s_ok, raw_ok) = http_reconcile(
+            &router,
+            &ReconcileRequest {
+                worker_boot_seq: 2,
+                session_id: "sess-b".to_owned(),
+                reconcile_seq: 2,
+            },
+        )
+        .await;
+        assert_eq!(s_ok, StatusCode::OK, "raw={raw_ok}");
+        let owner: ReconcileResponse = serde_json::from_str(&raw_ok).expect("parse owner");
+        assert_eq!(owner.agent_epoch, 1);
+
+        // Start a REAL build under the active generation (`sess-b`, epoch 1).
+        let rx = agent
+            .start_exec(exec_req_with_session(
+                "exec-live-gen",
+                "iso-live-gen",
+                work_dir.clone(),
+                vec!["//smoke:ok"],
+                &owner,
+            ))
+            .await
+            .expect("start live build");
+
+        // WHILE the build is actively running, ALL stale/conflicting/replayed reconciles MUST
+        // return 409 AND NOT disturb the running build!
+        let (s_stale, raw_stale) = http_reconcile(
+            &router,
+            &ReconcileRequest {
+                worker_boot_seq: 1,
+                session_id: "sess-old".to_owned(),
+                reconcile_seq: 99,
+            },
+        )
+        .await;
+        assert_eq!(s_stale, StatusCode::CONFLICT);
+        assert!(
+            raw_stale.contains("STALE_RECONCILE_EPOCH"),
+            "raw={raw_stale}"
+        );
+
+        let (s_conf, raw_conf) = http_reconcile(
+            &router,
+            &ReconcileRequest {
+                worker_boot_seq: 2,
+                session_id: "sess-other".to_owned(),
+                reconcile_seq: 3,
+            },
+        )
+        .await;
+        assert_eq!(s_conf, StatusCode::CONFLICT);
+        assert!(
+            raw_conf.contains("CONFLICT_WORKER_SESSION"),
+            "raw={raw_conf}"
+        );
+
+        let (s_rep, raw_rep) = http_reconcile(
+            &router,
+            &ReconcileRequest {
+                worker_boot_seq: 2,
+                session_id: "sess-b".to_owned(),
+                reconcile_seq: 2,
+            },
+        )
+        .await;
+        assert_eq!(s_rep, StatusCode::CONFLICT);
+        assert!(raw_rep.contains("REPLAYED_RECONCILE"), "raw={raw_rep}");
+
+        // `/v1/exec` with stale session or stale epoch -> 409 STALE_WORKER_SESSION.
+        let (s_bad_sess, _, raw_bad_sess) = http_exec_ndjson(
+            &router,
+            &AgentExecRequest {
+                exec_id: "exec-bad-sess".to_owned(),
+                attempt_iso: "iso-bad-sess".to_owned(),
+                cwd: work_dir,
+                targets: vec!["//smoke:ok".to_owned()],
+                session_id: Some("sess-old".to_owned()),
+                agent_epoch: Some(owner.agent_epoch),
+            },
+        )
+        .await;
+        assert_eq!(s_bad_sess, StatusCode::CONFLICT);
+        assert!(
+            raw_bad_sess.contains("STALE_WORKER_SESSION"),
+            "raw={raw_bad_sess}"
+        );
+
+        // Confirm the active build completed completely undisturbed!
+        let events = collect_events(rx).await;
+        assert!(matches!(
+            events.last(),
+            Some(AgentExecEvent::Exit {
+                success: true,
+                exit_code: Some(0),
+                cleanup_ok: true,
+                cleanup_error: None
+            })
+        ));
+
+        // Restart agent -> `.reconcile_owner.json` persists so stale boot_seq=1 STILL gets 409!
+        drop(router);
+        drop_agent_cleanly(agent).await;
+        let mut restart_cfg = Buck2AgentConfig::new(state_root);
+        restart_cfg.buck2_bin = stub;
+        let restarted = Buck2Agent::start(restart_cfg).expect("restart");
+        let r_router = restarted.router();
+        let (s_after_restart, raw_after_restart) = http_reconcile(
+            &r_router,
+            &ReconcileRequest {
+                worker_boot_seq: 1,
+                session_id: "sess-old".to_owned(),
+                reconcile_seq: 100,
+            },
+        )
+        .await;
+        assert_eq!(s_after_restart, StatusCode::CONFLICT);
+        assert!(
+            raw_after_restart.contains("STALE_RECONCILE_EPOCH"),
+            "raw={raw_after_restart}"
+        );
+    }
+
+    #[tokio::test]
+    async fn reconcile_multi_entry_release_before_subscribe_never_misses_wakeup() {
+        let tmp = TempDir::new().expect("tmp");
+        let state_root = tmp.path().join("state");
+        let work_dir = tmp.path().join("work");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+        // Mix of fast-exiting and sleeping builds to exercise release-before-subscribe & multi-entry drain.
+        let stub = write_executable_script(
+            tmp.path(),
+            "stub_multi.sh",
+            r#"#!/bin/sh
+mkdir -p "buck-out/$ORION_ATTEMPT_ISO"
+echo "ok" > "buck-out/$ORION_ATTEMPT_ISO/f"
+case "$ORION_EXEC_ID" in
+  *fast*) sleep 0.05 ;;
+  *) sleep 5 ;;
+esac
+exit 0
+"#,
+        );
+        let mut cfg = Buck2AgentConfig::new(state_root.clone());
+        cfg.buck2_bin = stub;
+        cfg.cancel_sigterm_grace = Duration::from_millis(100);
+        cfg.cancel_total_timeout = Duration::from_secs(3);
+        let (agent, rec) = start_reconciled_agent(cfg).await;
+
+        let mut rxs = Vec::new();
+        for (id, iso) in [
+            ("exec-fast-1", "iso-fast-1"),
+            ("exec-fast-2", "iso-fast-2"),
+            ("exec-slow-3", "iso-slow-3"),
+            ("exec-slow-4", "iso-slow-4"),
+        ] {
+            let rx = agent
+                .start_exec(exec_req_with_session(
+                    id,
+                    iso,
+                    work_dir.clone(),
+                    vec!["//smoke:ok"],
+                    &rec,
+                ))
+                .await
+                .expect("start multi");
+            rxs.push(rx);
+        }
+        // Let slow entries reach Running while fast entries race right around completion.
+        sleep(Duration::from_millis(45)).await;
+
+        let rec2 = agent
+            .reconcile(ReconcileRequest {
+                worker_boot_seq: 2,
+                session_id: "sess-multi-2".to_owned(),
+                reconcile_seq: 1,
+            })
+            .await
+            .expect("multi-entry reconcile must drain cleanly without missed wakeups");
+        assert_eq!(rec2.status, "clean");
+        assert_eq!(agent.reconcile_outcomes_len().await, 0);
+        for iso in ["iso-fast-1", "iso-fast-2", "iso-slow-3", "iso-slow-4"] {
+            assert!(!work_dir.join("buck-out").join(iso).exists());
+            assert!(!state_root.join(iso).exists());
+        }
+        drop(rxs);
+    }
+
+    #[tokio::test]
+    async fn reconcile_outcomes_bounded_zero_growth_under_500_plus_executions_and_reconciles() {
+        let tmp = TempDir::new().expect("tmp");
+        let state_root = tmp.path().join("state");
+        let agent = Buck2Agent::start(Buck2AgentConfig::new(state_root)).expect("start");
+
+        // Run 520 monotonic reconciles + 520 non-reconciled settlement records verifying strict
+        // zero growth of `reconcile_outcomes` and strict cap of `recent_exec_outcomes`.
+        for i in 1..=520u64 {
+            let rec = agent
+                .reconcile(ReconcileRequest {
+                    worker_boot_seq: 1,
+                    session_id: "sess-stress".to_owned(),
+                    reconcile_seq: i,
+                })
+                .await
+                .expect("stress reconcile");
+            assert_eq!(rec.status, "clean");
+            assert_eq!(rec.agent_epoch, i);
+            assert_eq!(
+                agent.reconcile_outcomes_len().await,
+                0,
+                "reconcile_outcomes must stay strictly 0 at iteration {i}"
+            );
+
+            // Simulate non-reconciled execution settlement (tracked_by_reconcile_gen == None).
+            agent
+                .settle_exec(
+                    &format!("stress-exec-{i}"),
+                    ExecTerminalOutcome::Clean,
+                    None,
+                )
+                .await;
+            assert_eq!(agent.reconcile_outcomes_len().await, 0);
+            assert!(
+                agent.recent_exec_outcomes_len().await <= MAX_RECENT_EXEC_OUTCOMES,
+                "recent_exec_outcomes exceeded bound"
+            );
+        }
+        assert_eq!(
+            agent.recent_exec_outcomes_len().await,
+            MAX_RECENT_EXEC_OUTCOMES
+        );
+    }
+
+    #[tokio::test]
+    async fn clear_degraded_endpoint_rejects_409_while_active_exec_in_reserved_or_running() {
+        let tmp = TempDir::new().expect("tmp");
+        let state_root = tmp.path().join("state");
+        let work_dir = tmp.path().join("work");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+        let stub = write_executable_script(tmp.path(), "stub_busy.sh", "#!/bin/sh\nsleep 5\n");
+
+        // Subcase 1: Execution paused in `ReservedSpawning` -> 409 AGENT_BUSY_ACTIVE_EXECS.
+        let (mn_r, mn_w) = create_cloexec_pipe().expect("m notify");
+        let (mr_r, mr_w) = create_cloexec_pipe().expect("m release");
+        let mut cfg = Buck2AgentConfig::new(state_root.clone());
+        cfg.buck2_bin = stub;
+        cfg.cancel_sigterm_grace = Duration::from_millis(100);
+        cfg.cancel_total_timeout = Duration::from_secs(2);
+        cfg.test_hooks = Some(Arc::new(Buck2AgentTestHooks {
+            m_pre_exit_gate: StdMutex::new(Some((mn_w, mr_r))),
+            ..Default::default()
+        }));
+        let (agent, rec) = start_reconciled_agent(cfg).await;
+        let router = agent.clone().router();
+
+        let _rx = agent
+            .start_exec(exec_req_with_session(
+                "exec-busy-1",
+                "iso-busy-1",
+                work_dir,
+                vec!["//smoke:ok"],
+                &rec,
+            ))
+            .await
+            .expect("start");
+        let mn_raw = mn_r.as_raw_fd();
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut b = [0u8; 8];
+            read_exact_raw(mn_raw, &mut b)
+        })
+        .await
+        .expect("join m");
+        assert_eq!(
+            agent.exec_lifecycle("exec-busy-1").await,
+            Some(ExecLifecycle::ReservedSpawning)
+        );
+        let (s_res, raw_res) = http_clear_degraded(&router).await;
+        assert_eq!(s_res, StatusCode::CONFLICT, "body={raw_res}");
+        assert!(raw_res.contains("AGENT_BUSY_ACTIVE_EXECS"), "raw={raw_res}");
+
+        // Release M -> transitions to `Running` -> STILL 409 AGENT_BUSY_ACTIVE_EXECS!
+        write_all_raw(mr_w.as_raw_fd(), b"R").expect("release M");
+        drop(mr_w);
+        drop(mn_r);
+        let dl = Instant::now() + Duration::from_secs(3);
+        while !matches!(
+            agent.exec_lifecycle("exec-busy-1").await,
+            Some(ExecLifecycle::Running { .. })
+        ) {
+            assert!(Instant::now() < dl);
+            sleep(Duration::from_millis(10)).await;
+        }
+        let (s_run, raw_run) = http_clear_degraded(&router).await;
+        assert_eq!(s_run, StatusCode::CONFLICT, "body={raw_run}");
+        assert!(raw_run.contains("AGENT_BUSY_ACTIVE_EXECS"), "raw={raw_run}");
+
+        // Clean up active exec via `/cancel`.
+        let (s_can, _) = http_cancel(&router, "exec-busy-1").await;
+        assert_eq!(s_can, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn dropped_reconcile_future_mid_drain_still_completes_and_clears_active_reconcile() {
+        let tmp = TempDir::new().expect("tmp");
+        let state_root = tmp.path().join("state");
+        let work_dir = tmp.path().join("work");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+        let stub = write_executable_script(tmp.path(), "stub_drop_rec.sh", "#!/bin/sh\nsleep 5\n");
+
+        let mut cfg = Buck2AgentConfig::new(state_root);
+        cfg.buck2_bin = stub;
+        cfg.cancel_sigterm_grace = Duration::from_millis(80);
+        cfg.cancel_total_timeout = Duration::from_secs(2);
+        cfg.test_hooks = Some(Arc::new(Buck2AgentTestHooks {
+            pre_settle_delay: StdMutex::new(Some(Duration::from_millis(200))),
+            ..Default::default()
+        }));
+        let (agent, rec1) = start_reconciled_agent(cfg).await;
+
+        let _rx = agent
+            .start_exec(exec_req_with_session(
+                "exec-drop-rec",
+                "iso-drop-rec",
+                work_dir.clone(),
+                vec!["//smoke:ok"],
+                &rec1,
+            ))
+            .await
+            .expect("start exec");
+        let dl = Instant::now() + Duration::from_secs(3);
+        while !matches!(
+            agent.exec_lifecycle("exec-drop-rec").await,
+            Some(ExecLifecycle::Running { .. })
+        ) {
+            assert!(Instant::now() < dl);
+            sleep(Duration::from_millis(10)).await;
+        }
+
+        // Start a reconcile future and DROP it mid-drain (simulating HTTP client disconnect)!
+        {
+            let fut = agent.reconcile(ReconcileRequest {
+                worker_boot_seq: 1,
+                session_id: "test-session-1".to_owned(),
+                reconcile_seq: 2,
+            });
+            let _ = tokio::time::timeout(Duration::from_millis(40), fut).await;
+        }
+
+        // Wait briefly for the independent spawned reconcile task to finish draining & cleaning up.
+        let rec3 = agent
+            .reconcile(ReconcileRequest {
+                worker_boot_seq: 1,
+                session_id: "test-session-1".to_owned(),
+                reconcile_seq: 3,
+            })
+            .await
+            .expect("subsequent reconcile must succeed (agent NOT permanently busy)");
+        assert_eq!(rec3.status, "clean");
+        assert_eq!(rec3.agent_epoch, 3);
+        assert_eq!(agent.reconcile_outcomes_len().await, 0);
+
+        // New executions under rec3 must also be admitted cleanly and reach Running.
+        let rx_next = agent
+            .start_exec(exec_req_with_session(
+                "exec-after-drop-rec",
+                "iso-after-drop-rec",
+                work_dir,
+                vec!["//smoke:ok"],
+                &rec3,
+            ))
+            .await
+            .expect("new exec after dropped reconcile must be admitted");
+        let dl2 = Instant::now() + Duration::from_secs(3);
+        while !matches!(
+            agent.exec_lifecycle("exec-after-drop-rec").await,
+            Some(ExecLifecycle::Running { .. })
+        ) {
+            assert!(Instant::now() < dl2);
+            sleep(Duration::from_millis(10)).await;
+        }
+        let _ = agent
+            .cancel_exec("exec-after-drop-rec")
+            .await
+            .expect("cancel");
+        drop(rx_next);
+    }
+
+    #[tokio::test]
+    async fn cancel_timeout_degraded_cache_is_never_overwritten_by_late_clean_settlement() {
+        let tmp = TempDir::new().expect("tmp");
+        let state_root = tmp.path().join("state");
+        let work_dir = tmp.path().join("work");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+        let stub = write_executable_script(tmp.path(), "stub_cancel_to.sh", "#!/bin/sh\nsleep 5\n");
+
+        let hooks = Arc::new(Buck2AgentTestHooks {
+            pre_settle_delay: StdMutex::new(Some(Duration::from_millis(350))),
+            cancel_wait_timeout_overrides: StdMutex::new(VecDeque::from([
+                Duration::from_millis(70),
+                Duration::from_secs(2),
+            ])),
+            ..Default::default()
+        });
+        let mut cfg = Buck2AgentConfig::new(state_root.clone());
+        cfg.buck2_bin = stub;
+        cfg.cancel_sigterm_grace = Duration::from_millis(50);
+        cfg.cancel_total_timeout = Duration::from_secs(2);
+        cfg.test_hooks = Some(Arc::clone(&hooks));
+        let (agent, rec) = start_reconciled_agent(cfg).await;
+        let router = agent.clone().router();
+        let srv = TestServer::start(router.clone()).await;
+        let client = reqwest::Client::new();
+
+        let _rx = agent
+            .start_exec(exec_req_with_session(
+                "exec-cancel-to",
+                "iso-cancel-to",
+                work_dir,
+                vec!["//smoke:ok"],
+                &rec,
+            ))
+            .await
+            .expect("start exec");
+        let dl = Instant::now() + Duration::from_secs(3);
+        while !matches!(
+            agent.exec_lifecycle("exec-cancel-to").await,
+            Some(ExecLifecycle::Running { .. })
+        ) {
+            assert!(Instant::now() < dl);
+            sleep(Duration::from_millis(10)).await;
+        }
+
+        // Launch Request 1 (FIFO 70ms timeout) AND overlapping Request 2 (FIFO 2s timeout,
+        // subscribed while `exec-cancel-to` is STILL active so it waits across settlement!).
+        let url = format!("{}/v1/exec/exec-cancel-to/cancel", srv.base_url);
+        let c1 = client.clone();
+        let u1 = url.clone();
+        let req1 = tokio::spawn(async move {
+            let resp = c1.post(u1).send().await.expect("req1");
+            let s = StatusCode::from_u16(resp.status().as_u16()).expect("status");
+            let body = resp.text().await.expect("body");
+            (s, body)
+        });
+        // Wait briefly so Request 1 enters `cancel_exec` first and takes the 70ms override,
+        // while still well before the 70ms timeout so Request 2 subscribes while exec is active.
+        sleep(Duration::from_millis(15)).await;
+        let c2 = client.clone();
+        let u2 = url.clone();
+        let req2 = tokio::spawn(async move {
+            let resp = c2.post(u2).send().await.expect("req2");
+            let s = StatusCode::from_u16(resp.status().as_u16()).expect("status");
+            let body = resp.text().await.expect("body");
+            (s, body)
+        });
+
+        // Request 1 times out first -> MUST persist `.agent_degraded.json` and return 500.
+        let (s1, raw1) = req1.await.expect("join req1");
+        assert_eq!(s1, StatusCode::INTERNAL_SERVER_ERROR, "raw1={raw1}");
+        assert!(state_root.join(AGENT_DEGRADED_FILE).exists());
+
+        // Overlapping Request 2 waits until late Clean settlement completes -> MUST ALSO return
+        // `500 DEGRADED_PRESERVED` (NEVER 200!).
+        let (s2_overlap, raw2_overlap) = req2.await.expect("join req2");
+        assert_eq!(
+            s2_overlap,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "overlapping /cancel waiting across late Clean settlement MUST return 500: {raw2_overlap}"
+        );
+        assert!(
+            raw2_overlap.contains("DEGRADED_PRESERVED"),
+            "raw2_overlap={raw2_overlap}"
+        );
+        assert!(agent.exec_lifecycle("exec-cancel-to").await.is_none());
+
+        // Post-settlement repeat `/cancel` MUST STILL return `500 DEGRADED_PRESERVED`!
+        let resp3 = client.post(url).send().await.expect("req3");
+        let s3 = StatusCode::from_u16(resp3.status().as_u16()).expect("status3");
+        let raw3 = resp3.text().await.expect("body3");
+        assert_eq!(
+            s3,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "late clean settlement MUST NOT overwrite timed-out Degraded cache: raw3={raw3}"
+        );
+        assert!(raw3.contains("DEGRADED_PRESERVED"), "raw3={raw3}");
+        srv.shutdown().await;
     }
 }
