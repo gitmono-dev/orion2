@@ -2417,7 +2417,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 新增 `scripts/deploy/check-worker-deploy.sh`，實作預設 worker 部署套件驗證（Dockerfile、`compose.worker.yaml` 與設定範例）、通用 `--check-compose <file> [--env-file <file>]` 檢查模式（覆蓋 `docker compose config --quiet`、零 `docker.sock`、零 `network_mode: host`、零密鑰／私有路徑與 `127.0.0.1` 端口限制）與對應 `--self-test`。
 
@@ -2431,18 +2431,18 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (5 atomic predicates):**
 
-- [ ] 預設模式驗證 `deploy/Dockerfile.{server,worker,buck2}`、`deploy/compose.worker.yaml`（含 `rshared`/`rslave` 與已解析 `scorpiofs` context 指向真實 `Dockerfile`）及範例設定檔。
-- [ ] `--check-compose <compose_file> [--env-file <env_file>]` 執行 `docker compose config --quiet` 驗證語法與插值。
-- [ ] `--check-compose` 拒絕硬編碼密鑰、私有絕對路徑、`/var/run/docker.sock` 與 `network_mode: host`。
-- [ ] `--check-compose` 驗證全部對外發布之宿主端口僅綁定 `127.0.0.1`。
-- [ ] `--self-test` 以暫存正／負向樣本驗證預設模式與 `--check-compose` 全部拒絕條件。
+- [x] 預設模式驗證 `deploy/Dockerfile.{server,worker,buck2}`、`deploy/compose.worker.yaml`（含 `rshared`/`rslave` 與已解析 `scorpiofs` context 指向真實 `Dockerfile`）及範例設定檔。
+- [x] `--check-compose <compose_file> [--env-file <env_file>]` 執行 `docker compose config --quiet` 驗證語法與插值。
+- [x] `--check-compose` 拒絕硬編碼密鑰、私有絕對路徑、`/var/run/docker.sock` 與 `network_mode: host`。
+- [x] `--check-compose` 驗證全部對外發布之宿主端口僅綁定 `127.0.0.1`。
+- [x] `--self-test` 以暫存正／負向樣本驗證預設模式與 `--check-compose` 全部拒絕條件。
 
 **Verification:**
 
-- [ ] `bash -n scripts/deploy/check-worker-deploy.sh` 退出碼 0。
-- [ ] `bash scripts/deploy/check-worker-deploy.sh --self-test` 退出碼 0。
-- [ ] `bash scripts/deploy/check-worker-deploy.sh` 退出碼 0。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `bash -n scripts/deploy/check-worker-deploy.sh` 退出碼 0。
+- [x] `bash scripts/deploy/check-worker-deploy.sh --self-test` 退出碼 0。
+- [x] `bash scripts/deploy/check-worker-deploy.sh` 退出碼 0。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3698,6 +3698,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 12:26:30 UTC | WK-11 | 3 份 Dockerfile 詞法解析＋13 項負向偽造測試 (`OK: all 3 Dockerfiles and 13 negative fixtures validated`); `docker buildx build --check`（3/3 通過）；實機 `docker build -t orion-buck2-wk11-test -f deploy/Dockerfile.buck2 .`＋`Healthcheck.Test` 關閉埠拒通＋實機 `.agent_degraded.json` HTTP 503 (`OBS_503=1`/`PROBE_RC=22`)＋啟動健康 200 (`OK: real Docker buck2 image built and 503/200 HEALTHCHECK verified`)；真實 `scorpio --config-path deploy/worker-scorpio.toml.example config validate` (`OK`)＋額外嚴格白名單與零密鑰／私有路徑掃描；真實 `orion-worker check-env-file deploy/orion-worker.env.example`（正向通過＋未知鍵拒通）；`.gitignore` 與 `.libraignore` 一致性 (`OK: ignore parity`)；`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 交付三份多階段 `rust:1.98-slim-bookworm`→`debian:bookworm-slim` Dockerfile（`deploy/Dockerfile.server`、`deploy/Dockerfile.worker` 含 named context `libra`、`deploy/Dockerfile.buck2` 鎖定 Buck2 `2026-10-31` 靜態 `musl` 並附 SHA-256 校驗與精確 `curl -fsS --max-time 2 http://127.0.0.1:2730/health` `HEALTHCHECK`）、`deploy/worker-scorpio.toml.example`、`deploy/orion-worker.env.example` 與初始 `docs/operations/worker.md`（完整記錄三映像角色、`ORION_WORKER_*`/`ORION_ALLOW_CONTAINER_BRIDGE=1` 設定表與 `worker-scorpio.toml` 範例） |
 | 2026-11-23 12:32:00 UTC | WK-29 | `ORION_SECRET_DIR=/tmp/dummy-secrets ORION_TEST_PG_PASSWORD=dummy-pg ORION_TEST_S3_ACCESS_KEY_ID=dummy-ak ORION_TEST_S3_SECRET_ACCESS_KEY=dummy-sk docker compose -f deploy/compose.worker.yaml config --quiet` (exit 0); 控制面衛生與 `docs/operations/worker.md` 同步檢查 (`OK: compose.worker control-plane`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 交付 `deploy/compose.worker.yaml` 隔離單橋接網路（`orion-worker-net`）控制面 4 服務（`postgres`、`rustfs`、`rustfs-init` 複用 `scripts/deploy/bootstrap-storage.sh` 建立 `orion2` bucket／作用域身份／`.readiness/sentinel`、`orion-server` 啟用 `ORION_ALLOW_CONTAINER_BRIDGE=1` 與唯讀 `/run/secrets:ro` 且僅對 `127.0.0.1` 發布端口），零 `docker.sock`／`network_mode: host`／硬編碼密鑰／私有路徑，並同卡更新 `docs/operations/worker.md` |
 | 2026-11-23 12:38:30 UTC | WK-32 | 完整 8 服務 `docker compose -f deploy/compose.worker.yaml config --quiet` (exit 0); `docker compose config --format json` 驗證 `scorpiofs` build context 指向真實 `../scorpiofs/Dockerfile` 且 `orion-worker` 與 `buck2` 同路徑掛載 `orion-worker-attempts:/var/lib/orion-worker/attempts` (`OK`); 衛生與 `docs/operations/worker.md` 同步檢查 (`OK: compose.worker runner+fuse`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 補齊 `deploy/compose.worker.yaml` 四個執行端與 FUSE 服務（`mst2-fixture` 服務唯讀 `minimal_buck2`、`scorpiofs` 以 `build.context: ../../scorpiofs`／`/dev/fuse`／`SYS_ADMIN`+`DAC_READ_SEARCH`／`apparmor:unconfined`／`stop_grace_period: 45s`／`rshared` 掛載 `${SCORPIO_HOST_STORE_DIR:?}`、`buck2` 以 `rslave`＋持久卷 `orion-buck2-state`＋共享 `orion-worker-attempts`、`orion-worker` 以 `additional_contexts: { libra: ../../libra }`／`rslave`／共享 `orion-worker-attempts`／私有持久卷 `orion-worker-auth`／全部上游 `service_healthy`），並同卡更新 `docs/operations/worker.md` 詳述 `rshared`/`rslave` 宿主前提、清理職責與一鍵啟動步驟 |
+| 2026-11-23 13:06:18 UTC | WK-21 | `bash -n scripts/deploy/check-worker-deploy.sh` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --self-test` (`OK: check-worker-deploy.sh --self-test passed (29 cases + zero-temp-leak check)`); `bash scripts/deploy/check-worker-deploy.sh` (`OK: compose static check passed`, `OK: default worker deploy bundle validated`, 0.379s); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 交付可執行部署與 Compose 靜態檢查器 `scripts/deploy/check-worker-deploy.sh`：預設模式詞法驗證三份 Dockerfile（含嚴格 exec-form `HEALTHCHECK` 與 curl 選項／操作數白名單）、TOML／env 範例與 `deploy/compose.worker.yaml`（含 `scorpiofs` `rshared` 與 `buck2`/`orion-worker` `rslave` 綁定同一宿主 `source`、`/dev/fuse`、共享 `orion-worker-attempts` 與解析 `scorpiofs` context 指向真實 `Dockerfile`）；`--check-compose <file> [--env-file <file>]` 執行 `docker compose config --quiet`、`--no-interpolate --no-path-resolution --format json`（全樹由 Docker Compose 原生解析全部 flow-style／`build.args`／YAML 擴展／任意含空白與巢狀 `include:` 且保留相對路徑不展開）與 `--format json`（採單一 `EXIT` `CLEANUP_PATHS` 回收與顯式 `0700`/`0600` 暫存檔零憑證入 argv、零暫存殘留並隔離呼叫端敏感變數），拒絕硬編碼密鑰／預設密碼、URI 明文密碼、含非 ASCII 帳號之私有絕對路徑（天然排除 YAML 註解）、`docker.sock`、`network_mode: host` 與非 `127.0.0.1` 發布端口；`--self-test` 以獨立 CLI 子進程覆蓋 29 組正負向樣本＋零暫存洩漏驗證且靜態檢查耗時 `0.379s <= 5s` |
 
 ## 完成判據
 
