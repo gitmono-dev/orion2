@@ -1853,6 +1853,20 @@ impl ExecutorTaskRunner {
         self
     }
 
+    async fn emit_diagnostic_output(emitter: &LeaseBoundEmitter, message: &str, timeout: Duration) {
+        let mut text = format!("orion-worker: {message}\n");
+        if text.len() > 2048 {
+            let mut cut = 2040;
+            while cut > 0 && !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            text.truncate(cut);
+            text.push_str("...\n");
+        }
+        eprintln!("{}", text.trim_end());
+        let _ = tokio::time::timeout(timeout, emitter.emit_output(text)).await;
+    }
+
     async fn record_attempt_state(&self, attempt_id: &str, state: AttemptCleanupState) {
         self.active_attempts
             .lock()
@@ -2106,7 +2120,15 @@ impl TaskRunner for ExecutorTaskRunner {
                             .to_owned();
                         self.record_attempt_state(
                             &assignment.attempt_id,
-                            AttemptCleanupState::AlreadyDegraded { reason },
+                            AttemptCleanupState::AlreadyDegraded {
+                                reason: reason.clone(),
+                            },
+                        )
+                        .await;
+                        Self::emit_diagnostic_output(
+                            &emitter,
+                            &format!("workspace preparation degraded: {reason}"),
+                            Duration::from_millis(25),
                         )
                         .await;
                         return TaskExecutionOutcome {
@@ -2114,10 +2136,16 @@ impl TaskRunner for ExecutorTaskRunner {
                             exit_code: None,
                         };
                     }
-                    Some(Err(_)) => {
+                    Some(Err(err_msg)) => {
                         self.record_attempt_state(
                             &assignment.attempt_id,
                             AttemptCleanupState::NotPrepared,
+                        )
+                        .await;
+                        Self::emit_diagnostic_output(
+                            &emitter,
+                            &format!("workspace preparation failed: {err_msg}"),
+                            Duration::from_millis(250),
                         )
                         .await;
                         return TaskExecutionOutcome {
@@ -2126,12 +2154,18 @@ impl TaskRunner for ExecutorTaskRunner {
                         };
                     }
                     None => {
+                        let reason = "workspace preparation channel closed unexpectedly".to_owned();
                         self.record_attempt_state(
                             &assignment.attempt_id,
                             AttemptCleanupState::AlreadyDegraded {
-                                reason: "workspace preparation channel closed unexpectedly"
-                                    .to_owned(),
+                                reason: reason.clone(),
                             },
+                        )
+                        .await;
+                        Self::emit_diagnostic_output(
+                            &emitter,
+                            &format!("workspace preparation degraded: {reason}"),
+                            Duration::from_millis(25),
                         )
                         .await;
                         return TaskExecutionOutcome {
@@ -2144,10 +2178,16 @@ impl TaskRunner for ExecutorTaskRunner {
             WorkspaceBackendRunnerInner::Scorpio { provider, .. } => {
                 let iso = match derive_attempt_iso(&assignment.attempt_id) {
                     Ok(iso) => iso,
-                    Err(_) => {
+                    Err(err) => {
                         self.record_attempt_state(
                             &assignment.attempt_id,
                             AttemptCleanupState::NotPrepared,
+                        )
+                        .await;
+                        Self::emit_diagnostic_output(
+                            &emitter,
+                            &format!("invalid attempt isolation id: {err}"),
+                            Duration::from_millis(250),
                         )
                         .await;
                         return TaskExecutionOutcome {
@@ -2226,7 +2266,15 @@ impl TaskRunner for ExecutorTaskRunner {
                             .to_owned();
                         self.record_attempt_state(
                             &assignment.attempt_id,
-                            AttemptCleanupState::AlreadyDegraded { reason },
+                            AttemptCleanupState::AlreadyDegraded {
+                                reason: reason.clone(),
+                            },
+                        )
+                        .await;
+                        Self::emit_diagnostic_output(
+                            &emitter,
+                            &format!("scorpiofs workspace degraded: {reason}"),
+                            Duration::from_millis(25),
                         )
                         .await;
                         return TaskExecutionOutcome {
@@ -2234,10 +2282,16 @@ impl TaskRunner for ExecutorTaskRunner {
                             exit_code: None,
                         };
                     }
-                    Some(Err(_)) => {
+                    Some(Err(err_msg)) => {
                         self.record_attempt_state(
                             &assignment.attempt_id,
                             AttemptCleanupState::NotPrepared,
+                        )
+                        .await;
+                        Self::emit_diagnostic_output(
+                            &emitter,
+                            &format!("scorpiofs workspace preparation failed: {err_msg}"),
+                            Duration::from_millis(250),
                         )
                         .await;
                         return TaskExecutionOutcome {
@@ -2246,12 +2300,19 @@ impl TaskRunner for ExecutorTaskRunner {
                         };
                     }
                     None => {
+                        let reason =
+                            "scorpiofs create_workspace channel closed unexpectedly".to_owned();
                         self.record_attempt_state(
                             &assignment.attempt_id,
                             AttemptCleanupState::AlreadyDegraded {
-                                reason: "scorpiofs create_workspace channel closed unexpectedly"
-                                    .to_owned(),
+                                reason: reason.clone(),
                             },
+                        )
+                        .await;
+                        Self::emit_diagnostic_output(
+                            &emitter,
+                            &format!("scorpiofs workspace degraded: {reason}"),
+                            Duration::from_millis(25),
                         )
                         .await;
                         return TaskExecutionOutcome {
@@ -2351,7 +2412,7 @@ impl TaskRunner for ExecutorTaskRunner {
                 // IMMEDIATELY before touching a potentially stalled outbound forwarder or letting
                 // the coordinator attempt to send `Complete(success=false)`.
                 let reason = format!("{}: {}", err.dirty_reason_tag(), err);
-                self.preserve_and_degrade_immediately(&assignment.attempt_id, reason)
+                self.preserve_and_degrade_immediately(&assignment.attempt_id, reason.clone())
                     .await;
                 let mut forwarder = forwarder;
                 if tokio::time::timeout(Duration::from_millis(25), &mut forwarder)
@@ -2360,15 +2421,27 @@ impl TaskRunner for ExecutorTaskRunner {
                 {
                     forwarder.abort();
                 }
+                Self::emit_diagnostic_output(
+                    &emitter,
+                    &format!("execution degraded: {reason}"),
+                    Duration::from_millis(25),
+                )
+                .await;
                 TaskExecutionOutcome {
                     success: false,
                     exit_code: None,
                 }
             }
-            Err(_) => {
+            Err(err) => {
                 // `InvalidRequest` or `ConfirmedFailure`: process is confirmed stopped.
                 let _ = forwarder.await;
                 self.mark_attempt_confirmed(&assignment.attempt_id).await;
+                Self::emit_diagnostic_output(
+                    &emitter,
+                    &format!("execution failed: {err}"),
+                    Duration::from_millis(250),
+                )
+                .await;
                 TaskExecutionOutcome {
                     success: false,
                     exit_code: None,
