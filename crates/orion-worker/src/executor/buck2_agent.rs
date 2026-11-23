@@ -2227,6 +2227,31 @@ impl Buck2Agent {
                     .await;
                     return;
                 }
+                // Buck2 (`--no-buckd`) spawns detached post-build helpers such as
+                // `buck2 debug persist-event-logs` in a fresh PGID with CWD inside
+                // `<cwd>/buck-out/<iso>`. Terminate and reap any escaped process holding
+                // `request.cwd` (and any reparented `buck2` zombies) before removing
+                // `buck-out/<iso>` or unmounting the `scorpiofs` FUSE workspace.
+                if let Err(reason) = terminate_escaped_cwd_processes(
+                    &request.cwd,
+                    self.spawner.pid(),
+                    self.config.cancel_total_timeout,
+                )
+                .await
+                {
+                    self.degrade_and_emit_failure(
+                        &request.exec_id,
+                        &format!(
+                            "escaped post-build process cleanup failed for {}: {reason}",
+                            request.cwd.display()
+                        ),
+                        preserved_paths,
+                        code,
+                        &tx,
+                    )
+                    .await;
+                    return;
+                }
                 (code, false)
             }
             Ok((code, true)) => {
@@ -4262,6 +4287,10 @@ async fn terminate_escaped_cwd_processes(
 
     loop {
         // Reap any reparented zombies first (`PR_SET_CHILD_SUBREAPER`).
+        // Under `#[cfg(test)]`, avoid global `waitpid(-1)` so concurrent unit tests inside the
+        // same test binary never steal each other's child exit statuses; targeted `waitpid(pid)`
+        // below still reaps matched CWD children and detached `buck2` zombies.
+        #[cfg(not(test))]
         loop {
             let mut status = 0 as libc::c_int;
             // SAFETY: non-blocking waitpid(-1, ..., WNOHANG) reaps exited children without blocking.
@@ -4285,6 +4314,32 @@ async fn terminate_escaped_cwd_processes(
                     continue;
                 }
                 let proc_dir = entry.path();
+                let Ok(status_text) = fs::read_to_string(proc_dir.join("status")) else {
+                    continue;
+                };
+                let is_zombie = status_text.lines().any(|line| {
+                    line.strip_prefix("State:")
+                        .map(|s| s.trim_start().starts_with('Z'))
+                        .unwrap_or(false)
+                });
+                if is_zombie {
+                    let ppid_is_self = status_text.lines().any(|line| {
+                        line.strip_prefix("PPid:")
+                            .and_then(|s| s.trim().parse::<i32>().ok())
+                            == Some(self_pid)
+                    });
+                    let is_buck2_comm = status_text.lines().any(|line| {
+                        line.strip_prefix("Name:")
+                            .map(|s| s.trim() == "buck2")
+                            .unwrap_or(false)
+                    });
+                    if ppid_is_self && is_buck2_comm {
+                        let mut st = 0 as libc::c_int;
+                        // SAFETY: targeted non-blocking reap of our own detached `buck2` zombie.
+                        let _ = unsafe { libc::waitpid(pid, &mut st, libc::WNOHANG) };
+                    }
+                    continue;
+                }
                 let Ok(proc_cwd) = fs::read_link(proc_dir.join("cwd")) else {
                     continue;
                 };
@@ -4292,9 +4347,6 @@ async fn terminate_escaped_cwd_processes(
                     continue;
                 }
                 // Verify same effective UID before signalling.
-                let Ok(status_text) = fs::read_to_string(proc_dir.join("status")) else {
-                    continue;
-                };
                 let uid_matches = status_text.lines().any(|line| {
                     if let Some(rest) = line.strip_prefix("Uid:") {
                         rest.split_whitespace()
@@ -4308,21 +4360,14 @@ async fn terminate_escaped_cwd_processes(
                 if !uid_matches {
                     continue;
                 }
-                // Skip zombie processes (they will be reaped on the next waitpid pass).
-                let is_zombie = status_text.lines().any(|line| {
-                    line.strip_prefix("State:")
-                        .map(|s| s.trim_start().starts_with('Z'))
-                        .unwrap_or(false)
-                });
-                if is_zombie {
-                    remaining_pids.push(pid);
-                    continue;
-                }
                 // SAFETY: `pid > 1`, same UID, and `/proc/<pid>/cwd` is inside this attempt's CWD.
                 unsafe {
                     let _ = libc::kill(pid, libc::SIGKILL);
                     let _ = libc::kill(pid, libc::SIGCONT);
                 }
+                let mut st = 0 as libc::c_int;
+                // SAFETY: non-blocking targeted reap if this escaped child is already reparented.
+                let _ = unsafe { libc::waitpid(pid, &mut st, libc::WNOHANG) };
                 remaining_pids.push(pid);
             }
         }
