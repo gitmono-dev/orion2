@@ -6,20 +6,20 @@
 //! resolve endpoints (`/health`, `/api/v2/snapshots/capabilities`,
 //! `/api/v2/snapshots/resolve`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::body::{Body, Bytes};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::{Duration as ChronoDuration, SecondsFormat, Utc};
 use mst2_codec::CodecError;
@@ -27,7 +27,11 @@ use mst2_codec::descriptor::{
     ACCESS_PROJECTION_EXACT_FULL, FS_SEMANTICS_LINUX_CODE_V1, MATERIALIZATION_POLICY_GIT_RAW_V1,
     METADATA_CODEC, SCHEMA_VERSION, ServingDescriptor, validate_scope,
 };
-use mst2_codec::metapage::{Entry, EntryKind, Page, page_id};
+use mst2_codec::metapage::{Entry, EntryKind, MAX_DEPTH, Page, page_id};
+use mst2_codec::treeframe::{
+    EndPayload, META_MAX_PAGES, META_MAX_RAW, MetaPayload, OBJECT_MAX_COUNT, OBJECT_MAX_LEN,
+    OBJECT_MAX_RAW, ObjectPayload,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -49,6 +53,10 @@ pub const MAX_JSON_REQUEST_BYTES: usize = 131_072;
 const MAX_PATH_BYTES: usize = 4096;
 /// Maximum canonical path component depth (spec 02 / capabilities limit).
 const MAX_PATH_COMPONENTS: usize = 256;
+/// Canonical TreeFrame v2 MIME type required by `scorpiofs`.
+pub const TREEFRAME_CONTENT_TYPE: &str = "application/vnd.mega.treeframe;version=2";
+/// Maximum total unique raw bytes returned by a single `POST /objects` batch (8 MiB).
+const MAX_SMALL_BATCH_BYTES: u64 = 8_388_608;
 /// Maximum canonical error message length (strictly below scorpiofs's 1024-char bound).
 const MAX_CANONICAL_ERROR_MESSAGE_CHARS: usize = 256;
 /// Upper bound applied to requested resolve lease duration (24 hours).
@@ -234,6 +242,7 @@ pub struct Mst2Fixture {
     directories: HashMap<String, FixtureDirectory>,
     blobs: HashMap<String, FixtureBlob>,
     request_counter: AtomicU64,
+    stream_counter: AtomicU32,
 }
 
 impl Mst2Fixture {
@@ -308,6 +317,7 @@ impl Mst2Fixture {
             directories,
             blobs,
             request_counter: AtomicU64::new(1),
+            stream_counter: AtomicU32::new(1),
         })
     }
 
@@ -412,7 +422,17 @@ impl Mst2Fixture {
         format!("mst2-fixture-lease-{seq}")
     }
 
-    /// Builds the Axum router serving discovery & resolve endpoints.
+    fn next_stream_id(&self) -> u32 {
+        loop {
+            let cur = self.stream_counter.fetch_add(1, Ordering::Relaxed);
+            if cur != 0 {
+                return cur;
+            }
+        }
+    }
+
+    /// Builds the Axum router serving discovery, resolve, metadata/pages, objects,
+    /// blob, and lease management endpoints.
     pub fn router(self: Arc<Self>) -> Router {
         Router::new()
             .route("/health", get(health_handler))
@@ -421,6 +441,23 @@ impl Mst2Fixture {
                 "/api/v2/snapshots/resolve",
                 post(resolve_handler).layer(DefaultBodyLimit::max(MAX_JSON_REQUEST_BYTES)),
             )
+            .route(
+                "/api/v2/snapshots/leases/{lease_id}/renew",
+                post(renew_lease_handler).layer(DefaultBodyLimit::max(MAX_JSON_REQUEST_BYTES)),
+            )
+            .route(
+                "/api/v2/snapshots/leases/{lease_id}",
+                delete(release_lease_handler),
+            )
+            .route(
+                "/api/v2/snapshots/{sid}/metadata/pages",
+                post(metadata_pages_handler).layer(DefaultBodyLimit::max(MAX_JSON_REQUEST_BYTES)),
+            )
+            .route(
+                "/api/v2/snapshots/{sid}/objects",
+                post(objects_handler).layer(DefaultBodyLimit::max(MAX_JSON_REQUEST_BYTES)),
+            )
+            .route("/api/v2/snapshots/{sid}/blob", get(blob_handler))
             .with_state(self)
     }
 }
@@ -556,6 +593,711 @@ async fn resolve_handler(State(fixture): State<Arc<Mst2Fixture>>, body: Bytes) -
         }),
     )
         .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenewLeaseRequest {
+    #[serde(default = "default_lease_seconds")]
+    lease_seconds: u64,
+}
+
+fn default_lease_seconds() -> u64 {
+    600
+}
+
+#[derive(Debug, Serialize)]
+struct RenewLeaseResponse {
+    lease_id: String,
+    lease_expires_at: String,
+    authorization_epoch: String,
+}
+
+async fn renew_lease_handler(
+    State(fixture): State<Arc<Mst2Fixture>>,
+    AxumPath(lease_id): AxumPath<String>,
+    body: Bytes,
+) -> Response {
+    let request_id = fixture.next_request_id();
+    if lease_id.is_empty() || lease_id.chars().count() > 512 {
+        return canonical_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "invalid lease_id",
+            request_id,
+            false,
+        );
+    }
+    let req: RenewLeaseRequest = if body.is_empty() {
+        RenewLeaseRequest {
+            lease_seconds: default_lease_seconds(),
+        }
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                return canonical_error(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_REQUEST",
+                    "invalid lease renewal JSON",
+                    request_id,
+                    false,
+                );
+            }
+        }
+    };
+    if req.lease_seconds == 0 {
+        return canonical_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "lease_seconds must be greater than zero",
+            request_id,
+            false,
+        );
+    }
+    let now = Utc::now();
+    let expires = now + ChronoDuration::seconds(req.lease_seconds.min(MAX_LEASE_SECONDS) as i64);
+    (
+        StatusCode::OK,
+        Json(RenewLeaseResponse {
+            lease_id,
+            lease_expires_at: expires.to_rfc3339_opts(SecondsFormat::Secs, true),
+            authorization_epoch: "1".to_owned(),
+        }),
+    )
+        .into_response()
+}
+
+async fn release_lease_handler(AxumPath(_lease_id): AxumPath<String>) -> StatusCode {
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MetadataPagesRequest {
+    items: Vec<MetadataPageRequestItem>,
+    #[serde(default)]
+    encoding: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MetadataPageRequestItem {
+    directory_path: String,
+    #[serde(default)]
+    route: Vec<u8>,
+    #[serde(default)]
+    expected_digest: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ObjectsBatchRequest {
+    items: Vec<ObjectBatchItem>,
+    #[serde(default)]
+    encoding: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ObjectBatchItem {
+    path: String,
+    expected_digest: String,
+}
+
+fn validate_optional_identity_encoding(
+    encoding: Option<&str>,
+    request_id: &str,
+) -> Option<Response> {
+    if let Some(enc) = encoding
+        && enc != "identity"
+    {
+        return Some(canonical_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "UNSUPPORTED_CODEC",
+            "only identity treeframe encoding is supported",
+            request_id.to_owned(),
+            false,
+        ));
+    }
+    None
+}
+
+fn build_treeframe_response(
+    snapshot_id: &str,
+    request_digest_str: &str,
+    wire: Vec<u8>,
+    request_id: String,
+) -> Response {
+    match Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", TREEFRAME_CONTENT_TYPE)
+        .header("x-mega-snapshot-id", snapshot_id)
+        .header("x-mega-request-digest", request_digest_str)
+        .body(Body::from(wire))
+    {
+        Ok(resp) => resp,
+        Err(_) => canonical_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL",
+            "failed to build treeframe response",
+            request_id,
+            true,
+        ),
+    }
+}
+
+async fn metadata_pages_handler(
+    State(fixture): State<Arc<Mst2Fixture>>,
+    AxumPath(snapshot_id): AxumPath<String>,
+    body: Bytes,
+) -> Response {
+    let request_id = fixture.next_request_id();
+    if snapshot_id != fixture.snapshot_id {
+        return canonical_error(
+            StatusCode::GONE,
+            "SNAPSHOT_GONE",
+            "unknown snapshot_id",
+            request_id,
+            false,
+        );
+    }
+
+    let req: MetadataPagesRequest = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(_) => {
+            return canonical_error(
+                StatusCode::BAD_REQUEST,
+                "INVALID_REQUEST",
+                "invalid metadata/pages request JSON",
+                request_id,
+                false,
+            );
+        }
+    };
+
+    if let Some(resp) = validate_optional_identity_encoding(req.encoding.as_deref(), &request_id) {
+        return resp;
+    }
+
+    if req.items.is_empty() {
+        return canonical_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "metadata/pages batch must contain at least one item",
+            request_id,
+            false,
+        );
+    }
+    if req.items.len() > META_MAX_PAGES {
+        return canonical_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "LIMIT_EXCEEDED",
+            "metadata/pages batch exceeds 64 items",
+            request_id,
+            false,
+        );
+    }
+
+    let mut seen: HashSet<[u8; 32]> = HashSet::new();
+    let mut pages: Vec<([u8; 32], Vec<u8>)> = Vec::new();
+
+    for item in &req.items {
+        if validate_scope(&item.directory_path).is_err() {
+            return canonical_error(
+                StatusCode::BAD_REQUEST,
+                "INVALID_REQUEST",
+                "non-canonical directory_path",
+                request_id,
+                false,
+            );
+        }
+        if item.route.len() > MAX_DEPTH {
+            return canonical_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "LIMIT_EXCEEDED",
+                "metadata route depth exceeds 255",
+                request_id,
+                false,
+            );
+        }
+        let Some(dir) = fixture.directories.get(&item.directory_path) else {
+            if fixture.blobs.contains_key(&item.directory_path) {
+                return canonical_error(
+                    StatusCode::CONFLICT,
+                    "NOT_DIRECTORY",
+                    "requested path is not a directory",
+                    request_id,
+                    false,
+                );
+            }
+            return canonical_error(
+                StatusCode::NOT_FOUND,
+                "PATH_NOT_FOUND",
+                "directory_path not found",
+                request_id,
+                false,
+            );
+        };
+
+        let route_pages = match Page::pages_along_route(&dir.entries, &item.route) {
+            Ok(p) => p,
+            Err(_) => {
+                return canonical_error(
+                    StatusCode::NOT_FOUND,
+                    "PATH_NOT_FOUND",
+                    "metadata route not found in directory",
+                    request_id,
+                    false,
+                );
+            }
+        };
+
+        if let Some(expected_str) = item.expected_digest.as_deref() {
+            let Ok(expected_digest) = parse_sha256_digest(expected_str) else {
+                return canonical_error(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_REQUEST",
+                    "invalid expected_digest format",
+                    request_id,
+                    false,
+                );
+            };
+            let Some(target_page) = route_pages.last() else {
+                return canonical_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "INTERNAL",
+                    "empty metadata route witness list",
+                    request_id,
+                    true,
+                );
+            };
+            if page_id(target_page) != expected_digest {
+                return canonical_error(
+                    StatusCode::CONFLICT,
+                    "EXPECTED_DIGEST_MISMATCH",
+                    "metadata page digest does not match expected_digest",
+                    request_id,
+                    false,
+                );
+            }
+        }
+
+        for page_bytes in route_pages {
+            let pid = page_id(&page_bytes);
+            if seen.insert(pid) {
+                pages.push((pid, page_bytes));
+            }
+        }
+    }
+
+    let request_body_sha256 = sha256_bytes(&body);
+    let request_digest_str = format_sha256(&request_body_sha256);
+    let logical_bytes: u64 = pages.iter().map(|(_, bytes)| bytes.len() as u64).sum();
+    let stream_id = fixture.next_stream_id();
+
+    let mut wire = Vec::new();
+    let mut sequence: u64 = 0;
+
+    // Pack pages into canonical MetaPayload frames respecting META_MAX_PAGES and META_MAX_RAW.
+    let mut frame_pages: Vec<([u8; 32], Vec<u8>)> = Vec::new();
+    let mut frame_raw_len: usize = 4; // u32 page count header
+    for (pid, page_bytes) in &pages {
+        let entry_len = 32 + 4 + page_bytes.len();
+        let would_overflow = !frame_pages.is_empty()
+            && (frame_pages.len() >= META_MAX_PAGES
+                || frame_raw_len.saturating_add(entry_len) > META_MAX_RAW);
+        if would_overflow {
+            let encoded = match (MetaPayload {
+                pages: std::mem::take(&mut frame_pages),
+            })
+            .encode(stream_id, sequence)
+            {
+                Ok(b) => b,
+                Err(_) => {
+                    return canonical_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "INTERNAL",
+                        "failed encoding MetaPayload frame",
+                        request_id,
+                        true,
+                    );
+                }
+            };
+            wire.extend_from_slice(&encoded);
+            sequence += 1;
+            frame_raw_len = 4;
+        }
+        frame_raw_len = frame_raw_len.saturating_add(entry_len);
+        frame_pages.push((*pid, page_bytes.clone()));
+    }
+    if !frame_pages.is_empty() {
+        let encoded = match (MetaPayload { pages: frame_pages }).encode(stream_id, sequence) {
+            Ok(b) => b,
+            Err(_) => {
+                return canonical_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "INTERNAL",
+                    "failed encoding MetaPayload frame",
+                    request_id,
+                    true,
+                );
+            }
+        };
+        wire.extend_from_slice(&encoded);
+        sequence += 1;
+    }
+
+    let Ok(request_item_count) = u32::try_from(req.items.len()) else {
+        return canonical_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "LIMIT_EXCEEDED",
+            "request item count overflow",
+            request_id,
+            false,
+        );
+    };
+    let Ok(unique_unit_count) = u32::try_from(pages.len()) else {
+        return canonical_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "LIMIT_EXCEEDED",
+            "unique page count overflow",
+            request_id,
+            false,
+        );
+    };
+
+    wire.extend_from_slice(
+        &EndPayload {
+            request_item_count,
+            unique_unit_count,
+            logical_bytes,
+            request_body_sha256,
+        }
+        .encode(stream_id, sequence),
+    );
+
+    build_treeframe_response(&snapshot_id, &request_digest_str, wire, request_id)
+}
+
+async fn objects_handler(
+    State(fixture): State<Arc<Mst2Fixture>>,
+    AxumPath(snapshot_id): AxumPath<String>,
+    body: Bytes,
+) -> Response {
+    let request_id = fixture.next_request_id();
+    if snapshot_id != fixture.snapshot_id {
+        return canonical_error(
+            StatusCode::GONE,
+            "SNAPSHOT_GONE",
+            "unknown snapshot_id",
+            request_id,
+            false,
+        );
+    }
+
+    let req: ObjectsBatchRequest = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(_) => {
+            return canonical_error(
+                StatusCode::BAD_REQUEST,
+                "INVALID_REQUEST",
+                "invalid objects request JSON",
+                request_id,
+                false,
+            );
+        }
+    };
+
+    if let Some(resp) = validate_optional_identity_encoding(req.encoding.as_deref(), &request_id) {
+        return resp;
+    }
+
+    if req.items.is_empty() {
+        return canonical_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "objects batch must contain at least one item",
+            request_id,
+            false,
+        );
+    }
+    if req.items.len() > OBJECT_MAX_COUNT {
+        return canonical_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "LIMIT_EXCEEDED",
+            "objects batch exceeds 128 items",
+            request_id,
+            false,
+        );
+    }
+
+    let mut seen: HashSet<[u8; 32]> = HashSet::new();
+    let mut objects: Vec<([u8; 32], Vec<u8>)> = Vec::new();
+    let mut logical_bytes: u64 = 0;
+
+    for item in &req.items {
+        if item.path == "/" || validate_scope(&item.path).is_err() {
+            return canonical_error(
+                StatusCode::BAD_REQUEST,
+                "INVALID_REQUEST",
+                "non-canonical object path",
+                request_id,
+                false,
+            );
+        }
+        let Ok(expected_digest) = parse_sha256_digest(&item.expected_digest) else {
+            return canonical_error(
+                StatusCode::BAD_REQUEST,
+                "INVALID_REQUEST",
+                "invalid expected_digest format",
+                request_id,
+                false,
+            );
+        };
+        let Some(blob) = fixture.blobs.get(&item.path) else {
+            if fixture.directories.contains_key(&item.path) {
+                return canonical_error(
+                    StatusCode::CONFLICT,
+                    "NOT_FILE",
+                    "requested path is a directory",
+                    request_id,
+                    false,
+                );
+            }
+            return canonical_error(
+                StatusCode::NOT_FOUND,
+                "PATH_NOT_FOUND",
+                "object path not found",
+                request_id,
+                false,
+            );
+        };
+        if blob.digest != expected_digest {
+            return canonical_error(
+                StatusCode::CONFLICT,
+                "EXPECTED_DIGEST_MISMATCH",
+                "object content digest does not match expected_digest",
+                request_id,
+                false,
+            );
+        }
+        if blob.bytes.len() > OBJECT_MAX_LEN as usize {
+            return canonical_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "OBJECT_TOO_LARGE",
+                "object exceeds 256 KiB small-object limit (use /blob)",
+                request_id,
+                false,
+            );
+        }
+        if seen.insert(blob.digest) {
+            logical_bytes = logical_bytes.saturating_add(blob.bytes.len() as u64);
+            if logical_bytes > MAX_SMALL_BATCH_BYTES {
+                return canonical_error(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "LIMIT_EXCEEDED",
+                    "objects batch exceeds 8 MiB unique byte budget",
+                    request_id,
+                    false,
+                );
+            }
+            objects.push((blob.digest, blob.bytes.clone()));
+        }
+    }
+
+    let request_body_sha256 = sha256_bytes(&body);
+    let request_digest_str = format_sha256(&request_body_sha256);
+    let stream_id = fixture.next_stream_id();
+
+    let mut wire = Vec::new();
+    let mut sequence: u64 = 0;
+
+    // Pack objects into canonical ObjectPayload frames respecting OBJECT_MAX_COUNT and OBJECT_MAX_RAW.
+    let mut frame_objects: Vec<([u8; 32], Vec<u8>)> = Vec::new();
+    let mut frame_raw_len: usize = 4; // u32 object count header
+    for (cid, data) in &objects {
+        let entry_len = 32 + 4 + data.len();
+        let would_overflow = !frame_objects.is_empty()
+            && (frame_objects.len() >= OBJECT_MAX_COUNT
+                || frame_raw_len.saturating_add(entry_len) > OBJECT_MAX_RAW);
+        if would_overflow {
+            let encoded = match (ObjectPayload {
+                objects: std::mem::take(&mut frame_objects),
+            })
+            .encode(stream_id, sequence)
+            {
+                Ok(b) => b,
+                Err(_) => {
+                    return canonical_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "INTERNAL",
+                        "failed encoding ObjectPayload frame",
+                        request_id,
+                        true,
+                    );
+                }
+            };
+            wire.extend_from_slice(&encoded);
+            sequence += 1;
+            frame_raw_len = 4;
+        }
+        frame_raw_len = frame_raw_len.saturating_add(entry_len);
+        frame_objects.push((*cid, data.clone()));
+    }
+    if !frame_objects.is_empty() {
+        let encoded = match (ObjectPayload {
+            objects: frame_objects,
+        })
+        .encode(stream_id, sequence)
+        {
+            Ok(b) => b,
+            Err(_) => {
+                return canonical_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "INTERNAL",
+                    "failed encoding ObjectPayload frame",
+                    request_id,
+                    true,
+                );
+            }
+        };
+        wire.extend_from_slice(&encoded);
+        sequence += 1;
+    }
+
+    let Ok(request_item_count) = u32::try_from(req.items.len()) else {
+        return canonical_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "LIMIT_EXCEEDED",
+            "request item count overflow",
+            request_id,
+            false,
+        );
+    };
+    let Ok(unique_unit_count) = u32::try_from(objects.len()) else {
+        return canonical_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "LIMIT_EXCEEDED",
+            "unique object count overflow",
+            request_id,
+            false,
+        );
+    };
+
+    wire.extend_from_slice(
+        &EndPayload {
+            request_item_count,
+            unique_unit_count,
+            logical_bytes,
+            request_body_sha256,
+        }
+        .encode(stream_id, sequence),
+    );
+
+    build_treeframe_response(&snapshot_id, &request_digest_str, wire, request_id)
+}
+
+async fn blob_handler(
+    State(fixture): State<Arc<Mst2Fixture>>,
+    AxumPath(snapshot_id): AxumPath<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let request_id = fixture.next_request_id();
+    if snapshot_id != fixture.snapshot_id {
+        return canonical_error(
+            StatusCode::GONE,
+            "SNAPSHOT_GONE",
+            "unknown snapshot_id",
+            request_id,
+            false,
+        );
+    }
+
+    let Some(path) = query.get("path") else {
+        return canonical_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "missing required path query parameter",
+            request_id,
+            false,
+        );
+    };
+    if path == "/" || validate_scope(path).is_err() {
+        return canonical_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "non-canonical blob path",
+            request_id,
+            false,
+        );
+    }
+
+    let Some(expected_digest_str) = query.get("expected_digest") else {
+        return canonical_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "missing required expected_digest query parameter",
+            request_id,
+            false,
+        );
+    };
+    let Ok(expected_digest) = parse_sha256_digest(expected_digest_str) else {
+        return canonical_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "invalid expected_digest format",
+            request_id,
+            false,
+        );
+    };
+
+    let Some(blob) = fixture.blobs.get(path) else {
+        if fixture.directories.contains_key(path) {
+            return canonical_error(
+                StatusCode::CONFLICT,
+                "NOT_FILE",
+                "requested path is a directory",
+                request_id,
+                false,
+            );
+        }
+        return canonical_error(
+            StatusCode::NOT_FOUND,
+            "PATH_NOT_FOUND",
+            "blob path not found",
+            request_id,
+            false,
+        );
+    };
+
+    if blob.digest != expected_digest {
+        return canonical_error(
+            StatusCode::CONFLICT,
+            "EXPECTED_DIGEST_MISMATCH",
+            "blob content digest does not match expected_digest",
+            request_id,
+            false,
+        );
+    }
+
+    let etag = format!("\"{}\"", blob.digest_str);
+    match Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/octet-stream")
+        .header("etag", etag)
+        .header("x-mega-snapshot-id", &snapshot_id)
+        .body(Body::from(blob.bytes.clone()))
+    {
+        Ok(resp) => resp,
+        Err(_) => canonical_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL",
+            "failed to build blob response",
+            request_id,
+            true,
+        ),
+    }
 }
 
 fn sha256_bytes(data: &[u8]) -> [u8; 32] {

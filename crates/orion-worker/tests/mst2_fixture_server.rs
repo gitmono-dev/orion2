@@ -1,16 +1,22 @@
 use std::fs;
+use std::net::TcpListener as StdTcpListener;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use mst2_codec::descriptor::ServingDescriptor;
 use mst2_codec::metapage::{EntryKind, Page, page_id};
+use mst2_codec::treeframe::{Frame, parse_stream};
+use orion_worker::mst2_fixture::TREEFRAME_CONTENT_TYPE;
 use orion_worker::{
     CanonicalErrorEnvelope, DEFAULT_FIXTURE_INSTANCE_ID, Mst2CapabilitiesResponse, Mst2Fixture,
     Mst2HealthResponse, Mst2ResolveResponse, derive_mst2_view_id,
 };
 use reqwest::StatusCode;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use uuid::Uuid;
@@ -494,4 +500,483 @@ fn enforces_scoped_path_component_and_byte_limits_for_files_and_symlinks() {
             "4097 scoped bytes must fail"
         );
     }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    format!("sha256:{}", hex::encode(h.finalize()))
+}
+
+fn sha256_raw(bytes: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    h.finalize().into()
+}
+
+fn reserve_free_port() -> u16 {
+    let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    listener.local_addr().expect("addr").port()
+}
+
+#[tokio::test]
+async fn metadata_pages_returns_canonical_treeframe_v2_with_required_headers() {
+    let tmp = TempDir::new().expect("tempdir");
+    fs::create_dir_all(tmp.path().join("smoke")).expect("mkdir smoke");
+    fs::write(tmp.path().join(".buckconfig"), "[cells]\nroot = .\n").expect("write");
+    fs::write(tmp.path().join("smoke/BUCK"), "# buck\n").expect("write");
+    // Also add a wide directory (>128 entries) to exercise non-empty radix routes.
+    fs::create_dir_all(tmp.path().join("wide")).expect("mkdir wide");
+    for i in 0..140 {
+        fs::write(
+            tmp.path().join(format!("wide/f_{i:03}.txt")),
+            format!("content-{i}"),
+        )
+        .expect("write wide");
+    }
+
+    let fixture = Mst2Fixture::from_directory(tmp.path(), TEST_COMMIT_SHA, "/project")
+        .expect("build fixture");
+    let snapshot_id = fixture.snapshot_id().to_owned();
+    let root_id = fixture.metadata_root_id().to_owned();
+    let smoke_id = format!(
+        "sha256:{}",
+        hex::encode(
+            fixture
+                .directories()
+                .get("/smoke")
+                .expect("smoke dir")
+                .root_page_id
+        )
+    );
+    let wide_root = fixture.directories().get("/wide").expect("wide dir");
+    let (wide_decoded, _) = Page::decode(&wide_root.root_page_bytes).expect("decode wide");
+    let first_child = match wide_decoded {
+        Page::Branch { children, .. } => children[0].clone(),
+        other => panic!("expected branch page for /wide, got {other:?}"),
+    };
+    let wide_child_id = format!("sha256:{}", hex::encode(first_child.child_page_id));
+
+    let (base, handle) = spawn_fixture(fixture).await;
+    let client = strict_client();
+
+    let req_body = serde_json::to_vec(&json!({
+        "items": [
+            { "directory_path": "/", "route": [], "expected_digest": root_id },
+            { "directory_path": "/smoke", "route": [], "expected_digest": smoke_id },
+            { "directory_path": "/wide", "route": [first_child.label], "expected_digest": wide_child_id }
+        ],
+        "encoding": "identity"
+    }))
+    .expect("json");
+    let expected_req_digest = sha256_hex(&req_body);
+
+    let resp = client
+        .post(format!(
+            "{base}/api/v2/snapshots/{snapshot_id}/metadata/pages"
+        ))
+        .header("content-type", "application/json")
+        .body(req_body.clone())
+        .send()
+        .await
+        .expect("metadata/pages request");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok()),
+        Some(TREEFRAME_CONTENT_TYPE)
+    );
+    assert_eq!(
+        resp.headers()
+            .get("x-mega-snapshot-id")
+            .and_then(|v| v.to_str().ok()),
+        Some(snapshot_id.as_str())
+    );
+    assert_eq!(
+        resp.headers()
+            .get("x-mega-request-digest")
+            .and_then(|v| v.to_str().ok()),
+        Some(expected_req_digest.as_str())
+    );
+
+    let raw = resp.bytes().await.expect("bytes");
+    let frames = parse_stream(&raw).expect("parse treeframe v2 stream");
+    assert!(frames.len() >= 2);
+    let mut received_pages = Vec::new();
+    let mut end_payload = None;
+    for frame in frames {
+        match frame {
+            Frame::Meta(meta) => received_pages.extend(meta.pages),
+            Frame::End(end) => end_payload = Some(end),
+            other => panic!("unexpected frame kind: {other:?}"),
+        }
+    }
+    // 4 unique pages: "/", "/smoke", "/wide" root witness, and "/wide" child page.
+    assert_eq!(received_pages.len(), 4);
+    for (pid, bytes) in &received_pages {
+        assert_eq!(&page_id(bytes), pid);
+        Page::decode(bytes).expect("every returned page must decode canonically");
+    }
+    let end = end_payload.expect("must terminate with EndPayload");
+    assert_eq!(end.request_item_count, 3);
+    assert_eq!(end.unique_unit_count, 4);
+    assert_eq!(
+        end.logical_bytes,
+        received_pages
+            .iter()
+            .map(|(_, b)| b.len() as u64)
+            .sum::<u64>()
+    );
+    assert_eq!(end.request_body_sha256, sha256_raw(&req_body));
+
+    // Negative: digest mismatch -> 409 EXPECTED_DIGEST_MISMATCH; wrong snapshot -> 410 SNAPSHOT_GONE.
+    let bad_digest = client
+        .post(format!("{base}/api/v2/snapshots/{snapshot_id}/metadata/pages"))
+        .json(&json!({
+            "items": [{ "directory_path": "/", "route": [], "expected_digest": format!("sha256:{}", "00".repeat(32)) }]
+        }))
+        .send()
+        .await
+        .expect("bad digest");
+    assert_eq!(bad_digest.status(), StatusCode::CONFLICT);
+    let env: CanonicalErrorEnvelope = bad_digest.json().await.expect("json");
+    assert_eq!(env.error.code, "EXPECTED_DIGEST_MISMATCH");
+
+    let bad_sid = client
+        .post(format!(
+            "{base}/api/v2/snapshots/sha256:{}/metadata/pages",
+            "ff".repeat(32)
+        ))
+        .json(&json!({ "items": [{ "directory_path": "/", "route": [] }] }))
+        .send()
+        .await
+        .expect("bad sid");
+    assert_eq!(bad_sid.status(), StatusCode::GONE);
+    let env: CanonicalErrorEnvelope = bad_sid.json().await.expect("json");
+    assert_eq!(env.error.code, "SNAPSHOT_GONE");
+
+    handle.abort();
+}
+
+#[tokio::test]
+async fn objects_returns_canonical_treeframe_v2_and_validates_digests_and_paths() {
+    let tmp = TempDir::new().expect("tempdir");
+    fs::create_dir_all(tmp.path().join("smoke")).expect("mkdir");
+    let content_a = b"[cells]\nroot = .\n".to_vec();
+    let content_b = b"smoke_cmd(name = \"ok\")\n".to_vec();
+    fs::write(tmp.path().join(".buckconfig"), &content_a).expect("write a");
+    fs::write(tmp.path().join("smoke/BUCK"), &content_b).expect("write b");
+    // Duplicate content alias to verify deduplication in ObjectPayload & EndPayload.
+    fs::write(tmp.path().join("smoke/BUCK.copy"), &content_b).expect("write alias");
+
+    let fixture = Mst2Fixture::from_directory(tmp.path(), TEST_COMMIT_SHA, "/project")
+        .expect("build fixture");
+    let snapshot_id = fixture.snapshot_id().to_owned();
+    let digest_a = sha256_hex(&content_a);
+    let digest_b = sha256_hex(&content_b);
+    let (base, handle) = spawn_fixture(fixture).await;
+    let client = strict_client();
+
+    let req_body = serde_json::to_vec(&json!({
+        "items": [
+            { "path": "/.buckconfig", "expected_digest": digest_a },
+            { "path": "/smoke/BUCK", "expected_digest": digest_b },
+            { "path": "/smoke/BUCK.copy", "expected_digest": digest_b }
+        ]
+    }))
+    .expect("json");
+    let expected_req_digest = sha256_hex(&req_body);
+
+    let resp = client
+        .post(format!("{base}/api/v2/snapshots/{snapshot_id}/objects"))
+        .header("content-type", "application/json")
+        .body(req_body.clone())
+        .send()
+        .await
+        .expect("objects request");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok()),
+        Some(TREEFRAME_CONTENT_TYPE)
+    );
+    assert_eq!(
+        resp.headers()
+            .get("x-mega-snapshot-id")
+            .and_then(|v| v.to_str().ok()),
+        Some(snapshot_id.as_str())
+    );
+    assert_eq!(
+        resp.headers()
+            .get("x-mega-request-digest")
+            .and_then(|v| v.to_str().ok()),
+        Some(expected_req_digest.as_str())
+    );
+
+    let raw = resp.bytes().await.expect("bytes");
+    let frames = parse_stream(&raw).expect("parse objects stream");
+    let mut got = std::collections::HashMap::new();
+    let mut end_payload = None;
+    for frame in frames {
+        match frame {
+            Frame::Object(obj) => {
+                for (cid, bytes) in obj.objects {
+                    assert!(got.insert(cid, bytes).is_none(), "duplicate content_id");
+                }
+            }
+            Frame::End(end) => end_payload = Some(end),
+            other => panic!("unexpected frame: {other:?}"),
+        }
+    }
+    assert_eq!(got.len(), 2);
+    assert_eq!(got.get(&sha256_raw(&content_a)), Some(&content_a));
+    assert_eq!(got.get(&sha256_raw(&content_b)), Some(&content_b));
+    let end = end_payload.expect("EndPayload");
+    assert_eq!(end.request_item_count, 3);
+    assert_eq!(end.unique_unit_count, 2);
+    assert_eq!(
+        end.logical_bytes,
+        (content_a.len() + content_b.len()) as u64
+    );
+    assert_eq!(end.request_body_sha256, sha256_raw(&req_body));
+
+    // Negative: digest mismatch -> 409; traversal path -> 400; directory path -> 409 NOT_FILE.
+    let mismatch = client
+        .post(format!("{base}/api/v2/snapshots/{snapshot_id}/objects"))
+        .json(&json!({
+            "items": [{ "path": "/.buckconfig", "expected_digest": digest_b }]
+        }))
+        .send()
+        .await
+        .expect("mismatch");
+    assert_eq!(mismatch.status(), StatusCode::CONFLICT);
+    let env: CanonicalErrorEnvelope = mismatch.json().await.expect("json");
+    assert_eq!(env.error.code, "EXPECTED_DIGEST_MISMATCH");
+
+    let traversal = client
+        .post(format!("{base}/api/v2/snapshots/{snapshot_id}/objects"))
+        .json(&json!({
+            "items": [{ "path": "/../etc/passwd", "expected_digest": digest_a }]
+        }))
+        .send()
+        .await
+        .expect("traversal");
+    assert_eq!(traversal.status(), StatusCode::BAD_REQUEST);
+    let env: CanonicalErrorEnvelope = traversal.json().await.expect("json");
+    assert_eq!(env.error.code, "INVALID_REQUEST");
+
+    let dir_as_file = client
+        .post(format!("{base}/api/v2/snapshots/{snapshot_id}/objects"))
+        .json(&json!({
+            "items": [{ "path": "/smoke", "expected_digest": digest_a }]
+        }))
+        .send()
+        .await
+        .expect("dir as file");
+    assert_eq!(dir_as_file.status(), StatusCode::CONFLICT);
+    let env: CanonicalErrorEnvelope = dir_as_file.json().await.expect("json");
+    assert_eq!(env.error.code, "NOT_FILE");
+
+    handle.abort();
+}
+
+fn blob_url(base: &str, snapshot_id: &str, params: &[(&str, &str)]) -> String {
+    url::Url::parse_with_params(
+        &format!("{base}/api/v2/snapshots/{snapshot_id}/blob"),
+        params,
+    )
+    .expect("build blob url")
+    .into()
+}
+
+#[tokio::test]
+async fn blob_verifies_expected_digest_and_returns_exact_bytes() {
+    let tmp = TempDir::new().expect("tempdir");
+    // Include a >256 KiB binary file to exercise the raw /blob path.
+    let large_bytes: Vec<u8> = (0..(300 * 1024)).map(|i| (i % 251) as u8).collect();
+    fs::write(tmp.path().join("payload.bin"), &large_bytes).expect("write large");
+    let expected_digest = sha256_hex(&large_bytes);
+
+    let fixture = Mst2Fixture::from_directory(tmp.path(), TEST_COMMIT_SHA, "/project")
+        .expect("build fixture");
+    let snapshot_id = fixture.snapshot_id().to_owned();
+    let (base, handle) = spawn_fixture(fixture).await;
+    let client = strict_client();
+
+    // Positive: matching expected_digest returns exact bytes + ETag + snapshot header.
+    let ok = client
+        .get(blob_url(
+            &base,
+            &snapshot_id,
+            &[
+                ("path", "/payload.bin"),
+                ("expected_digest", expected_digest.as_str()),
+            ],
+        ))
+        .send()
+        .await
+        .expect("blob get");
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert_eq!(
+        ok.headers()
+            .get("x-mega-snapshot-id")
+            .and_then(|v| v.to_str().ok()),
+        Some(snapshot_id.as_str())
+    );
+    assert_eq!(
+        ok.headers().get("etag").and_then(|v| v.to_str().ok()),
+        Some(format!("\"{expected_digest}\"").as_str())
+    );
+    let got_bytes = ok.bytes().await.expect("blob bytes");
+    assert_eq!(got_bytes.as_ref(), large_bytes.as_slice());
+
+    // Negative: digest mismatch -> 409 EXPECTED_DIGEST_MISMATCH
+    let bad_digest_val = format!("sha256:{}", "11".repeat(32));
+    let bad_digest = client
+        .get(blob_url(
+            &base,
+            &snapshot_id,
+            &[
+                ("path", "/payload.bin"),
+                ("expected_digest", bad_digest_val.as_str()),
+            ],
+        ))
+        .send()
+        .await
+        .expect("blob mismatch");
+    assert_eq!(bad_digest.status(), StatusCode::CONFLICT);
+    let env: CanonicalErrorEnvelope = bad_digest.json().await.expect("json");
+    assert_eq!(env.error.code, "EXPECTED_DIGEST_MISMATCH");
+
+    // Negative: missing expected_digest -> 400 INVALID_REQUEST
+    let missing_digest = client
+        .get(blob_url(&base, &snapshot_id, &[("path", "/payload.bin")]))
+        .send()
+        .await
+        .expect("blob missing digest");
+    assert_eq!(missing_digest.status(), StatusCode::BAD_REQUEST);
+
+    // Negative: path traversal -> 400 INVALID_REQUEST
+    let traversal = client
+        .get(blob_url(
+            &base,
+            &snapshot_id,
+            &[
+                ("path", "/../secret"),
+                ("expected_digest", expected_digest.as_str()),
+            ],
+        ))
+        .send()
+        .await
+        .expect("blob traversal");
+    assert_eq!(traversal.status(), StatusCode::BAD_REQUEST);
+
+    // Negative: missing path -> 404 PATH_NOT_FOUND
+    let missing = client
+        .get(blob_url(
+            &base,
+            &snapshot_id,
+            &[
+                ("path", "/does-not-exist.bin"),
+                ("expected_digest", expected_digest.as_str()),
+            ],
+        ))
+        .send()
+        .await
+        .expect("blob missing");
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    let env: CanonicalErrorEnvelope = missing.json().await.expect("json");
+    assert_eq!(env.error.code, "PATH_NOT_FOUND");
+
+    handle.abort();
+}
+
+#[tokio::test]
+async fn orion_mst2_fixture_binary_starts_serves_health_and_exits_cleanly() {
+    let bin = env!("CARGO_BIN_EXE_orion-mst2-fixture");
+
+    // Missing required flags -> non-zero exit code.
+    let bad_cli = Command::new(bin)
+        .args(["--root", "/tmp"])
+        .output()
+        .expect("run bad cli");
+    assert!(!bad_cli.status.success());
+
+    let tmp = TempDir::new().expect("tempdir");
+    fs::write(tmp.path().join("hello.txt"), b"hello-bin\n").expect("write hello");
+    let port = reserve_free_port();
+    let listen = format!("127.0.0.1:{port}");
+    let expected_view_id = derive_mst2_view_id(TEST_COMMIT_SHA).expect("derive view");
+
+    let mut child = Command::new(bin)
+        .args([
+            "--root",
+            tmp.path().to_str().expect("utf8"),
+            "--commit-sha",
+            TEST_COMMIT_SHA,
+            "--scope",
+            "/project",
+            "--listen",
+            &listen,
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn orion-mst2-fixture");
+
+    let client = strict_client();
+    let health_url = format!("http://{listen}/health");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut health: Option<Mst2HealthResponse> = None;
+    while Instant::now() < deadline {
+        if let Ok(resp) = client.get(&health_url).send().await
+            && resp.status() == StatusCode::OK
+        {
+            health = Some(resp.json().await.expect("parse health"));
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let health = health.expect("orion-mst2-fixture /health did not become ready");
+    assert_eq!(health.status, "ok");
+    assert_eq!(health.view_id, expected_view_id);
+    assert_eq!(health.scope, "/project");
+
+    // Also probe /blob on the live standalone binary to verify full wiring!
+    let digest = sha256_hex(b"hello-bin\n");
+    let blob_resp = client
+        .get(blob_url(
+            &format!("http://{listen}"),
+            &health.snapshot_id,
+            &[("path", "/hello.txt"), ("expected_digest", digest.as_str())],
+        ))
+        .send()
+        .await
+        .expect("live blob");
+    assert_eq!(blob_resp.status(), StatusCode::OK);
+    assert_eq!(
+        blob_resp.bytes().await.expect("bytes").as_ref(),
+        b"hello-bin\n"
+    );
+
+    // Send SIGTERM and assert clean exit 0.
+    // SAFETY: sending SIGTERM to our own child process PID.
+    let rc = unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+    assert_eq!(rc, 0, "SIGTERM failed");
+    let exit_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < exit_deadline {
+        if let Some(status) = child.try_wait().expect("try_wait") {
+            assert!(
+                status.success(),
+                "orion-mst2-fixture must exit 0 on SIGTERM, got {status:?}"
+            );
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    panic!("orion-mst2-fixture did not exit promptly on SIGTERM");
 }

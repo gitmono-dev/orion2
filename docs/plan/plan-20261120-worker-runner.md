@@ -1647,7 +1647,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `crates/orion-worker/src/mst2_fixture.rs` 補齊 treeframe v2 元資料與檔案內容端點（`POST .../metadata/pages`、`POST .../objects`、`GET .../blob`），並交付獨立可執行二進位 `src/bin/orion-mst2-fixture.rs`（`--root <dir> --commit-sha <sha> --scope <scope> --listen <addr>`）與完整端點整合測試。
 
@@ -1661,17 +1661,17 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (5 atomic predicates):**
 
-- [ ] 提供 `POST /api/v2/snapshots/{sid}/metadata/pages` 回傳 `MetaPayload` + `EndPayload` treeframe v2 並附正確 `x-mega-snapshot-id` 與 `x-mega-request-digest` 標頭。
-- [ ] 提供 `POST /api/v2/snapshots/{sid}/objects` 回傳 `ObjectPayload` + `EndPayload` treeframe v2 並驗證請求摘要。
-- [ ] 提供 `GET /api/v2/snapshots/{sid}/blob` 驗證 `expected_digest` 並回傳精確檔案位元組（不符回報錯誤）。
-- [ ] 交付獨立二進位 `src/bin/orion-mst2-fixture.rs` 支援 `--root <dir> --commit-sha <sha> --scope <scope> --listen <addr>` 啟動 HTTP 服務。
-- [ ] 擴展 `tests/mst2_fixture_server.rs` 驗證 `/metadata/pages`、`/objects`、`/blob` 摘要與檔案內容及 `orion-mst2-fixture` CLI 啟動／健康檢查。
+- [x] 提供 `POST /api/v2/snapshots/{sid}/metadata/pages` 回傳 `MetaPayload` + `EndPayload` treeframe v2 並附正確 `x-mega-snapshot-id` 與 `x-mega-request-digest` 標頭。
+- [x] 提供 `POST /api/v2/snapshots/{sid}/objects` 回傳 `ObjectPayload` + `EndPayload` treeframe v2 並驗證請求摘要。
+- [x] 提供 `GET /api/v2/snapshots/{sid}/blob` 驗證 `expected_digest` 並回傳精確檔案位元組（不符回報錯誤）。
+- [x] 交付獨立二進位 `src/bin/orion-mst2-fixture.rs` 支援 `--root <dir> --commit-sha <sha> --scope <scope> --listen <addr>` 啟動 HTTP 服務。
+- [x] 擴展 `tests/mst2_fixture_server.rs` 驗證 `/metadata/pages`、`/objects`、`/blob` 摘要與檔案內容及 `orion-mst2-fixture` CLI 啟動／健康檢查。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-worker --test mst2_fixture_server`（`passed >= 8, failed = 0`）。
-- [ ] `cargo build -p orion-worker --bin orion-mst2-fixture` 退出碼 0。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test -p orion-worker --test mst2_fixture_server`（`passed >= 8, failed = 0`）。
+- [x] `cargo build -p orion-worker --bin orion-mst2-fixture` 退出碼 0。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3693,6 +3693,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 11:20:30 UTC | WK-38 | `cargo test -p orion-worker --test cli_check_config check_env_file_uses_real_loader_and_rejects_unknown_key -- --exact` (1 passed); `cargo test -p orion-worker --test cli_check_config clear_degraded_and_clear_dirty_require_clean_verification -- --exact` (1 passed); `cargo test -p orion-worker --test cli_check_config` (18 passed, 0 failed); `cargo build -p orion-worker --bin orion-worker`; `cargo fmt --all --check && cargo check -p orion-worker --lib --bins && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成 `orion-worker` 運行前預檢與可驗證髒狀態恢復 CLI（`src/config.rs` 新增有界 `<= 256 KiB` 嚴格 dotenv 解析器與 `WorkerConfig::from_env_file`；`src/main.rs` 補齊 `run --check-config` 驗證設定、活體憑證／可選 `ORION_WORKER_CA_FILE` TLS 憑證鏈／可選 `ORION_WORKER_MEGA2_TOKEN_FILE`（僅允許單一結尾 LF/CRLF 並嚴拒首尾空白與控制字元）並透過統一嚴格無 redirect、無 proxy、有界響應與逾時之 HTTP client 無條件雙探測 `scorpiofs` 與 `buck2-agent` `/health` 且不連線 `orion-server` WS、`check-env-file <path>` 經真實 `WorkerConfig::from_env_map()`＋`SUPPORTED_ENV_KEYS`＋`CredentialProvider::from_config()` 離線校驗容器期路徑並拒絕未知鍵／重複鍵／畸形語法、`buck2-agent [--state-root <dir>] clear-degraded --verify-clean [--agent-url <url>]` 熱呼叫 `POST /v1/recover/clear-degraded` 同步刷新記憶體降級態或離線呼叫 `verify_clean_and_clear_degraded` 拒在線 `EWOULDBLOCK` 並驗 `spawning` 四要素與雙目錄淨空，以及 `clear-dirty-state --verify-clean --buck2-agent-url <url>` 嚴守 `.worker_instance.lock (LOCK_NB) -> .worker_recovery.lock -> .boot_epoch.lock -> POST /v1/reconcile 200 clean` 順序並核驗 `.worker_dirty_workspaces.json` 有效且 `/attempts` 與 `scorpiofs` 淨空後方刪除），並於 `tests/cli_check_config.rs`（18 項全綠）覆蓋雙端點不可達、302 redirect、`HTTP_PROXY`/`ALL_PROXY` 直連繞過、畸形 CA／缺失與邊界控制字元 Mega2 token 及在線／離線互斥恢復流程 |
 | 2026-11-23 11:42:10 UTC | WK-19 | `cargo test -p orion-server --lib config` (12 passed, 0 failed); `cargo test -p orion-server --bin orion-server` (2 passed, 0 failed); `cargo test -p orion-logs --lib s3` (4 passed, 0 failed); `cargo build -p orion-server --bin orion-server`; `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成 `orion-server` 與 `orion-logs` 隔離容器橋接測試網路顯式 opt-in（`ORION_ALLOW_CONTAINER_BRIDGE=1`）：預設（未設或非 `1`）原樣保留既有 `parse_loopback_listen`／`validate_loopback_endpoint` 與 `127.0.0.1` 嚴格拒絕；設為 `1` 時 `ServerConfig` 額外允許 `0.0.0.0:<非零埠>`（嚴拒 0 埠／前導 0／`+`／其他非 loopback 位址）、`orion-server health-check [--ready]` 將 `0.0.0.0:<port>` 映射至 `127.0.0.1:<port>` 探測以保持 `/v1/ready` loopback peer 防護、`AwsS3Store` 額外允許 `http://<RFC1123主機名>:<非零埠>`（依 WHATWG §3.5 / RFC 3696 §2 嚴拒 userinfo／路徑／query／fragment／0 埠／前導 0／`+`／十進位、八進位與十六進位替代 IPv4 字面量如 `0xa9fea9fe`／IPv6 字面量／非法字元），並同步更新 `docs/operations/server.md` 標明僅限隔離容器橋接測試網路 |
 | 2026-11-23 11:59:20 UTC | WK-20 | `cargo test -p orion-worker --test mst2_fixture_server resolve_known_and_unknown_view_id -- --exact` (1 passed); `cargo test -p orion-worker --test mst2_fixture_server` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成規範 MST/2 Fixture 核心（`crates/orion-worker/Cargo.toml` 鎖定 `mst2-codec = "=0.4.0"` rev `dc5ec7650a221ec07a62f4dea4be9ddf17ad924e` 並刷新 `Cargo.lock`；`src/mst2_fixture.rs` 只讀遞迴建構 canonical MTP2 `Page`（支援一般檔／可執行檔／符號連結／空目錄與 `>128` 條目 Branch page，對全部條目計入 `scope` 前綴嚴守 `<= 256` 元件與 `<= 4096` 位元組上限）、`ServingDescriptor` 與 `view_id = derive_mst2_view_id(commit_sha)`，提供 `GET /health`、`GET /api/v2/snapshots/capabilities`（完全符合 `scorpiofs` canonical v2 profile，`frame_encodings: ["identity"]`）及有界請求體 `POST /api/v2/snapshots/resolve` 命中固定 `view_id` 回傳 canonical descriptor＋lease、未知 `view_id` 回傳定長有界 canonical `404 VIEW_NOT_FOUND`、錯 scope 回 `400 SCOPE_INVALID`、不支援 codec 回 `422 UNSUPPORTED_CODEC`），並以 6 項整合測試覆蓋超長輸入錯誤信封邊界與 256/257 元件及 4096/4097 位元組精確邊界 |
+| 2026-11-23 12:07:00 UTC | WK-28 | `cargo test -p orion-worker --test mst2_fixture_server` (10 passed, 0 failed); `cargo build -p orion-worker --bin orion-mst2-fixture`; `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成規範 MST/2 Fixture 內容端點與獨立二進位：`src/mst2_fixture.rs` 實作 `POST /api/v2/snapshots/{sid}/metadata/pages`（依 `Page::pages_along_route` 組裝去重 `MetaPayload`＋`EndPayload` treeframe v2、`application/vnd.mega.treeframe;version=2`、`x-mega-snapshot-id` 與 `x-mega-request-digest` 標頭）、`POST /api/v2/snapshots/{sid}/objects`（嚴驗規範路徑與 `expected_digest`、去重 `ObjectPayload`＋`EndPayload` 分幀與 256 KiB／8 MiB 限制）、`GET /api/v2/snapshots/{sid}/blob`（嚴驗規範路徑與 `expected_digest` 並回傳精確位元組與強 `ETag`）及租約續約／釋放端點；新增 `src/bin/orion-mst2-fixture.rs`（`--root`、`--commit-sha`、`--scope`、`--listen` 含 `SIGTERM`/`SIGINT` 優雅關機），並於 `tests/mst2_fixture_server.rs`（10 項全綠）覆蓋 treeframe v2 串流解析、寬目錄路由、去重、越界路徑／摘要不符／未知快照拒絕與獨立二進位活體啟動及 `/health`／`/blob`／`SIGTERM` |
 
 ## 完成判據
 
