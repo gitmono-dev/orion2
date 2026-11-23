@@ -1,8 +1,19 @@
 # orion-worker Containerized Test Deployment
 
 This document describes the containerized build-worker images, runtime
-configuration, and `scorpiofs` integration used by `orion2`'s isolated test
-deployments.
+configuration, `scorpiofs` / optional `libra` workspace integration,
+full-stack debug Compose topology, and restart/stream-break recovery runbooks
+used by `orion2`'s isolated test deployments.
+
+> **Scope & Security Boundary:** This deployment profile delivers the
+> containerized test execution path for `PT-05`
+> ([plan-20261120-worker-runner.md](../plan/plan-20261120-worker-runner.md)).
+> Production multi-tenant host security hardening (cgroup v2 limits, tmpfs/disk
+> quotas, `pivot_root`/namespace hardening, and KVM VM isolation) is explicitly
+> deferred to `DEFER-WK-02`/`06`/`08` and `PT-08` in
+> [plan-long.md](../plan/plan-long.md). For control-plane `ORION_ALLOW_CONTAINER_BRIDGE=1`
+> details see [server.md](server.md); for local CI integration targets see
+> [ci.md](ci.md).
 
 ## Container Image Roles
 
@@ -207,19 +218,23 @@ What it verifies:
        `orion-worker` is live is refused with `EWOULDBLOCK`).
     2. On the host, lazy-unmount any stale FUSE mount under
        `${SCORPIO_HOST_STORE_DIR}/workspaces-v3/` (`umount -l <mountpoint>`),
-       remove the residual unmounted directory, and confirm
-       `GET http://scorpiofs:2725/v3/workspaces` returns `[]` (if `buck2-agent`
+       remove the residual unmounted directory, and confirm `scorpiofs` reports
+       zero active workspaces (`[]`) via the Compose network:
+       `docker compose -p "orion2-${RUN_ID}" --env-file "${RUNTIME_ENV}" -f deploy/compose.worker.yaml exec -T scorpiofs curl -fsS http://127.0.0.1:2725/v3/workspaces`
+       (in `deploy/compose.fullstack-debug.yaml`, `scorpiofs` is also published
+       on the host at `http://127.0.0.1:2725/v3/workspaces`). If `buck2-agent`
        is also degraded, clear any leftover build directories and run
-       `docker compose ... exec -T buck2 orion-worker buck2-agent clear-degraded --verify-clean --agent-url http://127.0.0.1:2730`
-       first).
+       `docker compose -p "orion2-${RUN_ID}" --env-file "${RUNTIME_ENV}" -f deploy/compose.worker.yaml exec -T buck2 orion-worker buck2-agent --state-root /var/lib/orion-buck2-state clear-degraded --verify-clean --agent-url http://127.0.0.1:2730`
+       first.
     3. Run offline dirty-state verification and cleanup while `orion-worker` is
        stopped:
        ```bash
        docker compose -p "orion2-${RUN_ID}" --env-file "${RUNTIME_ENV}" -f deploy/compose.worker.yaml \
-         run --rm --no-deps orion-worker \
+         run --rm --no-deps --entrypoint /usr/local/bin/orion-worker orion-worker \
          clear-dirty-state --verify-clean \
          --buck2-agent-url http://buck2:2730 \
          --work-root /var/lib/orion-worker \
+         --cache-root /var/cache/orion-worker \
          --workspace-backend scorpiofs \
          --scorpio-endpoint http://scorpiofs:2725 \
          --scorpio-store-root /var/lib/scorpiofs/store
@@ -232,8 +247,11 @@ What it verifies:
   `${SCORPIO_HOST_STORE_DIR}/mst2-cache/` grows slowly with unique historical
   commits. To reclaim disk space during a maintenance window:
   1. Stop `orion-worker` so no new workspaces are created.
-  2. While `scorpiofs` is still running, confirm `GET http://scorpiofs:2725/v3/workspaces`
-     returns `[]` (no active workspaces).
+  2. While `scorpiofs` is still running, confirm zero active workspaces (`[]`)
+     inside the Compose network via
+     `docker compose -p "orion2-${RUN_ID}" --env-file "${RUNTIME_ENV}" -f deploy/compose.worker.yaml exec -T scorpiofs curl -fsS http://127.0.0.1:2725/v3/workspaces`
+     (or `curl -fsS http://127.0.0.1:2725/v3/workspaces` on the host when using
+     `deploy/compose.fullstack-debug.yaml`).
   3. Stop `scorpiofs`, and confirm no FUSE mounts remain under
      `${SCORPIO_HOST_STORE_DIR}/workspaces-v3/`.
   4. Remove `${SCORPIO_HOST_STORE_DIR}/mst2-cache/`.

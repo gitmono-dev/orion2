@@ -2,7 +2,7 @@
 
 ## 文檔職責
 
-本文是 Orion 後端的長期路線圖，描述如何把 `/run/media/genedna/data/mega` 的 `orion-server` 和 `orion-scheduler` 能力重建到 `orion2`，並由 `megaui` 承接管理界面。本文定義能力、順序、邊界和完成判據；具體改動應拆到日期計劃。
+本文是 Orion 後端的長期路線圖，描述如何把舊版 Mega 倉庫（`mega`）的 `orion-server` 和 `orion-scheduler` 能力重建到 `orion2`，並由 `megaui` 承接管理界面。本文定義能力、順序、邊界和完成判據；具體改動應拆到日期計劃。
 
 本計劃不包含 Mega 歷史資料、舊 Worker 相容性或 Mega UI 遷移。完成後只支持新 runner 協議、新資料庫和新 API。
 
@@ -22,14 +22,14 @@
 
 | 來源 | 主要能力 | 參照路徑 |
 |---|---|---|
-| Mega orion-server | API、queue、WS、repository、log、DB model | `/run/media/genedna/data/mega/orion-server/` |
-| Mega orion-scheduler | qlean、VM deploy、cleanup、systemd | `/run/media/genedna/data/mega/orion-scheduler/` |
-| Mega api-model | task/WS DTO | `/run/media/genedna/data/mega/api-model/src/buck2/` |
-| Mega clients | scheduler HTTP/WS client | `/run/media/genedna/data/mega/clients/` |
-| Mega migration | 可參考資料模型，不直接執行 | `/run/media/genedna/data/mega/jupiter-migrate/` |
-| Mega Mono | image catalog/presign 的行為參照 | `/run/media/genedna/data/mega/mono/src/api/router/orion_image_router.rs` |
-| Mega Mono runner proxy | BFF 行為參照 | `/run/media/genedna/data/mega/mono/src/api/router/orion_runner_router.rs` |
-| MegaUI | BFF、前端、E2E 工程規範 | `/run/media/genedna/data/megaui/` |
+| Mega orion-server | API、queue、WS、repository、log、DB model | `mega/orion-server/`（歷史參考倉庫） |
+| Mega orion-scheduler | qlean、VM deploy、cleanup、systemd | `mega/orion-scheduler/`（歷史參考倉庫） |
+| Mega api-model | task/WS DTO | `mega/api-model/src/buck2/`（歷史參考倉庫） |
+| Mega clients | scheduler HTTP/WS client | `mega/clients/`（歷史參考倉庫） |
+| Mega migration | 可參考資料模型，不直接執行 | `mega/jupiter-migrate/`（歷史參考倉庫） |
+| Mega Mono | image catalog/presign 的行為參照 | `mega/mono/src/api/router/orion_image_router.rs`（歷史參考倉庫） |
+| Mega Mono runner proxy | BFF 行為參照 | `mega/mono/src/api/router/orion_runner_router.rs`（歷史參考倉庫） |
+| MegaUI | BFF、前端、E2E 工程規範 | 同層倉庫 `../megaui/` |
 
 ## 長期能力總覽
 
@@ -39,7 +39,7 @@
 | PT-02 | 新 PostgreSQL schema 與 repository | P0 | 已實現 | PT-01 | [plan-20260913.md](plan-20260913.md) |
 | PT-03 | object-storage-only build logs | P0 | 已實現 | PT-01/PT-02 | [plan-20260914.md](plan-20260914.md) |
 | PT-04 | orion-server task/build/worker 控制面 | P0 | 已實現 | PT-02/PT-03 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) |
-| PT-05 | 新 runner agent 與 WS 協議 | P0 | 候選 | PT-01/PT-04 | [plan-20261120-worker-runner.md](plan-20261120-worker-runner.md) |
+| PT-05 | 新 runner agent 與 WS 協議 | P0 | 已實現（容器化測試執行路徑；生產宿主加固留 `DEFER-WK-02`/`06`/`08` 與 `PT-08`） | PT-01/PT-04 | [plan-20261120-worker-runner.md](plan-20261120-worker-runner.md) |
 | PT-06 | image catalog、digest、presign control API | P0 | 候選 | PT-02 | 待建 |
 | PT-07 | orion-scheduler fake VM 與安全邊界 | P0 | 候選 | PT-06 | 待建 |
 | PT-08 | KVM/QEMU 真實部署與 systemd 發布 | P1 | 候選 | PT-05/PT-07 | 待建 |
@@ -157,6 +157,10 @@ schema 變更不可透過歷史資料回填恢復，採 `forward-only` migration
 - 真實最小 Buck2 build 在 staging runner 通過。
 - WS reconnect、取消、磁碟不足和 runner shutdown 有故障測試。
 - assignment lease 與 worker credential 在 reconnect/reassignment 後仍 fail-closed。
+
+### 實現記錄
+
+2026-11-23 已實現容器化測試執行路徑。日期計劃：[plan-20261120-worker-runner.md](plan-20261120-worker-runner.md)（38 張卡 `WK-01`～`WK-38` 全部 `done / complete`，運行證據直接記錄於該計劃「實施證據匯總」）。已交付 `crates/orion-worker`、`buck2-agent`、`scorpiofs` 與可選 `libra` 雙後端、四容器離線 Compose Smoke、全鏈路本地調試 Compose（含 `mega2`/`megaui` 健康與雙後端實機建置）及雙後端重啟／斷流／`409` 雙向世代柵欄恢復驗證。本計劃定位為容器化測試部署，生產級宿主機安全加固（cgroup v2、定容 `tmpfs`/配額、防逃逸隔離與 KVM VM／systemd 發布）留待 `DEFER-WK-02`/`06`/`08` 與 `PT-08` 承接；`PT-06`～`PT-10` 仍為候選。
 
 ## PT-06：image catalog 與 presign control API
 

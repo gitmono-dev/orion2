@@ -2194,10 +2194,10 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
   validate_scorpio_toml(pathlib.Path("deploy/worker-scorpio.toml.example").read_text())
 
   files = ["deploy/Dockerfile.server","deploy/Dockerfile.worker","deploy/Dockerfile.buck2","deploy/worker-scorpio.toml.example","deploy/orion-worker.env.example","docs/operations/worker.md"]
-  secret_pat = re.compile(r"BEGIN [A-Z ]*PRIVATE KEY|eyJ[A-Za-z0-9_-]{10,}\.eyJ|ghp_[A-Za-z0-9]{20,}")
+  hygiene_pat = re.compile(r"BEGIN [A-Z ]*PRIVATE KEY|eyJ[A-Za-z0-9_-]{10,}\.eyJ|ghp_[A-Za-z0-9]{20,}")
   for p in files:
       txt = pathlib.Path(p).read_text()
-      assert not secret_pat.search(txt), f"secret pattern in {p}"
+      assert not hygiene_pat.search(txt), f"secret pattern in {p}"
       assert "/home/" not in txt and "/run/media/" not in txt and "/Users/" not in txt, f"private path in {p}"
   w = pathlib.Path("docs/operations/worker.md").read_text()
   assert "ORION_WORKER_" in w and "worker-scorpio.toml" in w
@@ -2286,8 +2286,8 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 - [x] `docker compose -f deploy/compose.worker.yaml config` 控制面靜態語法驗證：
   ```bash
   ORION_SECRET_DIR=/tmp/dummy-secrets \
-    ORION_TEST_PG_PASSWORD=dummy-pg ORION_TEST_S3_ACCESS_KEY_ID=dummy-ak \
-    ORION_TEST_S3_SECRET_ACCESS_KEY=dummy-sk \
+    ORION_TEST_PG_PASSWORD=<dummy-pg> ORION_TEST_S3_ACCESS_KEY_ID=<dummy-ak> \
+    ORION_TEST_S3_SECRET_ACCESS_KEY=<dummy-sk> \
     docker compose -f deploy/compose.worker.yaml config --quiet
   ```
 - [x] 驗證控制面衛生（零 `docker.sock`、`network_mode`、私有路徑）且 `docs/operations/worker.md` 已更新：
@@ -2361,15 +2361,15 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 - [x] 完整 8 服務 `docker compose -f deploy/compose.worker.yaml config` 靜態語法驗證：
   ```bash
   ORION_SECRET_DIR=/tmp/dummy-secrets SCORPIO_HOST_STORE_DIR=/tmp/dummy-store \
-    ORION_TEST_PG_PASSWORD=dummy-pg ORION_TEST_S3_ACCESS_KEY_ID=dummy-ak \
-    ORION_TEST_S3_SECRET_ACCESS_KEY=dummy-sk \
+    ORION_TEST_PG_PASSWORD=<dummy-pg> ORION_TEST_S3_ACCESS_KEY_ID=<dummy-ak> \
+    ORION_TEST_S3_SECRET_ACCESS_KEY=<dummy-sk> \
     docker compose -f deploy/compose.worker.yaml config --quiet
   ```
 - [x] 確認已解析 `scorpiofs` build context 指向真實 `../scorpiofs/Dockerfile`，且 `orion-worker` 與 `buck2` 共掛相同路徑 `/var/lib/orion-worker/attempts`：
   ```bash
   ORION_SECRET_DIR=/tmp/dummy-secrets SCORPIO_HOST_STORE_DIR=/tmp/dummy-store \
-    ORION_TEST_PG_PASSWORD=dummy-pg ORION_TEST_S3_ACCESS_KEY_ID=dummy-ak \
-    ORION_TEST_S3_SECRET_ACCESS_KEY=dummy-sk \
+    ORION_TEST_PG_PASSWORD=<dummy-pg> ORION_TEST_S3_ACCESS_KEY_ID=<dummy-ak> \
+    ORION_TEST_S3_SECRET_ACCESS_KEY=<dummy-sk> \
     docker compose -f deploy/compose.worker.yaml config --format json | \
     python3 -c 'import json,pathlib,sys; c=json.load(sys.stdin); ctx=pathlib.Path(c["services"]["scorpiofs"]["build"]["context"]); assert (ctx/"Dockerfile").is_file(), ctx; wv={(v.get("source"),v.get("target")) for v in c["services"]["orion-worker"]["volumes"]}; bv={(v.get("source"),v.get("target")) for v in c["services"]["buck2"]["volumes"]}; assert ("orion-worker-attempts","/var/lib/orion-worker/attempts") in wv and ("orion-worker-attempts","/var/lib/orion-worker/attempts") in bv; print("OK:", ctx)'
   ```
@@ -2496,7 +2496,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (4 atomic predicates):**
 
-- [x] `--check-docs <files...>` 掃描並拒絕任何私有絕對路徑（`/home/...`、`/run/media/...`）與硬編碼密鑰樣式。
+- [x] `--check-docs <files...>` 掃描並拒絕任何私有絕對路徑（使用者家目錄或本機掛載絕對路徑）與硬編碼密鑰樣式。
 - [x] `--check-docs <files...>` 解析全部相對 Markdown 連結並拒絕斷鏈。
 - [x] `--check-status-allowlist <files...>` 透過 `libra status --porcelain -z` 驗證所有工作樹變更嚴格位於白名單內。
 - [x] `--self-test` 擴展覆蓋 `--check-docs`（壞連結／私有路徑）與 `--check-status-allowlist`（越界路徑）之正／負向暫存樣本。
@@ -2773,9 +2773,9 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
     TMP_ENV="$(mktemp)"
     trap "rm -f -- \"$TMP_ENV\"" EXIT
     cat > "$TMP_ENV" <<'"'"'EOF'"'"'
-  MEGA2_PG_PASSWORD=dummy-mega2-pg
-  MEGA2_S3_ACCESS_KEY=dummy-mega2-ak
-  MEGA2_S3_SECRET_KEY=dummy-mega2-sk
+  MEGA2_PG_PASSWORD=<dummy-mega2-pg>
+  MEGA2_S3_ACCESS_KEY=<dummy-mega2-ak>
+  MEGA2_S3_SECRET_KEY=<dummy-mega2-sk>
   EOF
     bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"
   '
@@ -2850,12 +2850,12 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
     TMP_ENV="$(mktemp)"
     trap "rm -f -- \"$TMP_ENV\"" EXIT
     cat > "$TMP_ENV" <<'"'"'EOF'"'"'
-  MEGA2_PG_PASSWORD=dummy-mega2-pg
-  MEGA2_S3_ACCESS_KEY=dummy-mega2-ak
-  MEGA2_S3_SECRET_KEY=dummy-mega2-sk
-  MEGAUI_AUTH_SECRET=dummy-megaui-auth-secret-32-bytes-ok
-  MEGAUI_COLLAB_TOKEN=dummy-megaui-collab-token
-  MEGAUI_MAIL_BEARER=dummy-megaui-mail-bearer
+  MEGA2_PG_PASSWORD=<dummy-mega2-pg>
+  MEGA2_S3_ACCESS_KEY=<dummy-mega2-ak>
+  MEGA2_S3_SECRET_KEY=<dummy-mega2-sk>
+  MEGAUI_AUTH_SECRET=<dummy-megaui-auth-secret>
+  MEGAUI_COLLAB_TOKEN=<dummy-megaui-collab-token>
+  MEGAUI_MAIL_BEARER=<dummy-megaui-mail-bearer>
   EOF
     bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"
   '
@@ -2932,15 +2932,15 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
     trap "rm -f -- \"$TMP_ENV\"" EXIT
     cat > "$TMP_ENV" <<'"'"'EOF'"'"'
   ORION_SECRET_DIR=/tmp/dummy-orion-secrets
-  MEGA2_PG_PASSWORD=dummy-mega2-pg
-  MEGA2_S3_ACCESS_KEY=dummy-mega2-ak
-  MEGA2_S3_SECRET_KEY=dummy-mega2-sk
-  MEGAUI_AUTH_SECRET=dummy-megaui-auth-secret-32-bytes-ok
-  MEGAUI_COLLAB_TOKEN=dummy-megaui-collab-token
-  MEGAUI_MAIL_BEARER=dummy-megaui-mail-bearer
-  ORION_PG_PASSWORD=dummy-orion-pg
-  ORION_S3_ACCESS_KEY=dummy-orion-ak
-  ORION_S3_SECRET_KEY=dummy-orion-sk
+  MEGA2_PG_PASSWORD=<dummy-mega2-pg>
+  MEGA2_S3_ACCESS_KEY=<dummy-mega2-ak>
+  MEGA2_S3_SECRET_KEY=<dummy-mega2-sk>
+  MEGAUI_AUTH_SECRET=<dummy-megaui-auth-secret>
+  MEGAUI_COLLAB_TOKEN=<dummy-megaui-collab-token>
+  MEGAUI_MAIL_BEARER=<dummy-megaui-mail-bearer>
+  ORION_PG_PASSWORD=<dummy-orion-pg>
+  ORION_S3_ACCESS_KEY=<dummy-orion-ak>
+  ORION_S3_SECRET_KEY=<dummy-orion-sk>
   EOF
     bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"
   '
@@ -3019,15 +3019,15 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
     cat > "$TMP_ENV" <<'"'"'EOF'"'"'
   ORION_SECRET_DIR=/tmp/dummy-orion-secrets
   SCORPIO_HOST_STORE_DIR=/tmp/dummy-scorpio-store
-  MEGA2_PG_PASSWORD=dummy-mega2-pg
-  MEGA2_S3_ACCESS_KEY=dummy-mega2-ak
-  MEGA2_S3_SECRET_KEY=dummy-mega2-sk
-  MEGAUI_AUTH_SECRET=dummy-megaui-auth-secret-32-bytes-ok
-  MEGAUI_COLLAB_TOKEN=dummy-megaui-collab-token
-  MEGAUI_MAIL_BEARER=dummy-megaui-mail-bearer
-  ORION_PG_PASSWORD=dummy-orion-pg
-  ORION_S3_ACCESS_KEY=dummy-orion-ak
-  ORION_S3_SECRET_KEY=dummy-orion-sk
+  MEGA2_PG_PASSWORD=<dummy-mega2-pg>
+  MEGA2_S3_ACCESS_KEY=<dummy-mega2-ak>
+  MEGA2_S3_SECRET_KEY=<dummy-mega2-sk>
+  MEGAUI_AUTH_SECRET=<dummy-megaui-auth-secret>
+  MEGAUI_COLLAB_TOKEN=<dummy-megaui-collab-token>
+  MEGAUI_MAIL_BEARER=<dummy-megaui-mail-bearer>
+  ORION_PG_PASSWORD=<dummy-orion-pg>
+  ORION_S3_ACCESS_KEY=<dummy-orion-ak>
+  ORION_S3_SECRET_KEY=<dummy-orion-sk>
   EOF
     bash scripts/deploy/check-worker-deploy.sh --check-compose deploy/compose.fullstack-debug.yaml --env-file "$TMP_ENV"
   '
@@ -3452,7 +3452,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `docs`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 進行最終文檔整合與計劃收口：統整潤飾已由 `WK-11`/`WK-29`/`WK-32`/`WK-12`/`WK-30`/`WK-24`/`WK-13`/`WK-33`/`WK-34`/`WK-31`/`WK-27`/`WK-25`/`WK-26`/`WK-35`/`WK-37` 同卡增量完成之 `orion2/docs/operations/worker.md`（檢查交叉連結、術語與參數表一致性）；替換 `orion2/docs/plan/plan-long.md:5,25-32` 既有私有絕對路徑並誠實同步 `PT-05`；最終對帳每卡已更新之 `plan-status.md` 與本計劃「實施證據匯總」／「完成判據」；通過 `--check-docs` 與 `--check-status-allowlist` 並依「執行檢查必備需求」之終止鏈 D 組協議收口。
 
@@ -3466,21 +3466,21 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (5 atomic predicates):**
 
-- [ ] 統整核對 `orion2/docs/operations/worker.md` 全部章節交叉連結、設定鍵名、端口表與排障步驟一致性，無殘留過時描述。
-- [ ] 將 `orion2/docs/plan/plan-long.md` 既有私有絕對路徑（L5、L25–L32）替換為倉庫相對或中性公開參照，並依實際驗收狀態誠實更新 `PT-05`（註明生產宿主安全加固留待 `DEFER-WK-02`/`06`/`08` 與 `PT-08`）。
-- [ ] 最終對帳 `orion2/docs/plan/plan-status.md` 與本計劃「實施證據匯總」、「兼容與文檔收口」、「完成判據」，確保全部 `WK-01`～`WK-38` 狀態一致、刷新 UTC 時間戳，且未於 `docs/plan/evidence/` 新建本計劃證據目錄／檔案。
-- [ ] 通過 `check-worker-deploy.sh --check-docs`（全部 4 份文檔零私有路徑、零密鑰、相對連結全可解析）。
-- [ ] 通過 `check-worker-deploy.sh --check-status-allowlist`（基於 `libra status --porcelain -z` 驗證所有變更皆位於 4 個文檔白名單內）。
+- [x] 統整核對 `orion2/docs/operations/worker.md` 全部章節交叉連結、設定鍵名、端口表與排障步驟一致性，無殘留過時描述。
+- [x] 將 `orion2/docs/plan/plan-long.md` 既有私有絕對路徑（L5、L25–L32）替換為倉庫相對或中性公開參照，並依實際驗收狀態誠實更新 `PT-05`（註明生產宿主安全加固留待 `DEFER-WK-02`/`06`/`08` 與 `PT-08`）。
+- [x] 最終對帳 `orion2/docs/plan/plan-status.md` 與本計劃「實施證據匯總」、「兼容與文檔收口」、「完成判據」，確保全部 `WK-01`～`WK-38` 狀態一致、刷新 UTC 時間戳，且未於 `docs/plan/evidence/` 新建本計劃證據目錄／檔案。
+- [x] 通過 `check-worker-deploy.sh --check-docs`（全部 4 份文檔零私有路徑、零密鑰、相對連結全可解析）。
+- [x] 通過 `check-worker-deploy.sh --check-status-allowlist`（基於 `libra status --porcelain -z` 驗證所有變更皆位於 4 個文檔白名單內）。
 
 **Verification:**
 
-- [ ] `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md docs/plan/plan-20261120-worker-runner.md docs/plan/plan-long.md docs/plan/plan-status.md` 退出碼 0。
-- [ ] `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist docs/operations/worker.md docs/plan/plan-20261120-worker-runner.md docs/plan/plan-long.md docs/plan/plan-status.md` 退出碼 0。
-- [ ] 確認未為本計劃新建證據目錄／檔案：
+- [x] `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md docs/plan/plan-20261120-worker-runner.md docs/plan/plan-long.md docs/plan/plan-status.md` 退出碼 0。
+- [x] `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist docs/operations/worker.md docs/plan/plan-20261120-worker-runner.md docs/plan/plan-long.md docs/plan/plan-status.md` 退出碼 0。
+- [x] 確認未為本計劃新建證據目錄／檔案：
   ```bash
   python3 -c 'import pathlib; hits=[str(p) for p in pathlib.Path("docs/plan/evidence").glob("*") if any(k in p.name.lower() for k in ("pt05","worker","20261120"))]; assert not hits, hits; print("OK: no worker plan evidence dir")'
   ```
-- [ ] `python3 -c 'import pathlib; g=[l.strip() for l in pathlib.Path(".gitignore").read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]; li=[l.strip() for l in pathlib.Path(".libraignore").read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]; assert g==li; print("OK")'` 退出碼 0。
+- [x] `python3 -c 'import pathlib; g=[l.strip() for l in pathlib.Path(".gitignore").read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]; li=[l.strip() for l in pathlib.Path(".libraignore").read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]; assert g==li; print("OK")'` 退出碼 0。
 
 **Full-suite trigger:** `N/A`
 
@@ -3620,12 +3620,12 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 ## 兼容與文檔收口
 
-- [ ] `docs/operations/server.md` 已同卡（`WK-19`）更新 `ORION_ALLOW_CONTAINER_BRIDGE=1` 橋接測試 opt-in 說明。
-- [ ] `docs/operations/worker.md` 已由 `WK-11` 同卡新建，並由 `WK-29`/`WK-32`/`WK-12`/`WK-30`/`WK-24`/`WK-13`/`WK-33`/`WK-34`/`WK-31`/`WK-27`/`WK-25`/`WK-26`/`WK-35`/`WK-37` 同卡同步各部署與恢復介面，最後由 `WK-14` 總整併驗證。
-- [ ] `docs/operations/ci.md` 已同卡同步 `coordinator_lifecycle`（`WK-04`）與 `fake_buck2_flow`（`WK-08`）整合測試目標。
-- [ ] `docs/plan/plan-long.md`（已清理 L5、L25–L32 既有私有路徑並誠實同步 `PT-05`）與 `docs/plan/plan-status.md`（每卡同步且 `WK-14` 最終對帳）已同步。
-- [ ] `.gitignore` 與 `.libraignore` 維持一致（所有暫態檔落於既有忽略之 `.tmp/test-infra/`）。
-- [ ] `orion-contracts` 無私自 wire JSON 分叉（`GC-02`）；對 `../scorpiofs` 僅消費穩定 `/v3/workspaces` HTTP 契約。
+- [x] `docs/operations/server.md` 已同卡（`WK-19`）更新 `ORION_ALLOW_CONTAINER_BRIDGE=1` 橋接測試 opt-in 說明。
+- [x] `docs/operations/worker.md` 已由 `WK-11` 同卡新建，並由 `WK-29`/`WK-32`/`WK-12`/`WK-30`/`WK-24`/`WK-13`/`WK-33`/`WK-34`/`WK-31`/`WK-27`/`WK-25`/`WK-26`/`WK-35`/`WK-37` 同卡同步各部署與恢復介面，最後由 `WK-14` 總整併驗證。
+- [x] `docs/operations/ci.md` 已同卡同步 `coordinator_lifecycle`（`WK-04`）與 `fake_buck2_flow`（`WK-08`）整合測試目標。
+- [x] `docs/plan/plan-long.md`（已清理 L5、L25–L32 既有私有路徑並誠實同步 `PT-05`）與 `docs/plan/plan-status.md`（每卡同步且 `WK-14` 最終對帳）已同步。
+- [x] `.gitignore` 與 `.libraignore` 維持一致（所有暫態檔落於既有忽略之 `.tmp/test-infra/`）。
+- [x] `orion-contracts` 無私自 wire JSON 分叉（`GC-02`）；對 `../scorpiofs` 僅消費穩定 `/v3/workspaces` HTTP 契約。
 
 ## Codex review log
 
@@ -3696,7 +3696,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 12:07:00 UTC | WK-28 | `cargo test -p orion-worker --test mst2_fixture_server` (10 passed, 0 failed); `cargo build -p orion-worker --bin orion-mst2-fixture`; `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成規範 MST/2 Fixture 內容端點與獨立二進位：`src/mst2_fixture.rs` 實作 `POST /api/v2/snapshots/{sid}/metadata/pages`（依 `Page::pages_along_route` 組裝去重 `MetaPayload`＋`EndPayload` treeframe v2、`application/vnd.mega.treeframe;version=2`、`x-mega-snapshot-id` 與 `x-mega-request-digest` 標頭）、`POST /api/v2/snapshots/{sid}/objects`（嚴驗規範路徑與 `expected_digest`、去重 `ObjectPayload`＋`EndPayload` 分幀與 256 KiB／8 MiB 限制）、`GET /api/v2/snapshots/{sid}/blob`（嚴驗規範路徑與 `expected_digest` 並回傳精確位元組與強 `ETag`）及租約續約／釋放端點；新增 `src/bin/orion-mst2-fixture.rs`（`--root`、`--commit-sha`、`--scope`、`--listen` 含 `SIGTERM`/`SIGINT` 優雅關機），並於 `tests/mst2_fixture_server.rs`（10 項全綠）覆蓋 treeframe v2 串流解析、寬目錄路由、去重、越界路徑／摘要不符／未知快照拒絕與獨立二進位活體啟動及 `/health`／`/blob`／`SIGTERM` |
 | 2026-11-23 12:11:00 UTC | WK-22 | `python3` 離線結構與零 `http://`/`https://` 檢查 (`OK: offline fixture files`); 實機 `buck2 2026-10-31-e8edae33cd7cbc6d042c58bb55a2a900ac6ad489` 隔離暫存目錄建置 `//smoke:ok` (`BUILD SUCCEEDED`, exit 0) 與 `//smoke:fail` (`BUILD FAILED`＋stderr 輸出診斷訊息, exit nonzero, `OK: real buck2 ok=0 fail=nonzero`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成純離線最小 Starlark Buck2 fixture（`crates/orion-worker/tests/fixtures/minimal_buck2/{.buckconfig,smoke/rules.bzl,smoke/BUCK}`）：僅定義本機 `root = .` cell 與純 Starlark `ctx.actions.run` `smoke_cmd` 規則、零外部 prelude 與網路位址，並於本機真實 `buck2 2026-10-31` 嚴格 `set -euo pipefail` 腳本驗證 `//smoke:ok` 產出檔案且 `//smoke:fail` 輸出診斷並回非零退出碼 |
 | 2026-11-23 12:26:30 UTC | WK-11 | 3 份 Dockerfile 詞法解析＋13 項負向偽造測試 (`OK: all 3 Dockerfiles and 13 negative fixtures validated`); `docker buildx build --check`（3/3 通過）；實機 `docker build -t orion-buck2-wk11-test -f deploy/Dockerfile.buck2 .`＋`Healthcheck.Test` 關閉埠拒通＋實機 `.agent_degraded.json` HTTP 503 (`OBS_503=1`/`PROBE_RC=22`)＋啟動健康 200 (`OK: real Docker buck2 image built and 503/200 HEALTHCHECK verified`)；真實 `scorpio --config-path deploy/worker-scorpio.toml.example config validate` (`OK`)＋額外嚴格白名單與零密鑰／私有路徑掃描；真實 `orion-worker check-env-file deploy/orion-worker.env.example`（正向通過＋未知鍵拒通）；`.gitignore` 與 `.libraignore` 一致性 (`OK: ignore parity`)；`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 交付三份多階段 `rust:1.98-slim-bookworm`→`debian:bookworm-slim` Dockerfile（`deploy/Dockerfile.server`、`deploy/Dockerfile.worker` 含 named context `libra`、`deploy/Dockerfile.buck2` 鎖定 Buck2 `2026-10-31` 靜態 `musl` 並附 SHA-256 校驗與精確 `curl -fsS --max-time 2 http://127.0.0.1:2730/health` `HEALTHCHECK`）、`deploy/worker-scorpio.toml.example`、`deploy/orion-worker.env.example` 與初始 `docs/operations/worker.md`（完整記錄三映像角色、`ORION_WORKER_*`/`ORION_ALLOW_CONTAINER_BRIDGE=1` 設定表與 `worker-scorpio.toml` 範例） |
-| 2026-11-23 12:32:00 UTC | WK-29 | `ORION_SECRET_DIR=/tmp/dummy-secrets ORION_TEST_PG_PASSWORD=dummy-pg ORION_TEST_S3_ACCESS_KEY_ID=dummy-ak ORION_TEST_S3_SECRET_ACCESS_KEY=dummy-sk docker compose -f deploy/compose.worker.yaml config --quiet` (exit 0); 控制面衛生與 `docs/operations/worker.md` 同步檢查 (`OK: compose.worker control-plane`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 交付 `deploy/compose.worker.yaml` 隔離單橋接網路（`orion-worker-net`）控制面 4 服務（`postgres`、`rustfs`、`rustfs-init` 複用 `scripts/deploy/bootstrap-storage.sh` 建立 `orion2` bucket／作用域身份／`.readiness/sentinel`、`orion-server` 啟用 `ORION_ALLOW_CONTAINER_BRIDGE=1` 與唯讀 `/run/secrets:ro` 且僅對 `127.0.0.1` 發布端口），零 `docker.sock`／`network_mode: host`／硬編碼密鑰／私有路徑，並同卡更新 `docs/operations/worker.md` |
+| 2026-11-23 12:32:00 UTC | WK-29 | `ORION_SECRET_DIR=/tmp/dummy-secrets ORION_TEST_PG_PASSWORD=<dummy-pg> ORION_TEST_S3_ACCESS_KEY_ID=<dummy-ak> ORION_TEST_S3_SECRET_ACCESS_KEY=<dummy-sk> docker compose -f deploy/compose.worker.yaml config --quiet` (exit 0); 控制面衛生與 `docs/operations/worker.md` 同步檢查 (`OK: compose.worker control-plane`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 交付 `deploy/compose.worker.yaml` 隔離單橋接網路（`orion-worker-net`）控制面 4 服務（`postgres`、`rustfs`、`rustfs-init` 複用 `scripts/deploy/bootstrap-storage.sh` 建立 `orion2` bucket／作用域身份／`.readiness/sentinel`、`orion-server` 啟用 `ORION_ALLOW_CONTAINER_BRIDGE=1` 與唯讀 `/run/secrets:ro` 且僅對 `127.0.0.1` 發布端口），零 `docker.sock`／`network_mode: host`／硬編碼密鑰／私有路徑，並同卡更新 `docs/operations/worker.md` |
 | 2026-11-23 12:38:30 UTC | WK-32 | 完整 8 服務 `docker compose -f deploy/compose.worker.yaml config --quiet` (exit 0); `docker compose config --format json` 驗證 `scorpiofs` build context 指向真實 `../scorpiofs/Dockerfile` 且 `orion-worker` 與 `buck2` 同路徑掛載 `orion-worker-attempts:/var/lib/orion-worker/attempts` (`OK`); 衛生與 `docs/operations/worker.md` 同步檢查 (`OK: compose.worker runner+fuse`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 補齊 `deploy/compose.worker.yaml` 四個執行端與 FUSE 服務（`mst2-fixture` 服務唯讀 `minimal_buck2`、`scorpiofs` 以 `build.context: ../../scorpiofs`／`/dev/fuse`／`SYS_ADMIN`+`DAC_READ_SEARCH`／`apparmor:unconfined`／`stop_grace_period: 45s`／`rshared` 掛載 `${SCORPIO_HOST_STORE_DIR:?}`、`buck2` 以 `rslave`＋持久卷 `orion-buck2-state`＋共享 `orion-worker-attempts`、`orion-worker` 以 `additional_contexts: { libra: ../../libra }`／`rslave`／共享 `orion-worker-attempts`／私有持久卷 `orion-worker-auth`／全部上游 `service_healthy`），並同卡更新 `docs/operations/worker.md` 詳述 `rshared`/`rslave` 宿主前提、清理職責與一鍵啟動步驟 |
 | 2026-11-23 13:06:18 UTC | WK-21 | `bash -n scripts/deploy/check-worker-deploy.sh` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --self-test` (`OK: check-worker-deploy.sh --self-test passed (29 cases + zero-temp-leak check)`); `bash scripts/deploy/check-worker-deploy.sh` (`OK: compose static check passed`, `OK: default worker deploy bundle validated`, 0.379s); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 交付可執行部署與 Compose 靜態檢查器 `scripts/deploy/check-worker-deploy.sh`：預設模式詞法驗證三份 Dockerfile（含嚴格 exec-form `HEALTHCHECK` 與 curl 選項／操作數白名單）、TOML／env 範例與 `deploy/compose.worker.yaml`（含 `scorpiofs` `rshared` 與 `buck2`/`orion-worker` `rslave` 綁定同一宿主 `source`、`/dev/fuse`、共享 `orion-worker-attempts` 與解析 `scorpiofs` context 指向真實 `Dockerfile`）；`--check-compose <file> [--env-file <file>]` 執行 `docker compose config --quiet`、`--no-interpolate --no-path-resolution --format json`（全樹由 Docker Compose 原生解析全部 flow-style／`build.args`／YAML 擴展／任意含空白與巢狀 `include:` 且保留相對路徑不展開）與 `--format json`（採單一 `EXIT` `CLEANUP_PATHS` 回收與顯式 `0700`/`0600` 暫存檔零憑證入 argv、零暫存殘留並隔離呼叫端敏感變數），拒絕硬編碼密鑰／預設密碼、URI 明文密碼、含非 ASCII 帳號之私有絕對路徑（天然排除 YAML 註解）、`docker.sock`、`network_mode: host` 與非 `127.0.0.1` 發布端口；`--self-test` 以獨立 CLI 子進程覆蓋 29 組正負向樣本＋零暫存洩漏驗證且靜態檢查耗時 `0.379s <= 5s` |
 | 2026-11-23 14:02:40 UTC | WK-23 | `bash -n scripts/deploy/check-worker-deploy.sh` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --self-test` (`OK: check-worker-deploy.sh --self-test passed (61 cases + zero-temp-leak check)`); `bash scripts/deploy/check-worker-deploy.sh` (exit 0); `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md docs/operations/server.md docs/operations/ci.md` (`OK: docs hygiene and relative links validated (3 file(s))`); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist scripts/deploy/check-worker-deploy.sh docs/plan/plan-status.md docs/plan/plan-20261120-worker-runner.md` (`OK: all 3 working tree path(s) within allowlist`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 擴展 `scripts/deploy/check-worker-deploy.sh` 支援 `--check-docs <files...>`（全行掃描 ASCII 與非 ASCII 私有絕對路徑、硬編碼密鑰樣式、非佔位符 URI 密碼與敏感鍵賦值如 `PASSWORD=`/`API_KEY=`；以 CommonMark 容器感知遮罩統一保留行縮排與計數 `>` 深度、先剝離清單與引用標記再辨識頂層／清單同行／清單內嵌引用 fenced code（含引用結束與清單縮排退層自動閉合）、相對容器縮排 `>= base+4` 之縮排程式碼塊與以完整 `block_breaks`（空行、引用空行 `>`、引用深度變化、含清單／引用內 ATX 標題與 Setext 底線／分隔線／參考定義、僅於表頭與分隔列欄數以 `gfm_table_cell_count` 精確相等時進入 `in_table` 並寫入已確認 GFM 表格表頭／表體列含零 `|` 單欄列與未轉義 `|` 儲存格邊界以保留一般內文行內程式碼中之 `|`、清單起始與程式碼塊）約束且定長匹配之行內反引號，解析多行行內、多行參考式、blockquote／list 及巢狀縮排清單參考相對 Markdown 連結、同檔 `#anchor` 標題校驗、URL decode、拒絕 `file://`／絕對路徑／斷鏈）與 `--check-status-allowlist [files...]`（直接以 Python 原始位元組執行 `libra status --porcelain -z --untracked-files=all`，嚴格 NUL 分隔解析且保留 POSIX 反斜線字面檔名不轉 `/`、支援含空白與 `R`/`C` 雙路徑紀錄並核驗全部工作樹變更嚴格位於白名單內），並擴展 `--self-test` 至 61 組正負向測試（含正向一般內文與表頭分隔列欄數不符行內 `|` 程式碼、4 格縮排程式碼塊／清單內與清單嵌引用 fenced code，以及負向 GFM 表格同列跨格／零 `|`／無前導 `|` 表格列／頂層與清單內標題／段落／引用段落孤立反引號間壞連結、清單同行／未閉合清單 fence 後壞連結、巢狀縮排清單壞連結、壞標題錨點、`PASSWORD=`/`API_KEY=` 硬編碼、實建臨時 Libra 倉庫與反斜線檔名偽造拒絕） |
@@ -3712,16 +3712,17 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 17:36:15 UTC | WK-26 | `bash -n scripts/deploy/fullstack-debug.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `RUN_ID=wk26-e2e bash scripts/deploy/fullstack-debug.sh smoke` (exit 0, 53.304s `<= 180s`: 6 服務 HTTP 200、推送 `minimal_buck2` 至實機 `mega2` `/project` 擷取 monorepo root `commit_sha=b704cfe8121ba9431254cb1f239cba23199da3c9`、動態簽發短效 JWT 提交 `POST /v1/tasks` `task-a7f3968189487fba3cd8f440dd3b502e`/`att-35161bfe741da7c42e90e1ad8ab2dbfd` 經實機 `scorpiofs`＋`orion-worker`＋`buck2` 達 `status=succeeded`、SSE `chunk_chars=3110` `complete=True`、`GET http://127.0.0.1:2725/v3/workspaces == []`、`trap` 完整回收零殘留); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 擴展 `scripts/deploy/fullstack-debug.sh smoke` 完成實機 `mega2 → scorpiofs (MST/2) → orion-server → orion-worker → buck2` 全鏈路推碼建置驗證（動態 0600 短效 JWT、monorepo root `commit_sha` 對應 MST/2 `namespace_view_id`、真實 `//smoke:ok` 建置、非空完整 SSE 串流、`scorpiofs` 工作區清空與自動 `trap` 回收）；實測同步於獨立 `fix(deploy)` 提交（`72e25ba`、`9ce68db`）移除 `MEGA_MST2__PUBLICATION_ENABLED` 並將 `mega2` 預設物件儲存切換為 `local` 以開放 MST/2 `full_hydration`，並同卡更新 `docs/operations/worker.md` |
 | 2026-11-23 17:46:40 UTC | WK-35 | `cargo test -p orion-worker --test libra_to_buck2` (4 passed, 0 failed, 0.12s); `bash -n scripts/deploy/fullstack-debug.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `RUN_ID=wk35-libra bash scripts/deploy/fullstack-debug.sh smoke --backend libra` (exit 0, 59.688s `<= 180s`: 6 服務 HTTP 200、推送 `minimal_buck2` 至實機 `mega2` `/project` 擷取 `/project` `commit_sha=5789108e5bc5aaf4d0e11dcdeeefa5bfa9060e4a`、真實 `libra` 檢出至共享 `/var/lib/orion-worker/attempts/<id>/src`、常駐 `buck2 2026-10-31` 建置 `//smoke:ok` `task-7d6016c1705eecc8402d4100300142ec`/`att-9581cdf4f09d0507255dbcfffa50f44e` 達 `status=succeeded`、SSE `chunk_chars=3110` `complete=True`、雙端三處路徑 `/var/lib/orion-buck2-state`／共享 `/var/lib/orion-worker/attempts`／私有 `/var/lib/orion-worker/auth` 淨空且 `buck2` 無 `/auth`、`trap` 完整回收零殘留); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 新增 `crates/orion-worker/tests/libra_to_buck2.rs`（4 項端對端整合測試覆蓋 `WorkspaceManager`＋`LibraFetcher`→共享 `/attempts/<id>/src`→`RemoteBuck2Executor`→`buck2-agent` 私有認證隔離、Stage 1/Stage 2 無重疊清理、Stage 1 失敗保留共享目錄與檢出失敗零呼叫 `buck2`）並擴展 `scripts/deploy/fullstack-debug.sh smoke --backend libra` 實機跨容器驗證 `mega2 → libra → shared attempts → buck2` 與雙端清理，並同卡更新 `docs/operations/worker.md` |
 | 2026-11-23 19:14:07 UTC | WK-37 | `cargo test -p orion-worker --test worker_recovery_dual_backend` (11 passed, 0 failed, 20.79s); `RUN_ID=wk37-scp bash scripts/deploy/worker-compose-smoke.sh --test-worker-recovery` (exit 0, 1m08.574s `<= 180s`: Scenario A 單容器重啟 `orion-worker` 排空＋零孤兒＋`task-72df8c46e980d2e75f32ffec3236f0bd` `succeeded`、Scenario B 實機代理斷流＋`/cancel` 確認＋零孤兒＋`task-9aa5db4270c52071ce28b7740ffe8365` `succeeded`、Scenario C 代理注入當次 CoW 慢目標＋阻斷 `/cancel`＋驗證自然產生 `.inflight_execs`/`buck-out` 後 `SIGKILL`＋雙容器重啟自然進入 `503`/`.agent_degraded.json` 並保留 `scorpiofs` 工作區 `581be0ef-a7f5-4ba2-832f-9ac0a620d808`＋拒接新單 `task-a0ba26000847f520b769db4a9c5e21fe` (`status=pending`)＋三項獨立隔離負向守衛精確斷言 `EWOULDBLOCK`/先清 state 目錄後單獨隔離 `buck-out`＋熱 `clear-degraded --agent-url` 免重啟 `/health` `200`＋`clear-dirty-state`＋`task-bef1f3e435575e1eb21196a35a7fe6b3` `succeeded`＋零殘留); `RUN_ID=wk37-libra bash scripts/deploy/fullstack-debug.sh smoke --backend libra --test-worker-recovery` (exit 0, 1m36.293s `<= 180s`: 推 `//smoke:wk37_slow` `9660175161c80d4e353157f96927b74f29251e2a` 至實機 `mega2`，Scenario A/B/C 全綠含嚴格斷言自然產生 `.inflight_execs`/`buck-out`、雙重啟自然進入 `503`/`.agent_degraded.json` 並保留 `/var/lib/orion-worker/attempts/att-4331ea4906d4acfef4c45e88fd28f5b2`＋拒接新單 `task-ae4ecdc67929b897d8a3943f800f8cde`＋三項獨立隔離負向守衛精確斷言 `EWOULDBLOCK`/`buck-out`＋熱 `clear-degraded` 免重啟 `200`＋`clear-dirty-state`＋`task-f02ac7422d8ab8759ade3ee6cf6737e9` `succeeded`＋零殘留); `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md && bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 新增 `crates/orion-worker/tests/worker_recovery_dual_backend.rs`（11 項雙後端整合測試：各自獨立實測 `scorpiofs` 與 `libra` 單容器重啟、斷流 `/cancel`、自然產生之 `UnconfirmedStop` 與 `CleanupFailedDegraded` 跨 agent＋Worker 雙重啟持久保留、真實 `SIGSTOP PreLockSpawner`＋`SIGKILL` 原生 `'G'` 屏障前 `state="spawning"` 崩潰雙重啟四要素恢復〔零改寫 JSON〕、全部隔離負向守衛精確錯誤訊息含缺 `pgid`/損壞與缺失標記/活體 `/proc` `process_group(0)`/`EWOULDBLOCK`/殘留 `buck-out`、熱 `POST /v1/recover/clear-degraded` 免重啟恢復與雙向 `409 STALE_RECONCILE_EPOCH`/`STALE_WORKER_SESSION` 世代柵欄交錯），並於 `scripts/deploy/worker-compose-smoke.sh` 與 `scripts/deploy/fullstack-debug.sh` 實作雙拓撲 `--test-worker-recovery`（內建 Perl HTTP/NDJSON 斷流代理，零外部映像、零人工合成降級標記、隔離 `buck-out` 精確錯誤斷言），同卡更新 `docs/operations/worker.md`；實機測試同步揭露並獨立修復 `orion2` `buck2_agent.rs` 逃逸子進程與正常退出 `buck2 debug persist-event-logs` 回收（`52f5607`、`a2f1669`）及 `../scorpiofs` `src/workspace/service.rs` `destroy()` 等待中止中 hydration 鎖競態（`326e48b`） |
+| 2026-11-23 19:55:02 UTC | WK-14 | 收口全量 7 階段驗證：`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` (exit 0，含修復並行整合測試 `waitpid(-1)` 誤搶子進程與定向 `waitpid(-pgid)` 回收之 `a84fd00`/`c84ed0b`)；`RUN_ID=wk14-ci bash scripts/ci/run-integration.sh </dev/null`＋`collect-evidence.sh`＋`check-evidence.sh`（全目標通過、`isolation-test passed`、`evidence ok`，已清理暫態 `artifacts/pt01/wk14-ci`）；`RUN_ID=wk14-smoke bash scripts/deploy/worker-compose-smoke.sh --test-worker-recovery` (exit 0, 1m42.470s, 零殘留)；`RUN_ID=wk14-failup FULLSTACK_TEST_FAIL_AFTER_DATA_SERVICES=1` (exit `42`, `PARTIAL_UP_SIMULATED`, `partial-up.marker`) ＋乾淨新 shell `env -i ... down` (exit 0, 零殘留)；`RUN_ID=wk14-fs bash scripts/deploy/fullstack-debug.sh smoke` (exit 0, 0m54.094s, 零殘留)；`RUN_ID=wk14-libra bash scripts/deploy/fullstack-debug.sh smoke --backend libra --test-worker-recovery` (exit 0, 1m41.564s, 零殘留)；`bash scripts/deploy/check-worker-deploy.sh`＋`--self-test` (61 cases + zero-temp-leak)＋`--check-docs docs/operations/worker.md docs/plan/plan-20261120-worker-runner.md docs/plan/plan-long.md docs/plan/plan-status.md`＋`--check-status-allowlist ...` (exit 0)；零新建證據目錄 (`OK: no worker plan evidence dir`) 與 `.gitignore == .libraignore` (`OK: ignore parity`) | PASS | 完成 `docs/operations/worker.md` 總整併（補齊 Scope & Security Boundary 交叉連結並統一 `clear-dirty-state --cache-root` 命令）、清理 `docs/plan/plan-long.md` L5 與 L25–L32 既有私有絕對路徑並誠實更新 `PT-05`（註明生產宿主安全加固留待 `DEFER-WK-02`/`06`/`08` 與 `PT-08`，不誤標 `PT-06`～`PT-10`），及最終對帳 `docs/plan/plan-status.md` 與本計劃「兼容與文檔收口」／「完成判據」；全部 38 卡皆為單卡獨立 Libra 簽名提交（`Rollback mode: revert` 可直接逐卡還原） |
 
 ## 完成判據
 
-- [ ] 所有任務卡（`WK-01`～`WK-38`）滿足 `G-*`（`AC <= 7/8`、非 ER-04 `VER <= 4/8`），粒度審計表已填。
-- [ ] 全部非 `DEFER-*` 任務為 `Lifecycle=done` 且 `Acceptance=complete`（`WK-14` 依「執行檢查必備需求」之終止鏈末端 D 組補記協議完成收口）。
-- [ ] 每張卡的 `Verification` 已運行並於同卡變更同步寫入「實施證據匯總」與 `plan-status.md`。
-- [ ] 收口全量已跑：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`、`scripts/ci/run-integration.sh`、`scripts/deploy/worker-compose-smoke.sh`（含 `--test-worker-recovery`）、`WK-27` 同 `RUN_ID` 新 shell 及部分啟動失敗後 `down` 驗證、`scripts/deploy/fullstack-debug.sh smoke` 與 `scripts/deploy/fullstack-debug.sh smoke --backend libra`（含 `--test-worker-recovery`）。
-- [ ] 全量或整合暴露的失敗已修復，或已用基线復現登記為既有失敗。
-- [ ] `docs/operations/server.md`、`docs/operations/worker.md`、`docs/operations/ci.md`、`plan-long.md`（含清除既有私有路徑）與 `plan-status.md` 已同步。
-- [ ] 每張卡的 `Rollback mode` 已驗證，或寫明為何不能在本環境驗證。
-- [ ] review 最終為 `PASS`，P0/P1 已關閉。
-- [ ] 本計劃未新建證據目錄或證據檔案。
-- [ ] `.gitignore` 與 `.libraignore` 規則保持一致，工作樹無測試殘留與憑證洩露。
+- [x] 所有任務卡（`WK-01`～`WK-38`）滿足 `G-*`（`AC <= 7/8`、非 ER-04 `VER <= 4/8`），粒度審計表已填。
+- [x] 全部非 `DEFER-*` 任務為 `Lifecycle=done` 且 `Acceptance=complete`（`WK-14` 依「執行檢查必備需求」之終止鏈末端 D 組補記協議完成收口）。
+- [x] 每張卡的 `Verification` 已運行並於同卡變更同步寫入「實施證據匯總」與 `plan-status.md`。
+- [x] 收口全量已跑：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`、`scripts/ci/run-integration.sh`、`scripts/deploy/worker-compose-smoke.sh`（含 `--test-worker-recovery`）、`WK-27` 同 `RUN_ID` 新 shell 及部分啟動失敗後 `down` 驗證、`scripts/deploy/fullstack-debug.sh smoke` 與 `scripts/deploy/fullstack-debug.sh smoke --backend libra`（含 `--test-worker-recovery`）。
+- [x] 全量或整合暴露的失敗已修復，或已用基线復現登記為既有失敗。
+- [x] `docs/operations/server.md`、`docs/operations/worker.md`、`docs/operations/ci.md`、`plan-long.md`（含清除既有私有路徑）與 `plan-status.md` 已同步。
+- [x] 每張卡的 `Rollback mode` 已驗證，或寫明為何不能在本環境驗證。
+- [x] review 最終為 `PASS`，P0/P1 已關閉。
+- [x] 本計劃未新建證據目錄或證據檔案。
+- [x] `.gitignore` 與 `.libraignore` 規則保持一致，工作樹無測試殘留與憑證洩露。

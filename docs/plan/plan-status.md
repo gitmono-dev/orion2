@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-23 19:14:07 UTC。
+最新同步：2026-11-23 19:55:02 UTC。
 
 ## 计划一览
 
@@ -15,7 +15,7 @@
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
 | [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 测试环境交付 | 已关闭，本地测试环境已实现；未执行 production 上线 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。用户确认无 production 环境、Orion2 是 Mega2 构建系统；当前只做本机/隔离测试环境工作，在本地 `main` 逐卡签名提交，不推送，也不访问 GitHub Actions、远端 registry 或 production。原生产上线与远端 CI 内容仅留作历史；每张剩余卡执行前重基线。PRD-102 已完成本地 operations fixtures aggregate（4/4），PRD-96 已完成 fixed-root/source SHA-256 本地记录读回（13/13），PRD-28 已完成 fake-clock 本地备份调度/RPO/age/failure fixtures（12/12），不创建 host timer。RUN_ID `prd-37-final-20261109t2316z` 的 integration 为 33 组、284 passed、0 failed、0 ignored，`evidence ok`；PRD-37 manifest fixture 26/26、bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB 本地恢复 RTO 35.172 秒，test-infra 资源已清理；workspace fmt/Clippy/tests/test-build 均通过。后续 Codex/Claude review 已按用户要求取消。PRD-38 本地 monitoring manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 33.820 秒；原列 backup deployment files 不在 checkout，未创建。PRD-39 control manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 36.011 秒；installer source 缺失，未创建。 PRD-40 本地 backup fixture manifest 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB restore RTO 26.206 秒；原定七个 backup runtime scripts 缺失，未创建；workspace 本地 gates 全通过。 |
 | [plan-20261119-mega-integration.md](plan-20261119-mega-integration.md) | DEFER-BCP-01 / DEFER-BCP-06 / PT-09（建置子集） / PT-10（本地三倉聯調） | 已排期（待執行） | 跨 `orion2`、`mega2`、`megaui` 三倉整合與舊版 Orion 殘留清理計劃（50 張卡 `INT-01`～`INT-50`，單串行無環鏈含 `REL-INT-01`/`INT-43` 與 `REL-INT-02`/`INT-44` `G-08` 發布點；Phase 1A 精確 6 卡 `INT-05`/`INT-25`/`INT-06`/`INT-27`/`INT-07`/`INT-08` 解鎖 `plan-20261120-worker-runner.md` `DEP-WK-01`，`INT-21` 起依賴 `DEP-INT-03`=`WK-19`，涵蓋 `tasks.idempotency_namespace` 隔離＋複合鍵 `ci_attempt_intents`＋單調 `lease_epoch` 全轉換 Fencing＋嚴格 `PENDING` 結構化核驗＋跨 head `ci_aborted_generations` 屏障＋`reserved`/`mega2_pending` 協調器＋`INVALIDATED` 高水位＋B3 `enabled`-gated 重驗＋持久 outbox、Review Webhook V2 `60s` 總 deadline＋DNS pinning、瀏覽器穩定 `Idempotency-Key`＋BFF 缺鍵 `400`＋同源 CSRF＋限時 SSE 與父 `RUN_ID <= 42` 雙模式單一編排 E2E，模板 `v2.14-orion`） |
-| [plan-20261120-worker-runner.md](plan-20261120-worker-runner.md) | PT-05 / DEFER-BCP-02 / DEFER-PRD-01 / DEFER-INT-01（容器化測試執行子集） | 已排期（待執行） | `orion2` 新版容器化構建執行端 `orion-worker`（簡潔測試部署版：`orion-server` 含 `ORION_ALLOW_CONTAINER_BRIDGE=1` opt-in、`mst2-fixture`、1:1 獨佔 `scorpiofs v0.4.1`、`orion-worker` 與常駐 `buck2 2026-10-31` 由 `deploy/compose.worker.yaml` 一次性靜態部署、統一 `orion2-${RUN_ID}` 專案名、無動態建容器、無 `docker.sock`；另附含 `mega2`（MST/2）與 `megaui` 之全鏈路調試基礎設施 `deploy/compose.fullstack-debug.yaml`；採每任務即建即毀策略——啟動（`PreLockSpawner` 零鎖繼承＋四角色即關寫端＋含 `test_m_pre_exit_gate`/`test_pre_setpgid_gate` 之確定性兩段握手＋`.boot_epoch.lock`＋`POST /v1/reconcile` 嚴守鎖偏序、`tracked_by_reconcile_gen` 逾時撤銷與有界 `reconcile_outcomes`／`watch` 排空歸零與回 `200` 前重檢降級／全 `Clean`）及斷流（`/cancel`＋`go_pipe`/`err_pipe`）須握手與全組 `ESRCH` 且 `cleanup_ok=true` 方清工作區（否則跨雙方重啟保留，經 `POST /v1/recover/clear-degraded` 熱刷新＋`spawning` 四要素恢復後停機 `clear-dirty-state` 解除）、可選 `libra` 共享 `/attempts`、跨雙後端實機重啟／遲來 `409`／斷流恢復實測，38 張卡 `WK-01`～`WK-38`，宿主機安全加固移入 `DEFER-WK-02`/`06`/`08`，模板 `v2.14-orion`） |
+| [plan-20261120-worker-runner.md](plan-20261120-worker-runner.md) | PT-05 / DEFER-BCP-02 / DEFER-PRD-01 / DEFER-INT-01（容器化測試執行子集） | 已關閉，已實現（容器化測試執行路徑；生產宿主加固留 `DEFER-WK-02`/`06`/`08` 與 `PT-08`） | 全部 38 張任務卡（`WK-01`～`WK-38`）均已於本地 `main` 達成 `done / complete` 並完成 Codex Review 與收口全量驗證（Cargo 全量門、`scripts/ci/run-integration.sh` `wk14-ci` `isolation-test passed`＋`evidence ok`、`worker-compose-smoke.sh --test-worker-recovery` `wk14-smoke`、`WK-27` 部分啟動失敗退出碼 `42`＋乾淨新 shell `down` `wk14-failup`、`fullstack-debug.sh smoke` `wk14-fs`、`fullstack-debug.sh smoke --backend libra --test-worker-recovery` `wk14-libra`、靜態／文檔／allowlist／ignore 一致性與零新建證據目錄檢查全綠）；交付 `crates/orion-worker`、常駐 `buck2-agent`、`scorpiofs` 與可選 `libra` 雙工作區後端、`deploy/compose.worker.yaml`、`deploy/compose.fullstack-debug.yaml` 與運維文檔 [worker.md](../operations/worker.md)，宿主機安全加固明確留待 `DEFER-WK-02`/`06`/`08` 與 `PT-08`，模板 `v2.14-orion` |
 
 用户于 2026-11-09 取消本计划后续 Codex/Claude review；历史记录保留。后续只执行本地验收和本地 Libra 提交，不推送远端，也不使用 GitHub Actions。
 
@@ -360,7 +360,7 @@ PRD-50 已完成，本计划 107/108 张卡 done/complete。使用 PRD-97 本地
 | WK-26 | plan-20261120-worker-runner | done | complete | WK-25, DEP-02, DEP-WK-04, DEP-WK-05 |
 | WK-35 | plan-20261120-worker-runner | done | complete | WK-26, DEP-02, DEP-WK-04, DEP-WK-05 |
 | WK-37 | plan-20261120-worker-runner | done | complete | WK-35, DEP-02, DEP-WK-04, DEP-WK-05 |
-| WK-14 | plan-20261120-worker-runner | pending | 空 | WK-37 |
+| WK-14 | plan-20261120-worker-runner | done | complete | WK-37 |
 
 ## 延后项
 
