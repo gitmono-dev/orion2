@@ -389,8 +389,12 @@ RUN_ID="debug-local-1" bash scripts/deploy/fullstack-debug.sh up
 RUN_ID="debug-local-1" bash scripts/deploy/fullstack-debug.sh down
 
 # Run the automated 6-service health + mega2 push + real //smoke:ok e2e smoke
-# test with automatic trap teardown
+# test with automatic trap teardown (default scorpiofs MST/2 backend)
 RUN_ID="wk26-e2e" bash scripts/deploy/fullstack-debug.sh smoke
+
+# Run the full-stack smoke test with the optional libra workspace backend
+# (shared /var/lib/orion-worker/attempts between orion-worker and buck2)
+RUN_ID="wk35-libra" bash scripts/deploy/fullstack-debug.sh smoke --backend libra
 ```
 
 - **`smoke` 6-service health probes, live `mega2` push & end-to-end build**:
@@ -405,23 +409,40 @@ RUN_ID="wk26-e2e" bash scripts/deploy/fullstack-debug.sh smoke
      - `orion-server`: `GET http://127.0.0.1:8080/v1/ready`
      - `scorpiofs`: `GET http://127.0.0.1:2725/health`
      - `buck2` (internal bridge network): `GET http://buck2:2730/health`
-  2. **Live `mega2` -> `scorpiofs` (MST/2) -> `orion-server` -> `orion-worker` -> `buck2` end-to-end build**:
+  2. **Live `mega2` -> (`scorpiofs` MST/2 | `libra` shared volume) -> `orion-server` -> `orion-worker` -> `buck2` end-to-end build**:
      - Clones `http://127.0.0.1:9000/project`, commits and pushes
-       `crates/orion-worker/tests/fixtures/minimal_buck2/` to `refs/heads/main`,
-       and captures the resulting 40- or 64-char lowercase hex monorepo root
-       `commit_sha` (`git ls-remote http://127.0.0.1:9000/ refs/heads/main`)
-       whose `sha256("mega.mst2.namespaceview\0" || commit_sha)` matches
-       `mega2`'s MST/2 `namespace_view_id` for `scope="/project"`.
+       `crates/orion-worker/tests/fixtures/minimal_buck2/` to `refs/heads/main`.
+       - Under `--backend scorpiofs` (default), captures the 40- or 64-char
+         lowercase hex monorepo root `commit_sha`
+         (`git ls-remote http://127.0.0.1:9000/ refs/heads/main`) whose
+         `sha256("mega.mst2.namespaceview\0" || commit_sha)` matches `mega2`'s
+         MST/2 `namespace_view_id` for `scope="/project"`.
+       - Under `--backend libra`, sets `ORION_WORKER_WORKSPACE_BACKEND=libra`
+         and captures the `/project` subtree `commit_sha`
+         (`git ls-remote http://127.0.0.1:9000/project refs/heads/main`) so
+         `orion-worker` fetches `/project` via `libra` into the shared volume
+         `/var/lib/orion-worker/attempts/<attempt_id>/src` while isolating
+         per-attempt temporary auth under private `/var/lib/orion-worker/auth/<attempt_id>`
+         (never mounted into `buck2`).
      - Dynamically issues short-lived scoped HTTP JWTs (`task.write`,
        `task.read`, `log.read`) via `scripts/deploy/issue-token.py` into `0600`
        files under `.tmp/test-infra/fullstack-debug/${RUN_ID}/tokens/`.
-     - Submits `POST /v1/tasks` with `source = { repo_path: "/project", commit_sha }`
-       and `targets = ["//smoke:ok"]`, asserts `status=succeeded`, verifies a
-       non-empty completed SSE stream on `GET /v1/attempts/{attempt_id}/logs`,
-       and asserts `GET http://127.0.0.1:2725/v3/workspaces` returns `[]`
-       before automatic `trap` teardown.
+     - Submits `POST /v1/tasks` with `source = { repo_path: "/project", commit_sha, ref_name: "main" }`
+       and `targets = ["//smoke:ok"]`, asserts `status=succeeded`, and verifies a
+       non-empty completed SSE stream on `GET /v1/attempts/{attempt_id}/logs`.
+     - Post-build cleanup verification (non-overlapping two-stage ownership):
+       - Under `--backend scorpiofs`: asserts `GET http://127.0.0.1:2725/v3/workspaces`
+         returns `[]`.
+       - Under `--backend libra`: asserts **Stage 1** (`buck2-agent`) cleaned
+         `buck-out/<attempt_iso>` and `/var/lib/orion-buck2-state/<attempt_iso>`
+         (zero attempt dirs / empty `.inflight_execs`), and **Stage 2**
+         (`WorkspaceManager` / `LibraFetcher`) cleaned shared
+         `/var/lib/orion-worker/attempts` (empty in both `orion-worker` and
+         `buck2`) and private `/var/lib/orion-worker/auth` (zero attempt auth
+         subdirs or dirty markers, and `/var/lib/orion-worker/auth` absent from
+         `buck2`).
      - Expected final line:
-       `OK: fullstack-debug.sh smoke 6-service health and mega2->scorpiofs->orion->buck2 e2e build passed (RUN_ID=...)`
+       `OK: fullstack-debug.sh smoke 6-service health and e2e build passed (RUN_ID=..., backend=...)`
        followed by `OK: fullstack-debug teardown complete (project=orion2-...)`.
 
 - **Fresh-shell and partial-startup cleanup**: `down` reads

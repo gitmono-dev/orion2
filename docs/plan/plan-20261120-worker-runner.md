@@ -3317,7 +3317,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 針對顯式可選之 `ORION_WORKER_WORKSPACE_BACKEND=libra` 後端交付端對端整合驗證：新增 Rust 整合測試 `crates/orion-worker/tests/libra_to_buck2.rs` 實測 `WorkspaceManager`＋`LibraFetcher`→共享 `<work_root>/attempts/<attempt_id>/src`→`RemoteBuck2Executor`→`buck2-agent` 交付與兩段無重疊清理職責；並擴展 `scripts/deploy/fullstack-debug.sh smoke --backend libra` 在實機 `mega2`（Libra Smart HTTP）＋`orion-worker`（打包 `libra`）＋`buck2`（共掛 `/var/lib/orion-worker/attempts`）跨容器驗證 `//smoke:ok` 建置成功與雙端零殘留；同卡更新 `docs/operations/worker.md`（`ER-06`）。
 
@@ -3331,20 +3331,20 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (6 atomic predicates + ER-06 doc gate):**
 
-- [ ] 新增整合測試 `crates/orion-worker/tests/libra_to_buck2.rs`，串接真實 `WorkspaceManager`、`LibraFetcher`、`RemoteBuck2Executor` 與 `buck2-agent` 共用 `<work_root>/attempts`（私有認證隔離於 `<work_root>/auth` 不暴露予 `buck2-agent`），驗證 `buck2-agent` 退場前先刪 `buck-out/<attempt_iso>` 與 `<state_root>/<attempt_iso>`，隨後 `WorkspaceManager` 刪除 `<work_root>/attempts/<attempt_id>` 與 `<work_root>/auth/<attempt_id>`。
-- [ ] 擴展 `scripts/deploy/fullstack-debug.sh smoke --backend libra`，切換 `orion-worker` 為 `ORION_WORKER_WORKSPACE_BACKEND=libra`，推送 `minimal_buck2` 至實機 `mega2` `/project` 並由 `orion-worker` 透過 `libra` 檢出至共享卷 `/var/lib/orion-worker/attempts/<attempt_id>/src`。
-- [ ] 驗證常駐 `buck2` 容器於共享掛載路徑 `/var/lib/orion-worker/attempts/<attempt_id>/src` 執行真實 `buck2 2026-10-31` 建置 `//smoke:ok` 並達 `status=succeeded`（SSE 日誌非空）。
-- [ ] 驗證建置結束後 `buck2` 容器 `/var/lib/orion-buck2-state` 為空（`buck2-agent` 清理職責）。
-- [ ] 驗證建置結束後共享卷 `/var/lib/orion-worker/attempts` 為空（`WorkspaceManager` 清理職責）。
-- [ ] 驗證建置結束後 `orion-worker` 私有 `/var/lib/orion-worker/auth` 為空且 `trap` 執行同 `RUN_ID` `fullstack-debug.sh down` 完整回收。
-- [ ] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/worker.md` 記錄 `ORION_WORKER_WORKSPACE_BACKEND=libra` 共享卷 `/var/lib/orion-worker/attempts` 掛載路徑、雙端無重疊清理職責與 `fullstack-debug.sh smoke --backend libra` 驗證步驟。
+- [x] 新增整合測試 `crates/orion-worker/tests/libra_to_buck2.rs`，串接真實 `WorkspaceManager`、`LibraFetcher`、`RemoteBuck2Executor` 與 `buck2-agent` 共用 `<work_root>/attempts`（私有認證隔離於 `<work_root>/auth` 不暴露予 `buck2-agent`），驗證 `buck2-agent` 退場前先刪 `buck-out/<attempt_iso>` 與 `<state_root>/<attempt_iso>`，隨後 `WorkspaceManager` 刪除 `<work_root>/attempts/<attempt_id>` 與 `<work_root>/auth/<attempt_id>`。
+- [x] 擴展 `scripts/deploy/fullstack-debug.sh smoke --backend libra`，切換 `orion-worker` 為 `ORION_WORKER_WORKSPACE_BACKEND=libra`，推送 `minimal_buck2` 至實機 `mega2` `/project` 並由 `orion-worker` 透過 `libra` 檢出至共享卷 `/var/lib/orion-worker/attempts/<attempt_id>/src`。
+- [x] 驗證常駐 `buck2` 容器於共享掛載路徑 `/var/lib/orion-worker/attempts/<attempt_id>/src` 執行真實 `buck2 2026-10-31` 建置 `//smoke:ok` 並達 `status=succeeded`（SSE 日誌非空）。
+- [x] 驗證建置結束後 `buck2` 容器 `/var/lib/orion-buck2-state` 為空（`buck2-agent` 清理職責）。
+- [x] 驗證建置結束後共享卷 `/var/lib/orion-worker/attempts` 為空（`WorkspaceManager` 清理職責）。
+- [x] 驗證建置結束後 `orion-worker` 私有 `/var/lib/orion-worker/auth` 為空且 `trap` 執行同 `RUN_ID` `fullstack-debug.sh down` 完整回收。
+- [x] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 更新 `orion2/docs/operations/worker.md` 記錄 `ORION_WORKER_WORKSPACE_BACKEND=libra` 共享卷 `/var/lib/orion-worker/attempts` 掛載路徑、雙端無重疊清理職責與 `fullstack-debug.sh smoke --backend libra` 驗證步驟。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-worker --test libra_to_buck2`（`passed >= 3, failed = 0`）。
-- [ ] `bash -n scripts/deploy/fullstack-debug.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` 退出碼 0。
-- [ ] `RUN_ID=wk35-libra bash scripts/deploy/fullstack-debug.sh smoke --backend libra`（具備 `DEP-02`、`DEP-WK-04`、`DEP-WK-05` 時退出碼 0；缺失前置則卡標 `blocked` 並記錄證據）。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `cargo test -p orion-worker --test libra_to_buck2`（`passed >= 3, failed = 0`）。
+- [x] `bash -n scripts/deploy/fullstack-debug.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` 退出碼 0。
+- [x] `RUN_ID=wk35-libra bash scripts/deploy/fullstack-debug.sh smoke --backend libra`（具備 `DEP-02`、`DEP-WK-04`、`DEP-WK-05` 時退出碼 0；缺失前置則卡標 `blocked` 並記錄證據）。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3710,6 +3710,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 16:51:00 UTC | WK-27 | `bash -n scripts/deploy/fullstack-debug.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); 嚴格 `set -euo pipefail` 實機驗證：`RUN_ID=wk27-updown` 全 15 服務 `up` 就緒＋乾淨新 shell（`env -i`）`down` 零容器／卷／網路／狀態目錄殘留，`RUN_ID=wk27-failup FULLSTACK_TEST_FAIL_AFTER_DATA_SERVICES=1` 精確退出碼 `42`＋`PARTIAL_UP_SIMULATED`＋`partial-up.marker`＋5 資料面容器存活後於乾淨新 shell `down` 零殘留，以及缺失 `runtime.env` 之佔位檔 `down` (`OK: fresh-shell and partial-up-failure teardowns verified`); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 交付 `scripts/deploy/fullstack-debug.sh` `up`/`down` 生命週期與可控部分啟動失敗勾子：預檢 `DEP-02`/`DEP-WK-04`/`DEP-WK-05` 缺失即回 `BLOCKED: <dep>`，於 `0700` `.tmp/test-infra/fullstack-debug/${RUN_ID}/` 生成 `0600` `runtime.env` 與 `secrets/` 動態憑證（URI-safe hex）並統一 `-p "orion2-${RUN_ID}"` 啟動全 15 服務並列印全部 5 個 `127.0.0.1` 調試位址；`down` 支援由新 shell 讀取既有 `runtime.env` 或產生臨時非秘密佔位檔完成 `down -v --remove-orphans` 並嚴驗 3 項 `docker` 查詢退出碼與空結果後方清理狀態與共享目錄；實測同步補齊 `deploy/compose.fullstack-debug.yaml` `MEGA_MST2__INSTANCE_UUID`／`PUBLICATION_ENABLED`（`73d8024`），並同卡更新 `docs/operations/worker.md` |
 | 2026-11-23 17:08:00 UTC | WK-25 | `bash -n scripts/deploy/fullstack-debug.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `RUN_ID=wk25-health bash scripts/deploy/fullstack-debug.sh smoke` (exit 0, 53.748s: 6 服務直接 200 探測＋鎖網路碰撞拒通＋302 重導拒絕測試，零殘留); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 新增 `scripts/deploy/fullstack-debug.sh smoke` 原子鎖網路 `orion2-${RUN_ID}__smoke_lock`（`SMOKE_IN_ACQUIRE`/`SMOKE_DEFER_SIGNAL`）、禁代理／禁重導 6 服務健康探針與 `EXIT`/`INT`/`TERM` `trap` 自動同 `RUN_ID` `down` 清理；實測同步發現並單獨修復 `crates/orion-server/src/http.rs`（`46372ed`）於 `ORION_ALLOW_CONTAINER_BRIDGE=1` 下允許 Docker 橋接 NAT RFC1918 私有 IPv4 存取 `/v1/ready`，並同卡更新 `docs/operations/worker.md` |
 | 2026-11-23 17:36:15 UTC | WK-26 | `bash -n scripts/deploy/fullstack-debug.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `RUN_ID=wk26-e2e bash scripts/deploy/fullstack-debug.sh smoke` (exit 0, 53.304s `<= 180s`: 6 服務 HTTP 200、推送 `minimal_buck2` 至實機 `mega2` `/project` 擷取 monorepo root `commit_sha=b704cfe8121ba9431254cb1f239cba23199da3c9`、動態簽發短效 JWT 提交 `POST /v1/tasks` `task-a7f3968189487fba3cd8f440dd3b502e`/`att-35161bfe741da7c42e90e1ad8ab2dbfd` 經實機 `scorpiofs`＋`orion-worker`＋`buck2` 達 `status=succeeded`、SSE `chunk_chars=3110` `complete=True`、`GET http://127.0.0.1:2725/v3/workspaces == []`、`trap` 完整回收零殘留); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 擴展 `scripts/deploy/fullstack-debug.sh smoke` 完成實機 `mega2 → scorpiofs (MST/2) → orion-server → orion-worker → buck2` 全鏈路推碼建置驗證（動態 0600 短效 JWT、monorepo root `commit_sha` 對應 MST/2 `namespace_view_id`、真實 `//smoke:ok` 建置、非空完整 SSE 串流、`scorpiofs` 工作區清空與自動 `trap` 回收）；實測同步於獨立 `fix(deploy)` 提交（`72e25ba`、`9ce68db`）移除 `MEGA_MST2__PUBLICATION_ENABLED` 並將 `mega2` 預設物件儲存切換為 `local` 以開放 MST/2 `full_hydration`，並同卡更新 `docs/operations/worker.md` |
+| 2026-11-23 17:46:40 UTC | WK-35 | `cargo test -p orion-worker --test libra_to_buck2` (4 passed, 0 failed, 0.12s); `bash -n scripts/deploy/fullstack-debug.sh && bash scripts/deploy/check-worker-deploy.sh --check-docs docs/operations/worker.md` (exit 0); `RUN_ID=wk35-libra bash scripts/deploy/fullstack-debug.sh smoke --backend libra` (exit 0, 59.688s `<= 180s`: 6 服務 HTTP 200、推送 `minimal_buck2` 至實機 `mega2` `/project` 擷取 `/project` `commit_sha=5789108e5bc5aaf4d0e11dcdeeefa5bfa9060e4a`、真實 `libra` 檢出至共享 `/var/lib/orion-worker/attempts/<id>/src`、常駐 `buck2 2026-10-31` 建置 `//smoke:ok` `task-7d6016c1705eecc8402d4100300142ec`/`att-9581cdf4f09d0507255dbcfffa50f44e` 達 `status=succeeded`、SSE `chunk_chars=3110` `complete=True`、雙端三處路徑 `/var/lib/orion-buck2-state`／共享 `/var/lib/orion-worker/attempts`／私有 `/var/lib/orion-worker/auth` 淨空且 `buck2` 無 `/auth`、`trap` 完整回收零殘留); `bash scripts/deploy/check-worker-deploy.sh --check-status-allowlist ...` (exit 0); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` (exit 0) | PASS | 新增 `crates/orion-worker/tests/libra_to_buck2.rs`（4 項端對端整合測試覆蓋 `WorkspaceManager`＋`LibraFetcher`→共享 `/attempts/<id>/src`→`RemoteBuck2Executor`→`buck2-agent` 私有認證隔離、Stage 1/Stage 2 無重疊清理、Stage 1 失敗保留共享目錄與檢出失敗零呼叫 `buck2`）並擴展 `scripts/deploy/fullstack-debug.sh smoke --backend libra` 實機跨容器驗證 `mega2 → libra → shared attempts → buck2` 與雙端清理，並同卡更新 `docs/operations/worker.md` |
 
 ## 完成判據
 

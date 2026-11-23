@@ -16,7 +16,7 @@ usage() {
 Usage:
   RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh up
   RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh down
-  RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh smoke
+  RUN_ID=<id> bash scripts/deploy/fullstack-debug.sh smoke [--backend scorpiofs|libra]
 EOF
 }
 
@@ -28,17 +28,51 @@ fi
 SUBCMD="$1"
 shift
 
+SMOKE_BACKEND="${ORION_WORKER_WORKSPACE_BACKEND:-scorpiofs}"
+
 case "${SUBCMD}" in
   -h|--help)
     usage
     exit 0
     ;;
-  up|down|smoke)
+  up|down)
     if [[ $# -gt 0 ]]; then
       echo "ERROR: unexpected argument for '${SUBCMD}': $1" >&2
       usage
       exit 2
     fi
+    ;;
+  smoke)
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --backend)
+          if [[ $# -lt 2 ]]; then
+            echo "ERROR: --backend requires an argument (scorpiofs|libra)" >&2
+            usage
+            exit 2
+          fi
+          SMOKE_BACKEND="$2"
+          shift 2
+          ;;
+        --backend=*)
+          SMOKE_BACKEND="${1#*=}"
+          shift
+          ;;
+        *)
+          echo "ERROR: unexpected argument for 'smoke': $1" >&2
+          usage
+          exit 2
+          ;;
+      esac
+    done
+    case "${SMOKE_BACKEND}" in
+      scorpiofs|libra) ;;
+      *)
+        echo "ERROR: unsupported --backend '${SMOKE_BACKEND}' (expected scorpiofs or libra)" >&2
+        usage
+        exit 2
+        ;;
+    esac
     ;;
   *)
     echo "ERROR: unknown subcommand '${SUBCMD}'" >&2
@@ -609,7 +643,7 @@ cmd_smoke() {
 
   SMOKE_OWNED=1
 
-  cmd_up
+  ORION_WORKER_WORKSPACE_BACKEND="${SMOKE_BACKEND}" cmd_up
 
   local megaui_port collab_port orion_port mega2_port scorpio_port
   local jwt_issuer jwt_audience jwt_key_id env_id
@@ -623,7 +657,7 @@ cmd_smoke() {
   jwt_key_id="$(sed -n 's/^ORION_JWT_CURRENT_KEY_ID=//p' "${RUNTIME_ENV}" | head -n 1)"
   env_id="$(sed -n 's/^ORION_WORKER_ENVIRONMENT_ID=//p' "${RUNTIME_ENV}" | head -n 1)"
 
-  echo "[smoke] verifying all 6 core service health endpoints"
+  echo "[smoke] verifying all 6 core service health endpoints (backend=${SMOKE_BACKEND})"
   probe_host_http_200 "mega2" "http://127.0.0.1:${mega2_port}/api/v2/snapshots/capabilities"
   probe_host_http_200 "megaui" "http://127.0.0.1:${megaui_port}/api/health"
   probe_host_http_200 "megaui-collab" "http://127.0.0.1:${collab_port}/health"
@@ -649,14 +683,19 @@ cmd_smoke() {
   GIT_TERMINAL_PROMPT=0 git -C "${seed_dir}" -c pack.window=0 push --quiet origin HEAD:refs/heads/main
 
   local commit_sha=""
-  # mega2 MST/2 derives namespace_view_id from the monorepo root '/' main commit
-  # that wraps the /project push (while scope="/project" selects the subtree).
-  commit_sha="$(GIT_TERMINAL_PROMPT=0 git ls-remote --quiet "http://127.0.0.1:${mega2_port}/" refs/heads/main | awk 'NR==1 {print $1}')"
+  if [[ "${SMOKE_BACKEND}" == "libra" ]]; then
+    # libra backend clones http://mega2:8000/project directly, so use the /project subtree commit_sha
+    commit_sha="$(GIT_TERMINAL_PROMPT=0 git ls-remote --quiet "http://127.0.0.1:${mega2_port}/project" refs/heads/main | awk 'NR==1 {print $1}')"
+  else
+    # mega2 MST/2 derives namespace_view_id from the monorepo root '/' main commit
+    # that wraps the /project push (while scope="/project" selects the subtree).
+    commit_sha="$(GIT_TERMINAL_PROMPT=0 git ls-remote --quiet "http://127.0.0.1:${mega2_port}/" refs/heads/main | awk 'NR==1 {print $1}')"
+  fi
   if [[ ! "${commit_sha}" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
-    echo "ERROR: failed to extract valid 40/64-char lowercase hex monorepo commit_sha from mega2 / (got '${commit_sha}')" >&2
+    echo "ERROR: failed to extract valid 40/64-char lowercase hex commit_sha from mega2 (backend=${SMOKE_BACKEND}, got '${commit_sha}')" >&2
     exit 1
   fi
-  echo "[smoke] pushed minimal_buck2 to mega2 /project (monorepo root commit_sha=${commit_sha})"
+  echo "[smoke] pushed minimal_buck2 to mega2 /project (backend=${SMOKE_BACKEND}, commit_sha=${commit_sha})"
 
   # Issue short-lived scoped JWTs into 0700/0600 directory via protected fd
   local token_dir="${STATE_DIR}/tokens"
@@ -669,8 +708,8 @@ cmd_smoke() {
   # Wait briefly for orion-worker WS registration
   sleep 2
 
-  echo "[smoke] submitting real //smoke:ok build task against live mega2 -> scorpiofs -> orion -> buck2"
-  python3 - "http://127.0.0.1:${orion_port}" "http://127.0.0.1:${scorpio_port}" "${token_dir}" "${env_id}" "/project" "${commit_sha}" "${RUN_ID}" <<'PY'
+  echo "[smoke] submitting real //smoke:ok build task (backend=${SMOKE_BACKEND})"
+  python3 - "http://127.0.0.1:${orion_port}" "http://127.0.0.1:${scorpio_port}" "${token_dir}" "${env_id}" "/project" "${commit_sha}" "${RUN_ID}" "${SMOKE_BACKEND}" <<'PY'
 import json
 import sys
 import time
@@ -685,6 +724,7 @@ env_id = sys.argv[4]
 repo_path = sys.argv[5]
 commit_sha = sys.argv[6]
 run_id = sys.argv[7]
+backend = sys.argv[8]
 
 tok_write = (token_dir / "task_write.jwt").read_text(encoding="utf-8").strip()
 tok_read = (token_dir / "task_read.jwt").read_text(encoding="utf-8").strip()
@@ -734,9 +774,10 @@ status, created = http_json(
         "source": {
             "repo_path": repo_path,
             "commit_sha": commit_sha,
+            "ref_name": "main",
         },
     },
-    extra_headers={"Idempotency-Key": f"idem-{run_id}-fullstack-ok"},
+    extra_headers={"Idempotency-Key": f"idem-{run_id}-fullstack-{backend}-ok"},
 )
 if status not in (200, 201, 202):
     raise SystemExit(f"unexpected create_task HTTP status: {status}")
@@ -799,23 +840,76 @@ if chunk_chars <= 0 or not saw_complete:
     )
 print(f"[smoke] SSE log stream verified (chunk_chars={chunk_chars}, complete={saw_complete})")
 
-# Verify scorpiofs /v3/workspaces returns empty array [] after task completion
-ws_deadline = time.monotonic() + 15.0
-last_ws = None
-while time.monotonic() < ws_deadline:
-    st_code, ws_body = http_json(scorpio_base, "GET", "/v3/workspaces")
-    if st_code == 200 and ws_body == []:
+if backend == "scorpiofs":
+    # Verify scorpiofs /v3/workspaces returns empty array [] after task completion
+    ws_deadline = time.monotonic() + 15.0
+    last_ws = None
+    while time.monotonic() < ws_deadline:
+        st_code, ws_body = http_json(scorpio_base, "GET", "/v3/workspaces")
+        if st_code == 200 and ws_body == []:
+            last_ws = ws_body
+            break
         last_ws = ws_body
-        break
-    last_ws = ws_body
-    time.sleep(0.5)
+        time.sleep(0.5)
 
-if last_ws != []:
-    raise SystemExit(f"expected scorpiofs GET /v3/workspaces == [], got {last_ws!r}")
-print(f"[smoke] scorpiofs workspace cleanup verified: GET {scorpio_base}/v3/workspaces == []")
+    if last_ws != []:
+        raise SystemExit(f"expected scorpiofs GET /v3/workspaces == [], got {last_ws!r}")
+    print(f"[smoke] scorpiofs workspace cleanup verified: GET {scorpio_base}/v3/workspaces == []")
 PY
 
-  echo "OK: fullstack-debug.sh smoke 6-service health and mega2->scorpiofs->orion->buck2 e2e build passed (RUN_ID=${RUN_ID})"
+  if [[ "${SMOKE_BACKEND}" == "libra" ]]; then
+    echo "[smoke] verifying dual-container clean state for libra backend"
+    # Poll briefly (up to 15s) for post-Complete Stage 2 cleanup in orion-worker to finish
+    local clean_ok=0
+    local i
+    for i in $(seq 1 30); do
+      local buck2_left="" attempts_worker_left="" attempts_buck2_left="" auth_left=""
+      buck2_left="$(run_compose "${RUNTIME_ENV}" exec -T buck2 sh -c '
+        for e in /var/lib/orion-buck2-state/* /var/lib/orion-buck2-state/.*; do
+          b="$(basename -- "$e")"
+          case "$b" in .|..|\*|\.\*|.agent_instance.lock|.recovery.lock|.reconcile_owner.json|.inflight_execs) continue ;; esac
+          printf "%s\n" "$e"
+        done
+        if [ -d /var/lib/orion-buck2-state/.inflight_execs ]; then
+          for f in /var/lib/orion-buck2-state/.inflight_execs/* /var/lib/orion-buck2-state/.inflight_execs/.*; do
+            b="$(basename -- "$f")"
+            case "$b" in .|..|\*|\.\*) continue ;; esac
+            printf "%s\n" "$f"
+          done
+        fi
+      ')"
+      attempts_worker_left="$(run_compose "${RUNTIME_ENV}" exec -T orion-worker sh -c 'ls -A /var/lib/orion-worker/attempts')"
+      attempts_buck2_left="$(run_compose "${RUNTIME_ENV}" exec -T buck2 sh -c 'ls -A /var/lib/orion-worker/attempts')"
+      auth_left="$(run_compose "${RUNTIME_ENV}" exec -T orion-worker sh -c '
+        for e in /var/lib/orion-worker/auth/* /var/lib/orion-worker/auth/.*; do
+          b="$(basename -- "$e")"
+          case "$b" in .|..|\*|\.\*|.boot_epoch|.boot_epoch.lock|.worker_instance.lock|.worker_recovery.lock) continue ;; esac
+          printf "%s\n" "$e"
+        done
+      ')"
+      if [[ -z "${buck2_left}" && -z "${attempts_worker_left}" && -z "${attempts_buck2_left}" && -z "${auth_left}" ]]; then
+        clean_ok=1
+        break
+      fi
+      sleep 0.5
+    done
+    if [[ "${clean_ok}" -ne 1 ]]; then
+      echo "ERROR: residual libra backend state detected after build:" >&2
+      echo "  buck2 /var/lib/orion-buck2-state: ${buck2_left}" >&2
+      echo "  orion-worker /var/lib/orion-worker/attempts: ${attempts_worker_left}" >&2
+      echo "  buck2 /var/lib/orion-worker/attempts: ${attempts_buck2_left}" >&2
+      echo "  orion-worker /var/lib/orion-worker/auth: ${auth_left}" >&2
+      exit 1
+    fi
+    # Verify private auth directory is NOT mounted inside buck2 container
+    if run_compose "${RUNTIME_ENV}" exec -T buck2 test -e /var/lib/orion-worker/auth; then
+      echo "ERROR: private /var/lib/orion-worker/auth must not exist inside buck2 container" >&2
+      exit 1
+    fi
+    echo "[smoke] libra dual-container cleanup verified (/var/lib/orion-buck2-state, shared /var/lib/orion-worker/attempts, private /var/lib/orion-worker/auth clean)"
+  fi
+
+  echo "OK: fullstack-debug.sh smoke 6-service health and e2e build passed (RUN_ID=${RUN_ID}, backend=${SMOKE_BACKEND})"
 }
 
 case "${SUBCMD}" in
