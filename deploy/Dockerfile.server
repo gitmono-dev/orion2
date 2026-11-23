@@ -1,0 +1,42 @@
+# syntax=docker/dockerfile:1
+
+# ---- build stage -------------------------------------------------------------
+FROM rust:1.98-slim-bookworm AS build
+WORKDIR /src
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        pkg-config \
+        libssl-dev \
+        ca-certificates \
+        git \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+
+ARG TARGETARCH
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=orion2-cargo-registry-${TARGETARCH},sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,id=orion2-cargo-git-${TARGETARCH},sharing=locked \
+    --mount=type=cache,target=/src/target,id=orion2-server-target-${TARGETARCH},sharing=locked \
+    set -eu \
+    && cargo build --release --locked -p orion-server --bin orion-server \
+    && install -D -m0755 /src/target/release/orion-server /out/orion-server
+
+# ---- runtime stage -----------------------------------------------------------
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /out/orion-server /usr/local/bin/orion-server
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=3 \
+    CMD ["/usr/local/bin/orion-server", "health-check", "--ready"]
+
+ENTRYPOINT ["/usr/local/bin/orion-server"]

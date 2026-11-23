@@ -1,0 +1,67 @@
+# syntax=docker/dockerfile:1
+
+# ---- build stage -------------------------------------------------------------
+FROM rust:1.98-slim-bookworm AS build
+WORKDIR /src/orion2
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        pkg-config \
+        libssl-dev \
+        libsqlite3-dev \
+        clang \
+        libclang-dev \
+        cmake \
+        ca-certificates \
+        git \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+
+# Named build context `libra` supplies the sibling ../libra repository.
+COPY --from=libra Cargo.toml Cargo.lock build.rs /src/libra/
+COPY --from=libra src /src/libra/src
+COPY --from=libra sql /src/libra/sql
+COPY --from=libra template /src/libra/template
+
+ARG TARGETARCH
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=orion2-cargo-registry-${TARGETARCH},sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,id=orion2-cargo-git-${TARGETARCH},sharing=locked \
+    --mount=type=cache,target=/src/orion2/target,id=orion2-worker-target-${TARGETARCH},sharing=locked \
+    set -eu \
+    && cargo build --release --locked -p orion-worker --bin orion-worker \
+    && cargo build --release --locked -p orion-worker --bin orion-mst2-fixture \
+    && install -D -m0755 /src/orion2/target/release/orion-worker /out/orion-worker \
+    && install -D -m0755 /src/orion2/target/release/orion-mst2-fixture /out/orion-mst2-fixture
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=orion2-cargo-registry-${TARGETARCH},sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,id=orion2-cargo-git-${TARGETARCH},sharing=locked \
+    --mount=type=cache,target=/src/libra/target,id=orion2-libra-target-${TARGETARCH},sharing=locked \
+    set -eu \
+    && cargo build --manifest-path /src/libra/Cargo.toml --release --locked --bin libra \
+    && install -D -m0755 /src/libra/target/release/libra /out/libra
+
+# ---- runtime stage -----------------------------------------------------------
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        git \
+        libssl3 \
+        libsqlite3-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /out/orion-worker /usr/local/bin/orion-worker
+COPY --from=build /out/orion-mst2-fixture /usr/local/bin/orion-mst2-fixture
+COPY --from=build /out/libra /usr/local/bin/libra
+
+RUN install -d -m0755 \
+        /var/lib/orion-worker/attempts \
+        /var/lib/orion-worker/cache \
+    && install -d -m0700 /var/lib/orion-worker/auth
+
+ENTRYPOINT ["/usr/local/bin/orion-worker"]
+CMD ["run"]

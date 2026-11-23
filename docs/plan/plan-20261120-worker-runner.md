@@ -1798,7 +1798,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion2/deploy/` 交付三份多階段容器建置檔（`Dockerfile.server`、`Dockerfile.worker`、`Dockerfile.buck2`）與兩份範例設定檔（`worker-scorpio.toml.example`、`orion-worker.env.example`），驗證 `.gitignore` 與 `.libraignore` 維持一致（`GC-14`），並依 `ER-06`／`G-02` 同卡新建 `orion2/docs/operations/worker.md` 記錄三份映像角色、`ORION_WORKER_*` 環境變數表與 `worker-scorpio.toml` 範例說明。
 
@@ -1812,17 +1812,17 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
 
 **Acceptance criteria (6 atomic predicates + ER-06 doc gate):**
 
-- [ ] 新增 `deploy/Dockerfile.server`（多階段 `rust:1.98-slim-bookworm` → `debian:bookworm-slim`，打包 `orion-server`，零密鑰與私有路徑）。
-- [ ] 新增 `deploy/Dockerfile.worker`（多階段 `rust:1.98-slim-bookworm` → `debian:bookworm-slim`，打包 `orion-worker`、`orion-mst2-fixture` 與來自 named context `libra` 之 `libra` CLI，零密鑰與私有路徑）。
-- [ ] 新增 `deploy/Dockerfile.buck2`（多階段 `rust:1.98-slim-bookworm` → `debian:bookworm-slim`，鎖定 Buck2 `2026-10-31` 並執行 SHA-256 校驗，打包 `orion-worker` 預設啟動 `orion-worker buck2-agent --listen 0.0.0.0:2730 --state-root /var/lib/orion-buck2-state` 並附 `HEALTHCHECK`）。
-- [ ] 新增 `deploy/worker-scorpio.toml.example`（透過真實 `scorpio config validate` 介面正向通過，並由額外計劃白名單嚴格拒絕 `scorpiofs` 預設忽略的未知／廢棄鍵、零密鑰與私有路徑）。
-- [ ] 新增 `deploy/orion-worker.env.example`（每條環境變數鍵名皆精確對應已實作 `crates/orion-worker/src/` 讀取鍵、零不存在鍵、零硬編碼密鑰與私有路徑）。
-- [ ] `.gitignore` 與 `.libraignore` 有效規則維持完全一致（`GC-14`）。
-- [ ] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 新建 `orion2/docs/operations/worker.md`，記錄三份映像角色、`ORION_WORKER_*` 與 `ORION_ALLOW_CONTAINER_BRIDGE=1` 設定表及 `worker-scorpio.toml` 範例說明。
+- [x] 新增 `deploy/Dockerfile.server`（多階段 `rust:1.98-slim-bookworm` → `debian:bookworm-slim`，打包 `orion-server`，零密鑰與私有路徑）。
+- [x] 新增 `deploy/Dockerfile.worker`（多階段 `rust:1.98-slim-bookworm` → `debian:bookworm-slim`，打包 `orion-worker`、`orion-mst2-fixture` 與來自 named context `libra` 之 `libra` CLI，零密鑰與私有路徑）。
+- [x] 新增 `deploy/Dockerfile.buck2`（多階段 `rust:1.98-slim-bookworm` → `debian:bookworm-slim`，鎖定 Buck2 `2026-10-31` 並執行 SHA-256 校驗，打包 `orion-worker` 預設啟動 `orion-worker buck2-agent --listen 0.0.0.0:2730 --state-root /var/lib/orion-buck2-state` 並附 `HEALTHCHECK`）。
+- [x] 新增 `deploy/worker-scorpio.toml.example`（透過真實 `scorpio config validate` 介面正向通過，並由額外計劃白名單嚴格拒絕 `scorpiofs` 預設忽略的未知／廢棄鍵、零密鑰與私有路徑）。
+- [x] 新增 `deploy/orion-worker.env.example`（每條環境變數鍵名皆精確對應已實作 `crates/orion-worker/src/` 讀取鍵、零不存在鍵、零硬編碼密鑰與私有路徑）。
+- [x] `.gitignore` 與 `.libraignore` 有效規則維持完全一致（`GC-14`）。
+- [x] `(ER-06 同卡文檔門，依 G-03 不計入上限)` 新建 `orion2/docs/operations/worker.md`，記錄三份映像角色、`ORION_WORKER_*` 與 `ORION_ALLOW_CONTAINER_BRIDGE=1` 設定表及 `worker-scorpio.toml` 範例說明。
 
 **Verification:**
 
-- [ ] 用詞法解析拆解全部 3 份 Dockerfile 之實際可執行 `RUN` 子命令、最終階段 `COPY --from=` 來源檔名與 `/usr/local/bin/<bin>` 精確目的操作數，以及嚴禁 shell 串接／嚴格選項操作數白名單（拒 `curl -o -f` 等偽造）／獨立 `-f`/`--fail`／`urlparse` 精確 `:2730/health`（內置 13 負向樣本＋`verify_503_probe_result` 獨立校驗含模擬 `docker run` `125`／缺 `503`／`rc=127` 負向測試；有 Docker 時執行實際 `Healthcheck.Test` 之關閉埠＋實機 `503`＋啟動 `200`）：
+- [x] 用詞法解析拆解全部 3 份 Dockerfile 之實際可執行 `RUN` 子命令、最終階段 `COPY --from=` 來源檔名與 `/usr/local/bin/<bin>` 精確目的操作數，以及嚴禁 shell 串接／嚴格選項操作數白名單（拒 `curl -o -f` 等偽造）／獨立 `-f`/`--fail`／`urlparse` 精確 `:2730/health`（內置 13 負向樣本＋`verify_503_probe_result` 獨立校驗含模擬 `docker run` `125`／缺 `503`／`rc=127` 負向測試；有 Docker 時執行實際 `Healthcheck.Test` 之關閉埠＋實機 `503`＋啟動 `200`）：
   ```bash
   bash -euo pipefail -c '
     python3 - <<'"'"'PY'"'"'
@@ -2145,7 +2145,7 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
     fi
   '
   ```
-- [ ] 以真實 **`scorpio config validate`**（正向介面，於存在 `scorpio` CLI 或 `../scorpiofs/Cargo.toml` 時執行，並於 `WK-12` 建置容器必跑）搭配明確**計劃白名單校驗（因 `scorpiofs` 原生載入器預設忽略廢棄／未知鍵，特此補充嚴拒未知鍵及負向測試）**驗證 `worker-scorpio.toml.example`；以 **`orion-worker check-env-file`** 驗證 `orion-worker.env.example` 並掃描零密鑰／私有路徑：
+- [x] 以真實 **`scorpio config validate`**（正向介面，於存在 `scorpio` CLI 或 `../scorpiofs/Cargo.toml` 時執行，並於 `WK-12` 建置容器必跑）搭配明確**計劃白名單校驗（因 `scorpiofs` 原生載入器預設忽略廢棄／未知鍵，特此補充嚴拒未知鍵及負向測試）**驗證 `worker-scorpio.toml.example`；以 **`orion-worker check-env-file`** 驗證 `orion-worker.env.example` 並掃描零密鑰／私有路徑：
   ```bash
   bash -euo pipefail -c '
     if command -v scorpio >/dev/null 2>&1; then
@@ -2218,8 +2218,8 @@ Phase 4 (橋接 opt-in、離線 MST/2 發現＋內容二進位＋Starlark Fixtur
     echo "OK: orion-worker.env.example verified via real config loader and negative key rejected"
   '
   ```
-- [ ] `python3 -c 'import pathlib; g=[l.strip() for l in pathlib.Path(".gitignore").read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]; li=[l.strip() for l in pathlib.Path(".libraignore").read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]; assert g==li; print("OK: ignore parity")'` 退出碼 0。
-- [ ] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
+- [x] `python3 -c 'import pathlib; g=[l.strip() for l in pathlib.Path(".gitignore").read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]; li=[l.strip() for l in pathlib.Path(".libraignore").read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]; assert g==li; print("OK: ignore parity")'` 退出碼 0。
+- [x] `(ER-04 強制門，依 G-03 不計入上限)` `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` 退出碼 0。
 
 **Full-suite trigger:** `none`
 
@@ -3695,6 +3695,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-23 11:59:20 UTC | WK-20 | `cargo test -p orion-worker --test mst2_fixture_server resolve_known_and_unknown_view_id -- --exact` (1 passed); `cargo test -p orion-worker --test mst2_fixture_server` (6 passed, 0 failed); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests` | PASS | 完成規範 MST/2 Fixture 核心（`crates/orion-worker/Cargo.toml` 鎖定 `mst2-codec = "=0.4.0"` rev `dc5ec7650a221ec07a62f4dea4be9ddf17ad924e` 並刷新 `Cargo.lock`；`src/mst2_fixture.rs` 只讀遞迴建構 canonical MTP2 `Page`（支援一般檔／可執行檔／符號連結／空目錄與 `>128` 條目 Branch page，對全部條目計入 `scope` 前綴嚴守 `<= 256` 元件與 `<= 4096` 位元組上限）、`ServingDescriptor` 與 `view_id = derive_mst2_view_id(commit_sha)`，提供 `GET /health`、`GET /api/v2/snapshots/capabilities`（完全符合 `scorpiofs` canonical v2 profile，`frame_encodings: ["identity"]`）及有界請求體 `POST /api/v2/snapshots/resolve` 命中固定 `view_id` 回傳 canonical descriptor＋lease、未知 `view_id` 回傳定長有界 canonical `404 VIEW_NOT_FOUND`、錯 scope 回 `400 SCOPE_INVALID`、不支援 codec 回 `422 UNSUPPORTED_CODEC`），並以 6 項整合測試覆蓋超長輸入錯誤信封邊界與 256/257 元件及 4096/4097 位元組精確邊界 |
 | 2026-11-23 12:07:00 UTC | WK-28 | `cargo test -p orion-worker --test mst2_fixture_server` (10 passed, 0 failed); `cargo build -p orion-worker --bin orion-mst2-fixture`; `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成規範 MST/2 Fixture 內容端點與獨立二進位：`src/mst2_fixture.rs` 實作 `POST /api/v2/snapshots/{sid}/metadata/pages`（依 `Page::pages_along_route` 組裝去重 `MetaPayload`＋`EndPayload` treeframe v2、`application/vnd.mega.treeframe;version=2`、`x-mega-snapshot-id` 與 `x-mega-request-digest` 標頭）、`POST /api/v2/snapshots/{sid}/objects`（嚴驗規範路徑與 `expected_digest`、去重 `ObjectPayload`＋`EndPayload` 分幀與 256 KiB／8 MiB 限制）、`GET /api/v2/snapshots/{sid}/blob`（嚴驗規範路徑與 `expected_digest` 並回傳精確位元組與強 `ETag`）及租約續約／釋放端點；新增 `src/bin/orion-mst2-fixture.rs`（`--root`、`--commit-sha`、`--scope`、`--listen` 含 `SIGTERM`/`SIGINT` 優雅關機），並於 `tests/mst2_fixture_server.rs`（10 項全綠）覆蓋 treeframe v2 串流解析、寬目錄路由、去重、越界路徑／摘要不符／未知快照拒絕與獨立二進位活體啟動及 `/health`／`/blob`／`SIGTERM` |
 | 2026-11-23 12:11:00 UTC | WK-22 | `python3` 離線結構與零 `http://`/`https://` 檢查 (`OK: offline fixture files`); 實機 `buck2 2026-10-31-e8edae33cd7cbc6d042c58bb55a2a900ac6ad489` 隔離暫存目錄建置 `//smoke:ok` (`BUILD SUCCEEDED`, exit 0) 與 `//smoke:fail` (`BUILD FAILED`＋stderr 輸出診斷訊息, exit nonzero, `OK: real buck2 ok=0 fail=nonzero`); `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 完成純離線最小 Starlark Buck2 fixture（`crates/orion-worker/tests/fixtures/minimal_buck2/{.buckconfig,smoke/rules.bzl,smoke/BUCK}`）：僅定義本機 `root = .` cell 與純 Starlark `ctx.actions.run` `smoke_cmd` 規則、零外部 prelude 與網路位址，並於本機真實 `buck2 2026-10-31` 嚴格 `set -euo pipefail` 腳本驗證 `//smoke:ok` 產出檔案且 `//smoke:fail` 輸出診斷並回非零退出碼 |
+| 2026-11-23 12:26:30 UTC | WK-11 | 3 份 Dockerfile 詞法解析＋13 項負向偽造測試 (`OK: all 3 Dockerfiles and 13 negative fixtures validated`); `docker buildx build --check`（3/3 通過）；實機 `docker build -t orion-buck2-wk11-test -f deploy/Dockerfile.buck2 .`＋`Healthcheck.Test` 關閉埠拒通＋實機 `.agent_degraded.json` HTTP 503 (`OBS_503=1`/`PROBE_RC=22`)＋啟動健康 200 (`OK: real Docker buck2 image built and 503/200 HEALTHCHECK verified`)；真實 `scorpio --config-path deploy/worker-scorpio.toml.example config validate` (`OK`)＋額外嚴格白名單與零密鑰／私有路徑掃描；真實 `orion-worker check-env-file deploy/orion-worker.env.example`（正向通過＋未知鍵拒通）；`.gitignore` 與 `.libraignore` 一致性 (`OK: ignore parity`)；`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | PASS | 交付三份多階段 `rust:1.98-slim-bookworm`→`debian:bookworm-slim` Dockerfile（`deploy/Dockerfile.server`、`deploy/Dockerfile.worker` 含 named context `libra`、`deploy/Dockerfile.buck2` 鎖定 Buck2 `2026-10-31` 靜態 `musl` 並附 SHA-256 校驗與精確 `curl -fsS --max-time 2 http://127.0.0.1:2730/health` `HEALTHCHECK`）、`deploy/worker-scorpio.toml.example`、`deploy/orion-worker.env.example` 與初始 `docs/operations/worker.md`（完整記錄三映像角色、`ORION_WORKER_*`/`ORION_ALLOW_CONTAINER_BRIDGE=1` 設定表與 `worker-scorpio.toml` 範例） |
 
 ## 完成判據
 

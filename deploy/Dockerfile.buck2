@@ -1,0 +1,70 @@
+# syntax=docker/dockerfile:1
+
+# ---- build stage -------------------------------------------------------------
+FROM rust:1.98-slim-bookworm AS build
+WORKDIR /src
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        git \
+        pkg-config \
+        libssl-dev \
+        zstd \
+    && rm -rf /var/lib/apt/lists/*
+
+# Pin Buck2 2026-10-31 (published under Facebook's 2026-11-01 release tag;
+# static musl binary ensures full compatibility with debian:bookworm-slim glibc).
+ARG TARGETARCH
+ARG BUCK2_RELEASE_TAG=2026-11-01
+ARG BUCK2_SHA256_AMD64=055c94ec5aade8f78956ad306f1ff3fabf73fe72f5e5123eeb768b0e220c11be
+ARG BUCK2_SHA256_ARM64=2f85d4d4006111911e9f6c4443c37b7be038d6ce21f6b11d4979a7001684e797
+
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+        amd64) BUCK2_TRIPLE="x86_64-unknown-linux-musl"; BUCK2_SHA="${BUCK2_SHA256_AMD64}" ;; \
+        arm64) BUCK2_TRIPLE="aarch64-unknown-linux-musl"; BUCK2_SHA="${BUCK2_SHA256_ARM64}" ;; \
+        *) echo "unsupported TARGETARCH: ${TARGETARCH:-unset}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/buck2-2026-10-31.zst \
+        "https://github.com/facebook/buck2/releases/download/${BUCK2_RELEASE_TAG}/buck2-${BUCK2_TRIPLE}.zst" \
+    && printf '%s  /tmp/buck2-2026-10-31.zst\n' "${BUCK2_SHA}" | sha256sum -c - \
+    && mkdir -p /out \
+    && zstd -d /tmp/buck2-2026-10-31.zst -o /out/buck2 \
+    && chmod 0755 /out/buck2 \
+    && /out/buck2 --version \
+    && rm -f /tmp/buck2-2026-10-31.zst
+
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=orion2-cargo-registry-${TARGETARCH},sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,id=orion2-cargo-git-${TARGETARCH},sharing=locked \
+    --mount=type=cache,target=/src/target,id=orion2-buck2-target-${TARGETARCH},sharing=locked \
+    set -eu \
+    && cargo build --release --locked -p orion-worker --bin orion-worker \
+    && install -D -m0755 /src/target/release/orion-worker /out/orion-worker
+
+# ---- runtime stage -----------------------------------------------------------
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /out/orion-worker /usr/local/bin/orion-worker
+COPY --from=build /out/buck2 /usr/local/bin/buck2
+
+RUN install -d -m0755 /var/lib/orion-buck2-state /var/lib/orion-worker/attempts
+
+EXPOSE 2730
+
+HEALTHCHECK --interval=5s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["curl", "-fsS", "--max-time", "2", "http://127.0.0.1:2730/health"]
+
+ENTRYPOINT ["/usr/local/bin/orion-worker"]
+CMD ["buck2-agent", "--listen", "0.0.0.0:2730", "--state-root", "/var/lib/orion-buck2-state"]

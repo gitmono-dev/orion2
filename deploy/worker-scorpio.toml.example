@@ -1,0 +1,11 @@
+# ScorpioFS v0.4.1 configuration example for isolated orion-worker Compose stacks.
+# Validated with `scorpio --config-path deploy/worker-scorpio.toml.example config validate`.
+# Keep mst2.auth_token empty in example files; supply runtime tokens via env/secrets only.
+
+[server]
+store_path = "/var/lib/scorpiofs/store"
+log_level = "info"
+
+[mst2]
+base_url = "http://mst2-fixture:8090"
+auth_token = ""
