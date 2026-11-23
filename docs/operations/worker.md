@@ -69,3 +69,25 @@ orion-worker check-env-file deploy/orion-worker.env.example
 keys (`[server].store_path`, `[server].log_level`, `[mst2].base_url`,
 `[mst2].auth_token`), keeps `auth_token = ""` empty in version control, and
 validates directly via `scorpio --config-path deploy/worker-scorpio.toml.example config validate`.
+
+## Static Worker Compose Topology (`deploy/compose.worker.yaml`)
+
+`deploy/compose.worker.yaml` defines an isolated single-bridge Compose test
+network (`orion-worker-net`) with zero `/var/run/docker.sock` mounts and zero
+`network_mode: host`. Launch with `-p "orion2-${RUN_ID}"` so every test run
+keeps isolated volumes and networks.
+
+### Control-Plane Services
+
+| Service | Image / Build | Purpose |
+|---|---|---|
+| `postgres` | `postgres:15-alpine` (digest-pinned) | Dedicated `orion2` PostgreSQL database on `orion-worker-net` with `pg_isready` healthcheck |
+| `rustfs` | `rustfs/rustfs` (digest-pinned) | Dedicated S3-compatible object store on `orion-worker-net` (`0.0.0.0:9000`) |
+| `rustfs-init` | `rustfs/rc:v0.1.36` (digest-pinned) | One-shot storage bootstrap running `scripts/deploy/bootstrap-storage.sh` to create the `orion2` bucket, scoped server identity, and `.readiness/sentinel` |
+| `orion-server` | `deploy/Dockerfile.server` (`build.context: ..`) | Control-plane API/WS/SSE server with `ORION_ALLOW_CONTAINER_BRIDGE=1`, secret files mounted read-only from `${ORION_SECRET_DIR}:/run/secrets:ro`, loopback-only host publication (`127.0.0.1:${ORION_SERVER_HOST_PORT:-18080}:8080`), and `orion-server health-check --ready` |
+
+Required secret files under `${ORION_SECRET_DIR}` (mounted read-only at `/run/secrets`):
+- `orion_database_url`: bridge-network PostgreSQL DSN matching `postgres` credentials (e.g., `postgres://orion2:<ORION_TEST_PG_PASSWORD>@postgres:5432/orion2`)
+- `orion_jwt_hmac_secret`: >= 32-byte HMAC secret shared by `orion-server` and token issuance
+- `orion_s3_admin_access_key` / `orion_s3_admin_secret_key`: must match `ORION_TEST_S3_ACCESS_KEY_ID` / `ORION_TEST_S3_SECRET_ACCESS_KEY` passed to `rustfs`
+- `orion_s3_access_key_id` / `orion_s3_secret_access_key`: distinct scoped server S3 credentials created by `rustfs-init` and consumed by `orion-server`
