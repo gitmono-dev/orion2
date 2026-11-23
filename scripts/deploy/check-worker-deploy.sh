@@ -33,6 +33,8 @@ usage() {
 Usage:
   check-worker-deploy.sh
   check-worker-deploy.sh --check-compose <compose_file> [--env-file <env_file>]
+  check-worker-deploy.sh --check-docs <files...>
+  check-worker-deploy.sh --check-status-allowlist [files...]
   check-worker-deploy.sh --self-test
 EOF
 }
@@ -876,6 +878,672 @@ PY
   return "$rc"
 }
 
+check_docs() {
+  require_cmd python3 || return 1
+
+  if [[ $# -lt 1 ]]; then
+    echo "ERROR: --check-docs requires at least one file path" >&2
+    return 2
+  fi
+
+  python3 - "$@" <<'PY'
+import bisect
+import re
+import sys
+from pathlib import Path
+from urllib.parse import unquote
+
+files = [Path(arg) for arg in sys.argv[1:]]
+errors: list[str] = []
+
+PRIVATE_PATH_PATTERNS = [
+    re.compile(r"""(?<![A-Za-z0-9_.-])/(?:home|Users|run/media)/[^\s/:'",;)}\]`<>]+"""),
+    re.compile(r"""(?i)(?<![A-Za-z0-9_.-])/mnt/[a-z]/Users/[^\s/:'",;)}\]`<>]+"""),
+    re.compile(r"""(?i)(?<![A-Za-z0-9_.-])[A-Z]:\\Users\\[^\s\\:'",;)}\]`<>]+"""),
+]
+
+SECRET_VALUE_PATTERNS = [
+    ("private key header", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("GitHub classic PAT", re.compile(r"\bghp_[A-Za-z0-9]{20,}\b")),
+    ("GitHub fine-grained PAT", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
+    ("AWS access key ID", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("sk- secret token", re.compile(r"\bsk-[A-Za-z0-9]{20,}\b")),
+    ("JWT token", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
+]
+
+URI_CRED_RE = re.compile(
+    r"(?:postgres|postgresql|mysql|mariadb|redis|rediss|amqp|amqps|mongodb|http|https)"
+    r"://[^:/@\s]+:([^@\s]+)@"
+)
+
+SENSITIVE_KEY_RE = re.compile(
+    r"(?:^|_)(?:PASSWORD|PASSWD|SECRET|SECRET_KEY|ACCESS_KEY|TOKEN|PRIVATE_KEY|API_KEY|BEARER|AUTH_KEY|HMAC|JWT)(?:$|_)",
+    re.IGNORECASE,
+)
+NON_SECRET_SUFFIXES = (
+    "_FILE",
+    "_ISSUER",
+    "_AUDIENCE",
+    "_KEY_ID",
+    "_TTL",
+    "_TTL_SECS",
+    "_MODE",
+    "_HEADER",
+    "_ENABLED",
+    "_DIR",
+    "_PATH",
+    "_URL",
+    "_ENDPOINT",
+    "_HOST",
+    "_PORT",
+    "_TIMEOUT",
+    "_SECONDS",
+    "_INTERVAL",
+    "_MARGIN",
+    "_COUNT",
+    "_MAX",
+    "_MIN",
+    "_BYTES",
+    "_NAME",
+    "_USER",
+    "_USERNAME",
+)
+SECRET_ASSIGN_RE = re.compile(
+    r"""(?:^|[\s`'"(,;|])([A-Za-z_][A-Za-z0-9_]{2,})\s*[:=]\s*("[^"]*"|'[^']*'|[^\s`'",;)|]+)""",
+)
+PLACEHOLDER_VAL_RE = re.compile(
+    r"^(?:|\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|<[^>]+>|REDACTED|YOUR_[A-Z0-9_]+|\*{3,}|\.{3,}|true|false|yes|no|null|none|0|1)$",
+    re.IGNORECASE,
+)
+
+EXTERNAL_SCHEME_RE = re.compile(
+    r"^(?:https?|mailto|tel|data|javascript|ftp|wss?):", re.IGNORECASE
+)
+
+FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
+HEADING_RE = re.compile(r"^[ ]{0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$")
+HTML_ANCHOR_RE = re.compile(r"""<a\b[^>]*\b(?:id|name)=["']([^"']+)["']""", re.IGNORECASE)
+CUSTOM_ID_RE = re.compile(r"\{#([A-Za-z0-9_-]+)\}")
+CONTAINER_PREFIX_RE = r"(?:[ \t]*(?:>[ ]?|[-*+][ \t]+|[0-9]{1,9}[.)][ \t]+))*"
+REF_DEF_MULTILINE_RE = re.compile(
+    rf"^{CONTAINER_PREFIX_RE}[ \t]*\[[^\]\n]+\]:[ \t]*(?:\r?\n(?:[ \t]*>[ ]?)*[ \t]*)?(<[^>\n]+>|[^\s\n]+)",
+    re.MULTILINE,
+)
+
+
+def is_sensitive_key(key: str) -> bool:
+    upper = key.upper()
+    if any(upper.endswith(suffix) for suffix in NON_SECRET_SUFFIXES):
+        return False
+    return bool(SENSITIVE_KEY_RE.search(upper))
+
+
+def slugify_heading(raw_heading: str) -> str:
+    # Strip inline markdown formatting (links, code ticks, emphasis) for GitHub-style slug
+    s = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", raw_heading)
+    s = s.replace("`", "")
+    s = CUSTOM_ID_RE.sub("", s)
+    s = s.strip().lower()
+    # Keep word chars (unicode letters/digits/_), hyphens, and spaces
+    cleaned = []
+    for ch in s:
+        if ch.isalnum() or ch in ("_", "-", " "):
+            cleaned.append(ch)
+    slug = "".join(cleaned).replace(" ", "-")
+    return slug
+
+
+def expand_lead_spaces(s: str) -> tuple[int, str]:
+    col = 0
+    idx = 0
+    while idx < len(s):
+        if s[idx] == " ":
+            col += 1
+            idx += 1
+        elif s[idx] == "\t":
+            col += 4 - (col % 4)
+            idx += 1
+        else:
+            break
+    return col, s[idx:]
+
+
+LIST_MARKER_RE = re.compile(r"^(?:[-*+]|[0-9]{1,9}[.)])[ \t]+")
+BQ_STRIP_RE = re.compile(r"^(?:[ ]{0,3}>[ ]?)+")
+
+
+def mask_code_and_collect_anchors(text: str) -> tuple[str, set[str], list[int]]:
+    """Return (masked_text_for_links, anchor_ids, line_start_offsets).
+
+    Masks fenced code blocks (including on list-marker lines and inside lists/blockquotes),
+    CommonMark 4-space indented code blocks (relative to active list container indent),
+    and inline code spans while preserving newlines for exact line numbers.
+    """
+    lines = text.splitlines(keepends=True)
+    line_starts: list[int] = []
+    offset = 0
+    for ln in lines:
+        line_starts.append(offset)
+        offset += len(ln)
+
+    masked_lines: list[str] = []
+    block_breaks: list[int] = []
+    anchors: set[str] = set()
+    slug_counts: dict[str, int] = {}
+
+    in_fence_char = ""
+    in_fence_len = 0
+    in_fence_bq_depth = 0
+    in_fence_min_indent = 0
+    list_indents: list[int] = []
+    prev_blank = True
+    prev_bq = 0
+    in_indented_code = False
+    in_table = False
+    prev_nonblank_info: tuple[int, str, str, int, int] | None = None
+
+    GFM_TABLE_SEP_RE = re.compile(
+        r"^[ ]{0,3}(?:\|[ \t]*:?-{1,}:?[ \t]*\|[ \t]*|\|?[ \t]*:?-{1,}:?[ \t]*(?:\|[ \t]*:?-{1,}:?[ \t]*)+\|?[ \t]*)$"
+    )
+
+    def gfm_table_cell_count(row_text: str) -> int:
+        s = row_text.strip()
+        if s.startswith("|"):
+            s = s[1:]
+        if re.search(r"(?<!\\)(?:\\\\)*\|$", s):
+            s = s[:-1]
+        return len(re.split(r"(?<!\\)(?:\\\\)*\|", s))
+
+    for line_idx, raw_line in enumerate(lines):
+        line_no_nl = raw_line.rstrip("\r\n")
+        nl = raw_line[len(line_no_nl) :]
+        line_pos = line_starts[line_idx]
+
+        # Compute leading indentation BEFORE peeling '>' markers so list-nested
+        # blockquotes (`  > ...`) keep their true list indentation `lead`.
+        lead, rest = expand_lead_spaces(line_no_nl)
+
+        total_bq = 0
+        rest_after_bq = rest
+        while True:
+            nbm = re.match(r"^[ ]{0,3}>[ ]?", rest_after_bq)
+            if not nbm:
+                break
+            total_bq += 1
+            rest_after_bq = rest_after_bq[nbm.end() :]
+
+        if not rest_after_bq.strip():
+            block_breaks.append(line_pos)
+            in_table = False
+            prev_nonblank_info = None
+            # A blank line with fewer '>' markers ends an open blockquote container
+            if in_fence_char and total_bq < in_fence_bq_depth:
+                in_fence_char = ""
+                in_fence_len = 0
+                in_fence_bq_depth = 0
+                in_fence_min_indent = 0
+                masked_lines.append(line_no_nl + nl)
+                prev_blank = True
+            elif in_fence_char:
+                masked_lines.append(" " * len(line_no_nl) + nl)
+            else:
+                masked_lines.append(line_no_nl + nl)
+                prev_blank = True
+            prev_bq = total_bq
+            continue
+
+        if total_bq != prev_bq:
+            block_breaks.append(line_pos)
+            in_table = False
+
+        # Effective content indentation after any top-level '>' markers when not inside a list
+        inner = rest_after_bq
+        content_lead = lead if (list_indents and lead >= list_indents[0]) else (
+            lead if total_bq == 0 else expand_lead_spaces(rest_after_bq)[0]
+        )
+
+        if in_fence_char:
+            # CommonMark: a fenced block inside a blockquote or list item closes when that container ends
+            if total_bq < in_fence_bq_depth or lead < in_fence_min_indent:
+                in_fence_char = ""
+                in_fence_len = 0
+                in_fence_bq_depth = 0
+                in_fence_min_indent = 0
+                block_breaks.append(line_pos)
+            else:
+                base_indent = list_indents[-1] if list_indents else 0
+                close_re = re.compile(rf"^[ ]{{0,3}}{re.escape(in_fence_char)}{{{in_fence_len},}}[ \t]*$")
+                if content_lead <= base_indent + 3 and close_re.match(rest_after_bq):
+                    in_fence_char = ""
+                    in_fence_len = 0
+                    in_fence_bq_depth = 0
+                    in_fence_min_indent = 0
+                masked_lines.append(" " * len(line_no_nl) + nl)
+                prev_blank = False
+                prev_bq = total_bq
+                in_indented_code = False
+                continue
+
+        lead = content_lead
+        if total_bq > 0 and not (list_indents and lead >= list_indents[0]):
+            _, rest_after_bq = expand_lead_spaces(rest_after_bq)
+
+        # Pop list levels whose content column exceeds this line's indentation
+        while list_indents and lead < list_indents[-1]:
+            list_indents.pop()
+
+        base_indent = list_indents[-1] if list_indents else 0
+
+        # Check for CommonMark indented code block (>= base_indent + 4 after blank or continuing code)
+        if (prev_blank or in_indented_code) and lead >= base_indent + 4:
+            block_breaks.append(line_pos)
+            in_table = False
+            masked_lines.append(" " * len(line_no_nl) + nl)
+            prev_blank = False
+            prev_bq = total_bq
+            in_indented_code = True
+            continue
+
+        in_indented_code = False
+
+        # Peel any list item marker(s) FIRST so `- ``` ` opens a fenced block cleanly
+        after_markers = rest_after_bq
+        cur_lead = lead
+        while True:
+            lm = LIST_MARKER_RE.match(after_markers)
+            cur_base = list_indents[-1] if list_indents else 0
+            if lm and cur_lead <= cur_base + 3:
+                marker_len = len(lm.group(0))
+                list_indents.append(cur_lead + marker_len)
+                cur_lead = cur_lead + marker_len
+                after_markers = after_markers[marker_len:]
+                # Strip any nested blockquote immediately after list marker (`- > ``` `)
+                while True:
+                    nbm2 = re.match(r"^[ ]{0,3}>[ ]?", after_markers)
+                    if not nbm2:
+                        break
+                    total_bq += 1
+                    after_markers = after_markers[nbm2.end() :]
+                continue
+            break
+
+        if after_markers != rest_after_bq:
+            block_breaks.append(line_pos)
+            in_table = False
+
+        if prev_blank and lead == 0 and after_markers == rest_after_bq:
+            list_indents.clear()
+
+        cur_base = list_indents[-1] if list_indents else 0
+        sub_lead, sub_rest = expand_lead_spaces(after_markers)
+
+        # Check for fenced code opening (either at container start or right after list/quote markers)
+        fm = re.match(r"^(`{3,}|~{3,})(.*)$", sub_rest)
+        if fm and sub_lead <= 3 and cur_lead <= cur_base + 3:
+            marker = fm.group(1)
+            info = fm.group(2)
+            # CommonMark: backtick fence info string cannot contain backticks
+            if not (marker[0] == "`" and "`" in info):
+                in_fence_char = marker[0]
+                in_fence_len = len(marker)
+                in_fence_bq_depth = total_bq
+                in_fence_min_indent = cur_base
+                in_table = False
+                block_breaks.append(line_pos)
+                masked_lines.append(" " * len(line_no_nl) + nl)
+                prev_blank = False
+                prev_bq = total_bq
+                continue
+
+        was_blank = prev_blank
+        prev_blank = False
+        prev_bq = total_bq
+
+        hm = HEADING_RE.match(after_markers)
+        if hm:
+            in_table = False
+            prev_nonblank_info = None
+            block_breaks.append(line_pos)
+            block_breaks.append(line_pos + len(raw_line))
+            heading_txt = hm.group(1)
+            for cid in CUSTOM_ID_RE.findall(heading_txt):
+                anchors.add(cid.lower())
+            base_slug = slugify_heading(heading_txt)
+            if base_slug:
+                count = slug_counts.get(base_slug, 0)
+                slug_counts[base_slug] = count + 1
+                anchors.add(base_slug if count == 0 else f"{base_slug}-{count}")
+        elif (
+            not was_blank
+            and prev_nonblank_info is not None
+            and prev_nonblank_info[4] == total_bq
+            and GFM_TABLE_SEP_RE.match(sub_rest)
+            and gfm_table_cell_count(prev_nonblank_info[2]) == gfm_table_cell_count(sub_rest)
+        ):
+            in_table = True
+            # Retroactively add confirmed GFM table header row and cell pipe boundaries
+            h_pos, h_text, _, h_raw_len, _ = prev_nonblank_info
+            block_breaks.append(h_pos)
+            for pm in re.finditer(r"(?<!\\)(?:\\\\)*\|", h_text):
+                block_breaks.append(h_pos + pm.end() - 1)
+            block_breaks.append(h_pos + h_raw_len)
+            block_breaks.append(line_pos)
+            block_breaks.append(line_pos + len(raw_line))
+            prev_nonblank_info = None
+        elif in_table:
+            if re.match(r"^[ ]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$", sub_rest):
+                in_table = False
+            block_breaks.append(line_pos)
+            for pm in re.finditer(r"(?<!\\)(?:\\\\)*\|", line_no_nl):
+                block_breaks.append(line_pos + pm.end() - 1)
+            block_breaks.append(line_pos + len(raw_line))
+            prev_nonblank_info = None
+        elif (
+            re.match(r"^[ ]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$", sub_rest)
+            or re.match(r"^[ ]{0,3}(?:=+|-+)[ \t]*$", sub_rest)
+            or re.match(r"^\[[^\]\n]+\]:", sub_rest)
+        ):
+            block_breaks.append(line_pos)
+            block_breaks.append(line_pos + len(raw_line))
+            prev_nonblank_info = None
+        else:
+            prev_nonblank_info = (line_pos, line_no_nl, sub_rest, len(raw_line), total_bq)
+
+        for aid in HTML_ANCHOR_RE.findall(inner):
+            anchors.add(aid.lower())
+
+        masked_lines.append(line_no_nl + nl)
+
+    joined = "".join(masked_lines)
+
+    # Mask inline code spans per block/paragraph (CommonMark: inline code spans never cross
+    # blank lines, blank blockquote lines `>`, headings, list starts, or container changes,
+    # and opening/closing backtick strings must have the exact same length).
+    out = list(joined)
+    para_breaks = sorted(set(block_breaks))
+    i = 0
+    n = len(out)
+    while i < n:
+        if out[i] == "`":
+            j = i
+            while j < n and out[j] == "`":
+                j += 1
+            tick_len = j - i
+            bp_idx = bisect.bisect_left(para_breaks, j)
+            para_end = para_breaks[bp_idx] if bp_idx < len(para_breaks) else n
+            # Search for an exact-length closing backtick run before para_end
+            scan = j
+            close = -1
+            while scan < para_end:
+                if joined[scan] == "`":
+                    run_end = scan
+                    while run_end < para_end and joined[run_end] == "`":
+                        run_end += 1
+                    if run_end - scan == tick_len:
+                        close = scan
+                        break
+                    scan = run_end
+                else:
+                    scan += 1
+            if close != -1:
+                for k in range(i, close + tick_len):
+                    if out[k] not in ("\n", "\r"):
+                        out[k] = " "
+                i = close + tick_len
+                continue
+            i = j
+            continue
+        i += 1
+
+    return "".join(out), anchors, line_starts
+
+
+def offset_to_lineno(line_starts: list[int], pos: int) -> int:
+    return bisect.bisect_right(line_starts, pos)
+
+
+def extract_inline_links_multiline(masked_text: str, line_starts: list[int]) -> list[tuple[int, str]]:
+    links: list[tuple[int, str]] = []
+    i = 0
+    n = len(masked_text)
+    while i < n:
+        if masked_text[i] == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if masked_text[i] == "[":
+            depth = 1
+            j = i + 1
+            while j < n and depth > 0:
+                if masked_text[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if masked_text[j] == "[":
+                    depth += 1
+                elif masked_text[j] == "]":
+                    depth -= 1
+                j += 1
+            if depth == 0 and j < n and masked_text[j] == "(":
+                k = j + 1
+                pdepth = 1
+                in_angle = False
+                in_quote = None
+                while k < n and pdepth > 0:
+                    ch = masked_text[k]
+                    if ch == "\\" and k + 1 < n:
+                        k += 2
+                        continue
+                    if in_quote:
+                        if ch == in_quote:
+                            in_quote = None
+                    elif in_angle:
+                        if ch == ">":
+                            in_angle = False
+                    else:
+                        if ch == "<" and not masked_text[j + 1 : k].strip():
+                            in_angle = True
+                        elif ch in ('"', "'"):
+                            in_quote = ch
+                        elif ch == "(":
+                            pdepth += 1
+                        elif ch == ")":
+                            pdepth -= 1
+                            if pdepth == 0:
+                                break
+                    k += 1
+                if pdepth == 0:
+                    links.append((offset_to_lineno(line_starts, i), masked_text[j + 1 : k]))
+                    i = k + 1
+                    continue
+        i += 1
+    return links
+
+
+def parse_link_destination(raw_dest: str) -> str:
+    s = raw_dest.strip()
+    if not s:
+        return ""
+    if s.startswith("<"):
+        end = s.find(">")
+        if end != -1:
+            return s[1:end].strip()
+    m = re.match(r'^(\S+)(?:\s+(?:"[^"]*"|\'[^\']*\'|\([^)]*\)))?\s*$', s, re.DOTALL)
+    if m:
+        return m.group(1)
+    return s
+
+
+def validate_link(doc_path: Path, lineno: int, raw_dest: str, anchors: set[str]) -> None:
+    dest = parse_link_destination(raw_dest)
+    if not dest:
+        errors.append(f"{doc_path}:{lineno}: empty Markdown link destination")
+        return
+    if dest.startswith("#"):
+        frag = unquote(dest[1:]).strip().lower()
+        if not frag or frag not in anchors:
+            errors.append(f"{doc_path}:{lineno}: broken same-file Markdown anchor link: {dest}")
+        return
+    if EXTERNAL_SCHEME_RE.match(dest):
+        return
+    if re.match(r"^file:", dest, re.IGNORECASE):
+        errors.append(f"{doc_path}:{lineno}: absolute file:// link is forbidden in docs: {dest}")
+        return
+    path_only = dest.split("#", 1)[0].split("?", 1)[0]
+    if not path_only:
+        return
+    decoded = unquote(path_only)
+    if decoded.startswith("/"):
+        errors.append(f"{doc_path}:{lineno}: non-relative absolute Markdown link is forbidden: {dest}")
+        return
+    target = doc_path.parent / decoded
+    if not target.exists():
+        errors.append(f"{doc_path}:{lineno}: broken relative Markdown link: {dest}")
+
+
+for doc in files:
+    if not doc.is_file():
+        errors.append(f"doc file not found: {doc}")
+        continue
+    text = doc.read_text(encoding="utf-8")
+
+    # 1. Hygiene scan on ALL lines (including code blocks)
+    for lineno, raw_line in enumerate(text.splitlines(), start=1):
+        for pat in PRIVATE_PATH_PATTERNS:
+            if pat.search(raw_line):
+                errors.append(f"{doc}:{lineno}: private absolute path is forbidden")
+        for label, pat in SECRET_VALUE_PATTERNS:
+            if pat.search(raw_line):
+                errors.append(f"{doc}:{lineno}: hardcoded {label} detected")
+        for m in URI_CRED_RE.finditer(raw_line):
+            pw = m.group(1).rstrip("`'\",;.)]")
+            if not PLACEHOLDER_VAL_RE.match(pw):
+                errors.append(f"{doc}:{lineno}: hardcoded credential in URI detected")
+        for m in SECRET_ASSIGN_RE.finditer(raw_line):
+            key = m.group(1)
+            if not is_sensitive_key(key):
+                continue
+            val = m.group(2).strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                val = val[1:-1].strip()
+            else:
+                val = val.rstrip(".,;:")
+            if not PLACEHOLDER_VAL_RE.match(val):
+                errors.append(f"{doc}:{lineno}: hardcoded secret assignment for {key}")
+
+    # 2. Markdown link extraction (multiline-aware inline links + multiline reference definitions + anchor validation)
+    masked_text, anchors, line_starts = mask_code_and_collect_anchors(text)
+    for rm in REF_DEF_MULTILINE_RE.finditer(masked_text):
+        validate_link(doc, offset_to_lineno(line_starts, rm.start()), rm.group(1), anchors)
+
+    for lineno, raw_dest in extract_inline_links_multiline(masked_text, line_starts):
+        validate_link(doc, lineno, raw_dest, anchors)
+
+if errors:
+    for err in errors:
+        print(f"ERROR: {err}", file=sys.stderr)
+    sys.exit(1)
+
+print(f"OK: docs hygiene and relative links validated ({len(files)} file(s))")
+PY
+}
+
+check_status_allowlist() {
+  require_cmd libra || return 1
+  require_cmd python3 || return 1
+
+  python3 - "$REPO_ROOT" "$@" <<'PY'
+import posixpath
+import subprocess
+import sys
+from pathlib import Path
+
+repo_root = Path(sys.argv[1]).resolve()
+raw_allow = sys.argv[2:]
+cwd = Path.cwd().resolve()
+
+allowlist: set[str] = set()
+for entry in raw_allow:
+    if not entry:
+        print("ERROR: empty path in --check-status-allowlist", file=sys.stderr)
+        sys.exit(2)
+    p = Path(entry)
+    if p.is_absolute():
+        try:
+            rel = p.resolve().relative_to(repo_root).as_posix()
+        except ValueError:
+            print(f"ERROR: allowlist path outside repo root: {entry}", file=sys.stderr)
+            sys.exit(2)
+    else:
+        # Support paths relative to repo_root as well as cwd when cwd is a subdirectory of repo_root.
+        # Do NOT convert backslashes to '/' because '\' is a valid literal filename character on POSIX.
+        if cwd != repo_root and cwd.is_relative_to(repo_root) and (cwd / p).exists() and not (repo_root / p).exists():
+            try:
+                rel = (cwd / p).resolve().relative_to(repo_root).as_posix()
+            except ValueError:
+                print(f"ERROR: allowlist path escapes repo root: {entry}", file=sys.stderr)
+                sys.exit(2)
+        else:
+            norm = posixpath.normpath(entry)
+            if norm in ("", ".") or norm == ".." or norm.startswith("../"):
+                try:
+                    rel = (cwd / p).resolve().relative_to(repo_root).as_posix()
+                except ValueError:
+                    print(f"ERROR: allowlist path escapes repo root: {entry}", file=sys.stderr)
+                    sys.exit(2)
+            else:
+                rel = norm
+    allowlist.add(rel)
+
+proc = subprocess.run(
+    ["libra", "status", "--porcelain", "-z", "--untracked-files=all"],
+    cwd=repo_root,
+    capture_output=True,
+)
+if proc.returncode != 0:
+    stderr_txt = proc.stderr.decode("utf-8", errors="replace").strip()
+    print(f"ERROR: libra status --porcelain -z failed (rc={proc.returncode}): {stderr_txt}", file=sys.stderr)
+    sys.exit(1)
+
+raw = proc.stdout
+if not raw:
+    print(f"OK: libra status clean (0 dirty paths, allowlist={len(allowlist)})")
+    sys.exit(0)
+
+if not raw.endswith(b"\x00"):
+    print("ERROR: malformed libra status --porcelain -z output (missing trailing NUL)", file=sys.stderr)
+    sys.exit(1)
+
+tokens = raw[:-1].split(b"\x00")
+dirty_paths: list[str] = []
+idx = 0
+while idx < len(tokens):
+    rec = tokens[idx]
+    idx += 1
+    if len(rec) < 4 or rec[2:3] != b" ":
+        print(f"ERROR: malformed porcelain -z record: {rec!r}", file=sys.stderr)
+        sys.exit(1)
+    x = rec[0:1]
+    y = rec[1:2]
+    path1 = rec[3:].decode("utf-8", errors="surrogateescape")
+    norm1 = posixpath.normpath(path1)
+    dirty_paths.append(norm1)
+    if x in (b"R", b"C") or y in (b"R", b"C"):
+        if idx >= len(tokens):
+            print(f"ERROR: malformed porcelain -z rename/copy record missing original path for {norm1!r}", file=sys.stderr)
+            sys.exit(1)
+        orig = tokens[idx].decode("utf-8", errors="surrogateescape")
+        idx += 1
+        dirty_paths.append(posixpath.normpath(orig))
+
+disallowed = [p for p in dirty_paths if p not in allowlist]
+if disallowed:
+    for p in disallowed:
+        print(f"ERROR: working tree path outside allowlist: {p}", file=sys.stderr)
+    sys.exit(1)
+
+print(f"OK: all {len(dirty_paths)} working tree path(s) within allowlist")
+PY
+}
+
 assert_pass() {
   local label="$1"
   shift
@@ -901,6 +1569,16 @@ run_cli_compose() {
 
 run_cli_default() {
   ORION_DEPLOY_ROOT="$1" bash "${SCRIPT_PATH}"
+}
+
+run_cli_docs() {
+  bash "${SCRIPT_PATH}" --check-docs "$@"
+}
+
+run_cli_status_allowlist() {
+  local repo="$1"
+  shift
+  ORION_DEPLOY_ROOT="$repo" bash "${SCRIPT_PATH}" --check-status-allowlist "$@"
 }
 
 run_self_test() {
@@ -1245,7 +1923,191 @@ PY
   assert_fail "default mode inline JWT in env example" run_cli_default "$fake_repo"
   cp "${REPO_ROOT}/deploy/orion-worker.env.example" "${fake_repo}/deploy/"
 
-  echo "OK: check-worker-deploy.sh --self-test passed (29 cases + zero-temp-leak check)"
+  # ---- 3. --check-docs positive & negative fixtures ----
+  local docs_dir="${tmp_dir}/docs-test"
+  mkdir -p "${docs_dir}/sub"
+  printf '# Target\n' >"${docs_dir}/sub/target.md"
+  printf '# Space target\n' >"${docs_dir}/sub/file with space.md"
+  printf '# Ref target\n' >"${docs_dir}/ref-target.md"
+
+  local good_doc="${docs_dir}/good.md"
+  cat >"$good_doc" <<'EOF'
+# Clean Operations Doc
+
+See [Target](./sub/target.md#heading) and [Space](sub/file%20with%20space.md "title").
+Also see [Reference][ref1] and [External](https://example.com/docs) and [Local Anchor](#clean-operations-doc).
+Example placeholder DSN: `postgres://orion2:<ORION_TEST_PG_PASSWORD>@postgres:5432/orion2`.
+Inline code link `[ignored](./does-not-exist.md)` is skipped.
+Ordinary prose `a | [pipe-ignored](./does-not-exist-in-pipe-code.md)` is also skipped.
+
+Ordinary prose `a | [mismatch-ignored](./does-not-exist-mismatch.md)` remains inline code.
+| --- | --- | --- |
+
+```markdown
+[fenced-ignored](./also-does-not-exist.md)
+```
+
+Indented code block example (must be ignored):
+
+    [indented-code-ref]: ./does-not-exist-in-code.md
+
+- List item with fenced code example (must be ignored):
+
+  ```markdown
+  [list-fenced-ref]: ./does-not-exist-in-list-fence.md
+  ```
+
+- > ```
+  > [list-bq-fenced-link](./does-not-exist-in-list-bq-fence.md)
+  > ```
+
+[ref1]: ./ref-target.md
+EOF
+  assert_pass "docs positive fixture (including indented & list-fenced code examples)" run_cli_docs "$good_doc"
+
+  local bad_doc_link="${docs_dir}/bad-link.md"
+  printf '# Broken\nSee [Missing](./sub/nonexistent.md).\n' >"$bad_doc_link"
+  assert_fail "docs broken relative inline link" run_cli_docs "$bad_doc_link"
+
+  local bad_doc_multiline="${docs_dir}/bad-multiline.md"
+  printf '# Broken Multiline\nSee [missing](\n  ./sub/nonexistent.md\n).\n' >"$bad_doc_multiline"
+  assert_fail "docs broken multiline relative link" run_cli_docs "$bad_doc_multiline"
+
+  local bad_doc_anchor="${docs_dir}/bad-anchor.md"
+  printf '# Existing Heading\nSee [Bad Anchor](#no-such-heading).\n' >"$bad_doc_anchor"
+  assert_fail "docs broken same-file anchor link" run_cli_docs "$bad_doc_anchor"
+
+  local bad_doc_ref="${docs_dir}/bad-ref.md"
+  printf '# Broken ref\n[r]: ./missing-ref.md\n' >"$bad_doc_ref"
+  assert_fail "docs broken relative reference link" run_cli_docs "$bad_doc_ref"
+
+  local bad_doc_ref_multiline="${docs_dir}/bad-ref-multiline.md"
+  printf '# Broken multiline ref\n[missing][ref]\n\n[ref]:\n  ./sub/nonexistent.md\n' >"$bad_doc_ref_multiline"
+  assert_fail "docs broken multiline reference link" run_cli_docs "$bad_doc_ref_multiline"
+
+  local bad_doc_ref_quote="${docs_dir}/bad-ref-quote.md"
+  printf '# Broken blockquote ref\n> [missing][ref]\n>\n> [ref]: ./sub/nonexistent.md\n' >"$bad_doc_ref_quote"
+  assert_fail "docs broken blockquote reference link" run_cli_docs "$bad_doc_ref_quote"
+
+  local bad_doc_ref_list="${docs_dir}/bad-ref-list.md"
+  printf '# Broken list ref\n- [missing][ref]\n\n- [ref]: ./sub/nonexistent.md\n' >"$bad_doc_ref_list"
+  assert_fail "docs broken list reference link" run_cli_docs "$bad_doc_ref_list"
+
+  local bad_doc_ref_nested_list="${docs_dir}/bad-ref-nested-list.md"
+  printf '# Broken nested list ref\n- outer\n  - [missing][ref]\n\n    [ref]: ./sub/nonexistent.md\n' >"$bad_doc_ref_nested_list"
+  assert_fail "docs broken nested indented list reference link" run_cli_docs "$bad_doc_ref_nested_list"
+
+  local bad_doc_after_list_fence="${docs_dir}/bad-after-list-fence.md"
+  printf '# Broken link after list-marker fence\n- ```\n  example\n  ```\n\n[missing](./sub/nonexistent.md)\n' >"$bad_doc_after_list_fence"
+  assert_fail "docs broken link after list-marker fenced block" run_cli_docs "$bad_doc_after_list_fence"
+
+  local bad_doc_after_unclosed_list_fence="${docs_dir}/bad-after-unclosed-list-fence.md"
+  printf '# Broken link after unclosed list-marker fence\n- ```\n  example\n[missing](./sub/nonexistent.md)\n' >"$bad_doc_after_unclosed_list_fence"
+  assert_fail "docs broken link after unclosed list fenced block ends" run_cli_docs "$bad_doc_after_unclosed_list_fence"
+
+  local bad_doc_unmatched_backticks="${docs_dir}/bad-unmatched-backticks.md"
+  printf '# Broken link between unmatched backticks\nUnmatched ` mark.\n\n[missing](./sub/nonexistent.md)\n\nAnother ` mark.\n' >"$bad_doc_unmatched_backticks"
+  assert_fail "docs broken link between unmatched backticks across paragraphs" run_cli_docs "$bad_doc_unmatched_backticks"
+
+  local bad_doc_bq_backticks="${docs_dir}/bad-bq-backticks.md"
+  printf '# Broken link between unmatched backticks in blockquote\n> Unmatched ` mark.\n>\n> [missing](./sub/nonexistent.md)\n>\n> Another ` mark.\n' >"$bad_doc_bq_backticks"
+  assert_fail "docs broken link between unmatched backticks across blockquote paragraphs" run_cli_docs "$bad_doc_bq_backticks"
+
+  local bad_doc_heading_backtick="${docs_dir}/bad-heading-backtick.md"
+  printf '# Unmatched `\n[missing](./sub/nonexistent.md)\nAnother `\n' >"$bad_doc_heading_backtick"
+  assert_fail "docs broken link after unmatched backtick in heading" run_cli_docs "$bad_doc_heading_backtick"
+
+  local bad_doc_list_heading_backtick="${docs_dir}/bad-list-heading-backtick.md"
+  printf -- '- # Unmatched `\n  [missing](./sub/nonexistent.md)\n  Another `\n' >"$bad_doc_list_heading_backtick"
+  assert_fail "docs broken link after unmatched backtick in list heading" run_cli_docs "$bad_doc_list_heading_backtick"
+
+  local bad_doc_table_backtick="${docs_dir}/bad-table-backtick.md"
+  printf 'head | head\n--- | ---\n` | cell\n[missing](./sub/nonexistent.md) | cell\n` | cell\n' >"$bad_doc_table_backtick"
+  assert_fail "docs broken link across pipe-less GFM table rows with unmatched backticks" run_cli_docs "$bad_doc_table_backtick"
+
+  local bad_doc_table_single_cell="${docs_dir}/bad-table-single-cell.md"
+  printf 'head | head\n--- | ---\n`\n[missing](./sub/nonexistent.md)\n`\n' >"$bad_doc_table_single_cell"
+  assert_fail "docs broken link across zero-pipe GFM table body rows with unmatched backticks" run_cli_docs "$bad_doc_table_single_cell"
+
+  local bad_doc_table_cross_cell="${docs_dir}/bad-table-cross-cell.md"
+  printf 'head | head | head\n--- | --- | ---\n` | [missing](./sub/nonexistent.md) | `\n' >"$bad_doc_table_cross_cell"
+  assert_fail "docs broken link across GFM table cells in same row with unmatched backticks" run_cli_docs "$bad_doc_table_cross_cell"
+
+  local bad_doc_priv="${docs_dir}/bad-priv.md"
+  local doc_priv_path="/run/me""dia/alice/disk/orion2"
+  printf '# Private\nPath: %s\n' "$doc_priv_path" >"$bad_doc_priv"
+  assert_fail "docs private absolute path" run_cli_docs "$bad_doc_priv"
+
+  local bad_doc_priv_unicode="${docs_dir}/bad-priv-unicode.md"
+  local doc_priv_unicode="/ho""me/用户/orion2"
+  printf '# Private unicode\nPath: %s\n' "$doc_priv_unicode" >"$bad_doc_priv_unicode"
+  assert_fail "docs unicode private absolute path" run_cli_docs "$bad_doc_priv_unicode"
+
+  local bad_doc_secret="${docs_dir}/bad-secret.md"
+  local fake_pat="ghp_""1234567890abcdefghij1234567890"
+  printf '# Secret\nToken: %s\n' "$fake_pat" >"$bad_doc_secret"
+  assert_fail "docs hardcoded secret token" run_cli_docs "$bad_doc_secret"
+
+  local bad_doc_uri_pw="${docs_dir}/bad-uri-pw.md"
+  printf '# URI secret\npostgres://orion2:realpassword123@postgres:5432/orion2\n' >"$bad_doc_uri_pw"
+  assert_fail "docs hardcoded URI password" run_cli_docs "$bad_doc_uri_pw"
+
+  local bad_doc_assign_pw="${docs_dir}/bad-assign-pw.md"
+  printf '# Password assign\nPASSWORD=realpassword123\n' >"$bad_doc_assign_pw"
+  assert_fail "docs hardcoded PASSWORD assignment" run_cli_docs "$bad_doc_assign_pw"
+
+  local bad_doc_assign_key="${docs_dir}/bad-assign-key.md"
+  printf '# API key assign\nAPI_KEY=realkey123\n' >"$bad_doc_assign_key"
+  assert_fail "docs hardcoded API_KEY assignment" run_cli_docs "$bad_doc_assign_key"
+
+  # ---- 4. --check-status-allowlist positive & negative fixtures (real Libra repo) ----
+  local libra_repo="${tmp_dir}/libra-repo"
+  mkdir -p "$libra_repo"
+  (cd "$libra_repo" && libra init >/dev/null 2>&1)
+
+  # Clean repo with empty allowlist passes
+  assert_pass "status allowlist clean repo" run_cli_status_allowlist "$libra_repo"
+
+  # Untracked files (including filename with space) inside allowlist pass
+  mkdir -p "${libra_repo}/docs/plan"
+  printf 'hello\n' >"${libra_repo}/docs/plan/allowed.md"
+  printf 'space\n' >"${libra_repo}/docs/plan/file with space.md"
+  assert_pass "status allowlist matching untracked files with space" \
+    run_cli_status_allowlist "$libra_repo" "docs/plan/allowed.md" "docs/plan/file with space.md"
+
+  # Out-of-allowlist untracked file fails
+  printf 'unexpected\n' >"${libra_repo}/docs/plan/extra.md"
+  assert_fail "status allowlist rejects out-of-allowlist untracked file" \
+    run_cli_status_allowlist "$libra_repo" "docs/plan/allowed.md" "docs/plan/file with space.md"
+  rm -f "${libra_repo}/docs/plan/extra.md"
+
+  # Staged file inside allowlist passes, missing from allowlist fails
+  (cd "$libra_repo" && libra add "docs/plan/allowed.md" >/dev/null 2>&1)
+  assert_pass "status allowlist staged + untracked both allowed" \
+    run_cli_status_allowlist "$libra_repo" "docs/plan/allowed.md" "docs/plan/file with space.md"
+  assert_fail "status allowlist rejects staged file omitted from allowlist" \
+    run_cli_status_allowlist "$libra_repo" "docs/plan/file with space.md"
+
+  # Committed then modified tracked file inside allowlist passes; omitted fails
+  (
+    cd "$libra_repo" \
+      && libra config user.name "Test User" >/dev/null 2>&1 \
+      && libra config user.email "test@example.com" >/dev/null 2>&1 \
+      && libra commit -m "init" >/dev/null 2>&1
+  )
+  printf 'modified\n' >>"${libra_repo}/docs/plan/allowed.md"
+  assert_pass "status allowlist modified tracked + untracked allowed" \
+    run_cli_status_allowlist "$libra_repo" "docs/plan/allowed.md" "docs/plan/file with space.md"
+  assert_fail "status allowlist rejects modified tracked file omitted from allowlist" \
+    run_cli_status_allowlist "$libra_repo" "docs/plan/file with space.md"
+
+  # Literal backslash filename must NOT match forward-slash allowlist entry
+  printf 'backslash\n' >"${libra_repo}/docs\\plan\\allowed.md"
+  assert_fail "status allowlist rejects literal backslash filename spoofing slash path" \
+    run_cli_status_allowlist "$libra_repo" "docs/plan/allowed.md" "docs/plan/file with space.md"
+  rm -f "${libra_repo}/docs\\plan\\allowed.md"
+
+  echo "OK: check-worker-deploy.sh --self-test passed (61 cases + zero-temp-leak check)"
 }
 
 main() {
@@ -1288,6 +2150,36 @@ main() {
         esac
       done
       check_compose "$compose_file" "$env_file"
+      ;;
+    --check-docs)
+      shift
+      if [[ $# -gt 0 && "$1" == "--" ]]; then
+        shift
+      else
+        local arg
+        for arg in "$@"; do
+          if [[ "$arg" == -* ]]; then
+            usage
+            return 2
+          fi
+        done
+      fi
+      check_docs "$@"
+      ;;
+    --check-status-allowlist)
+      shift
+      if [[ $# -gt 0 && "$1" == "--" ]]; then
+        shift
+      else
+        local arg
+        for arg in "$@"; do
+          if [[ "$arg" == -* ]]; then
+            usage
+            return 2
+          fi
+        done
+      fi
+      check_status_allowlist "$@"
       ;;
     -h|--help)
       usage
