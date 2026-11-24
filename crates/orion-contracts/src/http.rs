@@ -271,6 +271,84 @@ impl TaskGetResponse {
     }
 }
 
+/// One row of `GET /v1/tasks`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSummaryItem {
+    pub namespace: String,
+    pub version: u32,
+    pub task_id: String,
+    pub attempt_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_attempt_id: Option<String>,
+    pub status: String,
+    pub targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<TaskSourceRef>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl TaskSummaryItem {
+    pub fn validate(&self) -> Result<()> {
+        require_schema(&self.namespace, self.version)?;
+        validate_id("task_id", &self.task_id)?;
+        validate_id("attempt_id", &self.attempt_id)?;
+        if let Some(matched_attempt_id) = &self.matched_attempt_id {
+            validate_id("matched_attempt_id", matched_attempt_id)?;
+        }
+        if self.status.is_empty() {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "task status must not be empty",
+            ));
+        }
+        if self.targets.is_empty() {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "targets must not be empty",
+            ));
+        }
+        for target in &self.targets {
+            validate_target(target)?;
+        }
+        if let Some(source) = &self.source {
+            source.validate()?;
+        }
+        require_timestamp("created_at", &self.created_at)?;
+        require_timestamp("updated_at", &self.updated_at)?;
+        Ok(())
+    }
+}
+
+/// `GET /v1/tasks` response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaskListResponse {
+    pub namespace: String,
+    pub version: u32,
+    pub items: Vec<TaskSummaryItem>,
+    pub next_cursor: Option<String>,
+}
+
+impl TaskListResponse {
+    pub fn validate(&self) -> Result<()> {
+        require_schema(&self.namespace, self.version)?;
+        for item in &self.items {
+            item.validate()?;
+        }
+        if let Some(cursor) = &self.next_cursor
+            && cursor.is_empty()
+        {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "next_cursor must not be empty",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// `POST /v1/tasks/{task_id}/retry` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

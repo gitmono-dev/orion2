@@ -41,6 +41,7 @@ ORION_LOGS_TARGETS = (
 
 ORION_SERVER_TARGETS = (
     "http",
+    "task_list",
     "ws",
     "ws_ack",
     "ws_output",

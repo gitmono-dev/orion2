@@ -4,7 +4,7 @@ use crate::error::ErrorEnvelope;
 use crate::http::{
     HealthResponse, ReadyResponse, RetryRequest, RetryResponse, TargetStatusItem,
     TargetStatusListResponse, TaskCancelResponse, TaskCreateRequest, TaskCreateResponse,
-    TaskGetResponse, TaskSourceRef,
+    TaskGetResponse, TaskListResponse, TaskSourceRef, TaskSummaryItem,
 };
 use crate::jwt::JwtClaims;
 use crate::object_key::{ImageObjectKey, LogManifest, LogManifestObjectKey, LogObjectKey};
@@ -59,6 +59,26 @@ fn target_status_list_schema() -> Value {
         .expect("target status list object")
         .remove("definitions");
     schema
+}
+
+fn task_list_schema() -> Value {
+    let mut schema = schema_for::<TaskListResponse>();
+    schema["properties"]["items"]["items"]["$ref"] =
+        Value::String("#/components/schemas/TaskSummaryItem".to_owned());
+    schema
+        .as_object_mut()
+        .expect("task list object")
+        .remove("definitions");
+    schema
+}
+
+fn query_parameter(name: &str, schema_type: &str) -> Value {
+    json!({
+        "name": name,
+        "in": "query",
+        "required": false,
+        "schema": { "type": schema_type }
+    })
 }
 
 fn request_id_parameter() -> Value {
@@ -157,6 +177,32 @@ pub fn openapi_v1() -> Value {
                 }
             },
             "/v1/tasks": {
+                "get": {
+                    "operationId": "listTasks",
+                    "security": bearer_security(),
+                    "parameters": [
+                        request_id_parameter(),
+                        query_parameter("cl_link", "string"),
+                        query_parameter("commit_sha", "string"),
+                        query_parameter("repo_path", "string"),
+                        query_parameter("status", "string"),
+                        query_parameter("attempt_id", "string"),
+                        query_parameter("limit", "integer"),
+                        query_parameter("cursor", "string")
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "Task list page",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/TaskListResponse" }
+                                }
+                            }
+                        },
+                        "400": error_response("Invalid task list query"),
+                        "401": unauthorized_response()
+                    }
+                },
                 "post": {
                     "operationId": "createTask",
                     "security": bearer_security(),
@@ -320,6 +366,8 @@ pub fn openapi_v1() -> Value {
                 "HealthResponse": schema_for::<HealthResponse>(),
                 "ReadyResponse": schema_for::<ReadyResponse>(),
                 "TaskGetResponse": schema_with_task_source_ref::<TaskGetResponse>(),
+                "TaskSummaryItem": schema_with_task_source_ref::<TaskSummaryItem>(),
+                "TaskListResponse": task_list_schema(),
                 "RetryRequest": schema_for::<RetryRequest>(),
                 "RetryResponse": schema_for::<RetryResponse>(),
                 "TaskCancelResponse": schema_for::<TaskCancelResponse>(),

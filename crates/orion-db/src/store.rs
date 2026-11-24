@@ -126,6 +126,36 @@ pub struct TaskRecord {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct TaskListQuery {
+    pub cl_link: Option<String>,
+    pub commit_sha: Option<String>,
+    pub repo_path: Option<String>,
+    pub status: Option<String>,
+    pub attempt_id: Option<String>,
+    pub limit: Option<u32>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskSummaryRecord {
+    pub task_id: String,
+    pub environment_id: String,
+    pub attempt_id: String,
+    pub matched_attempt_id: Option<String>,
+    pub status: String,
+    pub request_targets: Vec<String>,
+    pub source: Option<TaskSourceRef>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskListResult {
+    pub items: Vec<TaskSummaryRecord>,
+    pub next_cursor: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct RegisterSession {
     pub environment_id: String,

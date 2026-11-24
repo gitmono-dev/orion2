@@ -430,7 +430,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion-contracts`、`orion-db` 與 `orion-server` 實作 `GET /v1/tasks`（`task.read` JWT），支援按 `cl_link`/`commit_sha`/`repo_path`/`status`/`attempt_id` 篩選與 `(created_at DESC, task_id DESC)` 鍵集游標分頁（`limit 1..=100`，預設 `50`）；其中 `attempt_id` 篩選透過 `EXISTS (SELECT 1 FROM build_attempts ...)` 匹配所屬環境下**任意歷史或最新 attempt** 並返回其所屬任務（含 `source.cl_link` 與 `matched_attempt_id`），並同步 OpenAPI／schema snapshot、`scripts/ci/run-integration.sh` 與 `docs/api/`。
 
@@ -445,18 +445,18 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `orion-contracts` 新增 `TaskSummaryItem`（含可選 `matched_attempt_id`）與 `TaskListResponse`（`namespace = "orion.v1"`、`version = 1`、`#[serde(deny_unknown_fields)]`）並同步 OpenAPI 與 JSON Schema snapshot。
-- [ ] `orion-db` 新增 `list_tasks`，依 `environment_id` 隔離並支援 `cl_link`/`commit_sha`/`repo_path`/`status` 篩選與 `(created_at DESC, task_id DESC)` 穩定鍵集分頁。
-- [ ] `list_tasks` 收到 `attempt_id` 篩選時，以 `EXISTS (SELECT 1 FROM build_attempts ba WHERE ba.environment_id = t.environment_id AND ba.task_id = t.task_id AND ba.attempt_id = $attempt_id)` 匹配**任意歷史或最新 attempt**，返回所屬任務（含 `source.cl_link`、`matched_attempt_id` 與最新 `attempt_id`）；跨環境或未知 `attempt_id` 回空列表。
-- [ ] `orion-server` 掛載 `GET /v1/tasks`（`task.read`），非法 `limit`（`0` 或 `> 100`）、非法游標或非法篩選值回 `400 invalid_request`。
-- [ ] 缺／錯 scope JWT 拒答 `401`，跨環境隔離與「retry 後以舊 `attempt_id` 仍可反查所屬任務與 `source.cl_link`」均通過 `run-integration.sh` 驗證。
-- [ ] `scripts/deploy/check-proxy.py`、`scripts/ci/run-integration.sh` 與 `docs/api/` 全數同步。
+- [x] `orion-contracts` 新增 `TaskSummaryItem`（含可選 `matched_attempt_id`）與 `TaskListResponse`（`namespace = "orion.v1"`、`version = 1`、`#[serde(deny_unknown_fields)]`）並同步 OpenAPI 與 JSON Schema snapshot。
+- [x] `orion-db` 新增 `list_tasks`，依 `environment_id` 隔離並支援 `cl_link`/`commit_sha`/`repo_path`/`status` 篩選與 `(created_at DESC, task_id DESC)` 穩定鍵集分頁。
+- [x] `list_tasks` 收到 `attempt_id` 篩選時，以 `EXISTS (SELECT 1 FROM build_attempts ba WHERE ba.environment_id = t.environment_id AND ba.task_id = t.task_id AND ba.attempt_id = $attempt_id)` 匹配**任意歷史或最新 attempt**，返回所屬任務（含 `source.cl_link`、`matched_attempt_id` 與最新 `attempt_id`）；跨環境或未知 `attempt_id` 回空列表。
+- [x] `orion-server` 掛載 `GET /v1/tasks`（`task.read`），非法 `limit`（`0` 或 `> 100`）、非法游標或非法篩選值回 `400 invalid_request`。
+- [x] 缺／錯 scope JWT 拒答 `401`，跨環境隔離與「retry 後以舊 `attempt_id` 仍可反查所屬任務與 `source.cl_link`」均通過 `run-integration.sh` 驗證。
+- [x] `scripts/deploy/check-proxy.py`、`scripts/ci/run-integration.sh` 與 `docs/api/` 全數同步。
 
 **Verification:**
 
-- [ ] `for t in wire_fixtures schema_snapshot; do out="$(cargo test -p orion-contracts --test "$t" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
-- [ ] `RUN_ID="clb01-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
-- [ ] `python3 scripts/deploy/check-proxy.py && python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
+- [x] `for t in wire_fixtures schema_snapshot; do out="$(cargo test -p orion-contracts --test "$t" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
+- [x] `RUN_ID="clb01-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
+- [x] `for sub in topology tls forwarding; do python3 scripts/deploy/check-proxy.py "$sub" || exit 1; done && python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
 
 **Full-suite trigger:** `T-1: 修改共享 crate orion-contracts 公開型別`
 
@@ -521,7 +521,7 @@ done
 
 - [ ] `for t in wire_fixtures schema_snapshot; do out="$(cargo test -p orion-contracts --test "$t" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
 - [ ] `RUN_ID="clb02-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
-- [ ] `python3 scripts/deploy/check-proxy.py && python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
+- [ ] `for sub in topology tls forwarding; do python3 scripts/deploy/check-proxy.py "$sub" || exit 1; done && python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
 
 **Full-suite trigger:** `T-1: 修改共享 crate orion-contracts 公開型別`
 
@@ -782,7 +782,7 @@ done
 
 - [ ] `out="$(cargo test -p orion-server --lib mega2_webhook 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
 - [ ] `RUN_ID="clb06-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
-- [ ] `python3 scripts/deploy/check-proxy.py`
+- [ ] `for sub in topology tls forwarding; do python3 scripts/deploy/check-proxy.py "$sub" || exit 1; done`
 - [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
 
 **Full-suite trigger:** `T-4: 更新 scripts/ci/run-integration.sh`
@@ -911,7 +911,7 @@ done
 **Verification:**
 
 - [ ] `RUN_ID="clb08-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
-- [ ] `python3 scripts/deploy/check-proxy.py`
+- [ ] `for sub in topology tls forwarding; do python3 scripts/deploy/check-proxy.py "$sub" || exit 1; done`
 - [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
 
 **Full-suite trigger:** `T-4: 更新 scripts/ci/run-integration.sh`
@@ -2829,7 +2829,7 @@ done
 | 類別 | 必須覆蓋 | Target / command |
 |---|---|---|
 | `orion2` 契約 | `TaskListResponse`、`WorkerSessionListResponse`、`TaskSourceRef.head_revision`、OpenAPI 與 JSON Schema snapshot | `for t in wire_fixtures schema_snapshot; do out="$(cargo test -p orion-contracts --test "$t" 2>&1)" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done` |
-| `orion2` 集成（`ER-14`） | `0004` 遷移、列表查詢、`POST /v1/tasks` 水位校驗、冪等 retry、規範 V2 webhook 入站／重放／亂序水位、outbox `lease_epoch`／redrive、`libra_to_buck2` 未合併 `refs/cl/<link>` | `RUN_ID=<id> bash scripts/ci/run-integration.sh </dev/null`、`python3 scripts/deploy/check-proxy.py` |
+| `orion2` 集成（`ER-14`） | `0004` 遷移、列表查詢、`POST /v1/tasks` 水位校驗、冪等 retry、規範 V2 webhook 入站／重放／亂序水位、outbox `lease_epoch`／redrive、`libra_to_buck2` 未合併 `refs/cl/<link>` | `RUN_ID=<id> bash scripts/ci/run-integration.sh </dev/null`、`for sub in topology tls forwarding; do python3 scripts/deploy/check-proxy.py "$sub" || exit 1; done` |
 | `mega2` CI、授權與 Webhook | 遷移與設定、規範 V2 `PUT /checks/ci`、強制 Cedar `GET /ci-authz`、原子 `head_revision`＋失效＋事務外箱、非 panic `Condition::from`、B3 精確 `head_revision` 閘門、外箱 `90s` 租約／`lease_epoch`／新鮮重簽／DNS pinning／redrive | `for f in config:: migration:: cl_ci_check cl_ci_authz code_edit:: change_list ci_merge_gate webhook_service::; do ...; done` |
 | `megaui` BFF 與 UI | `orion2` client/JWT、全站規範來源 CSRF、`mega2` CL＋`ci-authz` client、無寫回投影、`orion-authz`、Checks/Trigger、Orion 讀寫 BFF、背壓解耦 SSE（含 stalled client／Cedar 撤權／timeout）、Checks/MergeBox UI 與建置 | `pnpm --dir ../megaui turbo run typecheck && pnpm --dir ../megaui lint:deps && pnpm --dir ../megaui test && pnpm --dir ../megaui turbo run build` |
 | 三倉實戰 E2E | 真實 15 容器（Review＋Cedar enforce）`libra push` → `mega2` CL → V2 webhook → `orion-server` → `orion-worker` (`libra`) → 真實 `buck2` → `mega2` CI 回呼 → `megaui` BFF/SSE/CSRF/強制 Cedar 授權 → 破壞阻斷合併 → 修復合併 | `bash scripts/deploy/cl-e2e-smoke.sh`、`bash scripts/deploy/fullstack-debug.sh smoke` |
@@ -2953,6 +2953,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 
 | 時間 | 任務 | 命令或 CI | 结果 | 備註 |
 |---|---|---|---|---|
+| 2026-11-24 12:21:08 UTC | `CLB-01` | `wire_fixtures` 7/7、`schema_snapshot` 7/7、`cargo fmt/clippy/test/build`、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、`run-integration.sh` (`clb01-r2-120357`, `isolation-test passed`)、`with-run.sh task_list` (`clb01-dup-121957`)、Codex Review R2 `PASS` | `complete` | `GET /v1/tasks` 含歷史 `attempt_id` `EXISTS` 反查與重複 query param fail-closed 400；無新建證據目錄 |
 
 ## 完成判據
 

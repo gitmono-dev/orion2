@@ -4,8 +4,9 @@ mod support;
 use orion_contracts::{
     ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogManifest, LogManifestObjectKey,
     LogObjectKey, ReadyResponse, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, TEST_JWT_POLICY,
-    TaskCancelResponse, TaskCreateRequest, TaskCreateResponse, TaskGetResponse, WsMessage,
-    decode_sse_event, decode_ws_message, encode_sse_event, parse_resume_cursor,
+    TaskCancelResponse, TaskCreateRequest, TaskCreateResponse, TaskGetResponse, TaskListResponse,
+    TaskSourceRef, TaskSummaryItem, WsMessage, decode_sse_event, decode_ws_message,
+    encode_sse_event, parse_resume_cursor,
 };
 use serde_json::Value;
 
@@ -257,4 +258,57 @@ fn task_cancel_response_and_ws_cancel_fixtures_roundtrip() {
     let ws_cancel_rt = decode_ws_message(&serde_json::to_value(&ws_cancel).expect("encode"))
         .expect("roundtrip ws cancel");
     assert_eq!(ws_cancel_rt, ws_cancel);
+}
+
+#[test]
+fn task_list_response_roundtrips_and_validates() {
+    let item = TaskSummaryItem {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        task_id: "task01".to_owned(),
+        attempt_id: "att02".to_owned(),
+        matched_attempt_id: Some("att01".to_owned()),
+        status: "running".to_owned(),
+        targets: vec!["//app:server".to_owned()],
+        source: Some(TaskSourceRef {
+            repo_path: "/project/orion2".to_owned(),
+            commit_sha: "a".repeat(40),
+            cl_link: Some("cl01".to_owned()),
+            ref_name: Some("refs/cl/cl01".to_owned()),
+        }),
+        created_at: "2026-11-24T00:00:00Z".to_owned(),
+        updated_at: "2026-11-24T00:00:01Z".to_owned(),
+    };
+    let response = TaskListResponse {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        items: vec![item],
+        next_cursor: Some("2026-11-24T00:00:00Z|task01".to_owned()),
+    };
+    response.validate().expect("task list response validates");
+    let encoded = serde_json::to_value(&response).expect("encode task list");
+    let decoded: TaskListResponse = serde_json::from_value(encoded).expect("decode task list");
+    decoded.validate().expect("decoded task list validates");
+    assert_eq!(decoded, response);
+
+    let item_without_optional = TaskSummaryItem {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        task_id: "task02".to_owned(),
+        attempt_id: "att03".to_owned(),
+        matched_attempt_id: None,
+        status: "pending".to_owned(),
+        targets: vec!["//app:cli".to_owned()],
+        source: None,
+        created_at: "2026-11-24T00:00:00Z".to_owned(),
+        updated_at: "2026-11-24T00:00:01Z".to_owned(),
+    };
+    let enc_min = serde_json::to_value(&item_without_optional).expect("encode min item");
+    let obj = enc_min.as_object().expect("item json object");
+    assert!(!obj.contains_key("matched_attempt_id"));
+    assert!(!obj.contains_key("source"));
+
+    let mut bad_cursor = response;
+    bad_cursor.next_cursor = Some(String::new());
+    assert!(bad_cursor.validate().is_err());
 }

@@ -6,7 +6,8 @@ use orion_contracts::{
     ErrorEnvelope, HealthResponse, INVENTORY, ImageObjectKey, JwtClaims, LogManifest,
     LogManifestObjectKey, LogObjectKey, ReadyResponse, RetryRequest, RetryResponse, SseEvent,
     TargetStatusItem, TargetStatusListResponse, TaskCancelResponse, TaskCreateRequest,
-    TaskCreateResponse, TaskGetResponse, TaskSourceRef, WsMessage, openapi_v1, snapshot_path,
+    TaskCreateResponse, TaskGetResponse, TaskListResponse, TaskSourceRef, TaskSummaryItem,
+    WsMessage, openapi_v1, snapshot_path,
 };
 use serde_json::Value;
 
@@ -61,6 +62,14 @@ fn json_schema_snapshots_match_generated_types() {
     assert_snapshot(
         "schema.http.task-get-response.json",
         schema_for::<TaskGetResponse>(),
+    );
+    assert_snapshot(
+        "schema.http.task-summary-item.json",
+        schema_for::<TaskSummaryItem>(),
+    );
+    assert_snapshot(
+        "schema.http.task-list-response.json",
+        schema_for::<TaskListResponse>(),
     );
     assert_snapshot(
         "schema.http.retry-request.json",
@@ -150,6 +159,25 @@ fn http_dto_schema_field_sets_match_adr() {
             "updated_at",
             "version",
         ],
+    );
+    assert_fields(
+        "schema.http.task-summary-item.json",
+        &[
+            "attempt_id",
+            "created_at",
+            "matched_attempt_id",
+            "namespace",
+            "source",
+            "status",
+            "targets",
+            "task_id",
+            "updated_at",
+            "version",
+        ],
+    );
+    assert_fields(
+        "schema.http.task-list-response.json",
+        &["items", "namespace", "next_cursor", "version"],
     );
     assert_fields("schema.http.retry-request.json", &["namespace", "version"]);
     assert_fields(
@@ -285,6 +313,7 @@ fn openapi_http_contract_matches_adr() {
     assert_eq!(actual, expected);
 
     let protected = [
+        ("/v1/tasks", "get"),
         ("/v1/tasks", "post"),
         ("/v1/tasks/{task_id}", "get"),
         ("/v1/tasks/{task_id}/retry", "post"),
@@ -338,6 +367,10 @@ fn openapi_success_dto_references_match_adr() {
             "ReadyResponse",
         ),
         (
+            &document["paths"]["/v1/tasks"]["get"]["responses"]["200"],
+            "TaskListResponse",
+        ),
+        (
             &document["paths"]["/v1/tasks"]["post"]["requestBody"],
             "TaskCreateRequest",
         ),
@@ -386,6 +419,17 @@ fn openapi_success_dto_references_match_adr() {
             .get("TargetStatusItem")
             .is_some()
     );
+    let task_list = &document["components"]["schemas"]["TaskListResponse"];
+    assert_eq!(
+        task_list["properties"]["items"]["items"]["$ref"],
+        "#/components/schemas/TaskSummaryItem"
+    );
+    assert!(task_list.get("definitions").is_none());
+    assert!(
+        document["components"]["schemas"]
+            .get("TaskSummaryItem")
+            .is_some()
+    );
 }
 
 #[test]
@@ -397,6 +441,7 @@ fn openapi_security_matches_adr() {
     assert_eq!(scheme["bearerFormat"], "JWT");
 
     let protected = [
+        ("/v1/tasks", "get"),
         ("/v1/tasks", "post"),
         ("/v1/tasks/{task_id}", "get"),
         ("/v1/tasks/{task_id}/retry", "post"),
@@ -427,9 +472,10 @@ fn openapi_security_matches_adr() {
 #[test]
 fn openapi_error_status_sets_match_adr() {
     let document = openapi_v1();
-    let cases: [(&str, &str, &[&str]); 8] = [
+    let cases: [(&str, &str, &[&str]); 9] = [
         ("/v1/health", "get", &[]),
         ("/v1/ready", "get", &["503"]),
+        ("/v1/tasks", "get", &["400", "401"]),
         ("/v1/tasks", "post", &["400", "401", "404", "409", "503"]),
         ("/v1/tasks/{task_id}", "get", &["400", "401", "404"]),
         (

@@ -289,6 +289,7 @@ run_orion_logs_test hub
 run_orion_logs_test resume
 run_orion_logs_test rustfs
 run_orion_server_test http
+run_orion_server_test task_list
 run_orion_server_test task_source_binding
 run_orion_server_test task_cancel
 run_orion_server_test ws

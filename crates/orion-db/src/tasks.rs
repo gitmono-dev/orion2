@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc};
-use orion_contracts::ids::{validate_id, validate_target};
+use chrono::{DateTime, SecondsFormat, Utc};
+use orion_contracts::ids::{validate_commit_sha, validate_id, validate_repo_path, validate_target};
 use orion_contracts::{Result, TaskSourceRef};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Row, Transaction};
@@ -9,8 +9,8 @@ use crate::constants::{MAX_PENDING_ATTEMPTS_PER_ENVIRONMENT, MAX_TARGETS_PER_TAS
 use crate::ids::IdGenerator;
 use crate::store::{
     AttemptRecord, CancelTask, CancelTaskResult, CancelledLeaseInfo, OrionDb, RetryTask,
-    RetryTaskResult, SubmitTask, SubmitTaskResult, TaskRecord, conflict, invalid_request,
-    not_found, persist_error, unavailable,
+    RetryTaskResult, SubmitTask, SubmitTaskResult, TaskListQuery, TaskListResult, TaskRecord,
+    TaskSummaryRecord, conflict, invalid_request, not_found, persist_error, unavailable,
 };
 
 pub type PgTxn<'a> = Transaction<'a, Postgres>;
@@ -566,6 +566,154 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             updated_at: row.try_get("updated_at").map_err(persist_error)?,
         })
     }
+
+    pub async fn list_tasks(
+        &self,
+        environment_id: &str,
+        query: TaskListQuery,
+    ) -> Result<TaskListResult> {
+        validate_id("environment_id", environment_id)?;
+        if let Some(cl_link) = &query.cl_link {
+            validate_id("cl_link", cl_link)?;
+        }
+        if let Some(commit_sha) = &query.commit_sha {
+            validate_commit_sha(commit_sha)?;
+        }
+        if let Some(repo_path) = &query.repo_path {
+            validate_repo_path(repo_path)?;
+        }
+        if let Some(attempt_id) = &query.attempt_id {
+            validate_id("attempt_id", attempt_id)?;
+        }
+        if let Some(status) = &query.status
+            && !matches!(
+                status.as_str(),
+                "pending" | "leased" | "running" | "succeeded" | "failed" | "cancelled"
+            )
+        {
+            return Err(invalid_request("task list status filter is illegal"));
+        }
+        let limit = query.limit.unwrap_or(50);
+        if !(1..=100).contains(&limit) {
+            return Err(invalid_request("task list limit must be 1..=100"));
+        }
+        let cursor = match query.cursor.as_deref() {
+            Some(raw) => Some(parse_task_list_cursor(raw)?),
+            None => None,
+        };
+        let (cursor_created_at, cursor_task_id) = match cursor {
+            Some((ts, id)) => (Some(ts), Some(id)),
+            None => (None, None),
+        };
+        let fetch_limit = i64::from(limit) + 1;
+        let rows = sqlx::query(
+            "SELECT t.task_id, t.environment_id,
+                    latest.attempt_id AS latest_attempt_id,
+                    latest.status AS latest_status,
+                    t.request_targets::text AS request_targets,
+                    t.repo_path, t.commit_sha, t.cl_link, t.ref_name,
+                    t.created_at, t.updated_at
+             FROM tasks t
+             JOIN LATERAL (
+                 SELECT ba.attempt_id, ba.status
+                 FROM build_attempts ba
+                 WHERE ba.environment_id = t.environment_id
+                   AND ba.task_id = t.task_id
+                 ORDER BY ba.attempt_number DESC
+                 LIMIT 1
+             ) latest ON TRUE
+             WHERE t.environment_id = $1
+               AND ($2::text IS NULL OR t.cl_link = $2)
+               AND ($3::text IS NULL OR t.commit_sha = $3)
+               AND ($4::text IS NULL OR t.repo_path = $4)
+               AND ($5::text IS NULL OR latest.status = $5)
+               AND (
+                   $6::text IS NULL
+                   OR EXISTS (
+                       SELECT 1
+                       FROM build_attempts ba_match
+                       WHERE ba_match.environment_id = t.environment_id
+                         AND ba_match.task_id = t.task_id
+                         AND ba_match.attempt_id = $6
+                   )
+               )
+               AND (
+                   $7::timestamptz IS NULL
+                   OR (t.created_at, t.task_id) <= ($7, $8)
+               )
+             ORDER BY t.created_at DESC, t.task_id DESC
+             LIMIT $9",
+        )
+        .bind(environment_id)
+        .bind(query.cl_link.as_deref())
+        .bind(query.commit_sha.as_deref())
+        .bind(query.repo_path.as_deref())
+        .bind(query.status.as_deref())
+        .bind(query.attempt_id.as_deref())
+        .bind(cursor_created_at)
+        .bind(cursor_task_id.as_deref())
+        .bind(fetch_limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(persist_error)?;
+
+        let has_more = rows.len() as u32 > limit;
+        let matched_attempt_id = query.attempt_id;
+        let next_cursor = if has_more {
+            let next = load_task_summary_record(&rows[limit as usize], matched_attempt_id.clone())?;
+            Some(encode_task_list_cursor(&next))
+        } else {
+            None
+        };
+        let take = usize::min(rows.len(), limit as usize);
+        let mut items = Vec::with_capacity(take);
+        for row in rows.into_iter().take(take) {
+            items.push(load_task_summary_record(&row, matched_attempt_id.clone())?);
+        }
+        Ok(TaskListResult { items, next_cursor })
+    }
+}
+
+fn parse_task_list_cursor(raw: &str) -> Result<(DateTime<Utc>, String)> {
+    let Some((time_raw, task_id)) = raw.split_once('|') else {
+        return Err(invalid_request("task list cursor is malformed"));
+    };
+    if time_raw.is_empty() || task_id.contains('|') {
+        return Err(invalid_request("task list cursor is malformed"));
+    }
+    validate_id("task_id", task_id)?;
+    let parsed = DateTime::parse_from_rfc3339(time_raw)
+        .map_err(|_| invalid_request("task list cursor timestamp is illegal"))?;
+    Ok((parsed.with_timezone(&Utc), task_id.to_owned()))
+}
+
+fn encode_task_list_cursor(item: &TaskSummaryRecord) -> String {
+    format!(
+        "{}|{}",
+        item.created_at.to_rfc3339_opts(SecondsFormat::Nanos, true),
+        item.task_id
+    )
+}
+
+fn load_task_summary_record(
+    row: &sqlx::postgres::PgRow,
+    matched_attempt_id: Option<String>,
+) -> Result<TaskSummaryRecord> {
+    let request_targets_text: String = row.try_get("request_targets").map_err(persist_error)?;
+    let request_targets: Vec<String> = serde_json::from_str(&request_targets_text)
+        .map_err(|_| invalid_request("stored request_targets is not a JSON string array"))?;
+    let source = decode_source_from_row(row)?;
+    Ok(TaskSummaryRecord {
+        task_id: row.try_get("task_id").map_err(persist_error)?,
+        environment_id: row.try_get("environment_id").map_err(persist_error)?,
+        attempt_id: row.try_get("latest_attempt_id").map_err(persist_error)?,
+        matched_attempt_id,
+        status: row.try_get("latest_status").map_err(persist_error)?,
+        request_targets,
+        source,
+        created_at: row.try_get("created_at").map_err(persist_error)?,
+        updated_at: row.try_get("updated_at").map_err(persist_error)?,
+    })
 }
 
 async fn lock_environment_in_txn(txn: &mut PgTxn<'_>, environment_id: &str) -> Result<()> {

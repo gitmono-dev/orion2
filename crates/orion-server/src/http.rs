@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -5,7 +6,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, DefaultBodyLimit, Path, State, rejection::JsonRejection},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State, rejection::JsonRejection},
     routing::{get, post},
 };
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
@@ -13,9 +14,12 @@ use orion_contracts::ids::validate_id;
 use orion_contracts::{
     ErrorEnvelope, HealthResponse, JwtClaims, ReadyResponse, RetryRequest, RetryResponse,
     SERVER_HTTP_JWT_POLICY, TaskCancelResponse, TaskCreateRequest, TaskCreateResponse,
-    TaskGetResponse,
+    TaskGetResponse, TaskListResponse, TaskSummaryItem,
 };
-use orion_db::{CancelTask, OrionDb, RandomIdGenerator, RetryTask, SubmitTask, SystemClock};
+use orion_db::{
+    CancelTask, OrionDb, RandomIdGenerator, RetryTask, SubmitTask, SystemClock, TaskListQuery,
+    TaskSummaryRecord,
+};
 
 type AppLogService = orion_logs::LogService<
     SystemClock,
@@ -244,7 +248,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/v1/health", get(health))
         .route("/v1/ready", get(ready))
-        .route("/v1/tasks", post(create_task))
+        .route("/v1/tasks", get(list_tasks).post(create_task))
         .route("/v1/tasks/{task_id}", get(get_task))
         .route("/v1/tasks/{task_id}/retry", post(retry_task))
         .route("/v1/tasks/{task_id}/cancel", post(cancel_task))
@@ -343,6 +347,85 @@ fn ready_unavailable() -> Response {
 
 async fn health() -> Json<HealthResponse> {
     Json(HealthResponse::ok())
+}
+
+async fn list_tasks(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(raw_query): Query<Vec<(String, String)>>,
+) -> Result<Json<TaskListResponse>, ApiError> {
+    let (claims, request_id) = authorize(&state, &headers, "task.read")?;
+    let mut query: HashMap<String, String> = HashMap::with_capacity(raw_query.len());
+    for (key, value) in raw_query {
+        if !matches!(
+            key.as_str(),
+            "cl_link" | "commit_sha" | "repo_path" | "status" | "attempt_id" | "limit" | "cursor"
+        ) {
+            return Err(request_error(
+                ErrorEnvelope::new(
+                    ErrorEnvelope::INVALID_REQUEST,
+                    format!("unknown query parameter '{key}'"),
+                ),
+                &request_id,
+            ));
+        }
+        if query.insert(key.clone(), value).is_some() {
+            return Err(request_error(
+                ErrorEnvelope::new(
+                    ErrorEnvelope::INVALID_REQUEST,
+                    format!("duplicate query parameter '{key}'"),
+                ),
+                &request_id,
+            ));
+        }
+    }
+    let limit = query
+        .get("limit")
+        .map(|value| value.parse::<u32>())
+        .transpose()
+        .map_err(|_| {
+            request_error(
+                ErrorEnvelope::new(ErrorEnvelope::INVALID_REQUEST, "limit must be an integer"),
+                &request_id,
+            )
+        })?;
+    let page = state
+        .db()
+        .list_tasks(
+            &claims.environment_id,
+            TaskListQuery {
+                cl_link: query.get("cl_link").cloned(),
+                commit_sha: query.get("commit_sha").cloned(),
+                repo_path: query.get("repo_path").cloned(),
+                status: query.get("status").cloned(),
+                attempt_id: query.get("attempt_id").cloned(),
+                limit,
+                cursor: query.get("cursor").cloned(),
+            },
+        )
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+    Ok(Json(TaskListResponse {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        items: page.items.into_iter().map(task_summary_item).collect(),
+        next_cursor: page.next_cursor,
+    }))
+}
+
+fn task_summary_item(row: TaskSummaryRecord) -> TaskSummaryItem {
+    TaskSummaryItem {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        task_id: row.task_id,
+        attempt_id: row.attempt_id,
+        matched_attempt_id: row.matched_attempt_id,
+        status: row.status,
+        targets: row.request_targets,
+        source: row.source,
+        created_at: row.created_at.to_rfc3339(),
+        updated_at: row.updated_at.to_rfc3339(),
+    }
 }
 
 async fn get_task(

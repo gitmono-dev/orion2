@@ -38,7 +38,7 @@ Servers and MegaUI consume these types; they must not fork wire JSON.
 
 ## HTTP contract
 
-Business paths are `GET /v1/health`, `POST /v1/tasks`,
+Business paths are `GET /v1/health`, `GET /v1/tasks`, `POST /v1/tasks`,
 `GET /v1/tasks/{task_id}`, `POST /v1/tasks/{task_id}/retry`,
 `POST /v1/tasks/{task_id}/cancel`,
 `GET /v1/attempts/{attempt_id}/logs`, `GET /v1/attempts/{attempt_id}/targets`,
@@ -71,6 +71,10 @@ runner scope is `runner.connect`. `TEST_JWT_POLICY` remains audience
 or `unavailable` and is used for the loopback 200 and 503 responses.
 
 `TaskGetResponse` fields: `namespace`, `version`, `task_id`, `attempt_id`, `status`, `targets`, `source` (optional `TaskSourceRef`, omitted when absent), `created_at`, `updated_at`.
+
+`TaskListResponse` (`GET /v1/tasks`, scope `task.read`, `#[serde(deny_unknown_fields)]`) fields: `namespace`, `version`, `items` (`Vec<TaskSummaryItem>`), `next_cursor` (optional RFC3339-nanos + `|` + `task_id` keyset cursor ordered by `created_at DESC, task_id DESC`). Supported query filters (unknown query parameters return `400 invalid_request`): `cl_link`, `commit_sha`, `repo_path`, `status` (`pending|leased|running|succeeded|failed|cancelled`), `attempt_id` (matches any historical or latest attempt in the caller's environment), `limit` (`1..=100`, default `50`), `cursor`.
+
+`TaskSummaryItem` fields: `namespace`, `version`, `task_id`, `attempt_id` (latest attempt), `matched_attempt_id` (optional, populated when filtered by `attempt_id`, omitted when `None`), `status`, `targets`, `source` (optional `TaskSourceRef`, omitted when `None`), `created_at`, `updated_at`.
 
 `TaskSourceRef` fields (`#[serde(deny_unknown_fields)]`, optional on `TaskCreateRequest`, `TaskGetResponse`, and `WsMessage::Task` with `#[serde(default, skip_serializing_if = "Option::is_none")]`):
 - `repo_path`: JSON Schema enforces `minLength=1`, `maxLength=512`, `pattern=^/[A-Za-z0-9._/-]{0,511}$`; runtime `validate()` additionally rejects `..` traversal (as well as `\`, `\0`, whitespace, `@`, `?`, `#`).
