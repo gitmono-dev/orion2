@@ -1015,7 +1015,7 @@ done
 
 **Task type:** `migration`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 於 `../mega2` 新增 forward-only SeaORM 遷移 `m20261124_000100_add_cl_ci_check_columns.rs`（`mega_cl.head_revision`、`check_result` CI 欄位、`ci_callback_nonces` 與含 `lease_epoch` 之 `cl_webhook_outbox`）並同步全部 `callisto` 實體定義。
 
@@ -1029,16 +1029,16 @@ done
 
 **Acceptance criteria:**
 
-- [ ] 新增並於 `src/jupiter/migration/mod.rs` 註冊 forward-only 遷移 `m20261124_000100_add_cl_ci_check_columns.rs`，為 `mega_cl` 新增 `head_revision BIGINT NOT NULL DEFAULT 1`（不觸碰 TP-07 `revision`）。
-- [ ] 同遷移為 `check_result` 新增 `head_revision BIGINT NOT NULL DEFAULT 0`、`ci_generation BIGINT NOT NULL DEFAULT 0`、`ci_task_id TEXT`、`ci_attempt_id TEXT`、`details_url TEXT`。
-- [ ] 同遷移建立 `ci_callback_nonces(nonce TEXT PK, cl_link TEXT, body_sha256 TEXT, expires_at TIMESTAMP)`。
-- [ ] 同遷移建立 `cl_webhook_outbox(id BIGINT PK, event_id TEXT UNIQUE, event_type TEXT, cl_link TEXT, cl_path TEXT, head_revision BIGINT, payload_json TEXT, state TEXT, lease_owner TEXT, lease_epoch BIGINT NOT NULL DEFAULT 0, lease_expires_at TIMESTAMP, attempt_count INT, next_retry_at TIMESTAMP, last_error TEXT, created_at TIMESTAMP, updated_at TIMESTAMP)` 及其 `(state, next_retry_at)` 索引。
-- [ ] 同步 `callisto` 實體（`mega_cl.rs`、`check_result.rs`、`entity_ext/check_result.rs`、`ci_callback_nonces.rs`、`cl_webhook_outbox.rs`、`mod.rs`、`prelude.rs`）。
+- [x] 新增並於 `src/jupiter/migration/mod.rs` 註冊 forward-only 遷移 `m20261124_000100_add_cl_ci_check_columns.rs`，為 `mega_cl` 新增 `head_revision BIGINT NOT NULL DEFAULT 1`（不觸碰 TP-07 `revision`）。
+- [x] 同遷移為 `check_result` 新增 `head_revision BIGINT NOT NULL DEFAULT 0`、`ci_generation BIGINT NOT NULL DEFAULT 0`、`ci_task_id TEXT`、`ci_attempt_id TEXT`、`details_url TEXT`。
+- [x] 同遷移建立 `ci_callback_nonces(nonce TEXT PK, cl_link TEXT, body_sha256 TEXT, expires_at TIMESTAMP)`。
+- [x] 同遷移建立 `cl_webhook_outbox(id BIGINT PK, event_id TEXT UNIQUE, event_type TEXT, cl_link TEXT, cl_path TEXT, head_revision BIGINT, payload_json TEXT, state TEXT, lease_owner TEXT, lease_epoch BIGINT NOT NULL DEFAULT 0, lease_expires_at TIMESTAMP, attempt_count INT, next_retry_at TIMESTAMP, last_error TEXT, created_at TIMESTAMP, updated_at TIMESTAMP)` 及其 `(state, next_retry_at)` 索引。
+- [x] 同步 `callisto` 實體（`mega_cl.rs`、`check_result.rs`、`entity_ext/check_result.rs`、`ci_callback_nonces.rs`、`cl_webhook_outbox.rs`、`mod.rs`、`prelude.rs`）。
 
 **Verification:**
 
-- [ ] `out="$(cd ../mega2 && cargo test --lib migration:: 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
-- [ ] `(cd ../mega2 && cargo fmt --all --check)`
+- [x] `out="$(cd ../mega2 && cargo test --lib migration:: 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
+- [x] `(cd ../mega2 && cargo fmt --all --check)`
 
 **Full-suite trigger:** `none`
 
@@ -2963,6 +2963,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 16:25:00 UTC | `CLB-07` | `cargo fmt/clippy/test/build`、`ci_callback` 單元 2/2、`validate-workflow.py`、`with-run.sh` 4 套件 (`clb07-r2-160442`)、Codex Review R2 `PASS`、完整 `run-integration.sh` (`clb07-160955`, `ci_callback` 3/3, `migrate` 7/7, `production_bootstrap` 42/42, `isolation-test passed`) | `complete` | 持久 `ci_callback_outbox` `lease_epoch` 隔離背景分派器、`0005_ci_outbox_payload.sql` 凍結不可變 `payload_json`、`lease >= timeout + 30` 與無路徑前綴 base URL 啟動守衛、`JoinSet` 有界並發派發、白名單永久 `409`/`404` 停止重試與未認定 `404`/`409` 續重試、`Notify` 喚醒與在途請求優雅關機、`docs/operations/server.md` 同步；無新建證據目錄 |
 | 2026-11-24 16:49:00 UTC | `CLB-08` | `cargo fmt/clippy/test/build`、`ci_callback` 單元 2/2、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、Codex Review R1 `PASS`、完整 `run-integration.sh` (`clb08-163430`, `outbox_redrive` 2/2, `isolation-test passed`) | `complete` | `POST /v1/integrations/mega2/outbox/redrive` 受 `task.write` JWT 保護與環境隔離、`ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS ∈ [3600, 604800]` 啟動守衛、`limit ∈ [1, 100]` 與 `skipped_expired_count` 統計、重排後以新鮮時間戳與不可變 `nonce`/`payload_json` 重簽送達、`deploy/nginx.conf`、`check-proxy.py`、`docs/api/orion-v1.md` 同步；無新建證據目錄 |
 | 2026-11-24 17:13:00 UTC | `CLB-09` | `cargo fmt/clippy`、`orion-worker --lib libra` 4/4、`libra_fetch` 6/6、`libra_to_buck2` 5/5 + 真實 `libra` E2E 1/1、`validate-workflow.py`、Codex Review R1 `PASS`、完整 `run-integration.sh` (`clb09-165944`, `libra_to_buck2` 1/1, `isolation-test passed`) | `complete` | 實測修正真實 `libra` CLI 拒收無 destination 之 `refs/cl/*`（改發顯式 `+<ref>:refs/remotes/origin/<suffix>`）、`cl_link` 安全推導 `refs/cl/<cl_link>`、Stage 2 `.libra/shallow` 重置全量回退與真實 `libra`+`git-http-backend` 未合併 CL 端對端測試；Phase 1（`CLB-01`～`CLB-09`）全數收口，無新建證據目錄 |
+| 2026-11-24 17:54:00 UTC | `CLB-10` | `../mega2` `cargo +nightly fmt --all --check`、`cargo check --all-targets`、`cargo test --lib m20261124_000100_add_cl_ci_check_columns::` 2/2、`cargo test --lib migration::` 68/68、Codex Review R2 `PASS` | `complete` | `mega2` 前向遷移 `m20261124_000100_add_cl_ci_check_columns.rs`（`mega_cl.head_revision`、`check_result` 5 CI 欄、`ci_callback_nonces`、`cl_webhook_outbox`＋`(state, next_retry_at)` 索引）與全部 `callisto` 實體及既有資料升級相容測試；無新建證據目錄 |
 
 ## 完成判據
 
