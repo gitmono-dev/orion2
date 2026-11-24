@@ -2238,7 +2238,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 新增 `../megaui/apps/web/app/api/mega/orion/tasks/[taskId]/retry/route.ts`：依序驗證 `requireSameOriginCsrf`（`403`）、`resolveWebActor`（`401`）、客戶端必填合法 `Idempotency-Key`（`400`）與 `authorizeTaskAccess({ taskId }, "write")`（強制 Cedar `editMergeRequest`），通過後以 60s `task.write` JWT 轉發 `POST /v1/tasks/{taskId}/retry` 並透傳 `409 stale_head_revision`。
 
@@ -2252,20 +2252,20 @@ done
 
 **Acceptance criteria:**
 
-- [ ] 未配置 `ORION2_BASE_URL` 回 `503 ORION2_UNCONFIGURED`。
-- [ ] 跨站或缺 `Origin` 請求遭 `requireSameOriginCsrf` 拒答 `403 CSRF_ORIGIN_REJECTED`。
-- [ ] 未登入請求遭 `resolveWebActor` 拒答 `401` 且零呼叫 `orion2`。
-- [ ] 缺漏或非法 `Idempotency-Key` 標頭回 `400 IDEMPOTENCY_KEY_REQUIRED`。
-- [ ] 經 `authorizeTaskAccess({ taskId }, "write")` 驗證任務屬伺服端環境、帶 `cl_link` 且具強制 Cedar `editMergeRequest`（唯讀用戶／非成員／`off`/`shadow` 回 `403`，不可用回 `503`，零呼叫 `orion2`）。
-- [ ] 授權通過後以 60s `task.write` JWT 轉發 `POST /v1/tasks/{taskId}/retry` 並原樣傳遞 `Idempotency-Key`。
-- [ ] 當 `orion2` 因舊 revision 拒重試回 `409 stale_head_revision` 時原樣透傳 `409`。
-- [ ] 任何成功或錯誤回應均絕不洩漏 `orion2` JWT 或內部憑證。
+- [x] 未配置 `ORION2_BASE_URL` 回 `503 ORION2_UNCONFIGURED`。
+- [x] 跨站或缺 `Origin` 請求遭 `requireSameOriginCsrf` 拒答 `403 CSRF_ORIGIN_REJECTED`。
+- [x] 未登入請求遭 `resolveWebActor` 拒答 `401` 且零呼叫 `orion2`。
+- [x] 缺漏或非法 `Idempotency-Key` 標頭回 `400 IDEMPOTENCY_KEY_REQUIRED`。
+- [x] 經 `authorizeTaskAccess({ taskId }, "write")` 驗證任務屬伺服端環境、帶 `cl_link` 且具強制 Cedar `editMergeRequest`（唯讀用戶／非成員／`off`/`shadow` 回 `403`，不可用回 `503`，零呼叫 `orion2`）。
+- [x] 授權通過後以 60s `task.write` JWT 轉發 `POST /v1/tasks/{taskId}/retry` 並原樣傳遞 `Idempotency-Key`。
+- [x] 當 `orion2` 因舊 revision 拒重試回 `409 stale_head_revision` 時原樣透傳 `409`。
+- [x] 任何成功或錯誤回應均絕不洩漏 `orion2` JWT 或內部憑證。
 
 **Verification:**
 
-- [ ] `out="$(pnpm --dir ../megaui test apps/web/app/api/mega/orion/tasks/\[taskId\]/retry/route.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
-- [ ] `pnpm --dir ../megaui lint:deps`
-- [ ] `pnpm --dir ../megaui turbo run typecheck`
+- [x] `out="$(pnpm --dir ../megaui test apps/web/app/api/mega/orion/tasks/\[taskId\]/retry/route.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
+- [x] `pnpm --dir ../megaui lint:deps`
+- [x] `pnpm --dir ../megaui turbo run typecheck`
 
 **Full-suite trigger:** `none`
 
@@ -2982,6 +2982,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 23:42:46 UTC | `CLB-26` | `../megaui` `orion/tasks/route.test.ts` 3/3、`pnpm lint:deps`（1064 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R3 `PASS` | `complete` | 建立共用輔助 `apps/web/app/api/mega/orion/shared.ts` 與 `GET /api/mega/orion/tasks`、`GET /api/mega/orion/tasks/[taskId]` 唯讀 BFF 路由；未配置回 `503 ORION2_UNCONFIGURED`、未登入回 `401`、嚴格單值查詢參數白名單（拒 `environment_id` 與重複／未知鍵 `400`）、強制 `authorizeClRead`/`authorizeTaskAccess("read")` 並將缺失 CL (`404`) 統一映射為與 Cedar `ci_authz_denied` 逐位元組一致之 `403`、以 60s `task.read` JWT 查詢且全回應 `Cache-Control: no-store` 零憑證洩漏（`../megaui` `9cb5e25`）；無新建證據目錄 |
 | 2026-11-24 23:48:16 UTC | `CLB-27` | `../megaui` `orion/tasks/route.test.ts` 3/3、`orion/attempts/[attemptId]/targets/route.test.ts` 2/2、`pnpm lint:deps`（1066 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R2 `PASS` | `complete` | `GET /api/mega/orion/attempts/[attemptId]/targets` 唯讀 BFF 路由：校驗配置 (`503`)、登入 (`401`)、合法 `attemptId` 與 `limit`/`cursor` 單值查詢參數 (`400`)，經 `authorizeTaskAccess({ attemptId }, "read")` 支援歷史與最新 attempt 歸屬反查與強制 Cedar `viewRepo` 驗權，同步於 `shared.ts` 將全部 `OrionAuthzError(403/404)` 歸一化為逐位元組一致之 `403 ci_authz_denied` 消除授權路徑側信道，通過後以 60s `task.read` JWT 查詢且零憑證洩漏（`../megaui` `94af637`）；無新建證據目錄 |
 | 2026-11-24 23:53:03 UTC | `CLB-28` | `../megaui` `orion/workers/status/route.test.ts` 2/2、`pnpm lint:deps`（1068 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R2 `PASS` | `complete` | `GET /api/mega/orion/workers/status` 唯讀 BFF 路由：依序校驗配置 (`503 ORION2_UNCONFIGURED`)、登入 (`401`) 與有效非停權工作區成員 (`assertWorkspaceMember` + `!banned`，先於查詢參數校驗，非成員／停權回 `403`、成員 DB 故障回 `503`，零呼叫 Orion2)，嚴格校驗 `status`/`limit`/`cursor` 並固定綁定伺服端 `ORION2_ENVIRONMENT_ID`（忽略客戶端 `environment_id`）以 60s `task.read` JWT 查詢 `GET /v1/workers/status`，全回應 `Cache-Control: no-store` 且零憑證洩漏（`../megaui` `668e5d9`）；無新建證據目錄 |
+| 2026-11-24 23:56:24 UTC | `CLB-29` | `../megaui` `orion/tasks/[taskId]/retry/route.test.ts` 2/2、`pnpm lint:deps`（1070 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R1 `PASS` | `complete` | `POST /api/mega/orion/tasks/[taskId]/retry` 重試寫入 BFF 路由：依序執行規範來源 CSRF (`403 CSRF_ORIGIN_REJECTED`)、配置 (`503`)、登入 (`401`)、零未預期查詢與合法 `taskId` (`400`)、必填單值 `Idempotency-Key` (`400 IDEMPOTENCY_KEY_REQUIRED`) 及 `authorizeTaskAccess({ taskId }, "write")` 強制 Cedar `editMergeRequest` 驗權（唯讀／非成員／`off`/`shadow`／跨環境／缺 `cl_link` 統一回 `403`，不可用回 `503`），通過後以 60s `task.write` JWT 轉發並原樣傳遞 `Idempotency-Key`、白名單透傳 `409 stale_head_revision` 且全回應 `Cache-Control: no-store` 零憑證洩漏（`../megaui` `d74ef1e`）；無新建證據目錄 |
 
 ## 完成判據
 
