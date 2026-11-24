@@ -1078,7 +1078,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 於 `../mega2/src/config/` 新增預設安全關閉之 `[ci_checks]` 設定結構，實作 fail-closed 啟動校驗（`enabled == true` 必配 `>= 32` bytes `hmac_secret`、收件端重放保留期硬下界 `nonce_retention_secs >= 604800`、保留既有 `[build]`/`[orion_server]` 拒收測試）與 `SecretString` 脫敏。
 
@@ -1092,16 +1092,16 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `Config` 新增預設安全關閉之 `ci_checks: CiChecksConfig`（`enabled = false`、型別 `Option<SecretString>` 之 `hmac_secret`、`max_skew_secs = 300`、`nonce_retention_secs = 604800`）。
-- [ ] `validate.rs` 強制 `ci_checks.enabled == true` 時必具 `>= 32` bytes `hmac_secret`，否則啟動 fail-closed 拒絕。
-- [ ] `validate.rs` 強制收件端重放保留期下界 `ci_checks.nonce_retention_secs >= 604800`（`7d`），低於 `7d` 一律啟動拒絕。
-- [ ] `validate.rs` 保留既有 `[build]` 與 `[orion_server]` 舊設定節 fail-closed 拒絕回歸測試。
-- [ ] `redaction.rs` 對 `ci_checks.hmac_secret` 完整脫敏（序列化與日誌輸出均不洩漏明文）。
+- [x] `Config` 新增預設安全關閉之 `ci_checks: CiChecksConfig`（`enabled = false`、型別 `Option<SecretString>` 之 `hmac_secret`、`max_skew_secs = 300`、`nonce_retention_secs = 604800`）。
+- [x] `validate.rs` 強制 `ci_checks.enabled == true` 時必具 `>= 32` bytes `hmac_secret`，否則啟動 fail-closed 拒絕。
+- [x] `validate.rs` 強制收件端重放保留期下界 `ci_checks.nonce_retention_secs >= 604800`（`7d`），低於 `7d` 一律啟動拒絕。
+- [x] `validate.rs` 保留既有 `[build]` 與 `[orion_server]` 舊設定節 fail-closed 拒絕回歸測試。
+- [x] `redaction.rs` 對 `ci_checks.hmac_secret` 完整脫敏（序列化與日誌輸出均不洩漏明文）。
 
 **Verification:**
 
-- [ ] `out="$(cd ../mega2 && cargo test --lib config:: 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
-- [ ] `(cd ../mega2 && cargo fmt --all --check)`
+- [x] `out="$(cd ../mega2 && cargo test --lib config:: 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
+- [x] `(cd ../mega2 && cargo fmt --all --check)`
 
 **Full-suite trigger:** `none`
 
@@ -2964,6 +2964,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 16:49:00 UTC | `CLB-08` | `cargo fmt/clippy/test/build`、`ci_callback` 單元 2/2、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、Codex Review R1 `PASS`、完整 `run-integration.sh` (`clb08-163430`, `outbox_redrive` 2/2, `isolation-test passed`) | `complete` | `POST /v1/integrations/mega2/outbox/redrive` 受 `task.write` JWT 保護與環境隔離、`ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS ∈ [3600, 604800]` 啟動守衛、`limit ∈ [1, 100]` 與 `skipped_expired_count` 統計、重排後以新鮮時間戳與不可變 `nonce`/`payload_json` 重簽送達、`deploy/nginx.conf`、`check-proxy.py`、`docs/api/orion-v1.md` 同步；無新建證據目錄 |
 | 2026-11-24 17:13:00 UTC | `CLB-09` | `cargo fmt/clippy`、`orion-worker --lib libra` 4/4、`libra_fetch` 6/6、`libra_to_buck2` 5/5 + 真實 `libra` E2E 1/1、`validate-workflow.py`、Codex Review R1 `PASS`、完整 `run-integration.sh` (`clb09-165944`, `libra_to_buck2` 1/1, `isolation-test passed`) | `complete` | 實測修正真實 `libra` CLI 拒收無 destination 之 `refs/cl/*`（改發顯式 `+<ref>:refs/remotes/origin/<suffix>`）、`cl_link` 安全推導 `refs/cl/<cl_link>`、Stage 2 `.libra/shallow` 重置全量回退與真實 `libra`+`git-http-backend` 未合併 CL 端對端測試；Phase 1（`CLB-01`～`CLB-09`）全數收口，無新建證據目錄 |
 | 2026-11-24 17:54:00 UTC | `CLB-10` | `../mega2` `cargo +nightly fmt --all --check`、`cargo check --all-targets`、`cargo test --lib m20261124_000100_add_cl_ci_check_columns::` 2/2、`cargo test --lib migration::` 68/68、Codex Review R2 `PASS` | `complete` | `mega2` 前向遷移 `m20261124_000100_add_cl_ci_check_columns.rs`（`mega_cl.head_revision`、`check_result` 5 CI 欄、`ci_callback_nonces`、`cl_webhook_outbox`＋`(state, next_retry_at)` 索引）與全部 `callisto` 實體及既有資料升級相容測試；無新建證據目錄 |
+| 2026-11-24 18:08:30 UTC | `CLB-11` | `../mega2` `cargo +nightly fmt --all --check`、`cargo test --lib config::` 272/272、Codex Review R1 `PASS` | `complete` | `mega2` 預設安全關閉 `[ci_checks]` 設定、`>= 32B` `hmac_secret` 與 `>= 604800s` 收件端重放保留期 fail-closed 啟動校驗、`known_fields`/`is_sensitive_source_field_path`/`reload.rs` 登記與 `SecretString`/`redaction.rs` 完整脫敏；無新建證據目錄 |
 
 ## 完成判據
 
