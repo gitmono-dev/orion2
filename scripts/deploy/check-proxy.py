@@ -28,6 +28,7 @@ EXPECTED_LOCATIONS = {
     "location ~ ^/v1/attempts/[A-Za-z0-9._-]+/targets$ {",
     "location = /v1/workers {",
     "location = /v1/workers/status {",
+    "location = /v1/integrations/mega2/cl-webhooks {",
     "location = /v1/ready {",
     "location / {",
 }
@@ -54,8 +55,8 @@ def validate(compose_text, nginx_text):
     locations = re.findall(r"^\s+(location[^\n]+\{)$", nginx_text, re.MULTILINE)
     if set(locations) != EXPECTED_LOCATIONS or len(locations) != len(EXPECTED_LOCATIONS):
         raise ValueError("proxy allowlist differs from the approved routes")
-    if nginx_text.count("proxy_pass http://127.0.0.1:8080;") != 7:
-        raise ValueError("only seven allowlist blocks may proxy")
+    if nginx_text.count("proxy_pass http://127.0.0.1:8080;") != 8:
+        raise ValueError("only eight allowlist blocks may proxy")
     if "access_log off;" not in nginx_text:
         raise ValueError("proxy access logging must be disabled")
     validate_tls_profile(compose_text, nginx_text)
@@ -102,6 +103,11 @@ def validate_forwarding_profile(nginx_text):
         "proxy_set_header Authorization $http_authorization;",
         "proxy_set_header X-Request-Id $http_x_request_id;",
         "proxy_set_header Last-Event-ID $http_last_event_id;",
+        "proxy_set_header X-Mega-Event $http_x_mega_event;",
+        "proxy_set_header X-Mega-Event-Id $http_x_mega_event_id;",
+        "proxy_set_header X-Mega-Timestamp $http_x_mega_timestamp;",
+        "proxy_set_header X-Mega-Signature-V2 $http_x_mega_signature_v2;",
+        "proxy_set_header X-Mega-Signature $http_x_mega_signature;",
         "proxy_set_header Upgrade $http_upgrade;",
         "proxy_set_header Connection $connection_upgrade;",
         "proxy_buffering off;",
@@ -234,6 +240,11 @@ def forwarding():
         "proxy_set_header Authorization $http_authorization;",
         "proxy_set_header X-Request-Id $http_x_request_id;",
         "proxy_set_header Last-Event-ID $http_last_event_id;",
+        "proxy_set_header X-Mega-Event $http_x_mega_event;",
+        "proxy_set_header X-Mega-Event-Id $http_x_mega_event_id;",
+        "proxy_set_header X-Mega-Timestamp $http_x_mega_timestamp;",
+        "proxy_set_header X-Mega-Signature-V2 $http_x_mega_signature_v2;",
+        "proxy_set_header X-Mega-Signature $http_x_mega_signature;",
         "proxy_set_header Upgrade $http_upgrade;",
         "proxy_set_header Connection $connection_upgrade;",
         "proxy_buffering off;",

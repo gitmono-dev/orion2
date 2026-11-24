@@ -756,7 +756,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion-server` 新增 `POST /v1/integrations/mega2/cl-webhooks` 與對應設定項，驗證 `ADR-CLB-02` 規範 V2 簽章信封（版本／方法／路徑／時間戳／`X-Mega-Event-Id`／`X-Mega-Event`／body SHA-256，常數時間比對、`±300s`），透過 `CLB-03` 持久重放保護與 `cl_head_watermarks` 單調序列化拒絕亂序舊 revision、取消舊 revision 活躍任務並建立帶 `refs/cl/<link>` 與 `cl_head_revision` 之建置任務，同步更新 `deploy/nginx.conf`、`check-proxy.py`、`run-integration.sh` 與 `docs/api/`。
 
@@ -767,23 +767,24 @@ done
 | 事實 | 證據 |
 |---|---|
 | `orion-server` 無 `mega2` webhook 入站端點與設定 | `orion2/crates/orion-server/src/http.rs:243-256`、`orion2/crates/orion-server/src/config.rs:27-43` |
+| `validate_target`、`targets_target_path_check` 與 `validate_worker_target` 均禁止 `..`，故 `ORION_MEGA2_DEFAULT_TARGETS` 預設為合法 Buck2 根包萬用字元 `//:` | `orion2/crates/orion-contracts/src/ids.rs:42-62`、`orion2/crates/orion-db/migrations/0001_schema_v1.sql:135` |
 
 **Acceptance criteria:**
 
-- [ ] `ServerConfig` 支援可選 `ORION_MEGA2_CL_WEBHOOK_SECRET`/`_FILE`（設定時強制 `>= 32` bytes 且不入 `Debug`）、`ORION_MEGA2_DEFAULT_ENV_ID`、`ORION_MEGA2_DEFAULT_TARGETS`（預設 `//...`）、`ORION_MEGA2_WEBHOOK_MAX_SKEW_SECS`（預設 `300`）與 `ORION_MEGA2_WEBHOOK_REPLAY_RETENTION_SECS`（預設 `604800`，啟動強制 `>= 604800` 否則 fail-closed 拒啟）；未設密鑰回 `503 unavailable`。
-- [ ] 以規範 V2 信封 `"orion-mega-v2\nPOST\n/v1/integrations/mega2/cl-webhooks\n{ts}\n{event_id}\n{event}\n{body_sha256}"` 常數時間驗簽與 `±max_skew` 時間戳；缺漏、過期、錯誤或標頭替換一律回 `401 invalid_signature`。
-- [ ] 僅受理 `cl.created`/`cl.updated` 且 `cl.status == "open"` 與 `cl.head_revision >= 1`（其餘回 `200 { action: "ignored" }`），建立任務綁定 `cl_head_revision` 與 `ref_name = "refs/cl/<link>"`。
-- [ ] 相同 `X-Mega-Event-Id` 同 `(event, body_sha256)` 冪等回原 `(task_id, attempt_id)`，異內容回 `409 conflict`；即使模擬重放記錄已過期刪除，同 `(cl_link, head_revision, commit_sha)` 經由永久 `tasks` 唯一鍵 `(environment_id, 'mega2-webhook', 'mega2-cl:{link}:rev:{rev}')` 仍回 `200 { action: "deduplicated", task_id, attempt_id }` 零建重複任務。
-- [ ] 低於 `cl_head_watermarks.accepted_head_revision` 之亂序事件回 `200 { action: "ignored_stale_revision" }` 且零取消較新任務；較高 revision 原子取消舊任務並提交後推播 WS `Cancel` 與派發新任務。
-- [ ] `deploy/nginx.conf` 掛載 `location = /v1/integrations/mega2/cl-webhooks`（轉發 `X-Mega-*`）並通過 `check-proxy.py`。
-- [ ] 單元與 `run-integration.sh` 測試覆蓋 `ORION_MEGA2_WEBHOOK_REPLAY_RETENTION_SECS < 604800` 啟動拒絕、標頭替換 `401`、重放衝突 `409`、刪除重放列後模擬 ack-loss redrive（同 revision `deduplicated` 與 head 推進後 `ignored_stale_revision` 均零重複任務）、亂序 `B(2) -> A(1)`、`A(1) -> B(2) -> A(3)` 與並發同 CL 事件序列化。
+- [x] `ServerConfig` 支援可選 `ORION_MEGA2_CL_WEBHOOK_SECRET`/`_FILE`（設定時強制 `>= 32` bytes 且不入 `Debug`）、`ORION_MEGA2_DEFAULT_ENV_ID`、`ORION_MEGA2_DEFAULT_TARGETS`（預設 `//:`，啟動依 `validate_target` 校驗）、`ORION_MEGA2_WEBHOOK_MAX_SKEW_SECS`（預設 `300`）與 `ORION_MEGA2_WEBHOOK_REPLAY_RETENTION_SECS`（預設 `604800`，啟動強制 `>= 604800` 否則 fail-closed 拒啟）；未設密鑰回 `503 unavailable`。
+- [x] 以規範 V2 信封 `"orion-mega-v2\nPOST\n/v1/integrations/mega2/cl-webhooks\n{ts}\n{event_id}\n{event}\n{body_sha256}"` 常數時間驗簽與 `±max_skew` 時間戳；缺漏、過期、錯誤或標頭替換一律回 `401 invalid_signature`。
+- [x] 僅受理 `cl.created`/`cl.updated` 且 `cl.status == "open"` 與 `cl.head_revision >= 1`（其餘回 `200 { action: "ignored" }` 並同事務佔位防 `event_id` 重用），建立任務綁定 `cl_head_revision` 與 `ref_name = "refs/cl/<link>"`。
+- [x] 相同 `X-Mega-Event-Id` 同 `(event, body_sha256)` 冪等回原 `(task_id, attempt_id)`，異內容回 `409 conflict`；即使模擬重放記錄已過期刪除，同 `(cl_link, head_revision, commit_sha)` 經由永久 `tasks` 唯一鍵 `(environment_id, 'mega2-webhook', 'mega2-cl:{link}:rev:{rev}')` 仍回 `200 { action: "deduplicated", task_id, attempt_id }` 零建重複任務。
+- [x] 低於 `cl_head_watermarks.accepted_head_revision` 之亂序事件回 `200 { action: "ignored_stale_revision" }` 且零取消較新任務；較高 revision 原子取消舊任務並提交後推播 WS `Cancel` 與派發新任務。
+- [x] `deploy/nginx.conf` 掛載 `location = /v1/integrations/mega2/cl-webhooks`（轉發 `X-Mega-*`）並通過 `check-proxy.py`。
+- [x] 單元與 `run-integration.sh` 測試覆蓋 `ORION_MEGA2_WEBHOOK_REPLAY_RETENTION_SECS < 604800` 啟動拒絕、標頭替換 `401`、重放衝突 `409`、刪除重放列後模擬 ack-loss redrive（同 revision `deduplicated` 與 head 推進後 `ignored_stale_revision` 均零重複任務）、亂序 `B(2) -> A(1)`、`A(1) -> B(2) -> A(3)` 與並發同 CL 事件序列化。
 
 **Verification:**
 
-- [ ] `out="$(cargo test -p orion-server --lib mega2_webhook 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
-- [ ] `RUN_ID="clb06-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
-- [ ] `for sub in topology tls forwarding; do python3 scripts/deploy/check-proxy.py "$sub" || exit 1; done`
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
+- [x] `out="$(cargo test -p orion-server --lib mega2_webhook 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
+- [x] `RUN_ID="clb06-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
+- [x] `for sub in topology tls forwarding; do python3 scripts/deploy/check-proxy.py "$sub" || exit 1; done`
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
 
 **Full-suite trigger:** `T-4: 更新 scripts/ci/run-integration.sh`
 
@@ -2958,6 +2959,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 13:55:19 UTC | `CLB-03` | `cargo fmt/clippy/test/build`、`validate-workflow.py`、`run-integration.sh` (`clb03-132831`, `migrate` 7/7, `forward_upgrade` 3/3, `cl_ci_outbox` 3/3, `production_bootstrap` 42/42, `isolation-test passed`)、R1/R2 修復後 `with-run.sh` 8 套件 (`clb03-r3-135319`, `migrate`/`forward_upgrade`/`tasks`/`leases`/`cancel_and_lock_order`/`cl_ci_outbox`/`http`/`task_list` 全綠)、Codex Review R3 `PASS` | `complete` | `0004_cl_ci_bridge.sql`、全域表序批次鎖定水位線取消、升級相容未帶 revision CL 任務 fail-closed 重試拒收與首次水位取消、`lease_epoch` 隔離 Outbox 與 `[3600, 604800]` 有界 Redrive；無新建證據目錄 |
 | 2026-11-24 14:33:00 UTC | `CLB-04` | `wire_fixtures` 8/8、`schema_snapshot` 7/7、`rejection_cases` 16/16、`cargo fmt/clippy/test/build`、`validate-workflow.py`、`run-integration.sh` (`clb04-140834`, `source_binding` 4/4, `cl_ci_outbox` 4/4, `task_source_binding` 4/4, `task_list` 1/1, `production_bootstrap` 42/42, `isolation-test passed`)、R1/R2 修復後 `with-run.sh` (`clb04-r2-142731`、`clb04-r3-142946`, `task_source_binding` 5/5)、Codex Review R3 `PASS` | `complete` | `TaskSourceRef.head_revision` 寫入嚴格校驗與升級 v3 唯讀/WS `validate_read()` 相容、`POST /v1/tasks` 原子水位校驗與 `409 stale_head_revision`、8 輪 `Barrier` 並發競態驗證、OpenAPI/Schema snapshot 與 `docs/api/orion-v1.md` 同步；無新建證據目錄 |
 | 2026-11-24 15:15:00 UTC | `CLB-05` | `cargo fmt/clippy/test/build`、`validate-workflow.py`、`run-integration.sh` (`clb05-144137`, `task_retry` 4/4, `isolation-test passed`)、R1～R5 修復後 `with-run.sh` (`clb05-r2-150340` 5 套件全綠、`clb05-r5-151320` `task_retry` 5/5 全綠)、Codex Review R5 `PASS` | `complete` | `POST /v1/tasks/{task_id}/retry` 可選 `Idempotency-Key` 單值校驗與 `RetryTaskResult.replayed` 禁重派、水位檢查先於鍵重播 (`409 stale_head_revision`)、雙 WS Worker＋Ping/Pong 同步驗證重播零派發與 4 表零新增列、`docs/api/orion-v1.md` 與 `run-integration.sh`/`validate-workflow.py` 同步；無新建證據目錄 |
+| 2026-11-24 15:49:00 UTC | `CLB-06` | `cargo fmt/clippy/test/build`、`mega2_webhook` 單元 2/2、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、Codex Review R3 `PASS`、完整 `run-integration.sh` (`clb06-153300`, `mega2_webhook` 4/4, `isolation-test passed`) | `complete` | `POST /v1/integrations/mega2/cl-webhooks` 規範 V2 常數時間驗簽、7 天重放保留啟動守衛、忽略事件事務內 `event_id` 佔位防重用、JSON 前優先重放衝突 `409`、重放過期 ack-loss 業務鍵去重、`B(2)->A(1)` 與 `A(1)->B(2)->A(3)` 實時 WS `Cancel`/`Task` 推播、`deploy/nginx.conf` 與 `docs/api/orion-v1.md` 同步（`ORION_MEGA2_DEFAULT_TARGETS` 依 `validate_target`/`targets_target_path_check` 預設 `//:`）；無新建證據目錄 |
 
 ## 完成判據
 

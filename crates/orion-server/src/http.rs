@@ -44,6 +44,7 @@ pub struct AppState {
     shutdown: crate::Shutdown,
     startup_readiness: Arc<std::sync::atomic::AtomicU8>,
     allow_container_bridge: bool,
+    mega2_webhook: Option<crate::Mega2WebhookConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +84,7 @@ impl AppState {
             shutdown: crate::Shutdown::new(crate::ServerConfig::SHUTDOWN_TIMEOUT_DEFAULT),
             startup_readiness: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             allow_container_bridge: false,
+            mega2_webhook: None,
         })
     }
 
@@ -98,7 +100,17 @@ impl AppState {
         state.jwt_key_ring = config.jwt_key_ring();
         state.shutdown = crate::Shutdown::new(config.shutdown_timeout());
         state.allow_container_bridge = config.allow_container_bridge();
+        state.mega2_webhook = config.mega2_webhook().cloned();
         Ok(state)
+    }
+
+    pub fn with_mega2_webhook(mut self, config: crate::Mega2WebhookConfig) -> Self {
+        self.mega2_webhook = Some(config);
+        self
+    }
+
+    pub(crate) fn mega2_webhook(&self) -> Option<&crate::Mega2WebhookConfig> {
+        self.mega2_webhook.as_ref()
     }
 
     pub fn shutdown(&self) -> &crate::Shutdown {
@@ -256,6 +268,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/attempts/{attempt_id}/logs", get(crate::sse::logs))
         .route("/v1/workers", get(crate::ws::workers))
         .route("/v1/workers/status", get(list_workers_status))
+        .route(
+            crate::mega2_webhook::MEGA2_CL_WEBHOOK_PATH,
+            post(crate::mega2_webhook::handle_cl_webhook),
+        )
         .layer(DefaultBodyLimit::max(65536))
         .layer(axum::middleware::from_fn(log_request))
         .with_state(state)

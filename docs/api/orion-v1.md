@@ -42,7 +42,10 @@ Business paths are `GET /v1/health`, `GET /v1/tasks`, `POST /v1/tasks`,
 `GET /v1/tasks/{task_id}`, `POST /v1/tasks/{task_id}/retry`,
 `POST /v1/tasks/{task_id}/cancel`,
 `GET /v1/attempts/{attempt_id}/logs`, `GET /v1/attempts/{attempt_id}/targets`,
-`GET /v1/workers` (WebSocket), and `GET /v1/workers/status`. Health is public. The other business
+`GET /v1/workers` (WebSocket), `GET /v1/workers/status`, and
+`POST /v1/integrations/mega2/cl-webhooks`. Health is public. `POST /v1/integrations/mega2/cl-webhooks`
+authenticates via canonical V2 HMAC-SHA256 headers (`X-Mega-Event`, `X-Mega-Event-Id`,
+`X-Mega-Timestamp`, `X-Mega-Signature-V2`). The other business
 operations declare a 401 response and require `X-Request-Id`; create also
 requires `Idempotency-Key`. The logs success response is `text/event-stream`.
 
@@ -104,6 +107,14 @@ or `unavailable` and is used for the loopback 200 and 503 responses.
 `WorkerSessionListResponse` (`GET /v1/workers/status`, scope `task.read`, `#[serde(deny_unknown_fields)]`) fields: `namespace`, `version`, `items` (`Vec<WorkerSessionItem>`), `next_cursor` (optional `worker_id` keyset cursor ordered by `worker_id ASC`). Supported query parameters (unknown or duplicate parameters return `400 invalid_request`): `status` (`connected|disconnected|revoked`), `limit` (`1..=100`, default `50`), `cursor`.
 
 `WorkerSessionItem` fields: `namespace`, `version`, `session_id`, `worker_id`, `hostname`, `status`, `connected` (boolean true only when DB status is `connected` and the worker holds an active WebSocket connection in the live `WorkerRegistry`), `last_seen_at`, `connected_at`.
+
+`POST /v1/integrations/mega2/cl-webhooks` (canonical V2 HMAC-SHA256 signed Mega2 CL ingress, body `<= 65536` bytes):
+- Returns `503 unavailable` when `ORION_MEGA2_CL_WEBHOOK_SECRET`/`_FILE` is not configured.
+- Requires single valid `X-Mega-Timestamp` (ASCII Unix seconds within `±ORION_MEGA2_WEBHOOK_MAX_SKEW_SECS`, default `300`), `X-Mega-Event-Id` (`validate_id`), `X-Mega-Event`, and `X-Mega-Signature-V2` (`sha256=<64-lowercase-hex>` over `"orion-mega-v2\nPOST\n/v1/integrations/mega2/cl-webhooks\n{ts}\n{event_id}\n{event}\n{body_sha256}"` verified in constant time); any failure returns `401 invalid_signature`.
+- Only `cl.created`/`cl.updated` with `cl.status == "open"` and `cl.head_revision >= 1` create tasks (others return `200 { "action": "ignored" }`, still rejecting `event_id` replay conflicts with `409 conflict`).
+- Actionable events bind `cl_head_revision`, `ref_name = "refs/cl/<link>"`, and configured `ORION_MEGA2_DEFAULT_TARGETS` (default `["//:"]`, validated at startup against `validate_target`).
+- Persistent replay & durable business deduplication: same `event_id` + same `(event, body_sha256)` returns `200 { "action": "deduplicated", "task_id", "attempt_id", ... }`; same `event_id` + different content returns `409 conflict`; after replay retention expiry (`ORION_MEGA2_WEBHOOK_REPLAY_RETENTION_SECS >= 604800`), redelivered same revision returns `200 { "action": "deduplicated" }` via permanent `tasks(environment_id, 'mega2-webhook', 'mega2-cl:{link}:rev:{rev}')` and stale revision returns `200 { "action": "ignored_stale_revision" }` with zero duplicate tasks.
+- Higher `head_revision` advances `cl_head_watermarks`, atomically cancels superseded active tasks (pushing post-commit WS `Cancel`), creates the new task, enqueues `ci_callback_outbox(status = "pending")`, and dispatches workers.
 
 Timestamps are RFC3339 strings. `orion-contracts` does not depend on `chrono`.
 

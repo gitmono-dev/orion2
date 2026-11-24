@@ -23,6 +23,111 @@ fn allow_container_bridge_opt_in(value: Option<&str>) -> bool {
     value == Some("1")
 }
 
+/// Optional Mega2 CL webhook ingress settings. Secret stays out of `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Mega2WebhookConfig {
+    secret: String,
+    default_env_id: String,
+    default_targets: Vec<String>,
+    max_skew_secs: i64,
+    replay_retention_secs: i64,
+}
+
+impl Mega2WebhookConfig {
+    pub const DEFAULT_ENV_ID: &'static str = "default";
+    /// Valid Buck2 root-package wildcard that satisfies `validate_target` and `targets_target_path_check`
+    /// (both forbid `..` traversal, so `//...` is rejected by contract and DB schema).
+    pub const DEFAULT_TARGET: &'static str = "//:";
+    pub const DEFAULT_MAX_SKEW_SECS: i64 = 300;
+    pub const MIN_REPLAY_RETENTION_SECS: i64 = 604_800; // 7 days hard lower bound (ADR-CLB-02)
+    pub const MAX_REPLAY_RETENTION_SECS: i64 = 31_536_000; // 365 days safety upper bound
+
+    pub fn new(
+        secret: String,
+        default_env_id: String,
+        default_targets: Vec<String>,
+        max_skew_secs: i64,
+        replay_retention_secs: i64,
+    ) -> Result<Self, ConfigError> {
+        if secret.len() < 32 {
+            return Err(ConfigError {
+                message: "ORION_MEGA2_CL_WEBHOOK_SECRET must be at least 32 bytes".to_owned(),
+            });
+        }
+        orion_contracts::ids::validate_id("ORION_MEGA2_DEFAULT_ENV_ID", &default_env_id).map_err(
+            |_| ConfigError {
+                message: "ORION_MEGA2_DEFAULT_ENV_ID must be a valid Orion ID".to_owned(),
+            },
+        )?;
+        if default_targets.is_empty() {
+            return Err(ConfigError {
+                message: "ORION_MEGA2_DEFAULT_TARGETS must contain at least one valid target"
+                    .to_owned(),
+            });
+        }
+        for target in &default_targets {
+            orion_contracts::ids::validate_target(target).map_err(|err| ConfigError {
+                message: format!("ORION_MEGA2_DEFAULT_TARGETS contains invalid target: {err}"),
+            })?;
+        }
+        if !(1..=3600).contains(&max_skew_secs) {
+            return Err(ConfigError {
+                message: "ORION_MEGA2_WEBHOOK_MAX_SKEW_SECS must be 1..=3600".to_owned(),
+            });
+        }
+        if !(Self::MIN_REPLAY_RETENTION_SECS..=Self::MAX_REPLAY_RETENTION_SECS)
+            .contains(&replay_retention_secs)
+        {
+            return Err(ConfigError {
+                message: format!(
+                    "ORION_MEGA2_WEBHOOK_REPLAY_RETENTION_SECS must be >= {} and <= {}",
+                    Self::MIN_REPLAY_RETENTION_SECS,
+                    Self::MAX_REPLAY_RETENTION_SECS
+                ),
+            });
+        }
+        Ok(Self {
+            secret,
+            default_env_id,
+            default_targets,
+            max_skew_secs,
+            replay_retention_secs,
+        })
+    }
+
+    pub(crate) fn secret(&self) -> &str {
+        &self.secret
+    }
+
+    pub fn default_env_id(&self) -> &str {
+        &self.default_env_id
+    }
+
+    pub fn default_targets(&self) -> &[String] {
+        &self.default_targets
+    }
+
+    pub fn max_skew_secs(&self) -> i64 {
+        self.max_skew_secs
+    }
+
+    pub fn replay_retention_secs(&self) -> i64 {
+        self.replay_retention_secs
+    }
+}
+
+impl fmt::Debug for Mega2WebhookConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Mega2WebhookConfig")
+            .field("secret", &"***")
+            .field("default_env_id", &self.default_env_id)
+            .field("default_targets", &self.default_targets)
+            .field("max_skew_secs", &self.max_skew_secs)
+            .field("replay_retention_secs", &self.replay_retention_secs)
+            .finish()
+    }
+}
+
 /// Loaded process configuration. Secrets stay out of `Debug`.
 pub struct ServerConfig {
     listen: String,
@@ -40,6 +145,7 @@ pub struct ServerConfig {
     jwt_issuer: String,
     jwt_audience: String,
     jwt_key_ring: Option<orion_contracts::OwnedJwtKeyRing>,
+    mega2_webhook: Option<Mega2WebhookConfig>,
 }
 
 impl ServerConfig {
@@ -129,6 +235,10 @@ impl ServerConfig {
         self.jwt_key_ring.clone()
     }
 
+    pub fn mega2_webhook(&self) -> Option<&Mega2WebhookConfig> {
+        self.mega2_webhook.as_ref()
+    }
+
     fn is_complete(&self) -> bool {
         !self.listen.is_empty()
             && !self.database_url.is_empty()
@@ -159,6 +269,7 @@ impl fmt::Debug for ServerConfig {
             .field("jwt_issuer", &self.jwt_issuer)
             .field("jwt_audience", &self.jwt_audience)
             .field("jwt_key_ring", &self.jwt_key_ring)
+            .field("mega2_webhook", &self.mega2_webhook)
             .finish()
     }
 }
@@ -327,6 +438,84 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         }
         None => 10,
     };
+    let mega2_default_env_id = get("ORION_MEGA2_DEFAULT_ENV_ID")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| Mega2WebhookConfig::DEFAULT_ENV_ID.to_owned());
+    orion_contracts::ids::validate_id("ORION_MEGA2_DEFAULT_ENV_ID", &mega2_default_env_id)
+        .map_err(|_| ConfigError {
+            message: "ORION_MEGA2_DEFAULT_ENV_ID must be a valid Orion ID".to_owned(),
+        })?;
+    let mega2_default_targets = match get("ORION_MEGA2_DEFAULT_TARGETS") {
+        Some(raw) => {
+            let parsed: Vec<String> = raw
+                .split(',')
+                .map(|part| part.trim().to_owned())
+                .filter(|part| !part.is_empty())
+                .collect();
+            if parsed.is_empty() {
+                return Err(ConfigError {
+                    message: "ORION_MEGA2_DEFAULT_TARGETS must contain at least one valid target"
+                        .to_owned(),
+                });
+            }
+            for target in &parsed {
+                orion_contracts::ids::validate_target(target).map_err(|err| ConfigError {
+                    message: format!("ORION_MEGA2_DEFAULT_TARGETS contains invalid target: {err}"),
+                })?;
+            }
+            parsed
+        }
+        None => vec![Mega2WebhookConfig::DEFAULT_TARGET.to_owned()],
+    };
+    let mega2_max_skew_secs = match get("ORION_MEGA2_WEBHOOK_MAX_SKEW_SECS") {
+        Some(raw) => {
+            let secs = raw.parse::<i64>().map_err(|_| ConfigError {
+                message: "ORION_MEGA2_WEBHOOK_MAX_SKEW_SECS must be 1..=3600".to_owned(),
+            })?;
+            if !(1..=3600).contains(&secs) {
+                return Err(ConfigError {
+                    message: "ORION_MEGA2_WEBHOOK_MAX_SKEW_SECS must be 1..=3600".to_owned(),
+                });
+            }
+            secs
+        }
+        None => Mega2WebhookConfig::DEFAULT_MAX_SKEW_SECS,
+    };
+    let mega2_replay_retention_secs = match get("ORION_MEGA2_WEBHOOK_REPLAY_RETENTION_SECS") {
+        Some(raw) => {
+            let secs = raw.parse::<i64>().map_err(|_| ConfigError {
+                message: format!(
+                    "ORION_MEGA2_WEBHOOK_REPLAY_RETENTION_SECS must be >= {} and <= {}",
+                    Mega2WebhookConfig::MIN_REPLAY_RETENTION_SECS,
+                    Mega2WebhookConfig::MAX_REPLAY_RETENTION_SECS
+                ),
+            })?;
+            if !(Mega2WebhookConfig::MIN_REPLAY_RETENTION_SECS
+                ..=Mega2WebhookConfig::MAX_REPLAY_RETENTION_SECS)
+                .contains(&secs)
+            {
+                return Err(ConfigError {
+                    message: format!(
+                        "ORION_MEGA2_WEBHOOK_REPLAY_RETENTION_SECS must be >= {} and <= {}",
+                        Mega2WebhookConfig::MIN_REPLAY_RETENTION_SECS,
+                        Mega2WebhookConfig::MAX_REPLAY_RETENTION_SECS
+                    ),
+                });
+            }
+            secs
+        }
+        None => Mega2WebhookConfig::MIN_REPLAY_RETENTION_SECS,
+    };
+    let mega2_webhook = match get("ORION_MEGA2_CL_WEBHOOK_SECRET") {
+        Some(secret) => Some(Mega2WebhookConfig::new(
+            secret,
+            mega2_default_env_id,
+            mega2_default_targets,
+            mega2_max_skew_secs,
+            mega2_replay_retention_secs,
+        )?),
+        None => None,
+    };
     Ok(ServerConfig {
         listen: values[0].clone(),
         allow_container_bridge,
@@ -343,6 +532,7 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         jwt_issuer,
         jwt_audience,
         jwt_key_ring: None,
+        mega2_webhook,
     })
 }
 
@@ -437,6 +627,35 @@ pub fn load_config_with_secret_files(
             return Err(ConfigError::missing(file));
         };
         secrets.insert(name, secret);
+    }
+    if get("ORION_MEGA2_CL_WEBHOOK_SECRET").is_some() {
+        return Err(ConfigError {
+            message:
+                "ORION_MEGA2_CL_WEBHOOK_SECRET is forbidden; use ORION_MEGA2_CL_WEBHOOK_SECRET_FILE"
+                    .to_owned(),
+        });
+    }
+    if let Some(path) = get("ORION_MEGA2_CL_WEBHOOK_SECRET_FILE") {
+        if path.is_empty() {
+            return Err(ConfigError {
+                message: "ORION_MEGA2_CL_WEBHOOK_SECRET_FILE must not be empty".to_owned(),
+            });
+        }
+        let Some(secret) = read(&path).and_then(|mut value| {
+            while matches!(value.chars().last(), Some('\n' | '\r')) {
+                value.pop();
+            }
+            if value.is_empty() || value.contains('\r') || value.contains('\n') {
+                None
+            } else {
+                Some(value)
+            }
+        }) else {
+            return Err(ConfigError {
+                message: "ORION_MEGA2_CL_WEBHOOK_SECRET_FILE is invalid".to_owned(),
+            });
+        };
+        secrets.insert("ORION_MEGA2_CL_WEBHOOK_SECRET", secret);
     }
     let mut config = load_config(|name| secrets.get(name).cloned().or_else(|| get(name)))?;
     config.jwt_key_ring = Some(orion_contracts::OwnedJwtKeyRing {
