@@ -4,7 +4,8 @@ use crate::error::ErrorEnvelope;
 use crate::http::{
     HealthResponse, ReadyResponse, RetryRequest, RetryResponse, TargetStatusItem,
     TargetStatusListResponse, TaskCancelResponse, TaskCreateRequest, TaskCreateResponse,
-    TaskGetResponse, TaskListResponse, TaskSourceRef, TaskSummaryItem,
+    TaskGetResponse, TaskListResponse, TaskSourceRef, TaskSummaryItem, WorkerSessionItem,
+    WorkerSessionListResponse,
 };
 use crate::jwt::JwtClaims;
 use crate::object_key::{ImageObjectKey, LogManifest, LogManifestObjectKey, LogObjectKey};
@@ -68,6 +69,17 @@ fn task_list_schema() -> Value {
     schema
         .as_object_mut()
         .expect("task list object")
+        .remove("definitions");
+    schema
+}
+
+fn worker_session_list_schema() -> Value {
+    let mut schema = schema_for::<WorkerSessionListResponse>();
+    schema["properties"]["items"]["items"]["$ref"] =
+        Value::String("#/components/schemas/WorkerSessionItem".to_owned());
+    schema
+        .as_object_mut()
+        .expect("worker session list object")
         .remove("definitions");
     schema
 }
@@ -349,6 +361,30 @@ pub fn openapi_v1() -> Value {
                         "401": unauthorized_response()
                     }
                 }
+            },
+            "/v1/workers/status": {
+                "get": {
+                    "operationId": "listWorkerSessions",
+                    "security": bearer_security(),
+                    "parameters": [
+                        request_id_parameter(),
+                        query_parameter("status", "string"),
+                        query_parameter("limit", "integer"),
+                        query_parameter("cursor", "string")
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "Worker session status page",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/WorkerSessionListResponse" }
+                                }
+                            }
+                        },
+                        "400": error_response("Invalid worker status query"),
+                        "401": unauthorized_response()
+                    }
+                }
             }
         },
         "components": {
@@ -373,6 +409,8 @@ pub fn openapi_v1() -> Value {
                 "TaskCancelResponse": schema_for::<TaskCancelResponse>(),
                 "TargetStatusListResponse": target_status_list_schema(),
                 "TargetStatusItem": schema_for::<TargetStatusItem>(),
+                "WorkerSessionListResponse": worker_session_list_schema(),
+                "WorkerSessionItem": schema_for::<WorkerSessionItem>(),
                 "ErrorEnvelope": schema_for::<ErrorEnvelope>(),
                 "WsMessage": schema_with_task_source_ref::<WsMessage>(),
                 "SseEvent": schema_for::<SseEvent>(),

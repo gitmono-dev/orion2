@@ -14,11 +14,12 @@ use orion_contracts::ids::validate_id;
 use orion_contracts::{
     ErrorEnvelope, HealthResponse, JwtClaims, ReadyResponse, RetryRequest, RetryResponse,
     SERVER_HTTP_JWT_POLICY, TaskCancelResponse, TaskCreateRequest, TaskCreateResponse,
-    TaskGetResponse, TaskListResponse, TaskSummaryItem,
+    TaskGetResponse, TaskListResponse, TaskSummaryItem, WorkerSessionItem,
+    WorkerSessionListResponse,
 };
 use orion_db::{
     CancelTask, OrionDb, RandomIdGenerator, RetryTask, SubmitTask, SystemClock, TaskListQuery,
-    TaskSummaryRecord,
+    TaskSummaryRecord, WorkerSessionListQuery,
 };
 
 type AppLogService = orion_logs::LogService<
@@ -254,6 +255,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tasks/{task_id}/cancel", post(cancel_task))
         .route("/v1/attempts/{attempt_id}/logs", get(crate::sse::logs))
         .route("/v1/workers", get(crate::ws::workers))
+        .route("/v1/workers/status", get(list_workers_status))
         .layer(DefaultBodyLimit::max(65536))
         .layer(axum::middleware::from_fn(log_request))
         .with_state(state)
@@ -426,6 +428,85 @@ fn task_summary_item(row: TaskSummaryRecord) -> TaskSummaryItem {
         created_at: row.created_at.to_rfc3339(),
         updated_at: row.updated_at.to_rfc3339(),
     }
+}
+
+async fn list_workers_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(raw_query): Query<Vec<(String, String)>>,
+) -> Result<Json<WorkerSessionListResponse>, ApiError> {
+    let (claims, request_id) = authorize(&state, &headers, "task.read")?;
+    let mut query: HashMap<String, String> = HashMap::with_capacity(raw_query.len());
+    for (key, value) in raw_query {
+        if !matches!(key.as_str(), "status" | "limit" | "cursor") {
+            return Err(request_error(
+                ErrorEnvelope::new(
+                    ErrorEnvelope::INVALID_REQUEST,
+                    format!("unknown query parameter '{key}'"),
+                ),
+                &request_id,
+            ));
+        }
+        if query.insert(key.clone(), value).is_some() {
+            return Err(request_error(
+                ErrorEnvelope::new(
+                    ErrorEnvelope::INVALID_REQUEST,
+                    format!("duplicate query parameter '{key}'"),
+                ),
+                &request_id,
+            ));
+        }
+    }
+    let limit = query
+        .get("limit")
+        .map(|value| value.parse::<u32>())
+        .transpose()
+        .map_err(|_| {
+            request_error(
+                ErrorEnvelope::new(ErrorEnvelope::INVALID_REQUEST, "limit must be an integer"),
+                &request_id,
+            )
+        })?;
+    let page = state
+        .db()
+        .list_worker_sessions(
+            &claims.environment_id,
+            WorkerSessionListQuery {
+                status: query.get("status").cloned(),
+                limit,
+                cursor: query.get("cursor").cloned(),
+            },
+        )
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+    let live_workers = state
+        .workers()
+        .connected_worker_ids(&claims.environment_id)
+        .await;
+    let items = page
+        .items
+        .into_iter()
+        .map(|row| {
+            let connected = row.status == "connected" && live_workers.contains(&row.worker_id);
+            WorkerSessionItem {
+                namespace: "orion.v1".to_owned(),
+                version: 1,
+                session_id: row.session_id,
+                worker_id: row.worker_id,
+                hostname: row.hostname,
+                status: row.status,
+                connected,
+                last_seen_at: row.last_seen_at.to_rfc3339(),
+                connected_at: row.connected_at.to_rfc3339(),
+            }
+        })
+        .collect();
+    Ok(Json(WorkerSessionListResponse {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        items,
+        next_cursor: page.next_cursor,
+    }))
 }
 
 async fn get_task(

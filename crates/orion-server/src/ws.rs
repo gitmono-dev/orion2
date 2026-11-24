@@ -239,6 +239,22 @@ impl WorkerRegistry {
         }
     }
 
+    pub(crate) async fn connected_worker_ids(
+        &self,
+        environment_id: &str,
+    ) -> std::collections::HashSet<String> {
+        self.connections
+            .lock()
+            .await
+            .entries
+            .iter()
+            .filter(|((environment, _), entry)| {
+                environment == environment_id && matches!(entry, WorkerEntry::Active(_))
+            })
+            .map(|((_, worker_id), _)| worker_id.clone())
+            .collect()
+    }
+
     async fn worker_ids(&self, environment_id: &str) -> Vec<String> {
         self.connections
             .lock()

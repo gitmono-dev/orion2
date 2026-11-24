@@ -828,6 +828,89 @@
         "title": "TaskSummaryItem",
         "type": "object"
       },
+      "WorkerSessionItem": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "One row of `GET /v1/workers/status`.",
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "connected_at": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "last_seen_at": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "worker_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "connected",
+          "connected_at",
+          "hostname",
+          "last_seen_at",
+          "namespace",
+          "session_id",
+          "status",
+          "version",
+          "worker_id"
+        ],
+        "title": "WorkerSessionItem",
+        "type": "object"
+      },
+      "WorkerSessionListResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "`GET /v1/workers/status` response body.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerSessionItem"
+            },
+            "type": "array"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "namespace",
+          "version"
+        ],
+        "title": "WorkerSessionListResponse",
+        "type": "object"
+      },
       "WsMessage": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "description": "Worker WebSocket frame for the frozen `orion.v1` inventory.",
@@ -1908,6 +1991,82 @@
         "responses": {
           "101": {
             "description": "WebSocket upgrade"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "JWT or scope rejected"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/workers/status": {
+      "get": {
+        "operationId": "listWorkerSessions",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Request-Id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerSessionListResponse"
+                }
+              }
+            },
+            "description": "Worker session status page"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid worker status query"
           },
           "401": {
             "content": {

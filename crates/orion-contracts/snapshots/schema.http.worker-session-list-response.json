@@ -1,0 +1,83 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "WorkerSessionItem": {
+      "additionalProperties": false,
+      "description": "One row of `GET /v1/workers/status`.",
+      "properties": {
+        "connected": {
+          "type": "boolean"
+        },
+        "connected_at": {
+          "type": "string"
+        },
+        "hostname": {
+          "type": "string"
+        },
+        "last_seen_at": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "worker_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "connected",
+        "connected_at",
+        "hostname",
+        "last_seen_at",
+        "namespace",
+        "session_id",
+        "status",
+        "version",
+        "worker_id"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "`GET /v1/workers/status` response body.",
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/definitions/WorkerSessionItem"
+      },
+      "type": "array"
+    },
+    "namespace": {
+      "type": "string"
+    },
+    "next_cursor": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "version": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "items",
+    "namespace",
+    "version"
+  ],
+  "title": "WorkerSessionListResponse",
+  "type": "object"
+}

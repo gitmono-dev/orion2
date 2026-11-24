@@ -7,7 +7,7 @@ use orion_contracts::{
     LogManifestObjectKey, LogObjectKey, ReadyResponse, RetryRequest, RetryResponse, SseEvent,
     TargetStatusItem, TargetStatusListResponse, TaskCancelResponse, TaskCreateRequest,
     TaskCreateResponse, TaskGetResponse, TaskListResponse, TaskSourceRef, TaskSummaryItem,
-    WsMessage, openapi_v1, snapshot_path,
+    WorkerSessionItem, WorkerSessionListResponse, WsMessage, openapi_v1, snapshot_path,
 };
 use serde_json::Value;
 
@@ -90,6 +90,14 @@ fn json_schema_snapshots_match_generated_types() {
     assert_snapshot(
         "schema.http.target-status-item.json",
         schema_for::<TargetStatusItem>(),
+    );
+    assert_snapshot(
+        "schema.http.worker-session-item.json",
+        schema_for::<WorkerSessionItem>(),
+    );
+    assert_snapshot(
+        "schema.http.worker-session-list-response.json",
+        schema_for::<WorkerSessionListResponse>(),
     );
     assert_snapshot("schema.error-envelope.json", schema_for::<ErrorEnvelope>());
     assert_snapshot("schema.ws-message.json", schema_for::<WsMessage>());
@@ -275,6 +283,24 @@ fn http_dto_schema_field_sets_match_adr() {
             "version",
         ],
     );
+    assert_fields(
+        "schema.http.worker-session-item.json",
+        &[
+            "connected",
+            "connected_at",
+            "hostname",
+            "last_seen_at",
+            "namespace",
+            "session_id",
+            "status",
+            "version",
+            "worker_id",
+        ],
+    );
+    assert_fields(
+        "schema.http.worker-session-list-response.json",
+        &["items", "namespace", "next_cursor", "version"],
+    );
 }
 
 fn assert_fields(name: &str, expected: &[&str]) {
@@ -307,6 +333,7 @@ fn openapi_http_contract_matches_adr() {
         "/v1/attempts/{attempt_id}/logs",
         "/v1/attempts/{attempt_id}/targets",
         "/v1/workers",
+        "/v1/workers/status",
     ]
     .into_iter()
     .collect();
@@ -321,6 +348,7 @@ fn openapi_http_contract_matches_adr() {
         ("/v1/attempts/{attempt_id}/logs", "get"),
         ("/v1/attempts/{attempt_id}/targets", "get"),
         ("/v1/workers", "get"),
+        ("/v1/workers/status", "get"),
     ];
     for (path, method) in protected {
         let operation = &document["paths"][path][method];
@@ -398,6 +426,10 @@ fn openapi_success_dto_references_match_adr() {
             &document["paths"]["/v1/attempts/{attempt_id}/targets"]["get"]["responses"]["200"],
             "TargetStatusListResponse",
         ),
+        (
+            &document["paths"]["/v1/workers/status"]["get"]["responses"]["200"],
+            "WorkerSessionListResponse",
+        ),
     ];
     for (container, name) in cases {
         let expected = format!("#/components/schemas/{name}");
@@ -430,6 +462,17 @@ fn openapi_success_dto_references_match_adr() {
             .get("TaskSummaryItem")
             .is_some()
     );
+    let worker_list = &document["components"]["schemas"]["WorkerSessionListResponse"];
+    assert_eq!(
+        worker_list["properties"]["items"]["items"]["$ref"],
+        "#/components/schemas/WorkerSessionItem"
+    );
+    assert!(worker_list.get("definitions").is_none());
+    assert!(
+        document["components"]["schemas"]
+            .get("WorkerSessionItem")
+            .is_some()
+    );
 }
 
 #[test]
@@ -449,6 +492,7 @@ fn openapi_security_matches_adr() {
         ("/v1/attempts/{attempt_id}/logs", "get"),
         ("/v1/attempts/{attempt_id}/targets", "get"),
         ("/v1/workers", "get"),
+        ("/v1/workers/status", "get"),
     ];
     for (path, method) in protected {
         assert_eq!(
@@ -472,7 +516,7 @@ fn openapi_security_matches_adr() {
 #[test]
 fn openapi_error_status_sets_match_adr() {
     let document = openapi_v1();
-    let cases: [(&str, &str, &[&str]); 9] = [
+    let cases: [(&str, &str, &[&str]); 10] = [
         ("/v1/health", "get", &[]),
         ("/v1/ready", "get", &["503"]),
         ("/v1/tasks", "get", &["400", "401"]),
@@ -498,6 +542,7 @@ fn openapi_error_status_sets_match_adr() {
             "get",
             &["400", "401", "404"],
         ),
+        ("/v1/workers/status", "get", &["400", "401"]),
     ];
     for (path, method, expected) in cases {
         let responses = document["paths"][path][method]["responses"]

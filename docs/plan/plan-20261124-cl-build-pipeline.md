@@ -496,7 +496,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion-contracts`、`orion-db` 與 `orion-server` 實作 `GET /v1/workers/status`（`task.read` JWT），依 `worker_id ASC` 分頁回傳所屬環境 worker session 狀態與即時連線標記，並同步 OpenAPI／schema snapshot、`deploy/nginx.conf`、`scripts/deploy/check-proxy.py`、`scripts/ci/run-integration.sh` 與 `docs/api/`。
 
@@ -511,17 +511,17 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `orion-contracts` 新增 `WorkerSessionItem` 與 `WorkerSessionListResponse`（`namespace = "orion.v1"`、`version = 1`、`#[serde(deny_unknown_fields)]`）並同步 OpenAPI 與 JSON Schema snapshot。
-- [ ] `orion-db` 新增 `list_worker_sessions`，依 `environment_id` 隔離並按 `worker_id ASC` 鍵集分頁（`limit 1..=100`，預設 `50`）。
-- [ ] `orion-server` 掛載 `GET /v1/workers/status`（`task.read`），結合 `WorkerRegistry` 回傳 `connected` 布林標記，非法參數回 `400`。
-- [ ] `deploy/nginx.conf` 加入 `location = /v1/workers/status` 並同步更新 `scripts/deploy/check-proxy.py`。
-- [ ] 跨環境隔離與未授權 `401` 測試納入 `run-integration.sh` 通過。
+- [x] `orion-contracts` 新增 `WorkerSessionItem` 與 `WorkerSessionListResponse`（`namespace = "orion.v1"`、`version = 1`、`#[serde(deny_unknown_fields)]`）並同步 OpenAPI 與 JSON Schema snapshot。
+- [x] `orion-db` 新增 `list_worker_sessions`，依 `environment_id` 隔離並按 `worker_id ASC` 鍵集分頁（`limit 1..=100`，預設 `50`）。
+- [x] `orion-server` 掛載 `GET /v1/workers/status`（`task.read`），結合 `WorkerRegistry` 回傳 `connected` 布林標記，非法參數回 `400`。
+- [x] `deploy/nginx.conf` 加入 `location = /v1/workers/status` 並同步更新 `scripts/deploy/check-proxy.py`。
+- [x] 跨環境隔離與未授權 `401` 測試納入 `run-integration.sh` 通過。
 
 **Verification:**
 
-- [ ] `for t in wire_fixtures schema_snapshot; do out="$(cargo test -p orion-contracts --test "$t" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
-- [ ] `RUN_ID="clb02-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
-- [ ] `for sub in topology tls forwarding; do python3 scripts/deploy/check-proxy.py "$sub" || exit 1; done && python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
+- [x] `for t in wire_fixtures schema_snapshot; do out="$(cargo test -p orion-contracts --test "$t" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
+- [x] `RUN_ID="clb02-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
+- [x] `for sub in topology tls forwarding; do python3 scripts/deploy/check-proxy.py "$sub" || exit 1; done && python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
 
 **Full-suite trigger:** `T-1: 修改共享 crate orion-contracts 公開型別`
 
@@ -2954,6 +2954,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 時間 | 任務 | 命令或 CI | 结果 | 備註 |
 |---|---|---|---|---|
 | 2026-11-24 12:21:08 UTC | `CLB-01` | `wire_fixtures` 7/7、`schema_snapshot` 7/7、`cargo fmt/clippy/test/build`、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、`run-integration.sh` (`clb01-r2-120357`, `isolation-test passed`)、`with-run.sh task_list` (`clb01-dup-121957`)、Codex Review R2 `PASS` | `complete` | `GET /v1/tasks` 含歷史 `attempt_id` `EXISTS` 反查與重複 query param fail-closed 400；無新建證據目錄 |
+| 2026-11-24 12:46:21 UTC | `CLB-02` | `wire_fixtures` 8/8、`schema_snapshot` 7/7、`cargo fmt/clippy/test/build`、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、`workers_status` 實時 WS 集成測試、`run-integration.sh` (`clb02-123025`, `isolation-test passed`)、Codex Review `PASS` | `complete` | `GET /v1/workers/status`、`deploy/nginx.conf` 白名單同步與重複／未知查詢鍵 fail-closed 400；無新建證據目錄 |
 
 ## 完成判據
 

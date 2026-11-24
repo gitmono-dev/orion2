@@ -42,7 +42,7 @@ Business paths are `GET /v1/health`, `GET /v1/tasks`, `POST /v1/tasks`,
 `GET /v1/tasks/{task_id}`, `POST /v1/tasks/{task_id}/retry`,
 `POST /v1/tasks/{task_id}/cancel`,
 `GET /v1/attempts/{attempt_id}/logs`, `GET /v1/attempts/{attempt_id}/targets`,
-and `GET /v1/workers` (WebSocket). Health is public. The other business
+`GET /v1/workers` (WebSocket), and `GET /v1/workers/status`. Health is public. The other business
 operations declare a 401 response and require `X-Request-Id`; create also
 requires `Idempotency-Key`. The logs success response is `text/event-stream`.
 
@@ -97,6 +97,10 @@ or `unavailable` and is used for the loopback 200 and 503 responses.
 `TargetStatusListResponse` fields: `namespace`, `version`, `items`, `next_cursor`.
 
 `TargetStatusItem` fields: `namespace`, `version`, `status_id`, `attempt_id`, `task_id`, `target_path`, `target_package`, `target_name`, `target_configuration`, `category`, `identifier`, `action`, `status`, `created_at`, `updated_at`.
+
+`WorkerSessionListResponse` (`GET /v1/workers/status`, scope `task.read`, `#[serde(deny_unknown_fields)]`) fields: `namespace`, `version`, `items` (`Vec<WorkerSessionItem>`), `next_cursor` (optional `worker_id` keyset cursor ordered by `worker_id ASC`). Supported query parameters (unknown or duplicate parameters return `400 invalid_request`): `status` (`connected|disconnected|revoked`), `limit` (`1..=100`, default `50`), `cursor`.
+
+`WorkerSessionItem` fields: `namespace`, `version`, `session_id`, `worker_id`, `hostname`, `status`, `connected` (boolean true only when DB status is `connected` and the worker holds an active WebSocket connection in the live `WorkerRegistry`), `last_seen_at`, `connected_at`.
 
 Timestamps are RFC3339 strings. `orion-contracts` does not depend on `chrono`.
 

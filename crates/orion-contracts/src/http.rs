@@ -528,3 +528,67 @@ impl TargetStatusListResponse {
         Ok(())
     }
 }
+
+/// One row of `GET /v1/workers/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerSessionItem {
+    pub namespace: String,
+    pub version: u32,
+    pub session_id: String,
+    pub worker_id: String,
+    pub hostname: String,
+    pub status: String,
+    pub connected: bool,
+    pub last_seen_at: String,
+    pub connected_at: String,
+}
+
+impl WorkerSessionItem {
+    pub fn validate(&self) -> Result<()> {
+        require_schema(&self.namespace, self.version)?;
+        validate_id("session_id", &self.session_id)?;
+        validate_id("worker_id", &self.worker_id)?;
+        validate_id("hostname", &self.hostname)?;
+        if !matches!(
+            self.status.as_str(),
+            "connected" | "disconnected" | "revoked"
+        ) {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "worker session status is illegal",
+            ));
+        }
+        require_timestamp("last_seen_at", &self.last_seen_at)?;
+        require_timestamp("connected_at", &self.connected_at)?;
+        Ok(())
+    }
+}
+
+/// `GET /v1/workers/status` response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerSessionListResponse {
+    pub namespace: String,
+    pub version: u32,
+    pub items: Vec<WorkerSessionItem>,
+    pub next_cursor: Option<String>,
+}
+
+impl WorkerSessionListResponse {
+    pub fn validate(&self) -> Result<()> {
+        require_schema(&self.namespace, self.version)?;
+        for item in &self.items {
+            item.validate()?;
+        }
+        if let Some(cursor) = &self.next_cursor
+            && cursor.is_empty()
+        {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "next_cursor must not be empty",
+            ));
+        }
+        Ok(())
+    }
+}

@@ -5,8 +5,8 @@ use orion_contracts::{
     ErrorEnvelope, INVENTORY, ImageObjectKey, JwtClaims, LogManifest, LogManifestObjectKey,
     LogObjectKey, ReadyResponse, SERVER_HTTP_JWT_POLICY, SERVER_RUNNER_JWT_POLICY, TEST_JWT_POLICY,
     TaskCancelResponse, TaskCreateRequest, TaskCreateResponse, TaskGetResponse, TaskListResponse,
-    TaskSourceRef, TaskSummaryItem, WsMessage, decode_sse_event, decode_ws_message,
-    encode_sse_event, parse_resume_cursor,
+    TaskSourceRef, TaskSummaryItem, WorkerSessionItem, WorkerSessionListResponse, WsMessage,
+    decode_sse_event, decode_ws_message, encode_sse_event, parse_resume_cursor,
 };
 use serde_json::Value;
 
@@ -309,6 +309,40 @@ fn task_list_response_roundtrips_and_validates() {
     assert!(!obj.contains_key("source"));
 
     let mut bad_cursor = response;
+    bad_cursor.next_cursor = Some(String::new());
+    assert!(bad_cursor.validate().is_err());
+}
+
+#[test]
+fn worker_session_list_response_roundtrips_and_validates() {
+    let item = WorkerSessionItem {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        session_id: "sess01".to_owned(),
+        worker_id: "worker01".to_owned(),
+        hostname: "host01".to_owned(),
+        status: "connected".to_owned(),
+        connected: true,
+        last_seen_at: "2026-11-24T00:00:05Z".to_owned(),
+        connected_at: "2026-11-24T00:00:00Z".to_owned(),
+    };
+    let response = WorkerSessionListResponse {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        items: vec![item],
+        next_cursor: Some("worker02".to_owned()),
+    };
+    response.validate().expect("worker list validates");
+    let encoded = serde_json::to_value(&response).expect("encode");
+    let decoded: WorkerSessionListResponse = serde_json::from_value(encoded).expect("decode");
+    decoded.validate().expect("decoded validates");
+    assert_eq!(decoded, response);
+
+    let mut bad_status = decoded.clone();
+    bad_status.items[0].status = "unknown".to_owned();
+    assert!(bad_status.validate().is_err());
+
+    let mut bad_cursor = decoded;
     bad_cursor.next_cursor = Some(String::new());
     assert!(bad_cursor.validate().is_err());
 }

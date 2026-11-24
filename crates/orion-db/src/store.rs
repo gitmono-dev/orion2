@@ -166,6 +166,30 @@ pub struct RegisterSession {
     pub actor: String,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct WorkerSessionListQuery {
+    pub status: Option<String>,
+    pub limit: Option<u32>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerSessionRecord {
+    pub session_id: String,
+    pub environment_id: String,
+    pub worker_id: String,
+    pub hostname: String,
+    pub status: String,
+    pub last_seen_at: DateTime<Utc>,
+    pub connected_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerSessionListResult {
+    pub items: Vec<WorkerSessionRecord>,
+    pub next_cursor: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct CompleteAttempt {
     pub environment_id: String,

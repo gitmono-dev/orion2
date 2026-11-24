@@ -35,5 +35,6 @@ pub use store::{
     ImageRecord, LeaseRecord, LogCursorRecord, OrionDb, RegisterImage, RegisterImageResult,
     RegisterSession, RetryTask, RetryTaskResult, SubmitTask, SubmitTaskResult,
     TargetStatusListQuery, TargetStatusListResult, TargetStatusRecord, TaskListQuery,
-    TaskListResult, TaskRecord, TaskSummaryRecord, UpsertTargetStatus,
+    TaskListResult, TaskRecord, TaskSummaryRecord, UpsertTargetStatus, WorkerSessionListQuery,
+    WorkerSessionListResult, WorkerSessionRecord,
 };

@@ -14,8 +14,8 @@ use crate::constants::{
 use crate::ids::IdGenerator;
 use crate::store::{
     ClaimResult, CompleteAttempt, ExpireLeasesQuery, ExpireLeasesResult, LeaseRecord, OrionDb,
-    RegisterSession, conflict, invalid_request, not_found, persist_error, stale_lease,
-    unique_violation_conflict,
+    RegisterSession, WorkerSessionListQuery, WorkerSessionListResult, WorkerSessionRecord,
+    conflict, invalid_request, not_found, persist_error, stale_lease, unique_violation_conflict,
 };
 use crate::tasks::{PgTxn, insert_audit, insert_lifecycle};
 
@@ -111,6 +111,77 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         )
         .await?;
         Ok(session_id)
+    }
+
+    pub async fn list_worker_sessions(
+        &self,
+        environment_id: &str,
+        query: WorkerSessionListQuery,
+    ) -> Result<WorkerSessionListResult> {
+        validate_id("environment_id", environment_id)?;
+        if let Some(status) = &query.status
+            && !matches!(status.as_str(), "connected" | "disconnected" | "revoked")
+        {
+            return Err(invalid_request("worker session status filter is illegal"));
+        }
+        let limit = query.limit.unwrap_or(50);
+        if !(1..=100).contains(&limit) {
+            return Err(invalid_request("worker status list limit must be 1..=100"));
+        }
+        if let Some(cursor) = &query.cursor {
+            validate_id("cursor", cursor)?;
+        }
+        let fetch_limit = i64::from(limit) + 1;
+        let rows = sqlx::query(
+            "SELECT session_id, environment_id, worker_id, hostname, status,
+                    last_seen_at, connected_at
+             FROM (
+                 SELECT DISTINCT ON (worker_id)
+                        session_id, environment_id, worker_id, hostname, status,
+                        last_seen_at, connected_at
+                 FROM worker_sessions
+                 WHERE environment_id = $1
+                 ORDER BY worker_id ASC,
+                          CASE WHEN status = 'connected' THEN 0 ELSE 1 END ASC,
+                          last_seen_at DESC,
+                          session_id DESC
+             ) latest_sessions
+             WHERE ($2::text IS NULL OR status = $2)
+               AND ($3::text IS NULL OR worker_id >= $3)
+             ORDER BY worker_id ASC
+             LIMIT $4",
+        )
+        .bind(environment_id)
+        .bind(query.status.as_deref())
+        .bind(query.cursor.as_deref())
+        .bind(fetch_limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(persist_error)?;
+
+        let has_more = rows.len() as u32 > limit;
+        let next_cursor = if has_more {
+            let next_worker_id: String = rows[limit as usize]
+                .try_get("worker_id")
+                .map_err(persist_error)?;
+            Some(next_worker_id)
+        } else {
+            None
+        };
+        let take = usize::min(rows.len(), limit as usize);
+        let mut items = Vec::with_capacity(take);
+        for row in rows.into_iter().take(take) {
+            items.push(WorkerSessionRecord {
+                session_id: row.try_get("session_id").map_err(persist_error)?,
+                environment_id: row.try_get("environment_id").map_err(persist_error)?,
+                worker_id: row.try_get("worker_id").map_err(persist_error)?,
+                hostname: row.try_get("hostname").map_err(persist_error)?,
+                status: row.try_get("status").map_err(persist_error)?,
+                last_seen_at: row.try_get("last_seen_at").map_err(persist_error)?,
+                connected_at: row.try_get("connected_at").map_err(persist_error)?,
+            });
+        }
+        Ok(WorkerSessionListResult { items, next_cursor })
     }
 
     pub async fn heartbeat(
