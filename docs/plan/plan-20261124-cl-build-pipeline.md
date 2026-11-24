@@ -1849,7 +1849,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 建立 `../megaui/apps/web/lib/adapter/orion-authz.ts` 單一事實源資源授權模組，為後續所有 CL Checks、Orion BFF 與 SSE 路由提供 `authorizeClRead`、`authorizeClWrite` 與 `authorizeTaskAccess`：先驗 `assertWorkspaceMember(db, actor.userId)`，再轉發呼叫者 cookie 呼叫 `mega2` `GET /api/v1/cl/{link}/ci-authz?action=read|write`（強制 Cedar `enforce` 決策，任一拒絕、`off`/`shadow` 或 store 不可用一律 fail-closed 拒發 `orion2` Service JWT）。
 
@@ -1863,17 +1863,17 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `authorizeClRead(actor, clLink, headers)` 與 `authorizeClWrite(actor, clLink, headers)` 皆先呼叫 `assertWorkspaceMember(db, actor.userId)`，再呼叫 `checkMega2ClCiAuthz(clLink, "read"|"write", { headers })`。
-- [ ] 當 `mega2` 回 `403 ci_authz_denied`、`403 ci_authz_policy_not_enforced`、`401`、`404` 或 `503 ci_authz_unavailable` 時一律拋出對應失敗錯誤，絕不放行或簽發 `orion2` JWT。
-- [ ] `authorizeTaskAccess(actor, { taskId | attemptId }, action, headers)` 先以伺服端綁定之 `ORION2_ENVIRONMENT_ID` 解析所屬任務（`taskId` 走 `GET /v1/tasks/{taskId}`，`attemptId` 走 `CLB-01` `GET /v1/tasks?attempt_id=` 跨**歷史與最新 attempt** 反查所屬任務），無 `cl_link`、不存在或跨環境一律 `403`，再依 `action` 執行 `authorizeClRead` 或 `authorizeClWrite`。
-- [ ] 單元測試覆蓋唯讀用戶（`read` 通過、`write` 拒 `403`）、非工作區成員（`403`）、無權限成員（`403`）、`mega2` `off`/`shadow`（`403`）、`mega2` 不可用（`503`）、無 `cl_link` 任務（`403`）、歷史 attempt 授權通過／未授權 CL `403` 與跨環境 `attempt_id` `403`。
-- [ ] `pnpm --dir ../megaui lint:deps` 與 `turbo run typecheck` 全綠。
+- [x] `authorizeClRead(actor, clLink, headers)` 與 `authorizeClWrite(actor, clLink, headers)` 皆先呼叫 `assertWorkspaceMember(db, actor.userId)`，再呼叫 `checkMega2ClCiAuthz(clLink, "read"|"write", { headers })`。
+- [x] 當 `mega2` 回 `403 ci_authz_denied`、`403 ci_authz_policy_not_enforced`、`401`、`404` 或 `503 ci_authz_unavailable` 時一律拋出對應失敗錯誤，絕不放行或簽發 `orion2` JWT。
+- [x] `authorizeTaskAccess(actor, { taskId | attemptId }, action, headers)` 先以伺服端綁定之 `ORION2_ENVIRONMENT_ID` 解析所屬任務（`taskId` 走 `GET /v1/tasks/{taskId}`，`attemptId` 走 `CLB-01` `GET /v1/tasks?attempt_id=` 跨**歷史與最新 attempt** 反查所屬任務），無 `cl_link`、不存在或跨環境一律 `403`，再依 `action` 執行 `authorizeClRead` 或 `authorizeClWrite`。
+- [x] 單元測試覆蓋唯讀用戶（`read` 通過、`write` 拒 `403`）、非工作區成員（`403`）、無權限成員（`403`）、`mega2` `off`/`shadow`（`403`）、`mega2` 不可用（`503`）、無 `cl_link` 任務（`403`）、歷史 attempt 授權通過／未授權 CL `403` 與跨環境 `attempt_id` `403`。
+- [x] `pnpm --dir ../megaui lint:deps` 與 `turbo run typecheck` 全綠。
 
 **Verification:**
 
-- [ ] `out="$(pnpm --dir ../megaui test apps/web/lib/adapter/orion-authz.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
-- [ ] `pnpm --dir ../megaui lint:deps`
-- [ ] `pnpm --dir ../megaui turbo run typecheck`
+- [x] `out="$(pnpm --dir ../megaui test apps/web/lib/adapter/orion-authz.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
+- [x] `pnpm --dir ../megaui lint:deps`
+- [x] `pnpm --dir ../megaui turbo run typecheck`
 
 **Full-suite trigger:** `none`
 
@@ -2976,6 +2976,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 22:15:00 UTC | `CLB-20` | `../megaui` `csrf.test.ts` 5/5、`[...segments]/route.test.ts` 2/2、`env-sample.test.ts` 2/2、`apps/web/tests/unit` 25/25 檔、`pnpm lint:deps`（1048 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R4 `PASS` | `complete` | `apps/web/lib/adapter/csrf.ts` 規範來源白名單守衛（僅讀 `APP_BASE_URL`/`BETTER_AUTH_URL`/`BETTER_AUTH_TRUSTED_ORIGINS`、對齊 Better Auth 同協議同埠 `localhost <-> 127.0.0.1` 別名、絕不信 `Host`/`X-Forwarded-Host`/`request.url`）、全 `/api/mega/` `POST`/`PUT`/`DELETE` 前置 `403 CSRF_ORIGIN_REJECTED` 防護，並同步補齊 5 個 Playwright E2E、7 個契約測試與 `playwright.config.ts`/`env.example` 合法 `Origin`（`../megaui` `8f0d4ec`）；無新建證據目錄 |
 | 2026-11-24 22:25:00 UTC | `CLB-21` | `../megaui` `cl-backend.contract.test.ts` 5/5、`pnpm lint:deps`（1050 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R4 `PASS` | `complete` | `@megaui/engine/services/mega2/cl-backend.ts` 嚴格 `.strict()` Zod wire schemas（精確對齊 `mega2` `CheckType`/`ConvType`/`MergeStatus`）、全部 10 個 CL 操作（僅轉發 `cookie`、`per_page <= 50`、`Mega2ClRequestOptions` 精簡表面、fail-closed 映射 `Mega*Error`）、`checkMega2ClCiAuthz` 嚴格錯誤碼分類與 `./services/mega2` 子路徑匯出（`../megaui` `7261428`）；無新建證據目錄 |
 | 2026-11-24 22:59:41 UTC | `CLB-22` | `../megaui` `schema.test.ts` 2/2、`migrate.test.ts` 11/11、`cl-projection.test.ts` 6/6、`cls.test.ts` 10/10（獨立 `postgres:16` 容器＋`db:migrate`）、`drizzle-kit generate` 零差異驗證、`pnpm lint:deps`（1052 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R11 `PASS` | `complete` | 獨立不可變 `mega_cl_links` 身分映射表（`0022_mega_cl_links.sql` + `0022_snapshot.json`，零 user FK、零寫入 `mega_cls`、與本地 `createCL` 共用 `CL_NUMBER_LOCK_NS` 跨雙表取最大編號）、無寫回即時投影（`open`/`closed` 列表＋有界並發 `MERGE_BOX_CONCURRENCY = 8`＋403/404 排除＋`files-changed` 頁數語義完整分頁＋精確 hunk `++`/`--` 計數＋保留 `mega2Action`/`oldPath`＋無證據不偽造 `passing`）、全路由強制登入與 `ViewRepo` 授權、CSRF 防護與嚴謹留言歸屬（`../megaui` `7f24560`）；無新建證據目錄 |
+| 2026-11-24 23:16:04 UTC | `CLB-23` | `../megaui` `orion-authz.test.ts` 6/6、`pnpm lint:deps`（1054 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R6 `PASS` | `complete` | 共用強制 Cedar 資源授權守衛 `apps/web/lib/adapter/orion-authz.ts`（`authorizeClRead`/`authorizeClWrite`/`authorizeTaskAccess`）與 `@megaui/engine` 匯出 `assertWorkspaceMember`；以 `@/lib/mega2-session` 單一事實源（`feishuMega2Principal`/`deriveMega2Actor`）區分大小寫綁定 `mega2` principal、查表驗證全工作區主體唯一性（含 `legacy<->legacy`、`blank-name email`、`legacy<->Feishu` 四向衝突 fail-closed `403 ci_authz_principal_conflict`）、拒停權帳號與缺 cookie 請求、跨歷史 attempt 反查與 `fetched.task_id === rawId` 核驗（`../megaui` `fc7440f`）；無新建證據目錄 |
 
 ## 完成判據
 
