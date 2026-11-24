@@ -7,6 +7,7 @@ use serde_json::json;
 use sqlx::Row;
 
 use crate::Clock;
+use crate::ci_outbox::{EnqueueCiCallback, enqueue_ci_callback_in_txn};
 use crate::constants::{
     EXPIRE_LEASES_LIMIT_DEFAULT, EXPIRE_LEASES_LIMIT_MAX, EXPIRE_LEASES_LIMIT_MIN, LEASE_TTL_SECS,
     MAX_ACTIVE_LEASES_PER_WORKER,
@@ -26,9 +27,17 @@ struct CandidateLease {
     environment_id: String,
 }
 
+struct LockedTask {
+    status: String,
+    cl_link: Option<String>,
+    commit_sha: Option<String>,
+    cl_head_revision: Option<i64>,
+}
+
 struct LockedAttempt {
     lease_id: Option<String>,
     status: String,
+    ci_generation: i64,
 }
 
 struct LockedLease {
@@ -388,10 +397,10 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
                 {
                     continue;
                 }
-                let Some(task_status) = locked_tasks.get(&candidate.task_id) else {
+                let Some(task) = locked_tasks.get(&candidate.task_id) else {
                     continue;
                 };
-                if task_status == "cancelled" {
+                if task.status == "cancelled" {
                     continue;
                 }
                 sqlx::query(
@@ -665,7 +674,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         let task_id: String = lookup.try_get("task_id").map_err(persist_error)?;
 
         let task = sqlx::query(
-            "SELECT status FROM tasks
+            "SELECT status, cl_link, commit_sha, cl_head_revision FROM tasks
              WHERE task_id = $1 AND environment_id = $2
              FOR UPDATE",
         )
@@ -678,12 +687,16 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             return Err(stale_lease("task was not found for this environment"));
         };
         let task_status: String = task.try_get("status").map_err(persist_error)?;
+        let cl_link: Option<String> = task.try_get("cl_link").map_err(persist_error)?;
+        let commit_sha: Option<String> = task.try_get("commit_sha").map_err(persist_error)?;
+        let cl_head_revision: Option<i64> =
+            task.try_get("cl_head_revision").map_err(persist_error)?;
         if task_status == "cancelled" {
             return Err(stale_lease("task has been cancelled"));
         }
 
         let attempt = sqlx::query(
-            "SELECT lease_id, status FROM build_attempts
+            "SELECT lease_id, status, ci_generation FROM build_attempts
              WHERE attempt_id = $1 AND environment_id = $2
              FOR UPDATE",
         )
@@ -697,6 +710,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         };
         let current_lease: Option<String> = attempt.try_get("lease_id").map_err(persist_error)?;
         let attempt_status: String = attempt.try_get("status").map_err(persist_error)?;
+        let ci_generation: i64 = attempt.try_get("ci_generation").map_err(persist_error)?;
 
         let lease = sqlx::query(
             "SELECT status, worker_id, attempt_id FROM dispatch_leases
@@ -751,6 +765,26 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             .execute(&mut **txn)
             .await
             .map_err(persist_error)?;
+            if let (Some(cl_link), Some(commit_sha), Some(head_revision)) =
+                (cl_link.as_deref(), commit_sha.as_deref(), cl_head_revision)
+            {
+                enqueue_ci_callback_in_txn(
+                    txn,
+                    EnqueueCiCallback {
+                        environment_id,
+                        task_id: &task_id,
+                        attempt_id: &attempt_id,
+                        cl_link,
+                        commit_sha,
+                        head_revision,
+                        ci_generation,
+                        status: "running",
+                        summary: "Build running",
+                        now,
+                    },
+                )
+                .await?;
+            }
             return Ok(());
         }
         sqlx::query(
@@ -836,7 +870,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         let task_id: String = lookup.try_get("task_id").map_err(persist_error)?;
 
         let task = sqlx::query(
-            "SELECT status FROM tasks
+            "SELECT status, cl_link, commit_sha, cl_head_revision FROM tasks
              WHERE task_id = $1 AND environment_id = $2
              FOR UPDATE",
         )
@@ -849,12 +883,16 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             return Err(stale_lease("task was not found for this environment"));
         };
         let task_status: String = task.try_get("status").map_err(persist_error)?;
+        let cl_link: Option<String> = task.try_get("cl_link").map_err(persist_error)?;
+        let commit_sha: Option<String> = task.try_get("commit_sha").map_err(persist_error)?;
+        let cl_head_revision: Option<i64> =
+            task.try_get("cl_head_revision").map_err(persist_error)?;
         if !matches!(task_status.as_str(), "accepted" | "running") {
             return Err(stale_lease("task is already in a terminal state"));
         }
 
         let attempt = sqlx::query(
-            "SELECT lease_id, status, worker_id FROM build_attempts
+            "SELECT lease_id, status, worker_id, ci_generation FROM build_attempts
              WHERE attempt_id = $1 AND environment_id = $2
              FOR UPDATE",
         )
@@ -869,6 +907,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         let current_lease: Option<String> = attempt.try_get("lease_id").map_err(persist_error)?;
         let attempt_status: String = attempt.try_get("status").map_err(persist_error)?;
         let attempt_worker: Option<String> = attempt.try_get("worker_id").map_err(persist_error)?;
+        let ci_generation: i64 = attempt.try_get("ci_generation").map_err(persist_error)?;
         if !(attempt_status == "leased" || attempt_status == "running")
             || current_lease.as_deref() != Some(req.lease_id.as_str())
             || attempt_worker.as_deref() != Some(req.worker_id.as_str())
@@ -957,6 +996,33 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             req.now,
         )
         .await?;
+        if let (Some(cl_link), Some(commit_sha), Some(head_revision)) =
+            (cl_link.as_deref(), commit_sha.as_deref(), cl_head_revision)
+        {
+            let ci_status = if req.success { "passed" } else { "failed" };
+            let summary = match (req.success, req.exit_code) {
+                (true, Some(code)) => format!("Build passed (exit_code={code})"),
+                (true, None) => "Build passed".to_owned(),
+                (false, Some(code)) => format!("Build failed (exit_code={code})"),
+                (false, None) => "Build failed".to_owned(),
+            };
+            enqueue_ci_callback_in_txn(
+                txn,
+                EnqueueCiCallback {
+                    environment_id: &req.environment_id,
+                    task_id: &task_id,
+                    attempt_id: &attempt_id,
+                    cl_link,
+                    commit_sha,
+                    head_revision,
+                    ci_generation,
+                    status: ci_status,
+                    summary: &summary,
+                    now: req.now,
+                },
+            )
+            .await?;
+        }
         Ok(())
     }
 
@@ -1027,10 +1093,10 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             if !(lease.status == "claimed" || lease.status == "acked") || lease.expires_at > now {
                 continue;
             }
-            let Some(task_status) = locked_tasks.get(&candidate.task_id) else {
+            let Some(task) = locked_tasks.get(&candidate.task_id) else {
                 continue;
             };
-            if task_status == "cancelled" {
+            if task.status == "cancelled" {
                 continue;
             }
 
@@ -1083,6 +1149,30 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
                 .execute(&mut **txn)
                 .await
                 .map_err(persist_error)?;
+                if finalized
+                    && let (Some(cl_link), Some(commit_sha), Some(head_revision)) = (
+                        task.cl_link.as_deref(),
+                        task.commit_sha.as_deref(),
+                        task.cl_head_revision,
+                    )
+                {
+                    enqueue_ci_callback_in_txn(
+                        txn,
+                        EnqueueCiCallback {
+                            environment_id: &candidate.environment_id,
+                            task_id: &candidate.task_id,
+                            attempt_id: &candidate.attempt_id,
+                            cl_link,
+                            commit_sha,
+                            head_revision,
+                            ci_generation: attempt.ci_generation,
+                            status: "failed",
+                            summary: "Worker lease expired before completion",
+                            now,
+                        },
+                    )
+                    .await?;
+                }
             }
             insert_lifecycle(
                 txn,
@@ -1296,7 +1386,7 @@ async fn lock_candidates_in_order(
     txn: &mut PgTxn<'_>,
     candidates: &[CandidateLease],
 ) -> Result<(
-    HashMap<String, String>,
+    HashMap<String, LockedTask>,
     HashMap<String, LockedAttempt>,
     HashMap<String, LockedLease>,
 )> {
@@ -1312,7 +1402,7 @@ async fn lock_candidates_in_order(
     let mut locked_tasks = HashMap::with_capacity(task_keys.len());
     for (task_id, environment_id) in task_keys {
         let row = sqlx::query(
-            "SELECT status FROM tasks
+            "SELECT status, cl_link, commit_sha, cl_head_revision FROM tasks
              WHERE task_id = $1 AND environment_id = $2
              FOR UPDATE",
         )
@@ -1322,15 +1412,22 @@ async fn lock_candidates_in_order(
         .await
         .map_err(persist_error)?;
         if let Some(row) = row {
-            let status: String = row.try_get("status").map_err(persist_error)?;
-            locked_tasks.insert(task_id.to_owned(), status);
+            locked_tasks.insert(
+                task_id.to_owned(),
+                LockedTask {
+                    status: row.try_get("status").map_err(persist_error)?,
+                    cl_link: row.try_get("cl_link").map_err(persist_error)?,
+                    commit_sha: row.try_get("commit_sha").map_err(persist_error)?,
+                    cl_head_revision: row.try_get("cl_head_revision").map_err(persist_error)?,
+                },
+            );
         }
     }
 
     let mut locked_attempts = HashMap::with_capacity(attempt_keys.len());
     for (attempt_id, environment_id) in attempt_keys {
         let row = sqlx::query(
-            "SELECT lease_id, status FROM build_attempts
+            "SELECT lease_id, status, ci_generation FROM build_attempts
              WHERE attempt_id = $1 AND environment_id = $2
              FOR UPDATE",
         )
@@ -1345,6 +1442,7 @@ async fn lock_candidates_in_order(
                 LockedAttempt {
                     lease_id: row.try_get("lease_id").map_err(persist_error)?,
                     status: row.try_get("status").map_err(persist_error)?,
+                    ci_generation: row.try_get("ci_generation").map_err(persist_error)?,
                 },
             );
         }

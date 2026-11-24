@@ -561,7 +561,7 @@ done
 
 **Task type:** `migration`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 為 `orion2` 獨立 PostgreSQL（嚴格遵守 `GC-13`）新增 forward-only 遷移 `0004_cl_ci_bridge.sql`，升級 `tasks`（`idempotency_namespace`、`cl_head_revision`）與 `build_attempts`（`idempotency_key`、`ci_generation`），建立 `cl_head_watermarks`、`webhook_replay_events` 與具 `lease_owner`/`lease_epoch`/`lease_expires_at` 隔離之 `ci_callback_outbox`，並實作所有事務儲存方法（嚴守全域行鎖偏序 `environments < cl_head_watermarks < worker_sessions < tasks < build_attempts < dispatch_leases < build_log_cursors`）。
 
@@ -575,18 +575,18 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `0004_cl_ci_bridge.sql` 升級 `tasks`（`idempotency_namespace TEXT NOT NULL DEFAULT 'create_task'`、`cl_head_revision BIGINT`、唯一約束 `(environment_id, idempotency_namespace, idempotency_key)`）並新增 `build_attempts.idempotency_key`（partial unique index）與 `build_attempts.ci_generation`（序列 `build_attempts_ci_gen_seq`）。
-- [ ] 建立 `cl_head_watermarks(environment_id, cl_link, accepted_head_revision, head_commit_sha, updated_at)` 與 `webhook_replay_events(environment_id, event_id, event_type, body_sha256, task_id, attempt_id, expires_at)`。
-- [ ] 建立 `ci_callback_outbox`（`UNIQUE (attempt_id, status)`、含 `head_revision`、`nonce`、`lease_owner`、`lease_epoch BIGINT NOT NULL DEFAULT 0`、`lease_expires_at`、`state IN ('pending','delivered','dead_letter')`、`attempt_count`、`next_retry_at`）。
-- [ ] 實作 `submit_cl_task_with_watermark_in_txn`：依全域行鎖偏序鎖定 `cl_head_watermarks FOR UPDATE`，水位不存在時初始化、低於水位回 `StaleHeadRevision`、等於水位且 commit 不符回 `Conflict`、高於水位推進並原子取消舊 revision 活躍任務。
-- [ ] 實作 `accept_cl_webhook_in_txn`：先驗 `webhook_replay_events`（同 `event_id` 異 `(event_type, body_sha256)` 回 `Conflict`），並以永久存於 `tasks` 之 `(environment_id, 'mega2-webhook', 'mega2-cl:{link}:rev:{rev}')` 唯一冪等鍵確保重放表清理後之同 revision ack-loss redrive 零重複建任務。
-- [ ] 實作 `claim_due_ci_callbacks(limit <= 16, lease_secs)`（原子遞增 `lease_epoch = lease_epoch + 1`）、`lease_epoch` 隔離之 `mark_ci_callback_delivered`/`reschedule_ci_callback`/`mark_ci_callback_dead_letter`（失配回 0 列零覆寫）及有界 `redrive_dead_letter_ci_callbacks(limit <= 100, max_age)`。
-- [ ] 空庫遷移、`0003 -> 0004` 升級、重放衝突、亂序水位拒收、過期 `lease_epoch` 隔離與 redrive 均納入 `run-integration.sh` 通過。
+- [x] `0004_cl_ci_bridge.sql` 升級 `tasks`（`idempotency_namespace TEXT NOT NULL DEFAULT 'create_task'`、`cl_head_revision BIGINT`、唯一約束 `(environment_id, idempotency_namespace, idempotency_key)`）並新增 `build_attempts.idempotency_key`（partial unique index）與 `build_attempts.ci_generation`（序列 `build_attempts_ci_gen_seq`）。
+- [x] 建立 `cl_head_watermarks(environment_id, cl_link, accepted_head_revision, head_commit_sha, updated_at)` 與 `webhook_replay_events(environment_id, event_id, event_type, body_sha256, task_id, attempt_id, expires_at)`。
+- [x] 建立 `ci_callback_outbox`（`UNIQUE (attempt_id, status)`、含 `head_revision`、`nonce`、`lease_owner`、`lease_epoch BIGINT NOT NULL DEFAULT 0`、`lease_expires_at`、`state IN ('pending','delivered','dead_letter')`、`attempt_count`、`next_retry_at`）。
+- [x] 實作 `submit_cl_task_with_watermark_in_txn`：依全域行鎖偏序鎖定 `cl_head_watermarks FOR UPDATE`，水位不存在時初始化、低於水位回 `StaleHeadRevision`、等於水位且 commit 不符回 `Conflict`、高於水位推進並原子取消舊 revision 活躍任務。
+- [x] 實作 `accept_cl_webhook_in_txn`：先驗 `webhook_replay_events`（同 `event_id` 異 `(event_type, body_sha256)` 回 `Conflict`），並以永久存於 `tasks` 之 `(environment_id, 'mega2-webhook', 'mega2-cl:{link}:rev:{rev}')` 唯一冪等鍵確保重放表清理後之同 revision ack-loss redrive 零重複建任務。
+- [x] 實作 `claim_due_ci_callbacks(limit <= 16, lease_secs)`（原子遞增 `lease_epoch = lease_epoch + 1`）、`lease_epoch` 隔離之 `mark_ci_callback_delivered`/`reschedule_ci_callback`/`mark_ci_callback_dead_letter`（失配回 0 列零覆寫）及有界 `redrive_dead_letter_ci_callbacks(limit <= 100, max_age)`。
+- [x] 空庫遷移、`0003 -> 0004` 升級、重放衝突、亂序水位拒收、過期 `lease_epoch` 隔離與 redrive 均納入 `run-integration.sh` 通過。
 
 **Verification:**
 
-- [ ] `RUN_ID="clb03-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
+- [x] `RUN_ID="clb03-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
 
 **Full-suite trigger:** `T-1: 修改 crates/orion-db/migrations/**`
 
@@ -2955,6 +2955,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 |---|---|---|---|---|
 | 2026-11-24 12:21:08 UTC | `CLB-01` | `wire_fixtures` 7/7、`schema_snapshot` 7/7、`cargo fmt/clippy/test/build`、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、`run-integration.sh` (`clb01-r2-120357`, `isolation-test passed`)、`with-run.sh task_list` (`clb01-dup-121957`)、Codex Review R2 `PASS` | `complete` | `GET /v1/tasks` 含歷史 `attempt_id` `EXISTS` 反查與重複 query param fail-closed 400；無新建證據目錄 |
 | 2026-11-24 12:46:21 UTC | `CLB-02` | `wire_fixtures` 8/8、`schema_snapshot` 7/7、`cargo fmt/clippy/test/build`、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、`workers_status` 實時 WS 集成測試、`run-integration.sh` (`clb02-123025`, `isolation-test passed`)、Codex Review `PASS` | `complete` | `GET /v1/workers/status`、`deploy/nginx.conf` 白名單同步與重複／未知查詢鍵 fail-closed 400；無新建證據目錄 |
+| 2026-11-24 13:55:19 UTC | `CLB-03` | `cargo fmt/clippy/test/build`、`validate-workflow.py`、`run-integration.sh` (`clb03-132831`, `migrate` 7/7, `forward_upgrade` 3/3, `cl_ci_outbox` 3/3, `production_bootstrap` 42/42, `isolation-test passed`)、R1/R2 修復後 `with-run.sh` 8 套件 (`clb03-r3-135319`, `migrate`/`forward_upgrade`/`tasks`/`leases`/`cancel_and_lock_order`/`cl_ci_outbox`/`http`/`task_list` 全綠)、Codex Review R3 `PASS` | `complete` | `0004_cl_ci_bridge.sql`、全域表序批次鎖定水位線取消、升級相容未帶 revision CL 任務 fail-closed 重試拒收與首次水位取消、`lease_epoch` 隔離 Outbox 與 `[3600, 604800]` 有界 Redrive；無新建證據目錄 |
 
 ## 完成判據
 

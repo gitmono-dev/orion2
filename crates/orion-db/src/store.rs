@@ -335,6 +335,100 @@ pub struct FinalizeLogCursor {
     pub now: DateTime<Utc>,
 }
 
+/// Idempotency namespace for caller-submitted `POST /v1/tasks` requests.
+pub const IDEMPOTENCY_NS_CREATE_TASK: &str = "create_task";
+
+/// Idempotency namespace for `mega2` webhook-created CL build tasks.
+pub const IDEMPOTENCY_NS_MEGA2_WEBHOOK: &str = "mega2-webhook";
+
+/// Machine-readable error code for stale CL head revision rejection.
+pub const STALE_HEAD_REVISION_CODE: &str = "stale_head_revision";
+
+/// Caller-provided CL task submit input with monotonic `head_revision` watermark serialization.
+#[derive(Debug, Clone)]
+pub struct SubmitClTask {
+    pub environment_id: String,
+    pub idempotency_key: String,
+    pub targets: Vec<String>,
+    pub source: TaskSourceRef,
+    pub head_revision: i64,
+    pub request_id: String,
+    pub actor: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmitClTaskResult {
+    pub task_id: String,
+    pub attempt_id: String,
+    pub status: String,
+    pub head_revision: i64,
+    pub ci_generation: i64,
+    pub deduplicated: bool,
+    pub cancelled_leases: Vec<CancelledLeaseInfo>,
+}
+
+/// Verified `mega2` CL webhook input for transactional replay + watermark + task creation.
+#[derive(Debug, Clone)]
+pub struct AcceptClWebhook {
+    pub environment_id: String,
+    pub event_id: String,
+    pub event_type: String,
+    pub body_sha256: String,
+    pub replay_retention_secs: i64,
+    pub targets: Vec<String>,
+    pub source: TaskSourceRef,
+    pub head_revision: i64,
+    pub request_id: String,
+    pub actor: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptClWebhookOutcome {
+    Created,
+    Deduplicated,
+    IgnoredStaleRevision,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptClWebhookResult {
+    pub outcome: AcceptClWebhookOutcome,
+    pub task_id: Option<String>,
+    pub attempt_id: Option<String>,
+    pub head_revision: i64,
+    pub accepted_head_revision: i64,
+    pub cancelled_leases: Vec<CancelledLeaseInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiCallbackOutboxRecord {
+    pub id: i64,
+    pub environment_id: String,
+    pub task_id: String,
+    pub attempt_id: String,
+    pub cl_link: String,
+    pub commit_sha: String,
+    pub head_revision: i64,
+    pub ci_generation: i64,
+    pub status: String,
+    pub summary: String,
+    pub nonce: String,
+    pub state: String,
+    pub lease_owner: Option<String>,
+    pub lease_epoch: i64,
+    pub lease_expires_at: Option<DateTime<Utc>>,
+    pub attempt_count: i32,
+    pub next_retry_at: DateTime<Utc>,
+    pub last_error: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RedriveCiCallbacksResult {
+    pub redriven_count: u64,
+    pub skipped_expired_count: u64,
+}
+
 pub(crate) fn persist_error(_err: sqlx::Error) -> orion_contracts::ErrorEnvelope {
     orion_contracts::ErrorEnvelope::new(
         orion_contracts::ErrorEnvelope::INVALID_REQUEST,
@@ -356,6 +450,10 @@ pub(crate) fn unique_violation_conflict(
 
 pub(crate) fn conflict(message: impl Into<String>) -> orion_contracts::ErrorEnvelope {
     orion_contracts::ErrorEnvelope::new(orion_contracts::ErrorEnvelope::CONFLICT, message)
+}
+
+pub(crate) fn stale_head_revision(message: impl Into<String>) -> orion_contracts::ErrorEnvelope {
+    orion_contracts::ErrorEnvelope::new(STALE_HEAD_REVISION_CODE, message)
 }
 
 pub(crate) fn not_found(message: impl Into<String>) -> orion_contracts::ErrorEnvelope {

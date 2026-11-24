@@ -5,6 +5,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod ci_outbox;
 pub mod clock;
 pub mod connect;
 pub mod constants;
@@ -17,6 +18,11 @@ pub mod store;
 pub mod target_status;
 pub mod tasks;
 
+pub use ci_outbox::{
+    CI_OUTBOX_CLAIM_LIMIT_MAX, CI_OUTBOX_LIST_LIMIT_DEFAULT, CI_OUTBOX_LIST_LIMIT_MAX,
+    CI_OUTBOX_MAX_REDRIVE_AGE_SECS_MAX, CI_OUTBOX_MAX_REDRIVE_AGE_SECS_MIN,
+    CI_OUTBOX_REDRIVE_LIMIT_MAX,
+};
 pub use clock::{Clock, FrozenClock, SystemClock};
 pub use connect::{
     AdvisoryLock, AdvisoryLockError, acquire_advisory_lock, advisory_lock_key, connect,
@@ -30,11 +36,14 @@ pub use constants::{
 pub use ids::{IdGenerator, RandomIdGenerator, SeqIdGenerator};
 pub use migrate::migrate;
 pub use store::{
-    AttemptRecord, CancelTask, CancelTaskResult, CancelledLeaseInfo, ClaimResult, CompleteAttempt,
-    ExpireLeasesQuery, ExpireLeasesResult, FinalizeLogCursor, ImageListQuery, ImageListResult,
-    ImageRecord, LeaseRecord, LogCursorRecord, OrionDb, RegisterImage, RegisterImageResult,
-    RegisterSession, RetryTask, RetryTaskResult, SubmitTask, SubmitTaskResult,
-    TargetStatusListQuery, TargetStatusListResult, TargetStatusRecord, TaskListQuery,
-    TaskListResult, TaskRecord, TaskSummaryRecord, UpsertTargetStatus, WorkerSessionListQuery,
-    WorkerSessionListResult, WorkerSessionRecord,
+    AcceptClWebhook, AcceptClWebhookOutcome, AcceptClWebhookResult, AttemptRecord, CancelTask,
+    CancelTaskResult, CancelledLeaseInfo, CiCallbackOutboxRecord, ClaimResult, CompleteAttempt,
+    ExpireLeasesQuery, ExpireLeasesResult, FinalizeLogCursor, IDEMPOTENCY_NS_CREATE_TASK,
+    IDEMPOTENCY_NS_MEGA2_WEBHOOK, ImageListQuery, ImageListResult, ImageRecord, LeaseRecord,
+    LogCursorRecord, OrionDb, RedriveCiCallbacksResult, RegisterImage, RegisterImageResult,
+    RegisterSession, RetryTask, RetryTaskResult, STALE_HEAD_REVISION_CODE, SubmitClTask,
+    SubmitClTaskResult, SubmitTask, SubmitTaskResult, TargetStatusListQuery,
+    TargetStatusListResult, TargetStatusRecord, TaskListQuery, TaskListResult, TaskRecord,
+    TaskSummaryRecord, UpsertTargetStatus, WorkerSessionListQuery, WorkerSessionListResult,
+    WorkerSessionRecord,
 };

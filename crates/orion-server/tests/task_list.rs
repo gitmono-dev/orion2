@@ -6,8 +6,8 @@ use orion_contracts::{
     ErrorEnvelope, JwtClaims, SERVER_HTTP_JWT_POLICY, TaskListResponse, TaskSourceRef,
 };
 use orion_db::{
-    Clock, CompleteAttempt, OrionDb, RandomIdGenerator, RegisterSession, RetryTask, SubmitTask,
-    SystemClock,
+    Clock, CompleteAttempt, OrionDb, RandomIdGenerator, RegisterSession, RetryTask, SubmitClTask,
+    SubmitTask, SystemClock,
 };
 use orion_server::AppState;
 use orion_test_support::{InfraSession, encode_test_jwt};
@@ -112,16 +112,17 @@ async fn list_tasks_filters_paginates_resolves_historical_attempt_and_isolates_e
 
     // Task 1 in env_a: CL task that will fail attempt 1 and retry with attempt 2.
     let t1 = db
-        .submit_task(SubmitTask {
+        .submit_cl_task_with_watermark(SubmitClTask {
             environment_id: env_a.clone(),
             idempotency_key: unique("idem-t1"),
             targets: vec!["//app:one".to_owned()],
-            source: Some(TaskSourceRef {
+            source: TaskSourceRef {
                 repo_path: "/project/alpha".to_owned(),
                 commit_sha: sha_a1.clone(),
                 cl_link: Some("cl-alpha-1".to_owned()),
                 ref_name: Some("refs/cl/cl-alpha-1".to_owned()),
-            }),
+            },
+            head_revision: 1,
             request_id: unique("req-t1"),
             actor: "service01".to_owned(),
         })

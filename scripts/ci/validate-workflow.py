@@ -29,6 +29,7 @@ ORION_DB_TARGETS = (
     "log_cursor",
     "crash_windows",
     "forward_upgrade",
+    "cl_ci_outbox",
     "log_lease",
 )
 

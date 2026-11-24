@@ -15,6 +15,8 @@ expected="$(printf '%s\n' \
   audit_events \
   build_attempts \
   build_log_cursors \
+  ci_callback_outbox \
+  cl_head_watermarks \
   dispatch_leases \
   environments \
   lifecycle_events \
@@ -22,6 +24,7 @@ expected="$(printf '%s\n' \
   targets \
   tasks \
   vm_images \
+  webhook_replay_events \
   worker_sessions | LC_ALL=C sort)"
 
 actual="$(psql_at "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;")"
@@ -60,8 +63,8 @@ if [[ "${object_key_check}" != *"substr(digest, 8)"* ]]; then
 fi
 
 migrations="$(psql_at "SELECT version FROM _sqlx_migrations ORDER BY version;")"
-if [[ "${migrations}" != $'1\n2\n3' ]]; then
-  echo "expected sqlx migration versions 1, 2, and 3, got: ${migrations}" >&2
+if [[ "${migrations}" != $'1\n2\n3\n4' ]]; then
+  echo "expected sqlx migration versions 1, 2, 3, and 4, got: ${migrations}" >&2
   exit 1
 fi
 
@@ -89,4 +92,4 @@ if [[ "${source_idx}" != "2" ]]; then
   exit 1
 fi
 
-echo "schema v1+v2+v3 confirmed: ${ORION_TEST_PG_DB}"
+echo "schema v1+v2+v3+v4 confirmed: ${ORION_TEST_PG_DB}"

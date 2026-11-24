@@ -1,16 +1,21 @@
-use chrono::{DateTime, SecondsFormat, Utc};
+use std::collections::{BTreeMap, HashMap};
+
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use orion_contracts::ids::{validate_commit_sha, validate_id, validate_repo_path, validate_target};
 use orion_contracts::{Result, TaskSourceRef};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Row, Transaction};
 
 use crate::Clock;
+use crate::ci_outbox::{EnqueueCiCallback, enqueue_ci_callback_in_txn};
 use crate::constants::{MAX_PENDING_ATTEMPTS_PER_ENVIRONMENT, MAX_TARGETS_PER_TASK};
 use crate::ids::IdGenerator;
 use crate::store::{
-    AttemptRecord, CancelTask, CancelTaskResult, CancelledLeaseInfo, OrionDb, RetryTask,
-    RetryTaskResult, SubmitTask, SubmitTaskResult, TaskListQuery, TaskListResult, TaskRecord,
-    TaskSummaryRecord, conflict, invalid_request, not_found, persist_error, unavailable,
+    AcceptClWebhook, AcceptClWebhookOutcome, AcceptClWebhookResult, AttemptRecord, CancelTask,
+    CancelTaskResult, CancelledLeaseInfo, IDEMPOTENCY_NS_CREATE_TASK, IDEMPOTENCY_NS_MEGA2_WEBHOOK,
+    OrionDb, RetryTask, RetryTaskResult, SubmitClTask, SubmitClTaskResult, SubmitTask,
+    SubmitTaskResult, TaskListQuery, TaskListResult, TaskRecord, TaskSummaryRecord, conflict,
+    invalid_request, not_found, persist_error, stale_head_revision, unavailable,
 };
 
 pub type PgTxn<'a> = Transaction<'a, Postgres>;
@@ -84,10 +89,13 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             "SELECT task_id, request_targets::text AS request_targets,
                     repo_path, commit_sha, cl_link, ref_name
              FROM tasks
-             WHERE environment_id = $1 AND idempotency_key = $2
+             WHERE environment_id = $1
+               AND idempotency_namespace = $2
+               AND idempotency_key = $3
              FOR UPDATE",
         )
         .bind(&req.environment_id)
+        .bind(IDEMPOTENCY_NS_CREATE_TASK)
         .bind(&req.idempotency_key)
         .fetch_optional(&mut **txn)
         .await
@@ -223,6 +231,934 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         })
     }
 
+    /// Submits a CL build task with monotonic `head_revision` watermark serialization.
+    /// Global row-lock order: `environments < cl_head_watermarks < tasks < build_attempts < dispatch_leases < ci_callback_outbox`.
+    pub async fn submit_cl_task_with_watermark(
+        &self,
+        req: SubmitClTask,
+    ) -> Result<SubmitClTaskResult> {
+        let mut txn = self.pool.begin().await.map_err(persist_error)?;
+        let result = self
+            .submit_cl_task_with_watermark_in_txn(&mut txn, req)
+            .await?;
+        txn.commit().await.map_err(persist_error)?;
+        Ok(result)
+    }
+
+    pub async fn submit_cl_task_with_watermark_in_txn(
+        &self,
+        txn: &mut PgTxn<'_>,
+        req: SubmitClTask,
+    ) -> Result<SubmitClTaskResult> {
+        validate_id("environment_id", &req.environment_id)?;
+        validate_id("idempotency_key", &req.idempotency_key)?;
+        validate_id("request_id", &req.request_id)?;
+        validate_id("actor", &req.actor)?;
+        req.source.validate()?;
+        let cl_link = req
+            .source
+            .cl_link
+            .as_deref()
+            .ok_or_else(|| invalid_request("CL task submission requires source.cl_link"))?;
+        if req.head_revision < 1 {
+            return Err(invalid_request("head_revision must be >= 1"));
+        }
+        let (canonical, canonical_json) =
+            validate_and_encode_targets_in_txn(txn, &req.targets).await?;
+
+        // 1. Lock `environments` first.
+        self.ensure_environment_in_txn(txn, &req.environment_id)
+            .await?;
+        lock_environment_in_txn(txn, &req.environment_id).await?;
+
+        // 2. Lock `cl_head_watermarks` strictly after `environments` and before `tasks`.
+        let watermark = lock_cl_head_watermark_in_txn(txn, &req.environment_id, cl_link).await?;
+
+        // Fail closed immediately on stale head_revision before consulting idempotency cache.
+        if let Some((accepted_rev, _)) = &watermark
+            && req.head_revision < *accepted_rev
+        {
+            return Err(stale_head_revision(format!(
+                "head_revision {} is older than accepted watermark {}",
+                req.head_revision, accepted_rev
+            )));
+        }
+
+        // 3. Check idempotency key in `create_task` namespace (strictly after watermark).
+        let existing = sqlx::query(
+            "SELECT task_id, request_targets::text AS request_targets,
+                    repo_path, commit_sha, cl_link, ref_name, cl_head_revision
+             FROM tasks
+             WHERE environment_id = $1
+               AND idempotency_namespace = $2
+               AND idempotency_key = $3
+             FOR UPDATE",
+        )
+        .bind(&req.environment_id)
+        .bind(IDEMPOTENCY_NS_CREATE_TASK)
+        .bind(&req.idempotency_key)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        if let Some(row) = existing {
+            let task_id: String = row.try_get("task_id").map_err(persist_error)?;
+            let stored_text: String = row.try_get("request_targets").map_err(persist_error)?;
+            let stored: Value = serde_json::from_str(&stored_text)
+                .map_err(|_| invalid_request("stored targets"))?;
+            let stored_source = decode_source_from_row(&row)?;
+            let stored_rev: Option<i64> = row.try_get("cl_head_revision").map_err(persist_error)?;
+            let expected = Value::Array(
+                canonical
+                    .iter()
+                    .map(|target| Value::String(target.clone()))
+                    .collect(),
+            );
+            if stored != expected
+                || stored_source.as_ref() != Some(&req.source)
+                || stored_rev != Some(req.head_revision)
+            {
+                return Err(conflict(
+                    "idempotency key already bound to a different request",
+                ));
+            }
+            let attempt_row = sqlx::query(
+                "SELECT attempt_id, ci_generation FROM build_attempts
+                 WHERE task_id = $1 AND environment_id = $2 AND attempt_number = 1",
+            )
+            .bind(&task_id)
+            .bind(&req.environment_id)
+            .fetch_one(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+            let attempt_id: String = attempt_row.try_get("attempt_id").map_err(persist_error)?;
+            let ci_generation: i64 = attempt_row
+                .try_get("ci_generation")
+                .map_err(persist_error)?;
+            return Ok(SubmitClTaskResult {
+                task_id,
+                attempt_id,
+                status: "accepted".to_owned(),
+                head_revision: req.head_revision,
+                ci_generation,
+                deduplicated: true,
+                cancelled_leases: Vec::new(),
+            });
+        }
+
+        let now = self.now();
+        let mut cancelled_leases = Vec::new();
+        match watermark {
+            None => {
+                sqlx::query(
+                    "INSERT INTO cl_head_watermarks (
+                        environment_id, cl_link, accepted_head_revision, head_commit_sha, updated_at
+                     ) VALUES ($1, $2, $3, $4, $5)",
+                )
+                .bind(&req.environment_id)
+                .bind(cl_link)
+                .bind(req.head_revision)
+                .bind(&req.source.commit_sha)
+                .bind(now)
+                .execute(&mut **txn)
+                .await
+                .map_err(persist_error)?;
+
+                // Cancel any legacy pre-0004 active CL tasks (`cl_head_revision IS NULL`) for this CL.
+                cancelled_leases = self
+                    .cancel_superseded_cl_tasks_in_txn(
+                        txn,
+                        &req.environment_id,
+                        cl_link,
+                        req.head_revision,
+                        &req.request_id,
+                        &req.actor,
+                        now,
+                    )
+                    .await?;
+            }
+            Some((accepted_rev, head_sha)) => {
+                if req.head_revision < accepted_rev {
+                    return Err(stale_head_revision(format!(
+                        "head_revision {} is older than accepted watermark {}",
+                        req.head_revision, accepted_rev
+                    )));
+                }
+                if req.head_revision == accepted_rev && req.source.commit_sha != head_sha {
+                    return Err(conflict(
+                        "commit_sha does not match accepted watermark for this head_revision",
+                    ));
+                }
+                if req.head_revision > accepted_rev {
+                    sqlx::query(
+                        "UPDATE cl_head_watermarks
+                         SET accepted_head_revision = $3, head_commit_sha = $4, updated_at = $5
+                         WHERE environment_id = $1 AND cl_link = $2",
+                    )
+                    .bind(&req.environment_id)
+                    .bind(cl_link)
+                    .bind(req.head_revision)
+                    .bind(&req.source.commit_sha)
+                    .bind(now)
+                    .execute(&mut **txn)
+                    .await
+                    .map_err(persist_error)?;
+
+                    cancelled_leases = self
+                        .cancel_superseded_cl_tasks_in_txn(
+                            txn,
+                            &req.environment_id,
+                            cl_link,
+                            req.head_revision,
+                            &req.request_id,
+                            &req.actor,
+                            now,
+                        )
+                        .await?;
+                }
+            }
+        }
+
+        require_pending_capacity_in_txn(txn, &req.environment_id).await?;
+        let (task_id, attempt_id, ci_generation) = self
+            .insert_cl_task_rows_in_txn(
+                txn,
+                &req.environment_id,
+                IDEMPOTENCY_NS_CREATE_TASK,
+                &req.idempotency_key,
+                &canonical,
+                &canonical_json,
+                &req.source,
+                cl_link,
+                req.head_revision,
+                &req.request_id,
+                &req.actor,
+                now,
+            )
+            .await?;
+
+        Ok(SubmitClTaskResult {
+            task_id,
+            attempt_id,
+            status: "accepted".to_owned(),
+            head_revision: req.head_revision,
+            ci_generation,
+            deduplicated: false,
+            cancelled_leases,
+        })
+    }
+
+    /// Transactionally processes a verified `mega2` CL webhook event with replay protection,
+    /// durable business-level idempotency across replay expiry, and monotonic `cl_head_watermarks`.
+    /// Global row-lock order: `environments < cl_head_watermarks < webhook_replay_events < tasks < build_attempts < dispatch_leases < ci_callback_outbox`.
+    pub async fn accept_cl_webhook(&self, req: AcceptClWebhook) -> Result<AcceptClWebhookResult> {
+        let mut txn = self.pool.begin().await.map_err(persist_error)?;
+        let result = self.accept_cl_webhook_in_txn(&mut txn, req).await?;
+        txn.commit().await.map_err(persist_error)?;
+        Ok(result)
+    }
+
+    pub async fn accept_cl_webhook_in_txn(
+        &self,
+        txn: &mut PgTxn<'_>,
+        req: AcceptClWebhook,
+    ) -> Result<AcceptClWebhookResult> {
+        validate_id("environment_id", &req.environment_id)?;
+        validate_id("event_id", &req.event_id)?;
+        if req.event_type.is_empty() || req.event_type.len() > 64 || req.event_type.contains("..") {
+            return Err(invalid_request("webhook event_type is illegal"));
+        }
+        if req.body_sha256.len() != 64
+            || !req
+                .body_sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(invalid_request(
+                "webhook body_sha256 must be 64 lowercase hex characters",
+            ));
+        }
+        if req.replay_retention_secs < 1 {
+            return Err(invalid_request("replay_retention_secs must be >= 1"));
+        }
+        validate_id("request_id", &req.request_id)?;
+        validate_id("actor", &req.actor)?;
+        req.source.validate()?;
+        let cl_link = req
+            .source
+            .cl_link
+            .as_deref()
+            .ok_or_else(|| invalid_request("CL webhook requires source.cl_link"))?;
+        if req.head_revision < 1 {
+            return Err(invalid_request("head_revision must be >= 1"));
+        }
+        let (canonical, canonical_json) =
+            validate_and_encode_targets_in_txn(txn, &req.targets).await?;
+
+        // 1. Lock `environments` first.
+        self.ensure_environment_in_txn(txn, &req.environment_id)
+            .await?;
+        lock_environment_in_txn(txn, &req.environment_id).await?;
+
+        // 2. Lock `cl_head_watermarks` strictly after `environments` and before `tasks`.
+        let watermark = lock_cl_head_watermark_in_txn(txn, &req.environment_id, cl_link).await?;
+
+        // 3. Check `webhook_replay_events` for `(environment_id, event_id)`.
+        let replay_row = sqlx::query(
+            "SELECT event_type, body_sha256, task_id, attempt_id
+             FROM webhook_replay_events
+             WHERE environment_id = $1 AND event_id = $2
+             FOR UPDATE",
+        )
+        .bind(&req.environment_id)
+        .bind(&req.event_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        if let Some(row) = replay_row {
+            let stored_event_type: String = row.try_get("event_type").map_err(persist_error)?;
+            let stored_body_sha: String = row.try_get("body_sha256").map_err(persist_error)?;
+            if stored_event_type != req.event_type || stored_body_sha != req.body_sha256 {
+                return Err(conflict(
+                    "webhook event_id replayed with different event_type or body_sha256",
+                ));
+            }
+            let task_id: Option<String> = row.try_get("task_id").map_err(persist_error)?;
+            let attempt_id: Option<String> = row.try_get("attempt_id").map_err(persist_error)?;
+            let accepted_head_revision = watermark
+                .as_ref()
+                .map(|(rev, _)| *rev)
+                .unwrap_or(req.head_revision);
+            let outcome = if task_id.is_some() {
+                AcceptClWebhookOutcome::Deduplicated
+            } else {
+                AcceptClWebhookOutcome::IgnoredStaleRevision
+            };
+            return Ok(AcceptClWebhookResult {
+                outcome,
+                task_id,
+                attempt_id,
+                head_revision: req.head_revision,
+                accepted_head_revision,
+                cancelled_leases: Vec::new(),
+            });
+        }
+
+        let now = self.now();
+        let expires_at = now + TimeDelta::seconds(req.replay_retention_secs);
+        let webhook_idem_key = format!("mega2-cl:{cl_link}:rev:{}", req.head_revision);
+
+        // 4. Reject stale head_revision BEFORE durable business-level dedupe so that a post-purge
+        //    ack-loss redrive of an older revision after head advancement returns IgnoredStaleRevision
+        //    per ADR-CLB-02 (zero duplicate task, zero cancellation).
+        if let Some((accepted_rev, _)) = &watermark
+            && req.head_revision < *accepted_rev
+        {
+            insert_webhook_replay_event_in_txn(
+                txn,
+                &req.environment_id,
+                &req.event_id,
+                &req.event_type,
+                &req.body_sha256,
+                None,
+                None,
+                expires_at,
+                now,
+            )
+            .await?;
+            return Ok(AcceptClWebhookResult {
+                outcome: AcceptClWebhookOutcome::IgnoredStaleRevision,
+                task_id: None,
+                attempt_id: None,
+                head_revision: req.head_revision,
+                accepted_head_revision: *accepted_rev,
+                cancelled_leases: Vec::new(),
+            });
+        }
+
+        // 5. Durable business-level idempotency via `tasks(environment_id, 'mega2-webhook', 'mega2-cl:{link}:rev:{rev}')`
+        //    so ack-loss redrive after `webhook_replay_events` expiry never creates duplicate tasks.
+        let existing_task = sqlx::query(
+            "SELECT task_id, commit_sha
+             FROM tasks
+             WHERE environment_id = $1
+               AND idempotency_namespace = $2
+               AND idempotency_key = $3
+             FOR UPDATE",
+        )
+        .bind(&req.environment_id)
+        .bind(IDEMPOTENCY_NS_MEGA2_WEBHOOK)
+        .bind(&webhook_idem_key)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        if let Some(row) = existing_task {
+            let task_id: String = row.try_get("task_id").map_err(persist_error)?;
+            let stored_commit: Option<String> = row.try_get("commit_sha").map_err(persist_error)?;
+            if stored_commit.as_deref() != Some(req.source.commit_sha.as_str()) {
+                return Err(conflict(
+                    "commit_sha does not match existing webhook task for this head_revision",
+                ));
+            }
+            let attempt_id: String = sqlx::query_scalar(
+                "SELECT attempt_id FROM build_attempts
+                 WHERE task_id = $1 AND environment_id = $2 AND attempt_number = 1",
+            )
+            .bind(&task_id)
+            .bind(&req.environment_id)
+            .fetch_one(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+
+            insert_webhook_replay_event_in_txn(
+                txn,
+                &req.environment_id,
+                &req.event_id,
+                &req.event_type,
+                &req.body_sha256,
+                Some(&task_id),
+                Some(&attempt_id),
+                expires_at,
+                now,
+            )
+            .await?;
+
+            let accepted_head_revision = watermark
+                .as_ref()
+                .map(|(rev, _)| *rev)
+                .unwrap_or(req.head_revision);
+            return Ok(AcceptClWebhookResult {
+                outcome: AcceptClWebhookOutcome::Deduplicated,
+                task_id: Some(task_id),
+                attempt_id: Some(attempt_id),
+                head_revision: req.head_revision,
+                accepted_head_revision,
+                cancelled_leases: Vec::new(),
+            });
+        }
+
+        // 6. Monotonic watermark enforcement (req.head_revision >= accepted_rev guaranteed above).
+        let mut cancelled_leases = Vec::new();
+        match watermark {
+            None => {
+                sqlx::query(
+                    "INSERT INTO cl_head_watermarks (
+                        environment_id, cl_link, accepted_head_revision, head_commit_sha, updated_at
+                     ) VALUES ($1, $2, $3, $4, $5)",
+                )
+                .bind(&req.environment_id)
+                .bind(cl_link)
+                .bind(req.head_revision)
+                .bind(&req.source.commit_sha)
+                .bind(now)
+                .execute(&mut **txn)
+                .await
+                .map_err(persist_error)?;
+
+                // Cancel any legacy pre-0004 active CL tasks (`cl_head_revision IS NULL`) for this CL.
+                cancelled_leases = self
+                    .cancel_superseded_cl_tasks_in_txn(
+                        txn,
+                        &req.environment_id,
+                        cl_link,
+                        req.head_revision,
+                        &req.request_id,
+                        &req.actor,
+                        now,
+                    )
+                    .await?;
+            }
+            Some((accepted_rev, head_sha)) => {
+                if req.head_revision == accepted_rev && req.source.commit_sha != head_sha {
+                    return Err(conflict(
+                        "commit_sha does not match accepted watermark for this head_revision",
+                    ));
+                }
+                if req.head_revision > accepted_rev {
+                    sqlx::query(
+                        "UPDATE cl_head_watermarks
+                         SET accepted_head_revision = $3, head_commit_sha = $4, updated_at = $5
+                         WHERE environment_id = $1 AND cl_link = $2",
+                    )
+                    .bind(&req.environment_id)
+                    .bind(cl_link)
+                    .bind(req.head_revision)
+                    .bind(&req.source.commit_sha)
+                    .bind(now)
+                    .execute(&mut **txn)
+                    .await
+                    .map_err(persist_error)?;
+
+                    cancelled_leases = self
+                        .cancel_superseded_cl_tasks_in_txn(
+                            txn,
+                            &req.environment_id,
+                            cl_link,
+                            req.head_revision,
+                            &req.request_id,
+                            &req.actor,
+                            now,
+                        )
+                        .await?;
+                }
+            }
+        }
+
+        require_pending_capacity_in_txn(txn, &req.environment_id).await?;
+        let (task_id, attempt_id, _ci_generation) = self
+            .insert_cl_task_rows_in_txn(
+                txn,
+                &req.environment_id,
+                IDEMPOTENCY_NS_MEGA2_WEBHOOK,
+                &webhook_idem_key,
+                &canonical,
+                &canonical_json,
+                &req.source,
+                cl_link,
+                req.head_revision,
+                &req.request_id,
+                &req.actor,
+                now,
+            )
+            .await?;
+
+        insert_webhook_replay_event_in_txn(
+            txn,
+            &req.environment_id,
+            &req.event_id,
+            &req.event_type,
+            &req.body_sha256,
+            Some(&task_id),
+            Some(&attempt_id),
+            expires_at,
+            now,
+        )
+        .await?;
+
+        Ok(AcceptClWebhookResult {
+            outcome: AcceptClWebhookOutcome::Created,
+            task_id: Some(task_id),
+            attempt_id: Some(attempt_id),
+            head_revision: req.head_revision,
+            accepted_head_revision: req.head_revision,
+            cancelled_leases,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn insert_cl_task_rows_in_txn(
+        &self,
+        txn: &mut PgTxn<'_>,
+        environment_id: &str,
+        idempotency_namespace: &str,
+        idempotency_key: &str,
+        canonical: &[String],
+        canonical_json: &str,
+        source: &TaskSourceRef,
+        cl_link: &str,
+        head_revision: i64,
+        request_id: &str,
+        actor: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(String, String, i64)> {
+        let task_id = self.next_id("task");
+        let attempt_id = self.next_id("att");
+        sqlx::query(
+            "INSERT INTO tasks (
+                task_id, environment_id, idempotency_namespace, idempotency_key,
+                status, request_targets, repo_path, commit_sha, cl_link, ref_name,
+                cl_head_revision, created_at, updated_at
+             ) VALUES (
+                $1, $2, $3, $4,
+                'accepted', $5::jsonb, $6, $7, $8, $9,
+                $10, $11, $11
+             )",
+        )
+        .bind(&task_id)
+        .bind(environment_id)
+        .bind(idempotency_namespace)
+        .bind(idempotency_key)
+        .bind(canonical_json)
+        .bind(&source.repo_path)
+        .bind(&source.commit_sha)
+        .bind(cl_link)
+        .bind(source.ref_name.as_deref())
+        .bind(head_revision)
+        .bind(now)
+        .execute(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        let ci_generation: i64 = sqlx::query_scalar(
+            "INSERT INTO build_attempts (
+                attempt_id, task_id, environment_id, attempt_number, status,
+                created_at, updated_at
+             ) VALUES ($1, $2, $3, 1, 'pending', $4, $4)
+             RETURNING ci_generation",
+        )
+        .bind(&attempt_id)
+        .bind(&task_id)
+        .bind(environment_id)
+        .bind(now)
+        .fetch_one(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        for target_path in canonical {
+            let target_id = self.next_id("tgt");
+            sqlx::query(
+                "INSERT INTO targets (target_id, task_id, environment_id, target_path)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(&target_id)
+            .bind(&task_id)
+            .bind(environment_id)
+            .bind(target_path)
+            .execute(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+        }
+
+        let lifecycle_payload = json!({
+            "attempt_id": attempt_id,
+            "idempotency_key": idempotency_key,
+            "cl_link": cl_link,
+            "head_revision": head_revision,
+        });
+        insert_lifecycle(
+            txn,
+            &self.next_id("evt"),
+            environment_id,
+            Some(&task_id),
+            Some(&attempt_id),
+            "task.accepted",
+            &lifecycle_payload,
+            now,
+        )
+        .await?;
+        insert_audit(
+            txn,
+            &self.next_id("aud"),
+            environment_id,
+            request_id,
+            actor,
+            "task.submit",
+            "task",
+            &task_id,
+            now,
+        )
+        .await?;
+        enqueue_ci_callback_in_txn(
+            txn,
+            EnqueueCiCallback {
+                environment_id,
+                task_id: &task_id,
+                attempt_id: &attempt_id,
+                cl_link,
+                commit_sha: &source.commit_sha,
+                head_revision,
+                ci_generation,
+                status: "pending",
+                summary: "Build queued",
+                now,
+            },
+        )
+        .await?;
+
+        Ok((task_id, attempt_id, ci_generation))
+    }
+
+    /// Atomically cancels all active (`accepted`/`running`) tasks for `(environment_id, cl_link)`
+    /// whose `cl_head_revision` is NULL or strictly less than `new_head_revision`, strictly
+    /// batch-acquiring all row locks in global table-rank & ascending PK order:
+    /// `tasks (task_id ASC) < build_attempts (attempt_id ASC) < dispatch_leases (lease_id ASC) < ci_callback_outbox`.
+    #[allow(clippy::too_many_arguments)]
+    async fn cancel_superseded_cl_tasks_in_txn(
+        &self,
+        txn: &mut PgTxn<'_>,
+        environment_id: &str,
+        cl_link: &str,
+        new_head_revision: i64,
+        request_id: &str,
+        actor: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<CancelledLeaseInfo>> {
+        // Lockless candidate scan sorted by `task_id ASC`.
+        let candidate_task_ids: Vec<String> = sqlx::query_scalar(
+            "SELECT task_id
+             FROM tasks
+             WHERE environment_id = $1
+               AND cl_link = $2
+               AND status IN ('accepted', 'running')
+               AND (cl_head_revision IS NULL OR cl_head_revision < $3)
+             ORDER BY task_id ASC",
+        )
+        .bind(environment_id)
+        .bind(cl_link)
+        .bind(new_head_revision)
+        .fetch_all(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+
+        if candidate_task_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Phase 1: Lock ALL candidate `tasks` rows strictly in `task_id ASC` order.
+        struct LockedSupersededTask {
+            task_id: String,
+            cl_link: Option<String>,
+            commit_sha: Option<String>,
+            cl_head_revision: Option<i64>,
+        }
+        let mut active_tasks: Vec<LockedSupersededTask> =
+            Vec::with_capacity(candidate_task_ids.len());
+        for task_id in candidate_task_ids {
+            let row = sqlx::query(
+                "SELECT status, cl_link, commit_sha, cl_head_revision
+                 FROM tasks
+                 WHERE environment_id = $1 AND task_id = $2
+                 FOR UPDATE",
+            )
+            .bind(environment_id)
+            .bind(&task_id)
+            .fetch_optional(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+            let Some(row) = row else {
+                continue;
+            };
+            let status: String = row.try_get("status").map_err(persist_error)?;
+            if status != "accepted" && status != "running" {
+                continue;
+            }
+            active_tasks.push(LockedSupersededTask {
+                task_id,
+                cl_link: row.try_get("cl_link").map_err(persist_error)?,
+                commit_sha: row.try_get("commit_sha").map_err(persist_error)?,
+                cl_head_revision: row.try_get("cl_head_revision").map_err(persist_error)?,
+            });
+        }
+        if active_tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Phase 2: Lockless lookup of latest attempt per active task, then lock ALL
+        //          candidate `build_attempts` strictly in `attempt_id ASC` order.
+        let mut attempt_to_task: BTreeMap<String, String> = BTreeMap::new();
+        for task in &active_tasks {
+            let latest_attempt_id: Option<String> = sqlx::query_scalar(
+                "SELECT attempt_id
+                 FROM build_attempts
+                 WHERE environment_id = $1 AND task_id = $2
+                 ORDER BY attempt_number DESC
+                 LIMIT 1",
+            )
+            .bind(environment_id)
+            .bind(&task.task_id)
+            .fetch_optional(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+            if let Some(attempt_id) = latest_attempt_id {
+                attempt_to_task.insert(attempt_id, task.task_id.clone());
+            }
+        }
+
+        struct LockedSupersededAttempt {
+            attempt_id: String,
+            ci_generation: i64,
+        }
+        let mut active_attempt_by_task: HashMap<String, LockedSupersededAttempt> =
+            HashMap::with_capacity(attempt_to_task.len());
+        for (attempt_id, task_id) in &attempt_to_task {
+            let row = sqlx::query(
+                "SELECT status, ci_generation
+                 FROM build_attempts
+                 WHERE environment_id = $1 AND attempt_id = $2
+                 FOR UPDATE",
+            )
+            .bind(environment_id)
+            .bind(attempt_id)
+            .fetch_optional(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+            let Some(row) = row else {
+                continue;
+            };
+            let status: String = row.try_get("status").map_err(persist_error)?;
+            if !matches!(status.as_str(), "pending" | "leased" | "running") {
+                continue;
+            }
+            let ci_generation: i64 = row.try_get("ci_generation").map_err(persist_error)?;
+            active_attempt_by_task.insert(
+                task_id.clone(),
+                LockedSupersededAttempt {
+                    attempt_id: attempt_id.clone(),
+                    ci_generation,
+                },
+            );
+        }
+
+        // Phase 3: Lockless lookup of active leases across all locked attempts, then lock ALL
+        //          candidate `dispatch_leases` strictly in `lease_id ASC` order.
+        let mut lease_to_attempt: BTreeMap<String, String> = BTreeMap::new();
+        for attempt in active_attempt_by_task.values() {
+            let lease_ids: Vec<String> = sqlx::query_scalar(
+                "SELECT lease_id
+                 FROM dispatch_leases
+                 WHERE environment_id = $1 AND attempt_id = $2 AND status IN ('claimed', 'acked')
+                 ORDER BY lease_id ASC",
+            )
+            .bind(environment_id)
+            .bind(&attempt.attempt_id)
+            .fetch_all(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+            for lease_id in lease_ids {
+                lease_to_attempt.insert(lease_id, attempt.attempt_id.clone());
+            }
+        }
+
+        let mut active_leases_by_attempt: HashMap<String, Vec<CancelledLeaseInfo>> = HashMap::new();
+        for (lease_id, attempt_id) in &lease_to_attempt {
+            let row = sqlx::query(
+                "SELECT status, worker_id
+                 FROM dispatch_leases
+                 WHERE environment_id = $1 AND lease_id = $2
+                 FOR UPDATE",
+            )
+            .bind(environment_id)
+            .bind(lease_id)
+            .fetch_optional(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+            let Some(row) = row else {
+                continue;
+            };
+            let status: String = row.try_get("status").map_err(persist_error)?;
+            if status != "claimed" && status != "acked" {
+                continue;
+            }
+            let worker_id: String = row.try_get("worker_id").map_err(persist_error)?;
+            active_leases_by_attempt
+                .entry(attempt_id.clone())
+                .or_default()
+                .push(CancelledLeaseInfo {
+                    worker_id,
+                    attempt_id: attempt_id.clone(),
+                    lease_id: lease_id.clone(),
+                });
+        }
+
+        // Phase 4: All `tasks`, `build_attempts`, and `dispatch_leases` locks are now held.
+        //          Apply all mutations and enqueue `ci_callback_outbox` rows.
+        let mut cancelled_leases = Vec::new();
+        for task in active_tasks {
+            let attempt = active_attempt_by_task.get(&task.task_id);
+            let mut primary_lease: Option<CancelledLeaseInfo> = None;
+
+            if let Some(attempt) = attempt {
+                if let Some(leases) = active_leases_by_attempt.remove(&attempt.attempt_id) {
+                    for lease in leases {
+                        sqlx::query(
+                            "UPDATE dispatch_leases SET status = 'released'
+                             WHERE lease_id = $1 AND environment_id = $2",
+                        )
+                        .bind(&lease.lease_id)
+                        .bind(environment_id)
+                        .execute(&mut **txn)
+                        .await
+                        .map_err(persist_error)?;
+                        if primary_lease.is_none() {
+                            primary_lease = Some(lease.clone());
+                        }
+                        cancelled_leases.push(lease);
+                    }
+                }
+                sqlx::query(
+                    "UPDATE build_attempts
+                     SET status = 'cancelled', worker_id = NULL, lease_id = NULL,
+                         completed_at = $3, updated_at = $3
+                     WHERE attempt_id = $1 AND environment_id = $2",
+                )
+                .bind(&attempt.attempt_id)
+                .bind(environment_id)
+                .bind(now)
+                .execute(&mut **txn)
+                .await
+                .map_err(persist_error)?;
+            }
+
+            sqlx::query(
+                "UPDATE tasks SET status = 'cancelled', updated_at = $3
+                 WHERE environment_id = $1 AND task_id = $2",
+            )
+            .bind(environment_id)
+            .bind(&task.task_id)
+            .bind(now)
+            .execute(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+
+            let attempt_id = attempt.map(|a| a.attempt_id.as_str());
+            let lifecycle_payload = json!({
+                "attempt_id": attempt_id,
+                "lease_id": primary_lease.as_ref().map(|l| &l.lease_id),
+                "worker_id": primary_lease.as_ref().map(|l| &l.worker_id),
+            });
+            insert_lifecycle(
+                txn,
+                &self.next_id("evt"),
+                environment_id,
+                Some(&task.task_id),
+                attempt_id,
+                "task.cancelled",
+                &lifecycle_payload,
+                now,
+            )
+            .await?;
+            insert_audit(
+                txn,
+                &self.next_id("aud"),
+                environment_id,
+                request_id,
+                actor,
+                "task.cancel",
+                "task",
+                &task.task_id,
+                now,
+            )
+            .await?;
+
+            if let (Some(attempt), Some(cl_link), Some(commit_sha), Some(head_revision)) = (
+                attempt,
+                task.cl_link.as_deref(),
+                task.commit_sha.as_deref(),
+                task.cl_head_revision,
+            ) {
+                enqueue_ci_callback_in_txn(
+                    txn,
+                    EnqueueCiCallback {
+                        environment_id,
+                        task_id: &task.task_id,
+                        attempt_id: &attempt.attempt_id,
+                        cl_link,
+                        commit_sha,
+                        head_revision,
+                        ci_generation: attempt.ci_generation,
+                        status: "cancelled",
+                        summary: "Superseded by newer CL head_revision",
+                        now,
+                    },
+                )
+                .await?;
+            }
+        }
+        Ok(cancelled_leases)
+    }
+
     pub async fn retry_task(&self, req: RetryTask) -> Result<RetryTaskResult> {
         let mut txn = self.pool.begin().await.map_err(persist_error)?;
         let result = self.retry_task_in_txn(&mut txn, req).await?;
@@ -239,10 +1175,28 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         validate_id("task_id", &req.task_id)?;
         validate_id("request_id", &req.request_id)?;
         validate_id("actor", &req.actor)?;
+        // Global row-lock order: `environments < cl_head_watermarks < tasks < build_attempts`.
         lock_environment_in_txn(txn, &req.environment_id).await?;
 
+        // Lockless lookup of immutable `cl_link` so `cl_head_watermarks` can be locked before `tasks`.
+        let lookup_cl_link: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT cl_link FROM tasks
+             WHERE environment_id = $1 AND task_id = $2",
+        )
+        .bind(&req.environment_id)
+        .bind(&req.task_id)
+        .fetch_optional(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+        let locked_watermark = match lookup_cl_link.flatten() {
+            Some(cl_link) => {
+                lock_cl_head_watermark_in_txn(txn, &req.environment_id, &cl_link).await?
+            }
+            None => None,
+        };
+
         let task = sqlx::query(
-            "SELECT status FROM tasks
+            "SELECT status, cl_link, commit_sha, cl_head_revision FROM tasks
              WHERE environment_id = $1 AND task_id = $2
              FOR UPDATE",
         )
@@ -255,6 +1209,27 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             return Err(not_found("task was not found in this environment"));
         };
         let task_status: String = task.try_get("status").map_err(persist_error)?;
+        let cl_link: Option<String> = task.try_get("cl_link").map_err(persist_error)?;
+        let commit_sha: Option<String> = task.try_get("commit_sha").map_err(persist_error)?;
+        let cl_head_revision: Option<i64> =
+            task.try_get("cl_head_revision").map_err(persist_error)?;
+        if cl_link.is_some() {
+            let Some(task_rev) = cl_head_revision else {
+                return Err(stale_head_revision(
+                    "CL task has no head_revision and cannot be retried",
+                ));
+            };
+            if let Some((accepted_rev, head_sha)) = locked_watermark.as_ref()
+                && (task_rev < *accepted_rev
+                    || (task_rev == *accepted_rev
+                        && commit_sha.as_deref() != Some(head_sha.as_str())))
+            {
+                return Err(stale_head_revision(format!(
+                    "task head_revision {} is stale against accepted watermark {}",
+                    task_rev, accepted_rev
+                )));
+            }
+        }
 
         let latest = sqlx::query(
             "SELECT attempt_id, attempt_number, status
@@ -284,18 +1259,19 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         require_pending_capacity_in_txn(txn, &req.environment_id).await?;
         let now = self.now();
         let new_attempt_id = self.next_id("att");
-        sqlx::query(
+        let ci_generation: i64 = sqlx::query_scalar(
             "INSERT INTO build_attempts (
                 attempt_id, task_id, environment_id, attempt_number, status,
                 created_at, updated_at
-             ) VALUES ($1, $2, $3, $4, 'pending', $5, $5)",
+             ) VALUES ($1, $2, $3, $4, 'pending', $5, $5)
+             RETURNING ci_generation",
         )
         .bind(&new_attempt_id)
         .bind(&req.task_id)
         .bind(&req.environment_id)
         .bind(old_number + 1)
         .bind(now)
-        .execute(&mut **txn)
+        .fetch_one(&mut **txn)
         .await
         .map_err(persist_error)?;
 
@@ -337,6 +1313,26 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             now,
         )
         .await?;
+        if let (Some(cl_link), Some(commit_sha), Some(head_revision)) =
+            (cl_link.as_deref(), commit_sha.as_deref(), cl_head_revision)
+        {
+            enqueue_ci_callback_in_txn(
+                txn,
+                EnqueueCiCallback {
+                    environment_id: &req.environment_id,
+                    task_id: &req.task_id,
+                    attempt_id: &new_attempt_id,
+                    cl_link,
+                    commit_sha,
+                    head_revision,
+                    ci_generation,
+                    status: "pending",
+                    summary: "Build retry queued",
+                    now,
+                },
+            )
+            .await?;
+        }
 
         Ok(RetryTaskResult {
             task_id: req.task_id,
@@ -365,7 +1361,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
 
         // 1. Lock `tasks` first — unique linearization point for task cancellation.
         let task = sqlx::query(
-            "SELECT status FROM tasks
+            "SELECT status, cl_link, commit_sha, cl_head_revision FROM tasks
              WHERE environment_id = $1 AND task_id = $2
              FOR UPDATE",
         )
@@ -378,13 +1374,17 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             return Err(not_found("task was not found in this environment"));
         };
         let task_status: String = task.try_get("status").map_err(persist_error)?;
+        let cl_link: Option<String> = task.try_get("cl_link").map_err(persist_error)?;
+        let commit_sha: Option<String> = task.try_get("commit_sha").map_err(persist_error)?;
+        let cl_head_revision: Option<i64> =
+            task.try_get("cl_head_revision").map_err(persist_error)?;
         if task_status != "accepted" && task_status != "running" {
             return Err(conflict("task is already in a terminal state"));
         }
 
         // 2. Lock latest `build_attempts` row (strictly after `tasks`).
         let latest = sqlx::query(
-            "SELECT attempt_id, status, lease_id
+            "SELECT attempt_id, status, lease_id, ci_generation
              FROM build_attempts
              WHERE environment_id = $1 AND task_id = $2
              ORDER BY attempt_number DESC
@@ -399,11 +1399,13 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
 
         let now = self.now();
         let mut cancelled_attempt_id: Option<String> = None;
+        let mut cancelled_attempt_ci_gen: Option<i64> = None;
         let mut cancelled_lease: Option<CancelledLeaseInfo> = None;
 
         if let Some(latest) = latest {
             let attempt_id: String = latest.try_get("attempt_id").map_err(persist_error)?;
             let attempt_status: String = latest.try_get("status").map_err(persist_error)?;
+            let ci_generation: i64 = latest.try_get("ci_generation").map_err(persist_error)?;
             if !matches!(attempt_status.as_str(), "pending" | "leased" | "running") {
                 return Err(conflict("task attempt is already in a terminal state"));
             }
@@ -456,6 +1458,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             .await
             .map_err(persist_error)?;
             cancelled_attempt_id = Some(attempt_id);
+            cancelled_attempt_ci_gen = Some(ci_generation);
         }
 
         sqlx::query(
@@ -497,6 +1500,36 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             now,
         )
         .await?;
+        if let (
+            Some(attempt_id),
+            Some(ci_generation),
+            Some(cl_link),
+            Some(commit_sha),
+            Some(head_revision),
+        ) = (
+            cancelled_attempt_id.as_deref(),
+            cancelled_attempt_ci_gen,
+            cl_link.as_deref(),
+            commit_sha.as_deref(),
+            cl_head_revision,
+        ) {
+            enqueue_ci_callback_in_txn(
+                txn,
+                EnqueueCiCallback {
+                    environment_id: &req.environment_id,
+                    task_id: &req.task_id,
+                    attempt_id,
+                    cl_link,
+                    commit_sha,
+                    head_revision,
+                    ci_generation,
+                    status: "cancelled",
+                    summary: "Build cancelled",
+                    now,
+                },
+            )
+            .await?;
+        }
 
         Ok(CancelTaskResult {
             task_id: req.task_id,
@@ -726,6 +1759,86 @@ async fn lock_environment_in_txn(txn: &mut PgTxn<'_>, environment_id: &str) -> R
     if locked.is_none() {
         return Err(not_found("task was not found in this environment"));
     }
+    Ok(())
+}
+
+async fn lock_cl_head_watermark_in_txn(
+    txn: &mut PgTxn<'_>,
+    environment_id: &str,
+    cl_link: &str,
+) -> Result<Option<(i64, String)>> {
+    let row = sqlx::query(
+        "SELECT accepted_head_revision, head_commit_sha
+         FROM cl_head_watermarks
+         WHERE environment_id = $1 AND cl_link = $2
+         FOR UPDATE",
+    )
+    .bind(environment_id)
+    .bind(cl_link)
+    .fetch_optional(&mut **txn)
+    .await
+    .map_err(persist_error)?;
+    match row {
+        Some(row) => {
+            let rev: i64 = row
+                .try_get("accepted_head_revision")
+                .map_err(persist_error)?;
+            let sha: String = row.try_get("head_commit_sha").map_err(persist_error)?;
+            Ok(Some((rev, sha)))
+        }
+        None => Ok(None),
+    }
+}
+
+async fn validate_and_encode_targets_in_txn(
+    txn: &mut PgTxn<'_>,
+    targets: &[String],
+) -> Result<(Vec<String>, String)> {
+    let canonical = canonicalize_targets(targets)?;
+    let canonical_json = serde_json::to_string(&canonical)
+        .map_err(|_| invalid_request("canonical targets could not be encoded"))?;
+    let size: i32 = sqlx::query_scalar("SELECT octet_length($1::jsonb::text)")
+        .bind(&canonical_json)
+        .fetch_one(&mut **txn)
+        .await
+        .map_err(persist_error)?;
+    if size > 65536 {
+        return Err(invalid_request(
+            "canonical request_targets exceeds 65536 bytes",
+        ));
+    }
+    Ok((canonical, canonical_json))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn insert_webhook_replay_event_in_txn(
+    txn: &mut PgTxn<'_>,
+    environment_id: &str,
+    event_id: &str,
+    event_type: &str,
+    body_sha256: &str,
+    task_id: Option<&str>,
+    attempt_id: Option<&str>,
+    expires_at: DateTime<Utc>,
+    created_at: DateTime<Utc>,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO webhook_replay_events (
+            environment_id, event_id, event_type, body_sha256,
+            task_id, attempt_id, expires_at, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(environment_id)
+    .bind(event_id)
+    .bind(event_type)
+    .bind(body_sha256)
+    .bind(task_id)
+    .bind(attempt_id)
+    .bind(expires_at)
+    .bind(created_at)
+    .execute(&mut **txn)
+    .await
+    .map_err(persist_error)?;
     Ok(())
 }
 

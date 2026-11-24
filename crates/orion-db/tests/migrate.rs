@@ -19,6 +19,8 @@ const EXPECTED_TABLES: &[&str] = &[
     "audit_events",
     "build_attempts",
     "build_log_cursors",
+    "ci_callback_outbox",
+    "cl_head_watermarks",
     "dispatch_leases",
     "environments",
     "lifecycle_events",
@@ -26,6 +28,7 @@ const EXPECTED_TABLES: &[&str] = &[
     "targets",
     "tasks",
     "vm_images",
+    "webhook_replay_events",
     "worker_sessions",
 ];
 
@@ -167,6 +170,25 @@ fn schema_sql_does_not_seed_environments_or_create_mega_tables() {
         sql3.contains("idx_tasks_env_repo_commit_created"),
         "0003 must add idx_tasks_env_repo_commit_created"
     );
+    let sql4 = include_str!("../migrations/0004_cl_ci_bridge.sql");
+    let lowered4 = sql4.to_ascii_lowercase();
+    assert!(!lowered4.contains("insert into"), "0004 must not seed rows");
+    assert!(
+        sql4.contains("cl_head_watermarks"),
+        "0004 must create cl_head_watermarks"
+    );
+    assert!(
+        sql4.contains("webhook_replay_events"),
+        "0004 must create webhook_replay_events"
+    );
+    assert!(
+        sql4.contains("ci_callback_outbox"),
+        "0004 must create ci_callback_outbox"
+    );
+    assert!(
+        sql4.contains("build_attempts_ci_gen_seq"),
+        "0004 must create build_attempts_ci_gen_seq"
+    );
 }
 
 #[tokio::test]
@@ -178,7 +200,7 @@ async fn migrate_applies_to_empty_public_schema() {
             .fetch_all(&pool)
             .await
             .expect("sqlx migration versions");
-    assert_eq!(versions, vec![1, 2, 3]);
+    assert_eq!(versions, vec![1, 2, 3, 4]);
 }
 
 #[tokio::test]
@@ -263,6 +285,44 @@ async fn inventory_table_set_matches_and_forbidden_names_are_absent() {
     .await
     .expect("source indexes");
     assert_eq!(source_indexes, 2);
+
+    let v4_task_cols: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'tasks'
+           AND column_name IN ('idempotency_namespace', 'cl_head_revision')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("v4 task columns");
+    assert_eq!(v4_task_cols, 2);
+
+    let v4_attempt_cols: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'build_attempts'
+           AND column_name IN ('idempotency_key', 'ci_generation')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("v4 attempt columns");
+    assert_eq!(v4_attempt_cols, 2);
+
+    let v4_indexes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_indexes
+         WHERE schemaname = 'public'
+           AND indexname IN (
+               'idx_tasks_env_cl_active_rev',
+               'idx_build_attempts_task_idempotency',
+               'idx_webhook_replay_events_expires_at',
+               'idx_ci_callback_outbox_due',
+               'idx_ci_callback_outbox_env_dead_letter'
+           )",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("v4 indexes");
+    assert_eq!(v4_indexes, 5);
 }
 
 #[tokio::test]

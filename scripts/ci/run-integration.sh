@@ -283,6 +283,7 @@ run_orion_db_test crash_windows
 run_orion_db_test forward_upgrade
 run_orion_db_test source_binding
 run_orion_db_test cancel_and_lock_order
+run_orion_db_test cl_ci_outbox
 run_orion_db_test log_lease
 run_orion_logs_test append
 run_orion_logs_test hub
