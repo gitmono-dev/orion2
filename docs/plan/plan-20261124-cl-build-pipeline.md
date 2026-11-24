@@ -1400,7 +1400,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 移除 `../mega2` `Condition::from` 的 `.parse().unwrap()` panic 風險（新增 `ConditionResult::PENDING` 並安全映射所有 CI 狀態且 `MergeBoxRes` 僅全 `PASSED` 方 `MERGEABLE`），並於 `CLDetailRes` 與 `ItemRes` 補齊向後相容之 `from_hash`、`to_hash`、`head_revision`、`base_branch`、`author`、`path` 欄位。
 
@@ -1414,15 +1414,15 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `ConditionResult` 新增 `PENDING` 變體並實作非 panic 映射（`PASSED`→`PASSED`，`PENDING`→`PENDING`，其餘與未知值→`FAILED`），移除 `Condition::from` 之 `.unwrap()`（`GC-11`）。
-- [ ] `Condition` 附加可選 `commit_id`、`head_revision`、`ci_task_id`、`ci_attempt_id`、`ci_generation`、`details_url`、`raw_status`；`MergeBoxRes::from_condition` 凡任一條件 `!= PASSED` 皆判 `UNMERGEABLE`。
-- [ ] `CLDetailRes` 新增 `from_hash`、`to_hash`、`head_revision`、`base_branch`、`author`；`ItemRes` 新增 `path`、`from_hash`、`to_hash`、`head_revision`、`base_branch`。
-- [ ] 單元測試驗證全部 CI 狀態無 panic 轉換、`MergeBoxRes` 狀態判定與新 DTO 欄位序列化。
+- [x] `ConditionResult` 新增 `PENDING` 變體並實作非 panic 映射（`PASSED`→`PASSED`，`PENDING`→`PENDING`，其餘與未知值→`FAILED`），移除 `Condition::from` 之 `.unwrap()`（`GC-11`）。
+- [x] `Condition` 附加可選 `commit_id`、`head_revision`、`ci_task_id`、`ci_attempt_id`、`ci_generation`、`details_url`、`raw_status`；`MergeBoxRes::from_condition` 凡任一條件 `!= PASSED` 皆判 `UNMERGEABLE`。
+- [x] `CLDetailRes` 新增 `from_hash`、`to_hash`、`head_revision`、`base_branch`、`author`；`ItemRes` 新增 `path`、`from_hash`、`to_hash`、`head_revision`、`base_branch`。
+- [x] 單元測試驗證全部 CI 狀態無 panic 轉換、`MergeBoxRes` 狀態判定與新 DTO 欄位序列化。
 
 **Verification:**
 
-- [ ] `out="$(cd ../mega2 && cargo test --lib change_list 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
-- [ ] `(cd ../mega2 && cargo fmt --all --check)`
+- [x] `out="$(cd ../mega2 && cargo test --lib change_list 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
+- [x] `(cd ../mega2 && cargo fmt --all --check)`
 
 **Full-suite trigger:** `none`
 
@@ -2969,6 +2969,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 19:01:00 UTC | `CLB-13` | `../mega2` `cargo +nightly fmt --all --check`、`cl_ci_check` 5/5、`merge_checker::` 30/30、`contract::policy::guard::`、`api::router::tests`、Codex Review R4 `PASS` | `complete` | `PUT /api/v1/cl/{link}/checks/ci` 規範 V2 常數時間驗簽、`pg_advisory_xact_lock` 序列化 nonce 重放檢查（先於 JSON 解析）、`mega_cl -> check_result` 鎖序與新 `head_revision` 優先覆蓋＋同 revision 單調 `ci_generation`/狀態秩機（含 `{ applied, reason }` 契約）、提交後 `SKIP LOCKED` 過期清理與 `CheckerRegistry::run_checks` 顯式跳過 `CiStatus`；無新建證據目錄 |
 | 2026-11-24 19:23:10 UTC | `CLB-14` | `../mega2` `cargo +nightly fmt --all --check`、`cl_ci_authz` 1/1（含正式 `cedar_guard` middleware 與 `Cache-Control: no-store` 斷言）、`contract::policy::guard::` 50/50、`api::router::tests` 4/4、Codex Review R2 `PASS` | `complete` | `GET /api/v1/cl/{link}/ci-authz?action=read|write` 強制 `LoginUser` (`401`)、嚴格 `action` 查詢解析 (`400`)、非 `Enforce` 模式 fail-closed (`403 ci_authz_policy_not_enforced`)、缺 snapshot (`503 ci_authz_unavailable`)、讀寫分離評估 (`viewRepo` vs `editMergeRequest`)、全回應 `Cache-Control: no-store` 與 server-side 錯誤日誌隔離（`../mega2` `d72e871`）；無新建證據目錄 |
 | 2026-11-24 19:45:40 UTC | `CLB-15` | `../mega2` `cargo +nightly fmt --all --check`、`code_edit::` 14/14、`cl_head_revision_outbox` 3/3、`update_branch_signs_commit_and_backfills_references` 1/1、Codex Review R2 `PASS` | `complete` | `cas_update_cl_hashes_in_txn` 原子 `head_revision + 1`、`invalidate_ci_check_in_txn` 原位 `INVALIDATED`（清 `ci_task_id`/`ci_attempt_id`/`details_url` 保留 `ci_generation`）、`enqueue_cl_webhook_outbox_in_txn` 落盤不可變 `event_id` 與含 `head_revision` 負載、`create_new_cl` 同事務納入 `CLRefUpdateAcceptor`（`OneditVisitor` `refs/cl/<link>` 原子一致）並移除 `create_new_cl`／`cl_router::update_branch` 事務外重複派發（`../mega2` `070b2e7`）；無新建證據目錄 |
+| 2026-11-24 20:04:10 UTC | `CLB-16` | `../mega2` `cargo +nightly fmt --all --check`、`change_list` 5/5、`api::router::tests` 4/4、Codex Review R2 `PASS` | `complete` | `ConditionResult::PENDING` 與無 panic `from_status`（`PASSED`/`PENDING`/其餘→`FAILED`）、以無 panic `TryFrom<check_result::Model>` 取代 `.unwrap()`/`.expect()` 並覆蓋退役 `CodeReview`/`ClaSign` 變體、`Condition` 補齊 7 個可選 CI 中繼欄位、`MergeBoxRes::from_condition` 強制全 `PASSED` 方 `MERGEABLE`、`CLDetailRes`/`ItemRes` 補齊向後相容欄位（`../mega2` `f0d46a9`）；無新建證據目錄 |
 
 ## 完成判據
 
