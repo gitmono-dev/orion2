@@ -1656,7 +1656,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在任何 `mega2` CL 或 `orion2` 寫入代理上線前，先行於 `../megaui/apps/web/lib/adapter/csrf.ts` 建立嚴格規範來源 `requireSameOriginCsrf(request)`（僅採伺服端設定之 `APP_BASE_URL`/`BETTER_AUTH_URL`/`BETTER_AUTH_TRUSTED_ORIGINS`，**絕不信任 `Host` 或 `X-Forwarded-Host`**），並立即套用於 `apps/web/app/api/mega/[...segments]/route.ts` 全部 `POST`/`PUT`/`DELETE` Cookie 認證路由。
 
@@ -1670,17 +1670,17 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `csrf.ts` 僅從伺服端設定 `APP_BASE_URL`、`BETTER_AUTH_URL`、`BETTER_AUTH_TRUSTED_ORIGINS` 推導白名單 origin 集合（皆未設定即 fail-closed 拒絕；絕不信任 `Host`/`X-Forwarded-Host` 或 `request.url`）。
-- [ ] `requireSameOriginCsrf(request)` 對 `Sec-Fetch-Site: cross-site`、缺漏 `Origin` 或非白名單 `Origin` 回 `403 { error: { code: "CSRF_ORIGIN_REJECTED", ... } }`。
-- [ ] `[...segments]/route.ts` 的 `POST`、`PUT`、`DELETE` 均於 `dispatchMegaRequest` 前執行 `requireSameOriginCsrf`（`GET` 維持唯讀不受阻）。
-- [ ] 單元與路由測試覆蓋同源通過、缺 `Origin` `403`、跨站 `Origin` `403`、`Sec-Fetch-Site: cross-site` `403` 與偽造 `Host` 標頭 `403`。
-- [ ] 既有 `megaui` 單元測試全數維持通過。
+- [x] `csrf.ts` 僅從伺服端設定 `APP_BASE_URL`、`BETTER_AUTH_URL`、`BETTER_AUTH_TRUSTED_ORIGINS` 推導白名單 origin 集合（皆未設定即 fail-closed 拒絕；絕不信任 `Host`/`X-Forwarded-Host` 或 `request.url`）。
+- [x] `requireSameOriginCsrf(request)` 對 `Sec-Fetch-Site: cross-site`、缺漏 `Origin` 或非白名單 `Origin` 回 `403 { error: { code: "CSRF_ORIGIN_REJECTED", ... } }`。
+- [x] `[...segments]/route.ts` 的 `POST`、`PUT`、`DELETE` 均於 `dispatchMegaRequest` 前執行 `requireSameOriginCsrf`（`GET` 維持唯讀不受阻）。
+- [x] 單元與路由測試覆蓋同源通過、缺 `Origin` `403`、跨站 `Origin` `403`、`Sec-Fetch-Site: cross-site` `403` 與偽造 `Host` 標頭 `403`。
+- [x] 既有 `megaui` 單元測試全數維持通過。
 
 **Verification:**
 
-- [ ] `for f in apps/web/lib/adapter/csrf.test.ts apps/web/app/api/mega/\[...segments\]/route.test.ts; do out="$(pnpm --dir ../megaui test "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed' || exit 1; done`
-- [ ] `pnpm --dir ../megaui lint:deps`
-- [ ] `pnpm --dir ../megaui turbo run typecheck`
+- [x] `for f in apps/web/lib/adapter/csrf.test.ts apps/web/app/api/mega/\[...segments\]/route.test.ts; do out="$(pnpm --dir ../megaui test "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed' || exit 1; done`
+- [x] `pnpm --dir ../megaui lint:deps`
+- [x] `pnpm --dir ../megaui turbo run typecheck`
 
 **Full-suite trigger:** `none`
 
@@ -2973,6 +2973,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 20:34:30 UTC | `CLB-17` | `../mega2` `cargo +nightly fmt --all --check`、`ci_merge_gate` 4/4、`mono_api_service::merge` 3/3、`mono_api_service::authz` 28/28、`queue_merge_add_rejects` 2/2、Codex Review R3 `PASS` | `complete` | `[ci_checks].enabled` 門控 Merge Box 合成 `CiStatus` `PENDING`→`UNMERGEABLE`、`ensure_merge_entry_prechecks` 接入 `ensure_ci_check_passed(&cl)`、`MergePayload` 持久化 `expected_head_revision`、B3 鎖定 `mega_cl FOR UPDATE` 後始終核驗 `cl.to_hash == row.new_id` 並對缺失／失配 `expected_head_revision` fail-closed 拒併（阻斷全情境入隊後 `A->B->A` 含舊負載與新 `rev=3 PASSED`）、鎖內零網路 I/O 重驗 `(head_revision, commit_id, PASSED)`（`../mega2` `c738e56`）；無新建證據目錄 |
 | 2026-11-24 21:51:00 UTC | `CLB-18` | `../mega2` `cargo +nightly fmt --all --check`、`cargo test --lib webhook_service::` 25/25、Codex Review R7 `PASS` | `complete` | `WebhookService` 背景 `cl_webhook_outbox` 有界連續並發池（`max_in_flight`）、啟動校驗 `outbox_lease_secs ∈ [total_deadline_secs + 30, 86400]`、顯式事務 `FOR UPDATE SKIP LOCKED` + `clock_timestamp()` `lease_epoch` 隔離（含關機／提交異常單輪 `jsonb_to_recordset` 批次隔離釋放與全轉換路徑 5s/關機上界）、每輪新鮮 `X-Mega-Timestamp` 規範 V2 重簽（golden vector 與 `orion2` 一致）、每請求 IP-pinned `reqwest::Client`（`no_proxy` + `Policy::none` + 永禁 metadata/link-local/unspecified/multicast 與 `webhook_router` 共用策略）、有界 `redrive_dead_letter_cl_webhooks(limit <= 100, max_redrive_age)`（`../mega2` `131e07c`）；Phase 2（`CLB-10`～`CLB-18`）全數收口並已清理 `docker-compose.test.yml`，無新建證據目錄 |
 | 2026-11-24 22:03:00 UTC | `CLB-19` | `../megaui` `vitest` `client.test.ts` 14/14、`pnpm lint:deps`（1044 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R4 `PASS` | `complete` | `@megaui/engine/services/orion2` 純伺服端客戶端、`ORION2_*` fail-closed 設定（禁密鑰 `< 32B`、禁內嵌憑證與路徑前綴）、`node:crypto` 60s HS256 JWT（精確對齊 `orion-contracts::JwtClaims` `nbf`/`exp`/`aud[]`/`kid` 與單一最小 scope）、全套嚴格 Zod schemas（`validate_target` `<= 256B` 與 RFC3339 時間戳對齊）、全流程 body 逾時與自訂 abort 原因非重試分類、`redirect: "error"` 與 `./services/orion2` 子路徑匯出（`../megaui` `c27ad1b`）；無新建證據目錄 |
+| 2026-11-24 22:15:00 UTC | `CLB-20` | `../megaui` `csrf.test.ts` 5/5、`[...segments]/route.test.ts` 2/2、`env-sample.test.ts` 2/2、`apps/web/tests/unit` 25/25 檔、`pnpm lint:deps`（1048 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R4 `PASS` | `complete` | `apps/web/lib/adapter/csrf.ts` 規範來源白名單守衛（僅讀 `APP_BASE_URL`/`BETTER_AUTH_URL`/`BETTER_AUTH_TRUSTED_ORIGINS`、對齊 Better Auth 同協議同埠 `localhost <-> 127.0.0.1` 別名、絕不信 `Host`/`X-Forwarded-Host`/`request.url`）、全 `/api/mega/` `POST`/`PUT`/`DELETE` 前置 `403 CSRF_ORIGIN_REJECTED` 防護，並同步補齊 5 個 Playwright E2E、7 個契約測試與 `playwright.config.ts`/`env.example` 合法 `Origin`（`../megaui` `8f0d4ec`）；無新建證據目錄 |
 
 ## 完成判據
 
