@@ -1977,7 +1977,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 新增 `../megaui/apps/web/app/api/mega/cls/[n]/checks/trigger/route.ts`：依序驗證 `requireSameOriginCsrf`（`403`）、`resolveWebActor`（`401`）、`authorizeClWrite`（強制 Cedar `editMergeRequest`，`403`/`503`）與客戶端必填合法 `Idempotency-Key`（缺漏回 `400`），向 `mega2` 即時取得 Open CL 之 `(link, path, to_hash, head_revision)` 並以 60s `task.write` JWT 呼叫 `orion2` `POST /v1/tasks`（攜帶 `head_revision` 與 `refs/cl/<link>`，遇過期 revision 透明傳回 `409`）。
 
@@ -1991,20 +1991,20 @@ done
 
 **Acceptance criteria:**
 
-- [ ] 跨站或缺 `Origin` 請求遭 `requireSameOriginCsrf(request)` 拒答 `403 CSRF_ORIGIN_REJECTED`。
-- [ ] 未登入請求遭 `resolveWebActor(request.headers)` 拒答 `401` 且零呼叫 `orion2`。
-- [ ] 無寫權限（唯讀用戶、非工作區成員或 `mega2` Cedar `off`/`shadow`）遭 `authorizeClWrite` 拒答 `403`（entity store 不可用回 `503`），且零呼叫 `orion2`。
-- [ ] 缺漏或非法 `Idempotency-Key` 標頭回 `400 IDEMPOTENCY_KEY_REQUIRED`（嚴禁 BFF 自行生成）。
-- [ ] 目標 CL 非 `Open` 狀態時拒答 `409` 且零呼叫 `orion2`。
-- [ ] 目標 CL 為 `Open` 時，即時向 `mega2` 讀取 `(link, path, to_hash, head_revision)` 並以 60s `task.write` JWT 呼叫 `orion2` `POST /v1/tasks` 帶入 `source = { repo_path: path, commit_sha: to_hash, cl_link: link, ref_name: "refs/cl/<link>", head_revision }` 與原 `Idempotency-Key`。
-- [ ] 當 `orion2` 因併發 head 推進回 `409 stale_head_revision` 時原樣透傳 `409`。
-- [ ] 任何成功或錯誤回應之主體與標頭均絕不含 `orion2` Service JWT 或內部密鑰。
+- [x] 跨站或缺 `Origin` 請求遭 `requireSameOriginCsrf(request)` 拒答 `403 CSRF_ORIGIN_REJECTED`。
+- [x] 未登入請求遭 `resolveWebActor(request.headers)` 拒答 `401` 且零呼叫 `orion2`。
+- [x] 無寫權限（唯讀用戶、非工作區成員或 `mega2` Cedar `off`/`shadow`）遭 `authorizeClWrite` 拒答 `403`（entity store 不可用回 `503`），且零呼叫 `orion2`。
+- [x] 缺漏或非法 `Idempotency-Key` 標頭回 `400 IDEMPOTENCY_KEY_REQUIRED`（嚴禁 BFF 自行生成）。
+- [x] 目標 CL 非 `Open` 狀態時拒答 `409` 且零呼叫 `orion2`。
+- [x] 目標 CL 為 `Open` 時，即時向 `mega2` 讀取 `(link, path, to_hash, head_revision)` 並以 60s `task.write` JWT 呼叫 `orion2` `POST /v1/tasks` 帶入 `source = { repo_path: path, commit_sha: to_hash, cl_link: link, ref_name: "refs/cl/<link>", head_revision }` 與原 `Idempotency-Key`。
+- [x] 當 `orion2` 因併發 head 推進回 `409 stale_head_revision` 時原樣透傳 `409`。
+- [x] 任何成功或錯誤回應之主體與標頭均絕不含 `orion2` Service JWT 或內部密鑰。
 
 **Verification:**
 
-- [ ] `out="$(pnpm --dir ../megaui test apps/web/app/api/mega/cls/\[n\]/checks/trigger/route.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
-- [ ] `pnpm --dir ../megaui lint:deps`
-- [ ] `pnpm --dir ../megaui turbo run typecheck`
+- [x] `out="$(pnpm --dir ../megaui test apps/web/app/api/mega/cls/\[n\]/checks/trigger/route.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
+- [x] `pnpm --dir ../megaui lint:deps`
+- [x] `pnpm --dir ../megaui turbo run typecheck`
 
 **Full-suite trigger:** `none`
 
@@ -2978,6 +2978,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 22:59:41 UTC | `CLB-22` | `../megaui` `schema.test.ts` 2/2、`migrate.test.ts` 11/11、`cl-projection.test.ts` 6/6、`cls.test.ts` 10/10（獨立 `postgres:16` 容器＋`db:migrate`）、`drizzle-kit generate` 零差異驗證、`pnpm lint:deps`（1052 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R11 `PASS` | `complete` | 獨立不可變 `mega_cl_links` 身分映射表（`0022_mega_cl_links.sql` + `0022_snapshot.json`，零 user FK、零寫入 `mega_cls`、與本地 `createCL` 共用 `CL_NUMBER_LOCK_NS` 跨雙表取最大編號）、無寫回即時投影（`open`/`closed` 列表＋有界並發 `MERGE_BOX_CONCURRENCY = 8`＋403/404 排除＋`files-changed` 頁數語義完整分頁＋精確 hunk `++`/`--` 計數＋保留 `mega2Action`/`oldPath`＋無證據不偽造 `passing`）、全路由強制登入與 `ViewRepo` 授權、CSRF 防護與嚴謹留言歸屬（`../megaui` `7f24560`）；無新建證據目錄 |
 | 2026-11-24 23:16:04 UTC | `CLB-23` | `../megaui` `orion-authz.test.ts` 6/6、`pnpm lint:deps`（1054 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R6 `PASS` | `complete` | 共用強制 Cedar 資源授權守衛 `apps/web/lib/adapter/orion-authz.ts`（`authorizeClRead`/`authorizeClWrite`/`authorizeTaskAccess`）與 `@megaui/engine` 匯出 `assertWorkspaceMember`；以 `@/lib/mega2-session` 單一事實源（`feishuMega2Principal`/`deriveMega2Actor`）區分大小寫綁定 `mega2` principal、查表驗證全工作區主體唯一性（含 `legacy<->legacy`、`blank-name email`、`legacy<->Feishu` 四向衝突 fail-closed `403 ci_authz_principal_conflict`）、拒停權帳號與缺 cookie 請求、跨歷史 attempt 反查與 `fetched.task_id === rawId` 核驗（`../megaui` `fc7440f`）；無新建證據目錄 |
 | 2026-11-24 23:25:06 UTC | `CLB-24` | `../megaui` `orion-checks.test.ts` 5/5、`pnpm lint:deps`（1056 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R3 `PASS` | `complete` | `apps/web/lib/adapter/orion-checks.ts`、`errors.ts`（`OrionAuthzError` 400/401/403/404/503 映射）與 `handlers/cls.ts` `GET /api/mega/cls/[n]/checks` 接線；先過 `authorizeClRead` 方以 60s `task.read` JWT 完整游標分頁查詢 `listTasks` 與 `listAttemptTargets`（含游標循環與頁數上界 fail-closed `503`），嚴格綁定當下 `(head_revision, to_hash)` 避免舊版通過結果偽裝為當前頭 CI，本地模式亦優先查 `mega_cl_links` 且未配置／無 `link` 完整回退既有行為，零憑證洩漏（`../megaui` `6270b78`）；無新建證據目錄 |
+| 2026-11-24 23:34:21 UTC | `CLB-25` | `../megaui` `checks/trigger/route.test.ts` 5/5、`pnpm lint:deps`（1060 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R3 `PASS` | `complete` | `POST /api/mega/cls/[n]/checks/trigger` 完整實作：規範來源 CSRF (`403 CSRF_ORIGIN_REJECTED`) → 登入 (`401`) → 必填單值合法 `Idempotency-Key` (`400 IDEMPOTENCY_KEY_REQUIRED`) → 串流 `32 KiB` 主體上界 (`413 PAYLOAD_TOO_LARGE`) → 強制 Cedar `editMergeRequest` (`authorizeClWrite`) → 即時 `mega2` Open CL 與 `detail.link === authz.clLink` 核驗 (`409 CL_NOT_OPEN`/`503`) → 60s `task.write` JWT 呼叫 `POST /v1/tasks` 帶入 `head_revision` 與 `refs/cl/<link>`、白名單透傳 `409 stale_head_revision`、全回應 `Cache-Control: no-store` 且零憑證洩漏（`../megaui` `a1be687`）；無新建證據目錄 |
 
 ## 完成判據
 
