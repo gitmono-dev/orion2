@@ -1526,7 +1526,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 升級 `../mega2` `WebhookService` 與 `webhook_router.rs`：新增背景 `cl_webhook_outbox` 分派器（**`90s` 租約嚴格大於 `60s` 總 deadline**＋遞增 `lease_epoch` 隔離全部狀態轉換＋`redrive_dead_letter_cl_webhooks` 恢復入口），每次投遞嘗試（含重試與逾越 300s 長斷線後之 redrive）皆保留不可變 `event_id` 與 payload 並以**新鮮時間戳重算規範 V2 簽章信封**，並強制每請求 IP-pinned `reqwest::Client` 與 `[webhook_delivery]` 策略校驗。
 
@@ -1540,18 +1540,18 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `WebhookService` 背景分派循環每輪以 `FOR UPDATE SKIP LOCKED` 領取**最多 `batch_size = max_in_flight`（預設 `4`，上限 `16`）筆** `cl_webhook_outbox` 並**並發派發**（零批次內隊頭排隊），設定 `lease_expires_at = now() + outbox_lease_secs`（啟動校驗強制 `>= total_deadline_secs + 30s`，預設 `90s > 60s`）並原子遞增 `lease_epoch = lease_epoch + 1`。
-- [ ] 全部外箱轉換（`mark_delivered`/`reschedule`/`mark_dead_letter`）原子核驗 `lease_owner = $owner AND lease_epoch = $epoch AND lease_expires_at > now()`，失配回 0 列零覆寫。
-- [ ] 每次投遞嘗試（含重試與 redrive）嚴格保留不可變 `X-Mega-Event-Id` 與 `payload_json`，但即時生成新鮮 `X-Mega-Timestamp` 並重算規範 V2 信封 `"orion-mega-v2\nPOST\n{path}\n{ts}\n{event_id}\n{event}\n{body_sha256}"` 送出 `X-Mega-Signature-V2`（保留 `X-Mega-Signature` 相容）。
-- [ ] 單輪重試受 `total_deadline_secs`（`∈ [5, 60]`，預設 `60s`）約束、單請求逾時 `min(10s, remaining)`；逾重試上限進 `dead_letter` 發結構化告警並提供有界 `redrive_dead_letter_cl_webhooks(limit <= 100, max_redrive_age)`（超齡列跳過不重排）。
-- [ ] 預設拒非 HTTPS、loopback、私網與 `169.254.0.0/16`；依 `[webhook_delivery]` opt-in 放行並以 `resolve_to_addrs` 建 IP-pinned `reqwest::Client`（`no_proxy()` + `Policy::none()`）；`webhook_router.rs` 共用同一策略校驗。
-- [ ] 單元／DB 測試驗證非法 `outbox_lease_secs < total_deadline_secs + 30` 啟動拒收、滿批次並發派發不互相擠壓逾租約、規範 V2 golden vector 與 `orion2` 一致及預設拒私網／metadata。
-- [ ] 測試驗證逾租約慢投遞遭接手後舊 worker 確認被 `lease_epoch` 隔離（零覆寫），以及模擬逾 `300s` 長斷線進 `dead_letter` 後 redrive 以新鮮時間戳重簽成功送達（含超齡跳過斷言）。
+- [x] `WebhookService` 背景分派循環每輪以 `FOR UPDATE SKIP LOCKED` 領取**最多 `batch_size = max_in_flight`（預設 `4`，上限 `16`）筆** `cl_webhook_outbox` 並**並發派發**（零批次內隊頭排隊），設定 `lease_expires_at = now() + outbox_lease_secs`（啟動校驗強制 `>= total_deadline_secs + 30s`，預設 `90s > 60s`）並原子遞增 `lease_epoch = lease_epoch + 1`。
+- [x] 全部外箱轉換（`mark_delivered`/`reschedule`/`mark_dead_letter`）原子核驗 `lease_owner = $owner AND lease_epoch = $epoch AND lease_expires_at > now()`，失配回 0 列零覆寫。
+- [x] 每次投遞嘗試（含重試與 redrive）嚴格保留不可變 `X-Mega-Event-Id` 與 `payload_json`，但即時生成新鮮 `X-Mega-Timestamp` 並重算規範 V2 信封 `"orion-mega-v2\nPOST\n{path}\n{ts}\n{event_id}\n{event}\n{body_sha256}"` 送出 `X-Mega-Signature-V2`（保留 `X-Mega-Signature` 相容）。
+- [x] 單輪重試受 `total_deadline_secs`（`∈ [5, 60]`，預設 `60s`）約束、單請求逾時 `min(10s, remaining)`；逾重試上限進 `dead_letter` 發結構化告警並提供有界 `redrive_dead_letter_cl_webhooks(limit <= 100, max_redrive_age)`（超齡列跳過不重排）。
+- [x] 預設拒非 HTTPS、loopback、私網與 `169.254.0.0/16`；依 `[webhook_delivery]` opt-in 放行並以 `resolve_to_addrs` 建 IP-pinned `reqwest::Client`（`no_proxy()` + `Policy::none()`）；`webhook_router.rs` 共用同一策略校驗。
+- [x] 單元／DB 測試驗證非法 `outbox_lease_secs < total_deadline_secs + 30` 啟動拒收、滿批次並發派發不互相擠壓逾租約、規範 V2 golden vector 與 `orion2` 一致及預設拒私網／metadata。
+- [x] 測試驗證逾租約慢投遞遭接手後舊 worker 確認被 `lease_epoch` 隔離（零覆寫），以及模擬逾 `300s` 長斷線進 `dead_letter` 後 redrive 以新鮮時間戳重簽成功送達（含超齡跳過斷言）。
 
 **Verification:**
 
-- [ ] `out="$(cd ../mega2 && cargo test --lib webhook_service:: 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
-- [ ] `(cd ../mega2 && cargo fmt --all --check)`
+- [x] `out="$(cd ../mega2 && cargo test --lib webhook_service:: 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
+- [x] `(cd ../mega2 && cargo fmt --all --check)`
 
 **Full-suite trigger:** `none`
 
@@ -2971,6 +2971,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 19:45:40 UTC | `CLB-15` | `../mega2` `cargo +nightly fmt --all --check`、`code_edit::` 14/14、`cl_head_revision_outbox` 3/3、`update_branch_signs_commit_and_backfills_references` 1/1、Codex Review R2 `PASS` | `complete` | `cas_update_cl_hashes_in_txn` 原子 `head_revision + 1`、`invalidate_ci_check_in_txn` 原位 `INVALIDATED`（清 `ci_task_id`/`ci_attempt_id`/`details_url` 保留 `ci_generation`）、`enqueue_cl_webhook_outbox_in_txn` 落盤不可變 `event_id` 與含 `head_revision` 負載、`create_new_cl` 同事務納入 `CLRefUpdateAcceptor`（`OneditVisitor` `refs/cl/<link>` 原子一致）並移除 `create_new_cl`／`cl_router::update_branch` 事務外重複派發（`../mega2` `070b2e7`）；無新建證據目錄 |
 | 2026-11-24 20:04:10 UTC | `CLB-16` | `../mega2` `cargo +nightly fmt --all --check`、`change_list` 5/5、`api::router::tests` 4/4、Codex Review R2 `PASS` | `complete` | `ConditionResult::PENDING` 與無 panic `from_status`（`PASSED`/`PENDING`/其餘→`FAILED`）、以無 panic `TryFrom<check_result::Model>` 取代 `.unwrap()`/`.expect()` 並覆蓋退役 `CodeReview`/`ClaSign` 變體、`Condition` 補齊 7 個可選 CI 中繼欄位、`MergeBoxRes::from_condition` 強制全 `PASSED` 方 `MERGEABLE`、`CLDetailRes`/`ItemRes` 補齊向後相容欄位（`../mega2` `f0d46a9`）；無新建證據目錄 |
 | 2026-11-24 20:34:30 UTC | `CLB-17` | `../mega2` `cargo +nightly fmt --all --check`、`ci_merge_gate` 4/4、`mono_api_service::merge` 3/3、`mono_api_service::authz` 28/28、`queue_merge_add_rejects` 2/2、Codex Review R3 `PASS` | `complete` | `[ci_checks].enabled` 門控 Merge Box 合成 `CiStatus` `PENDING`→`UNMERGEABLE`、`ensure_merge_entry_prechecks` 接入 `ensure_ci_check_passed(&cl)`、`MergePayload` 持久化 `expected_head_revision`、B3 鎖定 `mega_cl FOR UPDATE` 後始終核驗 `cl.to_hash == row.new_id` 並對缺失／失配 `expected_head_revision` fail-closed 拒併（阻斷全情境入隊後 `A->B->A` 含舊負載與新 `rev=3 PASSED`）、鎖內零網路 I/O 重驗 `(head_revision, commit_id, PASSED)`（`../mega2` `c738e56`）；無新建證據目錄 |
+| 2026-11-24 21:51:00 UTC | `CLB-18` | `../mega2` `cargo +nightly fmt --all --check`、`cargo test --lib webhook_service::` 25/25、Codex Review R7 `PASS` | `complete` | `WebhookService` 背景 `cl_webhook_outbox` 有界連續並發池（`max_in_flight`）、啟動校驗 `outbox_lease_secs ∈ [total_deadline_secs + 30, 86400]`、顯式事務 `FOR UPDATE SKIP LOCKED` + `clock_timestamp()` `lease_epoch` 隔離（含關機／提交異常單輪 `jsonb_to_recordset` 批次隔離釋放與全轉換路徑 5s/關機上界）、每輪新鮮 `X-Mega-Timestamp` 規範 V2 重簽（golden vector 與 `orion2` 一致）、每請求 IP-pinned `reqwest::Client`（`no_proxy` + `Policy::none` + 永禁 metadata/link-local/unspecified/multicast 與 `webhook_router` 共用策略）、有界 `redrive_dead_letter_cl_webhooks(limit <= 100, max_redrive_age)`（`../mega2` `131e07c`）；Phase 2（`CLB-10`～`CLB-18`）全數收口並已清理 `docker-compose.test.yml`，無新建證據目錄 |
 
 ## 完成判據
 
