@@ -128,6 +128,194 @@ impl fmt::Debug for Mega2WebhookConfig {
     }
 }
 
+/// Optional Mega2 outbound CI callback outbox dispatcher settings. Secret stays out of `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Mega2CallbackConfig {
+    base_url: String,
+    secret: String,
+    details_url_base: Option<String>,
+    callback_timeout_secs: u64,
+    outbox_lease_secs: u64,
+    max_in_flight: u32,
+}
+
+impl Mega2CallbackConfig {
+    pub const DEFAULT_TIMEOUT_SECS: u64 = 10;
+    pub const MIN_TIMEOUT_SECS: u64 = 2;
+    pub const MAX_TIMEOUT_SECS: u64 = 15;
+    pub const DEFAULT_LEASE_SECS: u64 = 45;
+    pub const MIN_LEASE_OVERHEAD_SECS: u64 = 30;
+    pub const MAX_LEASE_SECS: u64 = 3600;
+    pub const DEFAULT_MAX_IN_FLIGHT: u32 = 8;
+    pub const MIN_MAX_IN_FLIGHT: u32 = 1;
+    pub const MAX_MAX_IN_FLIGHT: u32 = 16;
+
+    pub fn validate_timing_bounds(
+        callback_timeout_secs: u64,
+        outbox_lease_secs: u64,
+        max_in_flight: u32,
+    ) -> Result<(), ConfigError> {
+        if !(Self::MIN_TIMEOUT_SECS..=Self::MAX_TIMEOUT_SECS).contains(&callback_timeout_secs) {
+            return Err(ConfigError {
+                message: format!(
+                    "ORION_MEGA2_CALLBACK_TIMEOUT_SECS must be {}..={}",
+                    Self::MIN_TIMEOUT_SECS,
+                    Self::MAX_TIMEOUT_SECS
+                ),
+            });
+        }
+        let min_lease = callback_timeout_secs + Self::MIN_LEASE_OVERHEAD_SECS;
+        if outbox_lease_secs < min_lease || outbox_lease_secs > Self::MAX_LEASE_SECS {
+            return Err(ConfigError {
+                message: format!(
+                    "ORION_MEGA2_OUTBOX_LEASE_SECS must be >= ORION_MEGA2_CALLBACK_TIMEOUT_SECS + {} ({}) and <= {}",
+                    Self::MIN_LEASE_OVERHEAD_SECS,
+                    min_lease,
+                    Self::MAX_LEASE_SECS
+                ),
+            });
+        }
+        if !(Self::MIN_MAX_IN_FLIGHT..=Self::MAX_MAX_IN_FLIGHT).contains(&max_in_flight) {
+            return Err(ConfigError {
+                message: format!(
+                    "ORION_MEGA2_OUTBOX_MAX_IN_FLIGHT must be {}..={}",
+                    Self::MIN_MAX_IN_FLIGHT,
+                    Self::MAX_MAX_IN_FLIGHT
+                ),
+            });
+        }
+        Ok(())
+    }
+
+    pub fn new(
+        base_url: String,
+        secret: String,
+        details_url_base: Option<String>,
+        callback_timeout_secs: u64,
+        outbox_lease_secs: u64,
+        max_in_flight: u32,
+        allow_container_bridge: bool,
+    ) -> Result<Self, ConfigError> {
+        Self::validate_timing_bounds(callback_timeout_secs, outbox_lease_secs, max_in_flight)?;
+        if secret.len() < 32 {
+            return Err(ConfigError {
+                message: "ORION_MEGA2_CALLBACK_SECRET must be at least 32 bytes".to_owned(),
+            });
+        }
+        let parsed = url::Url::parse(&base_url).map_err(|_| ConfigError {
+            message: "ORION_MEGA2_CALLBACK_BASE_URL must be a valid URL".to_owned(),
+        })?;
+        if !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+        {
+            return Err(ConfigError {
+                message:
+                    "ORION_MEGA2_CALLBACK_BASE_URL must not contain userinfo, query, or fragment"
+                        .to_owned(),
+            });
+        }
+        if !matches!(parsed.path(), "" | "/") {
+            return Err(ConfigError {
+                message: "ORION_MEGA2_CALLBACK_BASE_URL must not contain a path prefix".to_owned(),
+            });
+        }
+        let Some(host) = parsed.host() else {
+            return Err(ConfigError {
+                message: "ORION_MEGA2_CALLBACK_BASE_URL must include a host".to_owned(),
+            });
+        };
+        match parsed.scheme() {
+            "https" => {}
+            "http" => {
+                let is_loopback = match host {
+                    url::Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+                    url::Host::Ipv4(v4) => v4.is_loopback(),
+                    url::Host::Ipv6(v6) => v6.is_loopback(),
+                };
+                if !is_loopback && !allow_container_bridge {
+                    return Err(ConfigError {
+                        message: "ORION_MEGA2_CALLBACK_BASE_URL must use https:// or loopback http:// unless ORION_ALLOW_CONTAINER_BRIDGE=1".to_owned(),
+                    });
+                }
+            }
+            _ => {
+                return Err(ConfigError {
+                    message: "ORION_MEGA2_CALLBACK_BASE_URL scheme must be https or http"
+                        .to_owned(),
+                });
+            }
+        }
+        let normalized_details = match details_url_base {
+            Some(raw) if !raw.is_empty() => {
+                let details_parsed = url::Url::parse(&raw).map_err(|_| ConfigError {
+                    message: "ORION_MEGA2_DETAILS_URL_BASE must be a valid http(s) URL".to_owned(),
+                })?;
+                if !matches!(details_parsed.scheme(), "http" | "https")
+                    || details_parsed.host().is_none()
+                    || !details_parsed.username().is_empty()
+                    || details_parsed.password().is_some()
+                    || details_parsed.query().is_some()
+                    || details_parsed.fragment().is_some()
+                {
+                    return Err(ConfigError {
+                        message: "ORION_MEGA2_DETAILS_URL_BASE must be a clean http(s) base URL"
+                            .to_owned(),
+                    });
+                }
+                Some(raw.trim_end_matches('/').to_owned())
+            }
+            _ => None,
+        };
+        Ok(Self {
+            base_url: base_url.trim_end_matches('/').to_owned(),
+            secret,
+            details_url_base: normalized_details,
+            callback_timeout_secs,
+            outbox_lease_secs,
+            max_in_flight,
+        })
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    pub(crate) fn secret(&self) -> &str {
+        &self.secret
+    }
+
+    pub fn details_url_base(&self) -> Option<&str> {
+        self.details_url_base.as_deref()
+    }
+
+    pub fn callback_timeout_secs(&self) -> u64 {
+        self.callback_timeout_secs
+    }
+
+    pub fn outbox_lease_secs(&self) -> u64 {
+        self.outbox_lease_secs
+    }
+
+    pub fn max_in_flight(&self) -> u32 {
+        self.max_in_flight
+    }
+}
+
+impl fmt::Debug for Mega2CallbackConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Mega2CallbackConfig")
+            .field("base_url", &self.base_url)
+            .field("secret", &"***")
+            .field("details_url_base", &self.details_url_base)
+            .field("callback_timeout_secs", &self.callback_timeout_secs)
+            .field("outbox_lease_secs", &self.outbox_lease_secs)
+            .field("max_in_flight", &self.max_in_flight)
+            .finish()
+    }
+}
+
 /// Loaded process configuration. Secrets stay out of `Debug`.
 pub struct ServerConfig {
     listen: String,
@@ -146,6 +334,7 @@ pub struct ServerConfig {
     jwt_audience: String,
     jwt_key_ring: Option<orion_contracts::OwnedJwtKeyRing>,
     mega2_webhook: Option<Mega2WebhookConfig>,
+    mega2_callback: Option<Mega2CallbackConfig>,
 }
 
 impl ServerConfig {
@@ -239,6 +428,10 @@ impl ServerConfig {
         self.mega2_webhook.as_ref()
     }
 
+    pub fn mega2_callback(&self) -> Option<&Mega2CallbackConfig> {
+        self.mega2_callback.as_ref()
+    }
+
     fn is_complete(&self) -> bool {
         !self.listen.is_empty()
             && !self.database_url.is_empty()
@@ -270,6 +463,7 @@ impl fmt::Debug for ServerConfig {
             .field("jwt_audience", &self.jwt_audience)
             .field("jwt_key_ring", &self.jwt_key_ring)
             .field("mega2_webhook", &self.mega2_webhook)
+            .field("mega2_callback", &self.mega2_callback)
             .finish()
     }
 }
@@ -516,6 +710,69 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         )?),
         None => None,
     };
+    let callback_timeout_secs = match get("ORION_MEGA2_CALLBACK_TIMEOUT_SECS") {
+        Some(raw) => raw.parse::<u64>().map_err(|_| ConfigError {
+            message: format!(
+                "ORION_MEGA2_CALLBACK_TIMEOUT_SECS must be {}..={}",
+                Mega2CallbackConfig::MIN_TIMEOUT_SECS,
+                Mega2CallbackConfig::MAX_TIMEOUT_SECS
+            ),
+        })?,
+        None => Mega2CallbackConfig::DEFAULT_TIMEOUT_SECS,
+    };
+    let outbox_lease_secs = match get("ORION_MEGA2_OUTBOX_LEASE_SECS") {
+        Some(raw) => raw.parse::<u64>().map_err(|_| ConfigError {
+            message: "ORION_MEGA2_OUTBOX_LEASE_SECS must be a positive integer".to_owned(),
+        })?,
+        None => Mega2CallbackConfig::DEFAULT_LEASE_SECS,
+    };
+    let outbox_max_in_flight = match get("ORION_MEGA2_OUTBOX_MAX_IN_FLIGHT") {
+        Some(raw) => raw.parse::<u32>().map_err(|_| ConfigError {
+            message: format!(
+                "ORION_MEGA2_OUTBOX_MAX_IN_FLIGHT must be {}..={}",
+                Mega2CallbackConfig::MIN_MAX_IN_FLIGHT,
+                Mega2CallbackConfig::MAX_MAX_IN_FLIGHT
+            ),
+        })?,
+        None => Mega2CallbackConfig::DEFAULT_MAX_IN_FLIGHT,
+    };
+    Mega2CallbackConfig::validate_timing_bounds(
+        callback_timeout_secs,
+        outbox_lease_secs,
+        outbox_max_in_flight,
+    )?;
+    let callback_details_url_base = get("ORION_MEGA2_DETAILS_URL_BASE");
+    let callback_secret = get("ORION_MEGA2_CALLBACK_SECRET");
+    let mega2_callback = match get("ORION_MEGA2_CALLBACK_BASE_URL").filter(|v| !v.is_empty()) {
+        Some(base_url) => {
+            let Some(secret) = callback_secret else {
+                return Err(ConfigError {
+                    message:
+                        "ORION_MEGA2_CALLBACK_SECRET is required when ORION_MEGA2_CALLBACK_BASE_URL is set"
+                            .to_owned(),
+                });
+            };
+            Some(Mega2CallbackConfig::new(
+                base_url,
+                secret,
+                callback_details_url_base,
+                callback_timeout_secs,
+                outbox_lease_secs,
+                outbox_max_in_flight,
+                allow_container_bridge,
+            )?)
+        }
+        None => {
+            if let Some(secret) = callback_secret
+                && secret.len() < 32
+            {
+                return Err(ConfigError {
+                    message: "ORION_MEGA2_CALLBACK_SECRET must be at least 32 bytes".to_owned(),
+                });
+            }
+            None
+        }
+    };
     Ok(ServerConfig {
         listen: values[0].clone(),
         allow_container_bridge,
@@ -533,6 +790,7 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         jwt_audience,
         jwt_key_ring: None,
         mega2_webhook,
+        mega2_callback,
     })
 }
 
@@ -656,6 +914,35 @@ pub fn load_config_with_secret_files(
             });
         };
         secrets.insert("ORION_MEGA2_CL_WEBHOOK_SECRET", secret);
+    }
+    if get("ORION_MEGA2_CALLBACK_SECRET").is_some() {
+        return Err(ConfigError {
+            message:
+                "ORION_MEGA2_CALLBACK_SECRET is forbidden; use ORION_MEGA2_CALLBACK_SECRET_FILE"
+                    .to_owned(),
+        });
+    }
+    if let Some(path) = get("ORION_MEGA2_CALLBACK_SECRET_FILE") {
+        if path.is_empty() {
+            return Err(ConfigError {
+                message: "ORION_MEGA2_CALLBACK_SECRET_FILE must not be empty".to_owned(),
+            });
+        }
+        let Some(secret) = read(&path).and_then(|mut value| {
+            while matches!(value.chars().last(), Some('\n' | '\r')) {
+                value.pop();
+            }
+            if value.is_empty() || value.contains('\r') || value.contains('\n') {
+                None
+            } else {
+                Some(value)
+            }
+        }) else {
+            return Err(ConfigError {
+                message: "ORION_MEGA2_CALLBACK_SECRET_FILE is invalid".to_owned(),
+            });
+        };
+        secrets.insert("ORION_MEGA2_CALLBACK_SECRET", secret);
     }
     let mut config = load_config(|name| secrets.get(name).cloned().or_else(|| get(name)))?;
     config.jwt_key_ring = Some(orion_contracts::OwnedJwtKeyRing {

@@ -46,6 +46,7 @@ ORION_SERVER_TARGETS = (
     "workers_status",
     "task_retry",
     "mega2_webhook",
+    "ci_callback",
     "ws",
     "ws_ack",
     "ws_output",

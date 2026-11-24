@@ -66,6 +66,7 @@ fn decode_outbox_row(row: &sqlx::postgres::PgRow) -> Result<CiCallbackOutboxReco
         ci_generation: row.try_get("ci_generation").map_err(persist_error)?,
         status: row.try_get("status").map_err(persist_error)?,
         summary: row.try_get("summary").map_err(persist_error)?,
+        payload_json: row.try_get("payload_json").map_err(persist_error)?,
         nonce: row.try_get("nonce").map_err(persist_error)?,
         state: row.try_get("state").map_err(persist_error)?,
         lease_owner: row.try_get("lease_owner").map_err(persist_error)?,
@@ -172,7 +173,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
              WHERE o.id = due.id
              RETURNING o.id, o.environment_id, o.task_id, o.attempt_id,
                        o.cl_link, o.commit_sha, o.head_revision, o.ci_generation,
-                       o.status, o.summary, o.nonce, o.state,
+                       o.status, o.summary, o.payload_json, o.nonce, o.state,
                        o.lease_owner, o.lease_epoch, o.lease_expires_at,
                        o.attempt_count, o.next_retry_at, o.last_error,
                        o.created_at, o.updated_at",
@@ -192,6 +193,46 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         }
         items.sort_by_key(|item| (item.next_retry_at, item.id));
         Ok(items)
+    }
+
+    /// Atomically freezes the serialized JSON payload for a claimed CI callback row (`COALESCE`
+    /// keeps any already-frozen bytes immutable), fenced by `(lease_owner, lease_epoch, lease_expires_at > now)`.
+    /// Returns `Ok(Some(frozen_json))` if the caller owns the lease, or `Ok(None)` if the lease was lost.
+    pub async fn freeze_ci_callback_payload(
+        &self,
+        id: i64,
+        lease_owner: &str,
+        lease_epoch: i64,
+        candidate_payload_json: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Option<String>> {
+        validate_id("lease_owner", lease_owner)?;
+        if lease_epoch < 1 {
+            return Err(invalid_request("lease_epoch must be >= 1"));
+        }
+        if candidate_payload_json.len() > 16_384 {
+            return Err(invalid_request("payload_json exceeds 16384 bytes"));
+        }
+        let frozen: Option<String> = sqlx::query_scalar(
+            "UPDATE ci_callback_outbox
+             SET payload_json = COALESCE(payload_json, $4),
+                 updated_at = $5
+             WHERE id = $1
+               AND state = 'pending'
+               AND lease_owner = $2
+               AND lease_epoch = $3
+               AND lease_expires_at > $5
+             RETURNING payload_json",
+        )
+        .bind(id)
+        .bind(lease_owner)
+        .bind(lease_epoch)
+        .bind(candidate_payload_json)
+        .bind(now)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(persist_error)?;
+        Ok(frozen)
     }
 
     /// Marks a claimed CI callback row delivered, fenced by `(lease_owner, lease_epoch, lease_expires_at > now)`.
@@ -447,7 +488,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         let rows = sqlx::query(
             "SELECT id, environment_id, task_id, attempt_id,
                     cl_link, commit_sha, head_revision, ci_generation,
-                    status, summary, nonce, state,
+                    status, summary, payload_json, nonce, state,
                     lease_owner, lease_epoch, lease_expires_at,
                     attempt_count, next_retry_at, last_error,
                     created_at, updated_at

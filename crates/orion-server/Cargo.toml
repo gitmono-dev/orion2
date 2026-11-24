@@ -10,13 +10,16 @@ readme = false
 
 [dependencies]
 axum = { workspace = true, features = ["ws"] }
+chrono = { workspace = true }
 futures-util = { workspace = true }
+getrandom = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
 jsonwebtoken = { workspace = true }
 orion-contracts = { workspace = true }
 orion-db = { workspace = true }
 orion-logs = { workspace = true }
+reqwest = { version = "0.13.5", features = ["json"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -24,6 +27,7 @@ sqlx = { workspace = true }
 subtle = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
+url = "2.5"
 
 [dev-dependencies]
 orion-test-support = { workspace = true }

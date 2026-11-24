@@ -45,6 +45,8 @@ pub struct AppState {
     startup_readiness: Arc<std::sync::atomic::AtomicU8>,
     allow_container_bridge: bool,
     mega2_webhook: Option<crate::Mega2WebhookConfig>,
+    mega2_callback: Option<crate::Mega2CallbackConfig>,
+    ci_outbox_notify: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +87,8 @@ impl AppState {
             startup_readiness: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             allow_container_bridge: false,
             mega2_webhook: None,
+            mega2_callback: None,
+            ci_outbox_notify: Arc::new(tokio::sync::Notify::new()),
         })
     }
 
@@ -101,6 +105,7 @@ impl AppState {
         state.shutdown = crate::Shutdown::new(config.shutdown_timeout());
         state.allow_container_bridge = config.allow_container_bridge();
         state.mega2_webhook = config.mega2_webhook().cloned();
+        state.mega2_callback = config.mega2_callback().cloned();
         Ok(state)
     }
 
@@ -109,8 +114,29 @@ impl AppState {
         self
     }
 
+    pub fn with_mega2_callback(mut self, config: crate::Mega2CallbackConfig) -> Self {
+        self.mega2_callback = Some(config);
+        self
+    }
+
     pub(crate) fn mega2_webhook(&self) -> Option<&crate::Mega2WebhookConfig> {
         self.mega2_webhook.as_ref()
+    }
+
+    pub(crate) fn mega2_callback(&self) -> Option<&crate::Mega2CallbackConfig> {
+        self.mega2_callback.as_ref()
+    }
+
+    pub(crate) fn ci_outbox_notify(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.ci_outbox_notify)
+    }
+
+    pub(crate) fn notify_ci_outbox(&self) {
+        self.ci_outbox_notify.notify_one();
+    }
+
+    pub(crate) fn db_arc(&self) -> Arc<OrionDb<SystemClock, RandomIdGenerator>> {
+        Arc::clone(&self.db)
     }
 
     pub fn shutdown(&self) -> &crate::Shutdown {
@@ -596,6 +622,7 @@ async fn retry_task(
         .await
         .map_err(|err| submit_error(err, &request_id))?;
     if !result.replayed {
+        state.notify_ci_outbox();
         let _ = crate::ws::try_dispatch_environment(&state, &environment_id).await;
     }
     Ok(Json(RetryResponse::accepted(
@@ -631,6 +658,7 @@ async fn cancel_task(
             crate::ws::try_send_cancel(&state, &environment_id, &result.task_id, cancelled_lease)
                 .await;
     }
+    state.notify_ci_outbox();
 
     Ok(Json(TaskCancelResponse::cancelled(
         result.task_id,
@@ -697,6 +725,9 @@ async fn create_task(
                 })
                 .await
                 .map_err(|err| submit_error(err, &request_id))?;
+            if !result.deduplicated {
+                state.notify_ci_outbox();
+            }
             (result.task_id, result.attempt_id, result.cancelled_leases)
         }
         source => {

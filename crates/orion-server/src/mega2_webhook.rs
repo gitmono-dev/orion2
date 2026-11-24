@@ -512,6 +512,7 @@ pub(crate) async fn handle_cl_webhook(
                 )
                 .await;
             }
+            state.notify_ci_outbox();
             let _ = crate::ws::try_dispatch_environment(&state, &environment_id).await;
             Ok(Json(Mega2ClWebhookResponse {
                 action: "created".to_owned(),

@@ -649,3 +649,44 @@ cancelled task is never redispatched when the worker reconnects. Any subsequent
 worker `output`, `target_status`, or `complete` frame carrying the revoked
 `lease_id` is rejected with plaintext `stale_lease` and cannot overwrite
 `cancelled`.
+
+## Outbound Mega2 CI callback outbox dispatcher
+
+When `ORION_MEGA2_CALLBACK_BASE_URL` is configured, `orion-server` runs an optional
+background dispatcher tied to its shared shutdown token that drains `ci_callback_outbox`
+rows to `PUT {base}/api/v1/cl/{link}/checks/ci`.
+
+- **Configuration and startup invariants:**
+  - `ORION_MEGA2_CALLBACK_BASE_URL`: pathless origin (`scheme://host[:port]`, rejecting
+    path prefixes, userinfo, query, or fragment) using HTTPS or loopback HTTP
+    (`127.0.0.1`/`localhost`/`[::1]`); container-bridge HTTP (such as `http://mega2:8000`)
+    requires explicit `ORION_ALLOW_CONTAINER_BRIDGE=1`.
+  - `ORION_MEGA2_CALLBACK_SECRET` (or `ORION_MEGA2_CALLBACK_SECRET_FILE` in secret-file mode,
+    where direct env is forbidden): required whenever `ORION_MEGA2_CALLBACK_BASE_URL` is set,
+    minimum `32` bytes, redacted from `Debug` and logs.
+  - `ORION_MEGA2_DETAILS_URL_BASE`: optional clean `http(s)` base URL for `details_url`.
+  - `ORION_MEGA2_CALLBACK_TIMEOUT_SECS`: `2..=15` seconds (default `10`).
+  - `ORION_MEGA2_OUTBOX_LEASE_SECS`: default `45`; startup fails closed unless
+    `ORION_MEGA2_OUTBOX_LEASE_SECS >= ORION_MEGA2_CALLBACK_TIMEOUT_SECS + 30` (max `3600`).
+  - `ORION_MEGA2_OUTBOX_MAX_IN_FLIGHT`: `1..=16` (default `8`).
+- **Signing, bounded concurrency, and `lease_epoch` fencing:**
+  - Each poll round claims at most `max_in_flight` due rows (atomically incrementing
+    `lease_epoch`) and dispatches them concurrently in a bounded `JoinSet` using a
+    `Policy::none()` (no redirects) HTTP client.
+  - Before the first HTTP attempt, the serialized JSON body is atomically frozen into
+    `ci_callback_outbox.payload_json` (schema v5, `COALESCE`) under the active `lease_epoch`.
+    Every delivery attempt computes a fresh Unix timestamp (`X-Orion-Timestamp`) and
+    recomputes `X-Orion-Signature-V2` over `"orion-mega-v2\nPUT\n/api/v1/cl/{link}/checks/ci\n{ts}\n{nonce}\n\n{body_sha256}"`
+    while keeping `X-Orion-Nonce` and the frozen JSON body byte-identical across retries,
+    restarts, and `ORION_MEGA2_DETAILS_URL_BASE` changes.
+  - `2xx` and contract-recognized permanent rejections (`409` with `code` in
+    `stale_head_revision | cl_not_open | stale_commit | already_terminal | nonce_conflict`,
+    and `404` with `code == cl_not_found`) finalize the row via `lease_epoch`-fenced
+    `mark_ci_callback_delivered` (emitting a redacted structured stderr event for permanent
+    stops). Unrecognized `404`/`409` responses (such as proxy 404s) and retryable errors
+    (`5xx`, `429`, transport/timeout) apply `lease_epoch`-fenced exponential backoff
+    (`2s..=60s`) and move to `dead_letter` after `20` attempts. A stale lease holder
+    cannot overwrite a newer holder's row (0 rows affected).
+- **Wakeup and shutdown:** Task submit, retry, cancel, webhook creation, worker lease ack,
+  attempt completion, and finalized lease expiration wake the dispatcher via `Notify`. On
+  server shutdown, the dispatcher stops cleanly before the PostgreSQL pool is closed.

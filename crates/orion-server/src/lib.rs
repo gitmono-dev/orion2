@@ -2,6 +2,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod ci_callback;
 mod config;
 mod cursor;
 mod http;
@@ -12,8 +13,8 @@ mod targets;
 mod ws;
 
 pub use config::{
-    ConfigError, Mega2WebhookConfig, ServerConfig, boot_from_process_env, boot_with, load_config,
-    load_config_with_secret_files,
+    ConfigError, Mega2CallbackConfig, Mega2WebhookConfig, ServerConfig, boot_from_process_env,
+    boot_with, load_config, load_config_with_secret_files,
 };
 pub use http::AppState;
 pub use janitor::tick as janitor_tick;
@@ -149,6 +150,7 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         }
     }
     let mut janitor = janitor::spawn(state.clone());
+    let ci_worker = ci_callback::spawn(state.clone()).map_err(std::io::Error::other)?;
     let cancellation = shutdown.clone();
     let result = tokio::select! {
         result = axum::serve(
@@ -165,6 +167,9 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         },
         _ = shutdown.deadline_reached() => Err(std::io::Error::other("graceful shutdown timed out")),
     };
+    if let Some(worker) = ci_worker {
+        worker.stop().await;
+    }
     janitor.stop().await;
     close_pool(&state, &shutdown).await?;
     result

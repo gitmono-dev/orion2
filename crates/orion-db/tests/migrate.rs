@@ -189,6 +189,13 @@ fn schema_sql_does_not_seed_environments_or_create_mega_tables() {
         sql4.contains("build_attempts_ci_gen_seq"),
         "0004 must create build_attempts_ci_gen_seq"
     );
+    let sql5 = include_str!("../migrations/0005_ci_outbox_payload.sql");
+    let lowered5 = sql5.to_ascii_lowercase();
+    assert!(!lowered5.contains("insert into"), "0005 must not seed rows");
+    assert!(
+        sql5.contains("payload_json"),
+        "0005 must add ci_callback_outbox.payload_json"
+    );
 }
 
 #[tokio::test]
@@ -200,7 +207,7 @@ async fn migrate_applies_to_empty_public_schema() {
             .fetch_all(&pool)
             .await
             .expect("sqlx migration versions");
-    assert_eq!(versions, vec![1, 2, 3, 4]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5]);
 }
 
 #[tokio::test]

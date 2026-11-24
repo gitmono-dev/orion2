@@ -296,6 +296,7 @@ run_orion_server_test task_source_binding
 run_orion_server_test task_retry
 run_orion_server_test task_cancel
 run_orion_server_test mega2_webhook
+run_orion_server_test ci_callback
 run_orion_server_test ws
 run_orion_server_test ws_ack
 run_orion_server_test ws_output

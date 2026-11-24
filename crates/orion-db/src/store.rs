@@ -414,6 +414,7 @@ pub struct CiCallbackOutboxRecord {
     pub ci_generation: i64,
     pub status: String,
     pub summary: String,
+    pub payload_json: Option<String>,
     pub nonce: String,
     pub state: String,
     pub lease_owner: Option<String>,

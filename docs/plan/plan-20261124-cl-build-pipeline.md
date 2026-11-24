@@ -824,9 +824,9 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
-**Description:** 在 `orion-server` 實作可選背景 CI 回呼分派器（由 `ORION_MEGA2_CALLBACK_BASE_URL` 與 `ORION_MEGA2_CALLBACK_SECRET`/`_FILE` 控制）：以 `45s` 租約（`> 10s` 單請求逾時）＋遞增 `lease_epoch` 領取 `ci_callback_outbox`，每次嘗試皆以新鮮時間戳計算規範 V2 簽章信封（保留不可變 `nonce` 與 payload）送出 `PUT {base}/api/v1/cl/{link}/checks/ci`，全部確認／退避／轉 `dead_letter` 皆受 `lease_epoch` 隔離，並納入優雅關機生命週期。
+**Description:** 在 `orion-server` 實作可選背景 CI 回呼分派器（由 `ORION_MEGA2_CALLBACK_BASE_URL` 與 `ORION_MEGA2_CALLBACK_SECRET`/`_FILE` 控制）：以 `45s` 租約（`> 10s` 單請求逾時）＋遞增 `lease_epoch` 領取 `ci_callback_outbox`，首次投遞前於 `0005_ci_outbox_payload.sql` 新增之 `payload_json` 原子凍結不可變 payload bytes，每次嘗試皆以新鮮時間戳計算規範 V2 簽章信封（保留不可變 `nonce` 與 payload）送出 `PUT {base}/api/v1/cl/{link}/checks/ci`，全部確認／退避／轉 `dead_letter` 皆受 `lease_epoch` 隔離，並納入優雅關機生命週期。
 
 **Out of scope:** 不新增 redrive HTTP 端點（由 `CLB-08` 承接）。
 
@@ -838,26 +838,26 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `ServerConfig` 支援可選 `ORION_MEGA2_CALLBACK_BASE_URL`（非橋接模式僅允 HTTPS 或 loopback HTTP；設定時必配 `>= 32` bytes `ORION_MEGA2_CALLBACK_SECRET`/`_FILE`）、`ORION_MEGA2_DETAILS_URL_BASE`、`ORION_MEGA2_CALLBACK_TIMEOUT_SECS`（`∈ [2, 15]`，預設 `10`）、`ORION_MEGA2_OUTBOX_LEASE_SECS`（預設 `45`）、`ORION_MEGA2_OUTBOX_MAX_IN_FLIGHT`（`∈ [1, 16]`，預設 `8`），啟動強制校驗 **`outbox_lease_secs >= callback_timeout_secs + 30`** 否則 fail-closed 拒絕啟動。
-- [ ] 分派器使用 `Policy::none()` 與配置之單請求逾時之 `reqwest::Client`，每次投遞嘗試（含重試）以新鮮 `Utc::now().timestamp()` 計算規範 V2 信封 `"orion-mega-v2\nPUT\n/api/v1/cl/{link}/checks/ci\n{ts}\n{nonce}\n\n{body_sha256}"` 送出 `X-Orion-Timestamp`、`X-Orion-Nonce`、`X-Orion-Signature-V2`。
-- [ ] 每輪最多領取 **`batch_size = max_in_flight`（預設 `8`，上限 `16`）** 筆並以有界並發 `JoinSet` 同時派發（消除批次內序行隊頭排隊等待），每次領取原子遞增 `lease_epoch`。
-- [ ] `200`、永久性 `409`（含 head 已推進後之 `409 stale_head_revision`／`cl_not_open`）與 `404(cl_not_found)` 均經 `lease_epoch` 隔離標記終態結案（停止重試並記錄結構化原因）；`503`/`5xx`/`429`/網路錯經 `lease_epoch` 隔離指數退避（`2s..=60s`，20 次後轉 `dead_letter`）；過期持有者寫入影響 0 列絕不覆寫接手者狀態。
-- [ ] 任務建立／領取／完成／取消時以 `Notify` 喚醒分派器，並綁定 `orion-server` shutdown token 優雅退出（`GC-09`）。
-- [ ] 單元與 `run-integration.sh` 測試覆蓋非法 `lease < timeout + 30` 啟動拒絕、規範 V2 簽章、有界並發批次派發、重試新鮮時間戳、永久 `409 stale_head_revision`/`cl_not_open` 停止重試結案且過期 `lease_epoch` 無法確認該 `409`（0 列更新）、逾租約 `lease_epoch` 隔離與優雅關機。
+- [x] `ServerConfig` 支援可選 `ORION_MEGA2_CALLBACK_BASE_URL`（僅允無路徑前綴之 HTTPS 或 loopback HTTP；設定時必配 `>= 32` bytes `ORION_MEGA2_CALLBACK_SECRET`/`_FILE`）、`ORION_MEGA2_DETAILS_URL_BASE`、`ORION_MEGA2_CALLBACK_TIMEOUT_SECS`（`∈ [2, 15]`，預設 `10`）、`ORION_MEGA2_OUTBOX_LEASE_SECS`（預設 `45`）、`ORION_MEGA2_OUTBOX_MAX_IN_FLIGHT`（`∈ [1, 16]`，預設 `8`），啟動強制校驗 **`outbox_lease_secs >= callback_timeout_secs + 30`** 否則 fail-closed 拒絕啟動。
+- [x] 分派器使用 `Policy::none()` 與配置之單請求逾時之 `reqwest::Client`，首次送出前以 `lease_epoch` 隔離凍結 `payload_json`，每次投遞嘗試（含重試）以新鮮 `Utc::now().timestamp()` 計算規範 V2 信封 `"orion-mega-v2\nPUT\n/api/v1/cl/{link}/checks/ci\n{ts}\n{nonce}\n\n{body_sha256}"` 送出 `X-Orion-Timestamp`、`X-Orion-Nonce`、`X-Orion-Signature-V2`。
+- [x] 每輪最多領取 **`batch_size = max_in_flight`（預設 `8`，上限 `16`）** 筆並以有界並發 `JoinSet` 同時派發（消除批次內序行隊頭排隊等待），每次領取原子遞增 `lease_epoch`。
+- [x] `200`、白名單認定之永久性 `409`（`stale_head_revision`/`cl_not_open`/`stale_commit`/`already_terminal`/`nonce_conflict`）與 `404(cl_not_found)` 均經 `lease_epoch` 隔離標記終態結案（停止重試並記錄結構化原因）；未認定 `404`/`409` 與 `503`/`5xx`/`429`/網路錯經 `lease_epoch` 隔離指數退避（`2s..=60s`，20 次後轉 `dead_letter`）；過期持有者寫入影響 0 列絕不覆寫接手者狀態。
+- [x] 任務建立／領取／完成／取消時以 `Notify` 喚醒分派器，並綁定 `orion-server` shutdown token 優雅退出（`GC-09`）。
+- [x] 單元與 `run-integration.sh` 測試覆蓋非法 `lease < timeout + 30` 與帶路徑前綴 URL 啟動拒絕、規範 V2 簽章、有界並發批次派發、重試新鮮時間戳與重啟改設定後凍結 payload 不變、永久 `409`/`404` 停止重試與未認定 `404`/`409` 續重試、過期 `lease_epoch` 無法確認 `409`（0 列更新）與在途請求優雅關機。
 
 **Verification:**
 
-- [ ] `out="$(cargo test -p orion-server --lib ci_callback 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
-- [ ] `RUN_ID="clb07-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
+- [x] `out="$(cargo test -p orion-server --lib ci_callback 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
+- [x] `RUN_ID="clb07-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
 
-**Full-suite trigger:** `T-4: 更新 scripts/ci/run-integration.sh`
+**Full-suite trigger:** `T-1: 新增前向遷移 0005_ci_outbox_payload.sql；T-4: 更新 scripts/ci/run-integration.sh`
 
 **Dependencies:** `CLB-06`, `DEP-02`
 
 **Deliverables:** `N/A`
 
-**Implementation write set:** `orion2/crates/orion-server/`, `orion2/scripts/ci/run-integration.sh`, `orion2/docs/operations/server.md`, `orion2/docs/plan/plan-20261124-cl-build-pipeline.md`, `orion2/docs/plan/plan-status.md`
+**Implementation write set:** `orion2/crates/orion-db/`, `orion2/crates/orion-server/`, `orion2/scripts/test-infra/assert-schema.sh`, `orion2/scripts/ci/run-integration.sh`, `orion2/scripts/ci/validate-workflow.py`, `orion2/docs/operations/server.md`, `orion2/docs/plan/plan-20261124-cl-build-pipeline.md`, `orion2/docs/plan/plan-status.md`
 
 **Release write set:** `Inherited`
 
@@ -2960,6 +2960,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 14:33:00 UTC | `CLB-04` | `wire_fixtures` 8/8、`schema_snapshot` 7/7、`rejection_cases` 16/16、`cargo fmt/clippy/test/build`、`validate-workflow.py`、`run-integration.sh` (`clb04-140834`, `source_binding` 4/4, `cl_ci_outbox` 4/4, `task_source_binding` 4/4, `task_list` 1/1, `production_bootstrap` 42/42, `isolation-test passed`)、R1/R2 修復後 `with-run.sh` (`clb04-r2-142731`、`clb04-r3-142946`, `task_source_binding` 5/5)、Codex Review R3 `PASS` | `complete` | `TaskSourceRef.head_revision` 寫入嚴格校驗與升級 v3 唯讀/WS `validate_read()` 相容、`POST /v1/tasks` 原子水位校驗與 `409 stale_head_revision`、8 輪 `Barrier` 並發競態驗證、OpenAPI/Schema snapshot 與 `docs/api/orion-v1.md` 同步；無新建證據目錄 |
 | 2026-11-24 15:15:00 UTC | `CLB-05` | `cargo fmt/clippy/test/build`、`validate-workflow.py`、`run-integration.sh` (`clb05-144137`, `task_retry` 4/4, `isolation-test passed`)、R1～R5 修復後 `with-run.sh` (`clb05-r2-150340` 5 套件全綠、`clb05-r5-151320` `task_retry` 5/5 全綠)、Codex Review R5 `PASS` | `complete` | `POST /v1/tasks/{task_id}/retry` 可選 `Idempotency-Key` 單值校驗與 `RetryTaskResult.replayed` 禁重派、水位檢查先於鍵重播 (`409 stale_head_revision`)、雙 WS Worker＋Ping/Pong 同步驗證重播零派發與 4 表零新增列、`docs/api/orion-v1.md` 與 `run-integration.sh`/`validate-workflow.py` 同步；無新建證據目錄 |
 | 2026-11-24 15:49:00 UTC | `CLB-06` | `cargo fmt/clippy/test/build`、`mega2_webhook` 單元 2/2、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、Codex Review R3 `PASS`、完整 `run-integration.sh` (`clb06-153300`, `mega2_webhook` 4/4, `isolation-test passed`) | `complete` | `POST /v1/integrations/mega2/cl-webhooks` 規範 V2 常數時間驗簽、7 天重放保留啟動守衛、忽略事件事務內 `event_id` 佔位防重用、JSON 前優先重放衝突 `409`、重放過期 ack-loss 業務鍵去重、`B(2)->A(1)` 與 `A(1)->B(2)->A(3)` 實時 WS `Cancel`/`Task` 推播、`deploy/nginx.conf` 與 `docs/api/orion-v1.md` 同步（`ORION_MEGA2_DEFAULT_TARGETS` 依 `validate_target`/`targets_target_path_check` 預設 `//:`）；無新建證據目錄 |
+| 2026-11-24 16:25:00 UTC | `CLB-07` | `cargo fmt/clippy/test/build`、`ci_callback` 單元 2/2、`validate-workflow.py`、`with-run.sh` 4 套件 (`clb07-r2-160442`)、Codex Review R2 `PASS`、完整 `run-integration.sh` (`clb07-160955`, `ci_callback` 3/3, `migrate` 7/7, `production_bootstrap` 42/42, `isolation-test passed`) | `complete` | 持久 `ci_callback_outbox` `lease_epoch` 隔離背景分派器、`0005_ci_outbox_payload.sql` 凍結不可變 `payload_json`、`lease >= timeout + 30` 與無路徑前綴 base URL 啟動守衛、`JoinSet` 有界並發派發、白名單永久 `409`/`404` 停止重試與未認定 `404`/`409` 續重試、`Notify` 喚醒與在途請求優雅關機、`docs/operations/server.md` 同步；無新建證據目錄 |
 
 ## 完成判據
 

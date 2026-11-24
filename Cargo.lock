@@ -1961,7 +1961,9 @@ name = "orion-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "chrono",
  "futures-util",
+ "getrandom 0.2.17",
  "hex",
  "hmac 0.12.1",
  "jsonwebtoken",
@@ -1969,6 +1971,7 @@ dependencies = [
  "orion-db",
  "orion-logs",
  "orion-test-support",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1977,6 +1980,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]

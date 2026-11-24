@@ -77,6 +77,9 @@ pub async fn tick(state: &AppState) -> Result<(), ErrorEnvelope> {
                 },
             )
             .await?;
+        if result.expired > 0 {
+            state.notify_ci_outbox();
+        }
         if !result.has_more {
             return Ok(());
         }

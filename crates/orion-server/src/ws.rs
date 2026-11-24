@@ -659,7 +659,9 @@ async fn run_connection(
                                 continue;
                             }
                             debug_assert_eq!(claim.lease_id, lease_id);
-                            if !accepted {
+                            if accepted {
+                                state.notify_ci_outbox();
+                            } else {
                                 current_claim = None;
                             }
                         }
@@ -888,6 +890,7 @@ async fn run_connection(
                                 }
                                 continue;
                             }
+                            state.notify_ci_outbox();
                             current_claim = None;
                         }
                         _ => {}

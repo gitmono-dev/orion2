@@ -63,8 +63,8 @@ if [[ "${object_key_check}" != *"substr(digest, 8)"* ]]; then
 fi
 
 migrations="$(psql_at "SELECT version FROM _sqlx_migrations ORDER BY version;")"
-if [[ "${migrations}" != $'1\n2\n3\n4' ]]; then
-  echo "expected sqlx migration versions 1, 2, 3, and 4, got: ${migrations}" >&2
+if [[ "${migrations}" != $'1\n2\n3\n4\n5' ]]; then
+  echo "expected sqlx migration versions 1, 2, 3, 4, and 5, got: ${migrations}" >&2
   exit 1
 fi
 
@@ -92,4 +92,4 @@ if [[ "${source_idx}" != "2" ]]; then
   exit 1
 fi
 
-echo "schema v1+v2+v3+v4 confirmed: ${ORION_TEST_PG_DB}"
+echo "schema v1+v2+v3+v4+v5 confirmed: ${ORION_TEST_PG_DB}"
