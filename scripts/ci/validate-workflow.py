@@ -61,7 +61,7 @@ ORION_SERVER_TARGETS = (
 
 ORION_TEST_SUPPORT_TARGETS = ("staging_worker",)
 
-ORION_WORKER_TARGETS = ("coordinator_lifecycle", "fake_buck2_flow")
+ORION_WORKER_TARGETS = ("coordinator_lifecycle", "fake_buck2_flow", "libra_to_buck2")
 
 PINNED_ACTION = re.compile(
     r"uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}\b"

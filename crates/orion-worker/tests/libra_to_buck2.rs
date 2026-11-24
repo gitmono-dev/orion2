@@ -855,3 +855,444 @@ async fn libra_to_buck2_checkout_failure_cleans_auth_and_attempt_without_invokin
 
     agent_srv.shutdown().await;
 }
+
+#[tokio::test]
+async fn libra_to_buck2_derives_refs_cl_when_ref_name_omitted() {
+    let temp = TempDir::new().expect("tempdir");
+    let work_root = temp.path().join("work");
+    let cache_root = temp.path().join("cache");
+    let state_root = temp.path().join("buck2-state");
+    let bin_dir = temp.path().join("bin");
+    fs::create_dir_all(&bin_dir).expect("mkdir bin");
+
+    let ws_mgr = Arc::new(
+        WorkspaceManager::new(&work_root, &cache_root, WorkspaceBackend::Libra)
+            .expect("init WorkspaceManager"),
+    );
+    let libra_log = temp.path().join("libra.log");
+    let buck2_log = temp.path().join("buck2.log");
+    let fake_libra = write_fake_libra(&bin_dir, &libra_log);
+    let stub_buck2 = write_stub_buck2(
+        &bin_dir,
+        &ws_mgr.auth_root(),
+        &state_root,
+        &buck2_log,
+        false,
+    );
+
+    let agent_srv = TestAgentServer::start(make_agent_config(state_root.clone(), stub_buck2)).await;
+    let remote = Arc::new(
+        RemoteBuck2Executor::new(RemoteBuck2Config::new(agent_srv.base_url.clone(), 1))
+            .expect("create RemoteBuck2Executor"),
+    );
+    remote
+        .reconcile_startup(1)
+        .await
+        .expect("reconcile startup");
+
+    let fetcher = Arc::new(
+        LibraFetcher::new(
+            Url::parse("http://mega2.internal:8000").expect("valid mega2 url"),
+            None,
+            None,
+        )
+        .expect("create LibraFetcher")
+        .with_libra_bin(fake_libra),
+    );
+
+    let attempt_id = "att-clb09-derived-1";
+    let cl_source = TaskSourceRef {
+        repo_path: "/project".to_owned(),
+        commit_sha: TIP_COMMIT.to_owned(),
+        cl_link: Some("CL-DERIVED-99".to_owned()),
+        ref_name: None,
+        head_revision: Some(1),
+    };
+    let sources = Arc::new(AsyncMutex::new(HashMap::from([(
+        attempt_id.to_owned(),
+        Some(cl_source.clone()),
+    )])));
+    let invocations = Arc::new(AtomicUsize::new(0));
+    let pipeline = Arc::new(LibraToBuck2Executor {
+        ws_mgr: Arc::clone(&ws_mgr),
+        fetcher,
+        remote,
+        sources,
+        buck2_invocations: Arc::clone(&invocations),
+    });
+
+    let runner = ExecutorTaskRunner::new(
+        pipeline,
+        WorkspaceBackendRunner::local(Arc::clone(&ws_mgr)),
+        Duration::from_secs(30),
+    );
+
+    let assignment = TaskAssignment {
+        worker_id: "worker-clb09-derived".to_owned(),
+        environment_id: "env-clb09-1".to_owned(),
+        task_id: "task-clb09-derived".to_owned(),
+        attempt_id: attempt_id.to_owned(),
+        lease_id: "lease-clb09-derived".to_owned(),
+        targets: vec!["//smoke:ok".to_owned()],
+        source: Some(cl_source),
+    };
+    let sink = Arc::new(RecordingSink::default());
+    let emitter = LeaseBoundEmitter::new(
+        &assignment,
+        Arc::clone(&sink) as Arc<dyn FrameSink>,
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (_cancel_tx, cancel_rx) = tokio::sync::watch::channel(None);
+
+    let outcome = runner.run(assignment.clone(), emitter, cancel_rx).await;
+    assert!(
+        outcome.success,
+        "derived refs/cl checkout + build must succeed"
+    );
+    assert_eq!(invocations.load(Ordering::SeqCst), 1);
+
+    let log = fs::read_to_string(&libra_log).expect("read libra log");
+    assert!(
+        log.contains(
+            "CMD=fetch origin +refs/cl/CL-DERIVED-99:refs/remotes/origin/cl/CL-DERIVED-99 --depth 1"
+        ),
+        "expected derived explicit refs/cl refspec in libra invocation log, got:\n{log}"
+    );
+
+    let cleanup_status = runner.cleanup(&assignment, None).await;
+    assert_eq!(cleanup_status, CleanupStatus::Clean);
+    agent_srv.shutdown().await;
+}
+
+fn run_git_checked(cwd: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .env("GIT_AUTHOR_NAME", "clb09-test")
+        .env("GIT_AUTHOR_EMAIL", "clb09@example.invalid")
+        .env("GIT_COMMITTER_NAME", "clb09-test")
+        .env("GIT_COMMITTER_EMAIL", "clb09@example.invalid")
+        .output()
+        .expect("spawn git");
+    assert!(
+        output.status.success(),
+        "git {:?} failed (status={:?})\nstdout: {}\nstderr: {}",
+        args,
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+struct LocalGitHttpServer {
+    base_url: Url,
+    handle: JoinHandle<()>,
+}
+
+impl LocalGitHttpServer {
+    async fn start(project_root: PathBuf) -> Self {
+        let exec_path_out = std::process::Command::new("git")
+            .arg("--exec-path")
+            .output()
+            .expect("git --exec-path");
+        assert!(exec_path_out.status.success(), "git --exec-path failed");
+        let exec_path = String::from_utf8_lossy(&exec_path_out.stdout)
+            .trim()
+            .to_owned();
+        let backend_bin = Arc::new(PathBuf::from(exec_path).join("git-http-backend"));
+        assert!(
+            backend_bin.is_file(),
+            "git-http-backend missing at {}",
+            backend_bin.display()
+        );
+        let root = Arc::new(project_root);
+
+        let app = axum::Router::new().fallback(move |req: axum::extract::Request| {
+            let backend_bin = Arc::clone(&backend_bin);
+            let root = Arc::clone(&root);
+            async move {
+                let method = req.method().as_str().to_owned();
+                let path_info = req.uri().path().to_owned();
+                let query = req.uri().query().unwrap_or("").to_owned();
+                let content_type = req
+                    .headers()
+                    .get(http::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_owned();
+                let body = axum::body::to_bytes(req.into_body(), 4 * 1024 * 1024)
+                    .await
+                    .unwrap_or_default();
+
+                let mut cmd = tokio::process::Command::new(backend_bin.as_ref());
+                cmd.env("GIT_PROJECT_ROOT", root.as_ref())
+                    .env("GIT_HTTP_EXPORT_ALL", "1")
+                    .env("PATH_INFO", &path_info)
+                    .env("QUERY_STRING", &query)
+                    .env("REQUEST_METHOD", &method)
+                    .env("CONTENT_TYPE", &content_type)
+                    .env("CONTENT_LENGTH", body.len().to_string())
+                    .env("REMOTE_ADDR", "127.0.0.1")
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped());
+
+                let mut child = cmd.spawn().expect("spawn git-http-backend");
+                if let Some(mut stdin) = child.stdin.take() {
+                    use tokio::io::AsyncWriteExt;
+                    let _ = stdin.write_all(&body).await;
+                    let _ = stdin.shutdown().await;
+                }
+                let out = child
+                    .wait_with_output()
+                    .await
+                    .expect("wait git-http-backend");
+                let raw = out.stdout;
+                let (hdr_bytes, body_bytes) =
+                    if let Some(idx) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        (&raw[..idx], &raw[idx + 4..])
+                    } else if let Some(idx) = raw.windows(2).position(|w| w == b"\n\n") {
+                        (&raw[..idx], &raw[idx + 2..])
+                    } else {
+                        (&[][..], &raw[..])
+                    };
+
+                let mut status = http::StatusCode::OK;
+                let mut builder = http::Response::builder();
+                for line in String::from_utf8_lossy(hdr_bytes).lines() {
+                    if let Some((k, v)) = line.split_once(':') {
+                        let key = k.trim();
+                        let val = v.trim();
+                        if key.eq_ignore_ascii_case("status") {
+                            if let Some(code_str) = val.split_whitespace().next()
+                                && let Ok(code) = code_str.parse::<u16>()
+                                && let Ok(sc) = http::StatusCode::from_u16(code)
+                            {
+                                status = sc;
+                            }
+                        } else {
+                            builder = builder.header(key, val);
+                        }
+                    }
+                }
+                builder
+                    .status(status)
+                    .body(axum::body::Body::from(body_bytes.to_vec()))
+                    .expect("build cgi response")
+            }
+        });
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind git http listener");
+        let addr = listener.local_addr().expect("git http local_addr");
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let base_url = Url::parse(&format!("http://{addr}")).expect("valid git http url");
+        Self { base_url, handle }
+    }
+
+    async fn shutdown(self) {
+        self.handle.abort();
+        let _ = self.handle.await;
+    }
+}
+
+/// Real `libra` CLI E2E regression test for unmerged commits reachable ONLY via `refs/cl/<link>`
+/// (not on `main`):
+/// 1. Explicit `ref_name = Some("refs/cl/CL-E2E-42")` at tip commit (Stage 1 shallow fetch).
+/// 2. Omitted `ref_name = None` with `cl_link = Some("CL-E2E-42")` (safe derived `refs/cl/<link>`).
+/// 3. Older unmerged CL commit behind the tip of `refs/cl/CL-E2E-42` (Stage 2 full-fetch fallback
+///    after Stage 1 shallow fetch).
+#[tokio::test]
+#[ignore = "requires real libra and git-http-backend binaries"]
+async fn real_libra_fetches_unmerged_refs_cl_commits_and_runs_buck2() {
+    let temp = TempDir::new().expect("tempdir");
+    let git_root = temp.path().join("git-root");
+    let bare = git_root.join("project.git");
+    let seed = temp.path().join("seed");
+    fs::create_dir_all(&bare).expect("mkdir bare");
+    fs::create_dir_all(&seed).expect("mkdir seed");
+
+    run_git_checked(&bare, &["init", "--bare", "."]);
+    run_git_checked(&bare, &["config", "http.uploadpack", "true"]);
+    run_git_checked(&bare, &["config", "protocol.version", "0"]);
+
+    run_git_checked(&seed, &["init", "."]);
+    fs::write(seed.join(".buckconfig"), "[repositories]\nroot = .\n").expect("write .buckconfig");
+    run_git_checked(&seed, &["add", "."]);
+    run_git_checked(&seed, &["commit", "-m", "main base commit"]);
+    run_git_checked(&seed, &["branch", "-M", "main"]);
+    run_git_checked(
+        &seed,
+        &["remote", "add", "origin", bare.to_str().expect("bare utf8")],
+    );
+    run_git_checked(&seed, &["push", "origin", "main"]);
+    let main_sha = run_git_checked(&seed, &["rev-parse", "HEAD"]);
+
+    // Create two unmerged commits pushed ONLY to refs/cl/CL-E2E-42 (not reachable from main).
+    run_git_checked(&seed, &["checkout", "-b", "cl-topic"]);
+    fs::create_dir_all(seed.join("smoke")).expect("mkdir smoke");
+    fs::write(seed.join("smoke/BUCK"), "cl_marker = 'unmerged-cl-v1'\n").expect("write v1 BUCK");
+    run_git_checked(&seed, &["add", "."]);
+    run_git_checked(&seed, &["commit", "-m", "unmerged cl commit v1"]);
+    let cl_older_sha = run_git_checked(&seed, &["rev-parse", "HEAD"]);
+
+    fs::write(seed.join("smoke/BUCK"), "cl_marker = 'unmerged-cl-v2'\n").expect("write v2 BUCK");
+    run_git_checked(&seed, &["add", "."]);
+    run_git_checked(&seed, &["commit", "-m", "unmerged cl commit v2"]);
+    let cl_tip_sha = run_git_checked(&seed, &["rev-parse", "HEAD"]);
+
+    run_git_checked(&seed, &["push", "origin", "HEAD:refs/cl/CL-E2E-42"]);
+    assert_ne!(cl_older_sha, main_sha);
+    assert_ne!(cl_tip_sha, cl_older_sha);
+
+    let git_http = LocalGitHttpServer::start(git_root).await;
+
+    let work_root = temp.path().join("work");
+    let cache_root = temp.path().join("cache");
+    let state_root = temp.path().join("buck2-state");
+    let bin_dir = temp.path().join("bin");
+    fs::create_dir_all(&bin_dir).expect("mkdir bin");
+
+    let ws_mgr = Arc::new(
+        WorkspaceManager::new(&work_root, &cache_root, WorkspaceBackend::Libra)
+            .expect("init WorkspaceManager"),
+    );
+    let buck2_log = temp.path().join("buck2.log");
+    let stub_buck2 = write_stub_buck2(
+        &bin_dir,
+        &ws_mgr.auth_root(),
+        &state_root,
+        &buck2_log,
+        false,
+    );
+    let agent_srv = TestAgentServer::start(make_agent_config(state_root.clone(), stub_buck2)).await;
+    let remote = Arc::new(
+        RemoteBuck2Executor::new(RemoteBuck2Config::new(agent_srv.base_url.clone(), 1))
+            .expect("create RemoteBuck2Executor"),
+    );
+    remote
+        .reconcile_startup(1)
+        .await
+        .expect("reconcile startup");
+
+    // Use real `libra` binary from PATH (default in LibraFetcher::new).
+    let fetcher =
+        Arc::new(LibraFetcher::new(git_http.base_url.clone(), None, None).expect("LibraFetcher"));
+
+    // Case 1 & 2 & 3: verify checkout metadata directly AND full ExecutorTaskRunner -> Buck2Agent.
+    let cases = [
+        (
+            "att-clb09-real-explicit",
+            TaskSourceRef {
+                repo_path: "/project.git".to_owned(),
+                commit_sha: cl_tip_sha.clone(),
+                cl_link: Some("CL-E2E-42".to_owned()),
+                ref_name: Some("refs/cl/CL-E2E-42".to_owned()),
+                head_revision: Some(2),
+            },
+            false,
+            "cl_marker = 'unmerged-cl-v2'\n",
+        ),
+        (
+            "att-clb09-real-derived",
+            TaskSourceRef {
+                repo_path: "/project.git".to_owned(),
+                commit_sha: cl_tip_sha.clone(),
+                cl_link: Some("CL-E2E-42".to_owned()),
+                ref_name: None,
+                head_revision: Some(2),
+            },
+            false,
+            "cl_marker = 'unmerged-cl-v2'\n",
+        ),
+        (
+            "att-clb09-real-older",
+            TaskSourceRef {
+                repo_path: "/project.git".to_owned(),
+                commit_sha: cl_older_sha.clone(),
+                cl_link: Some("CL-E2E-42".to_owned()),
+                ref_name: Some("refs/cl/CL-E2E-42".to_owned()),
+                head_revision: Some(1),
+            },
+            true,
+            "cl_marker = 'unmerged-cl-v1'\n",
+        ),
+    ];
+
+    let cancel = CancellationToken::new();
+    for (attempt_id, source, expect_fallback, expected_buck) in &cases {
+        let ws = ws_mgr.prepare_attempt(attempt_id).expect("prepare attempt");
+        let checkout = fetcher
+            .fetch_checkout(&ws, Some(source), &cancel)
+            .await
+            .unwrap_or_else(|e| panic!("real libra fetch_checkout failed for {attempt_id}: {e}"));
+        assert_eq!(checkout.commit_sha, source.commit_sha);
+        assert_eq!(
+            checkout.used_full_fetch_fallback, *expect_fallback,
+            "unexpected fallback flag for {attempt_id}"
+        );
+        assert_eq!(
+            fs::read_to_string(ws.src_dir.join("smoke/BUCK")).expect("read checked-out BUCK"),
+            *expected_buck,
+            "checked-out smoke/BUCK content mismatch for {attempt_id}"
+        );
+        assert!(
+            !ws.auth_dir.exists(),
+            "auth_dir must be deleted immediately after real libra fetch for {attempt_id}"
+        );
+
+        let exec_req = ExecutionRequest {
+            attempt_id: (*attempt_id).to_owned(),
+            attempt_iso: ws.attempt_iso.clone(),
+            workdir: ws.src_dir.clone(),
+            targets: vec!["//smoke:ok".to_owned()],
+            timeout: Duration::from_secs(30),
+        };
+        let (ev_tx, mut ev_rx) = mpsc::channel(32);
+        let outcome = remote
+            .execute(exec_req, ev_tx, cancel.clone())
+            .await
+            .unwrap_or_else(|e| panic!("remote buck2 execute failed for {attempt_id}: {e}"));
+        let mut combined_output = String::new();
+        while let Ok(ev) = ev_rx.try_recv() {
+            if let ExecutionEvent::OutputChunk(text) = ev {
+                combined_output.push_str(&text);
+            }
+        }
+        assert!(outcome.success, "buck2 build must succeed for {attempt_id}");
+        assert!(
+            combined_output.contains("BUILD SUCCEEDED"),
+            "expected build output for {attempt_id}, got: {combined_output}"
+        );
+        assert!(
+            !ws.src_dir.join("buck-out").join(&ws.attempt_iso).exists(),
+            "Stage 1: buck2-agent must clean buck-out/<iso> for {attempt_id}"
+        );
+        assert!(
+            !state_root.join(&ws.attempt_iso).exists(),
+            "Stage 1: buck2-agent must clean <state_root>/<iso> for {attempt_id}"
+        );
+        ws_mgr
+            .cleanup_attempt(attempt_id, true)
+            .expect("stage 2 cleanup");
+    }
+
+    assert_eq!(
+        fs::read_dir(ws_mgr.attempts_root())
+            .expect("read attempts root")
+            .count(),
+        0,
+        "attempts root must be empty after real libra E2E runs"
+    );
+    assert!(
+        non_control_auth_entries(&ws_mgr.auth_root()).is_empty(),
+        "auth root must have zero attempt subdirs after real libra E2E runs"
+    );
+
+    agent_srv.shutdown().await;
+    git_http.shutdown().await;
+}

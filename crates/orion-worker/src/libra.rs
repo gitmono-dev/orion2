@@ -7,7 +7,9 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use orion_contracts::TaskSourceRef;
-use orion_contracts::ids::{validate_commit_sha, validate_ref_name, validate_repo_path};
+use orion_contracts::ids::{
+    validate_commit_sha, validate_id, validate_ref_name, validate_repo_path,
+};
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -525,16 +527,10 @@ impl LibraFetcher {
         validate_commit_sha(&source.commit_sha).map_err(|err| LibraError::InvalidInput {
             reason: format!("invalid commit_sha '{}': {err}", source.commit_sha),
         })?;
-        if let Some(ref ref_name) = source.ref_name {
-            validate_ref_name(ref_name).map_err(|err| LibraError::InvalidInput {
-                reason: format!("invalid ref_name '{ref_name}': {err}"),
-            })?;
-            if ref_name.starts_with('-') {
-                return Err(LibraError::InvalidInput {
-                    reason: format!("ref_name must not start with '-': {ref_name}"),
-                });
-            }
-        }
+        let fetch_refspec = match resolve_effective_ref_name(source)? {
+            Some(ref_name) => Some(format_fetch_refspec(&ref_name)?),
+            None => None,
+        };
 
         // Ensure shared src_dir and private 0700 auth_dir exist (non-symlink) under `coord`
         // and the same overall deadline/cancellation token. `coord`'s mutex is NEVER held across
@@ -674,9 +670,8 @@ impl LibraFetcher {
             .await?;
         }
 
-        // 4. Stage 1: shallow fetch (`fetch origin <ref> --depth 1`), then `rev-parse --verify`.
-        let shallow_ref = source
-            .ref_name
+        // 4. Stage 1: shallow fetch (`fetch origin <refspec> --depth 1`), then `rev-parse --verify`.
+        let shallow_ref = fetch_refspec
             .as_deref()
             .unwrap_or(source.commit_sha.as_str());
         let shallow_res = self
@@ -714,8 +709,8 @@ impl LibraFetcher {
         let mut used_full_fetch_fallback = false;
         if !commit_present {
             used_full_fetch_fallback = true;
-            let full_args: Vec<&str> = match source.ref_name.as_deref() {
-                Some(ref_name) => vec!["fetch", "origin", ref_name],
+            let full_args: Vec<&str> = match fetch_refspec.as_deref() {
+                Some(refspec) => vec!["fetch", "origin", refspec],
                 None => vec!["fetch", "origin"],
             };
             let full_res = self
@@ -745,7 +740,83 @@ impl LibraFetcher {
                     )
                     .await?;
             }
-            if !commit_present && source.ref_name.is_some() {
+            // Real `libra fetch` on a repo that already received the ref tip via `--depth 1`
+            // keeps the tip in `have` and does not deepen older commits in place. When `.libra/shallow`
+            // is present and the target commit is still missing, re-initialize `.libra` cleanly inside
+            // this attempt's private `src_dir` and run an unshallow full fetch without `--depth`.
+            if !commit_present {
+                let libra_dir = workspace.src_dir.join(".libra");
+                let shallow_marker = libra_dir.join("shallow");
+                if tokio::fs::symlink_metadata(&shallow_marker)
+                    .await
+                    .is_ok_and(|m| m.is_file())
+                    && tokio::fs::symlink_metadata(&libra_dir)
+                        .await
+                        .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+                {
+                    tokio::fs::remove_dir_all(&libra_dir)
+                        .await
+                        .map_err(|source| LibraError::Io {
+                            context: format!(
+                                "reset shallow .libra dir {} for full fallback",
+                                libra_dir.display()
+                            ),
+                            source,
+                        })?;
+                    self.run_libra_cmd(
+                        "init_full_fallback",
+                        &workspace.src_dir,
+                        &auth_env,
+                        &["init", "--vault", "false"],
+                        None,
+                        secret_token.as_deref(),
+                        deadline,
+                        cancel,
+                    )
+                    .await?;
+                    self.run_libra_cmd(
+                        "remote_add_full_fallback",
+                        &workspace.src_dir,
+                        &auth_env,
+                        &["remote", "add", "origin", remote_url.as_str()],
+                        None,
+                        secret_token.as_deref(),
+                        deadline,
+                        cancel,
+                    )
+                    .await?;
+                    let reinit_res = self
+                        .run_libra_cmd(
+                            "fetch_full_reinit",
+                            &workspace.src_dir,
+                            &auth_env,
+                            &full_args,
+                            None,
+                            secret_token.as_deref(),
+                            deadline,
+                            cancel,
+                        )
+                        .await;
+                    if let Err(err @ (LibraError::Cancelled | LibraError::Timeout { .. })) =
+                        reinit_res
+                    {
+                        return Err(err);
+                    }
+                    if reinit_res.is_ok() {
+                        commit_present = self
+                            .verify_commit_object(
+                                &workspace.src_dir,
+                                &auth_env,
+                                &source.commit_sha,
+                                secret_token.as_deref(),
+                                deadline,
+                                cancel,
+                            )
+                            .await?;
+                    }
+                }
+            }
+            if !commit_present && fetch_refspec.is_some() {
                 let all_res = self
                     .run_libra_cmd(
                         "fetch_full_origin",
@@ -1050,6 +1121,73 @@ impl IsolatedLibraEnv {
     }
 }
 
+/// Resolves the effective remote ref name from `TaskSourceRef`:
+/// - Validates `source.cl_link` via `validate_id` whenever present.
+/// - Uses explicit `source.ref_name` when present (validated via `validate_ref_name`).
+/// - Otherwise, when `source.cl_link` is present, safely derives `refs/cl/<cl_link>` and
+///   validates it via `validate_ref_name`.
+pub fn resolve_effective_ref_name(source: &TaskSourceRef) -> Result<Option<String>, LibraError> {
+    if let Some(ref cl_link) = source.cl_link {
+        validate_id("cl_link", cl_link).map_err(|err| LibraError::InvalidInput {
+            reason: format!("invalid cl_link '{cl_link}': {err}"),
+        })?;
+    }
+    if let Some(ref ref_name) = source.ref_name {
+        validate_ref_name(ref_name).map_err(|err| LibraError::InvalidInput {
+            reason: format!("invalid ref_name '{ref_name}': {err}"),
+        })?;
+        if ref_name.starts_with('-') {
+            return Err(LibraError::InvalidInput {
+                reason: format!("ref_name must not start with '-': {ref_name}"),
+            });
+        }
+        return Ok(Some(ref_name.clone()));
+    }
+    if let Some(ref cl_link) = source.cl_link {
+        let derived = format!("refs/cl/{cl_link}");
+        validate_ref_name(&derived).map_err(|err| LibraError::InvalidInput {
+            reason: format!("invalid derived CL ref_name '{derived}': {err}"),
+        })?;
+        return Ok(Some(derived));
+    }
+    Ok(None)
+}
+
+/// Formats a validated ref name into a `libra fetch` refspec argument.
+///
+/// Real `libra fetch` only permits implicit destinations for short branch names, `refs/heads/*`,
+/// and `refs/mr/*` (rejecting bare `refs/cl/*` with `LBR-CLI-002`). For any other `refs/*`
+/// namespace (notably `refs/cl/<link>`), returns `+<ref>:refs/remotes/origin/<suffix>`.
+pub fn format_fetch_refspec(ref_name: &str) -> Result<String, LibraError> {
+    validate_ref_name(ref_name).map_err(|err| LibraError::InvalidInput {
+        reason: format!("invalid ref_name '{ref_name}': {err}"),
+    })?;
+    if ref_name.contains(':') || ref_name.contains('*') {
+        return Err(LibraError::InvalidInput {
+            reason: format!("ref_name must not contain ':' or '*': {ref_name}"),
+        });
+    }
+    if !ref_name.starts_with("refs/")
+        || ref_name.starts_with("refs/heads/")
+        || ref_name.starts_with("refs/mr/")
+    {
+        return Ok(ref_name.to_owned());
+    }
+    let suffix = &ref_name["refs/".len()..];
+    if suffix.is_empty()
+        || suffix == "HEAD"
+        || suffix.ends_with("/HEAD")
+        || suffix.starts_with('/')
+        || suffix.ends_with('/')
+        || suffix.contains("//")
+    {
+        return Err(LibraError::InvalidInput {
+            reason: format!("invalid custom ref_name for fetch refspec: '{ref_name}'"),
+        });
+    }
+    Ok(format!("+{ref_name}:refs/remotes/origin/{suffix}"))
+}
+
 /// Validates and composes a trusted remote URL from `ORION_WORKER_MEGA2_BASE_URL` and
 /// `source.repo_path`.
 pub fn compose_trusted_remote_url(base_url: &Url, repo_path: &str) -> Result<Url, LibraError> {
@@ -1330,6 +1468,79 @@ fn redact_secret(text: &str, secret: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolve_effective_ref_name_and_format_fetch_refspec_handle_cl_refs() {
+        let base_source = |cl_link: Option<&str>, ref_name: Option<&str>| TaskSourceRef {
+            repo_path: "/project/orion2".to_owned(),
+            commit_sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+            cl_link: cl_link.map(str::to_owned),
+            ref_name: ref_name.map(str::to_owned),
+            head_revision: cl_link.map(|_| 1),
+        };
+
+        // Explicit refs/cl/<link> -> explicit force refspec for real libra CLI
+        let explicit_cl = base_source(Some("CL123456"), Some("refs/cl/CL123456"));
+        let eff = resolve_effective_ref_name(&explicit_cl)
+            .expect("explicit cl ref")
+            .expect("some");
+        assert_eq!(eff, "refs/cl/CL123456");
+        assert_eq!(
+            format_fetch_refspec(&eff).expect("cl refspec"),
+            "+refs/cl/CL123456:refs/remotes/origin/cl/CL123456"
+        );
+
+        // Derived refs/cl/<cl_link> when ref_name is None and cl_link is Some
+        let derived_cl = base_source(Some("CL987654"), None);
+        let eff_derived = resolve_effective_ref_name(&derived_cl)
+            .expect("derived cl ref")
+            .expect("some");
+        assert_eq!(eff_derived, "refs/cl/CL987654");
+        assert_eq!(
+            format_fetch_refspec(&eff_derived).expect("derived cl refspec"),
+            "+refs/cl/CL987654:refs/remotes/origin/cl/CL987654"
+        );
+
+        // Existing branch / refs/heads / refs/mr remain unchanged
+        assert_eq!(format_fetch_refspec("main").expect("main"), "main");
+        assert_eq!(
+            format_fetch_refspec("refs/heads/main").expect("heads"),
+            "refs/heads/main"
+        );
+        assert_eq!(
+            format_fetch_refspec("refs/mr/42").expect("mr"),
+            "refs/mr/42"
+        );
+
+        // Neither ref_name nor cl_link -> None
+        assert_eq!(
+            resolve_effective_ref_name(&base_source(None, None)).expect("none"),
+            None
+        );
+
+        // Reject unsafe cl_link and unsafe ref_name inputs
+        for bad_link in ["", "-flag", "../escape", "cl/nested", "cl:dst"] {
+            assert!(
+                resolve_effective_ref_name(&base_source(Some(bad_link), None)).is_err(),
+                "expected bad cl_link '{bad_link}' to be rejected"
+            );
+        }
+        for bad_ref in [
+            "refs/",
+            "refs/HEAD",
+            "refs/cl/HEAD",
+            "refs/cl/a:b",
+            "refs/cl/*",
+            "refs/cl//double",
+            "refs/cl/trailing/",
+            "-bad",
+        ] {
+            assert!(
+                format_fetch_refspec(bad_ref).is_err(),
+                "expected bad ref_name '{bad_ref}' to be rejected"
+            );
+        }
+    }
 
     #[test]
     fn compose_remote_url_validates_repo_path_and_rejects_injection() {

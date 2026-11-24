@@ -953,7 +953,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 實測並加固 `crates/orion-worker/src/libra.rs` 對未合併 CL 引用（`source.ref_name = Some("refs/cl/<link>")`、`source.cl_link = Some("<link>")`）的兩段 `libra fetch` 與 `switch --detach <commit_sha>` 行為，並於 `crates/orion-worker/tests/libra_to_buck2.rs` 新增僅存在於 `refs/cl/<link>`（不在 `main`）之未合併 commit 真實拉碼＋建置回歸測試。
 
@@ -967,15 +967,15 @@ done
 
 **Acceptance criteria:**
 
-- [ ] 以真實 `libra` CLI 驗證 `fetch_checkout` 面對僅存在於 `refs/cl/<link>` 之未合併 commit 時，成功拉取對象、執行 `switch --detach <commit_sha>` 且驗證 `HEAD == commit_sha`。
-- [ ] 若真實 `libra fetch` 對 `refs/cl/*` 需顯式 refspec 或 `--no-tags`，於 `libra.rs` 修正並保持既有 branch/commit 拉碼測試全綠。
-- [ ] `source.cl_link.is_some()` 且 `source.ref_name.is_none()` 時安全推導 `refs/cl/<cl_link>` 並通過 `validate_ref_name`。
-- [ ] `libra_to_buck2` 新增未合併 `refs/cl/<link>` 端對端測試並透過 `scripts/ci/run-integration.sh` 通過。
+- [x] 以真實 `libra` CLI 驗證 `fetch_checkout` 面對僅存在於 `refs/cl/<link>` 之未合併 commit 時，成功拉取對象、執行 `switch --detach <commit_sha>` 且驗證 `HEAD == commit_sha`。
+- [x] 若真實 `libra fetch` 對 `refs/cl/*` 需顯式 refspec 或 `--no-tags`，於 `libra.rs` 修正並保持既有 branch/commit 拉碼測試全綠。
+- [x] `source.cl_link.is_some()` 且 `source.ref_name.is_none()` 時安全推導 `refs/cl/<cl_link>` 並通過 `validate_ref_name`。
+- [x] `libra_to_buck2` 新增未合併 `refs/cl/<link>` 端對端測試並透過 `scripts/ci/run-integration.sh` 通過。
 
 **Verification:**
 
-- [ ] `out="$(cargo test -p orion-worker --lib libra 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
-- [ ] `RUN_ID="clb09-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
+- [x] `out="$(cargo test -p orion-worker --lib libra 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
+- [x] `RUN_ID="clb09-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
 
 **Full-suite trigger:** `none`
 
@@ -2962,6 +2962,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 15:49:00 UTC | `CLB-06` | `cargo fmt/clippy/test/build`、`mega2_webhook` 單元 2/2、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、Codex Review R3 `PASS`、完整 `run-integration.sh` (`clb06-153300`, `mega2_webhook` 4/4, `isolation-test passed`) | `complete` | `POST /v1/integrations/mega2/cl-webhooks` 規範 V2 常數時間驗簽、7 天重放保留啟動守衛、忽略事件事務內 `event_id` 佔位防重用、JSON 前優先重放衝突 `409`、重放過期 ack-loss 業務鍵去重、`B(2)->A(1)` 與 `A(1)->B(2)->A(3)` 實時 WS `Cancel`/`Task` 推播、`deploy/nginx.conf` 與 `docs/api/orion-v1.md` 同步（`ORION_MEGA2_DEFAULT_TARGETS` 依 `validate_target`/`targets_target_path_check` 預設 `//:`）；無新建證據目錄 |
 | 2026-11-24 16:25:00 UTC | `CLB-07` | `cargo fmt/clippy/test/build`、`ci_callback` 單元 2/2、`validate-workflow.py`、`with-run.sh` 4 套件 (`clb07-r2-160442`)、Codex Review R2 `PASS`、完整 `run-integration.sh` (`clb07-160955`, `ci_callback` 3/3, `migrate` 7/7, `production_bootstrap` 42/42, `isolation-test passed`) | `complete` | 持久 `ci_callback_outbox` `lease_epoch` 隔離背景分派器、`0005_ci_outbox_payload.sql` 凍結不可變 `payload_json`、`lease >= timeout + 30` 與無路徑前綴 base URL 啟動守衛、`JoinSet` 有界並發派發、白名單永久 `409`/`404` 停止重試與未認定 `404`/`409` 續重試、`Notify` 喚醒與在途請求優雅關機、`docs/operations/server.md` 同步；無新建證據目錄 |
 | 2026-11-24 16:49:00 UTC | `CLB-08` | `cargo fmt/clippy/test/build`、`ci_callback` 單元 2/2、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、Codex Review R1 `PASS`、完整 `run-integration.sh` (`clb08-163430`, `outbox_redrive` 2/2, `isolation-test passed`) | `complete` | `POST /v1/integrations/mega2/outbox/redrive` 受 `task.write` JWT 保護與環境隔離、`ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS ∈ [3600, 604800]` 啟動守衛、`limit ∈ [1, 100]` 與 `skipped_expired_count` 統計、重排後以新鮮時間戳與不可變 `nonce`/`payload_json` 重簽送達、`deploy/nginx.conf`、`check-proxy.py`、`docs/api/orion-v1.md` 同步；無新建證據目錄 |
+| 2026-11-24 17:13:00 UTC | `CLB-09` | `cargo fmt/clippy`、`orion-worker --lib libra` 4/4、`libra_fetch` 6/6、`libra_to_buck2` 5/5 + 真實 `libra` E2E 1/1、`validate-workflow.py`、Codex Review R1 `PASS`、完整 `run-integration.sh` (`clb09-165944`, `libra_to_buck2` 1/1, `isolation-test passed`) | `complete` | 實測修正真實 `libra` CLI 拒收無 destination 之 `refs/cl/*`（改發顯式 `+<ref>:refs/remotes/origin/<suffix>`）、`cl_link` 安全推導 `refs/cl/<cl_link>`、Stage 2 `.libra/shallow` 重置全量回退與真實 `libra`+`git-http-backend` 未合併 CL 端對端測試；Phase 1（`CLB-01`～`CLB-09`）全數收口，無新建證據目錄 |
 
 ## 完成判據
 

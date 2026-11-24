@@ -313,6 +313,7 @@ export ORION_SERVER_BIN="${ROOT}/target/debug/orion-server"
 run_orion_support_test staging_worker
 run_orion_worker_test coordinator_lifecycle
 run_orion_worker_test fake_buck2_flow
+run_orion_worker_test libra_to_buck2
 run_step local-restore-db-lifecycle "${SCRIPTS}/restore-db-lifecycle-smoke.sh"
 run_step local-restore-rto "${SCRIPTS}/restore-rto-smoke.py"
 
