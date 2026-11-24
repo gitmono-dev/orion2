@@ -1206,7 +1206,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 於 `../mega2` 實作 `PUT /api/v1/cl/{link}/checks/ci`（註冊於 `guarded_endpoints.json`，採路徑綁定規範 V2 簽章＋`ci_callback_nonces` 防重放），於 `mega_cl FOR UPDATE -> check_result FOR UPDATE` 事務內強制精確 `head_revision == cl.head_revision && commit_sha == cl.to_hash` 與同 revision 單調 `ci_generation` 狀態機，並讓 `CheckerRegistry::run_checks` 顯式跳過 `CheckType::CiStatus`。
 
@@ -1220,20 +1220,20 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `cl_router.rs` 掛載 `PUT /{link}/checks/ci` 並於 `guarded_endpoints.json` 登記 `put: { "/{link}/checks/ci": "unprotectedRequest" }`；`[ci_checks].enabled == false` 固定回 `503 { code: "ci_checks_disabled" }`。
-- [ ] 啟用時以規範 V2 信封 `"orion-mega-v2\nPUT\n/api/v1/cl/{link}/checks/ci\n{ts}\n{nonce}\n\n{body_sha256}"` 常數時間驗簽與 `±max_skew_secs`（缺漏／過期／篡改／跨 CL 路徑替換一律 `401`）。
-- [ ] `ci_callback_nonces`（保留期由 `CLB-11` 強制 `>= 7d`）核驗重放：同 `nonce` 同 `(cl_link, body_sha256)` 冪等放行；異路徑或異 body 回 `409 nonce_conflict`。
-- [ ] 校驗請求欄位（`commit_sha`、`head_revision >= 1`、`task_id`、`attempt_id`、`ci_generation > 0`、`occurred_at`、`status ∈ {pending,running,passed,failed,cancelled}`）；CL 不存在回 `404 { code: "cl_not_found" }`。
-- [ ] `mega_cl FOR UPDATE -> check_result FOR UPDATE` 事務內強制 `Open`（`409 cl_not_open`）、`req.head_revision == cl.head_revision`（`409 stale_head_revision`）與 `req.commit_sha == cl.to_hash`（`409 stale_commit`）。
-- [ ] 實作完整單調狀態機（同 `head_revision`）：`req.ci_generation < row.ci_generation` 回 `200 stale_generation` 零寫入；`req.ci_generation > row.ci_generation` 推進世代並更新；同 `ci_generation` 按 `PENDING(0) < RUNNING(1) < TERMINAL(2)` 規則：高階覆寫低階、同狀態回 `200`、回退回 `200 stale_status_transition` 零寫入、異終態回 `409 already_terminal`（nonce 過期清理後，head 未變回 `200` 零寫入，head 已推進則由 AC5 回永久 `409 stale_head_revision` 零寫入）。
-- [ ] `CheckerRegistry::run_checks` 顯式跳過 `CheckType::CiStatus`。
-- [ ] 測試覆蓋 `503`、`401`（含路徑替換）、`409 nonce_conflict`、`404`、`A->B->A` 舊 `rev=1` 被拒、同代 `RUNNING->PENDING`／`PASSED->RUNNING` 零寫入、同代異終態 `409`、刪除 nonce 列模擬過期後（head 未變回 `200` 與 head 推進回 `409 stale_head_revision` 雙分支）ack-loss 重送及 `run_checks` 隔離。
+- [x] `cl_router.rs` 掛載 `PUT /{link}/checks/ci` 並於 `guarded_endpoints.json` 登記 `put: { "/{link}/checks/ci": "unprotectedRequest" }`；`[ci_checks].enabled == false` 固定回 `503 { code: "ci_checks_disabled" }`。
+- [x] 啟用時以規範 V2 信封 `"orion-mega-v2\nPUT\n/api/v1/cl/{link}/checks/ci\n{ts}\n{nonce}\n\n{body_sha256}"` 常數時間驗簽與 `±max_skew_secs`（缺漏／過期／篡改／跨 CL 路徑替換一律 `401`）。
+- [x] `ci_callback_nonces`（保留期由 `CLB-11` 強制 `>= 7d`）核驗重放：同 `nonce` 同 `(cl_link, body_sha256)` 冪等放行；異路徑或異 body 回 `409 nonce_conflict`。
+- [x] 校驗請求欄位（`commit_sha`、`head_revision >= 1`、`task_id`、`attempt_id`、`ci_generation > 0`、`occurred_at`、`status ∈ {pending,running,passed,failed,cancelled}`）；CL 不存在回 `404 { code: "cl_not_found" }`。
+- [x] `mega_cl FOR UPDATE -> check_result FOR UPDATE` 事務內強制 `Open`（`409 cl_not_open`）、`req.head_revision == cl.head_revision`（`409 stale_head_revision`）與 `req.commit_sha == cl.to_hash`（`409 stale_commit`）。
+- [x] 實作完整單調狀態機（同 `head_revision`）：`req.ci_generation < row.ci_generation` 回 `200 stale_generation` 零寫入；`req.ci_generation > row.ci_generation` 推進世代並更新；同 `ci_generation` 按 `PENDING(0) < RUNNING(1) < TERMINAL(2)` 規則：高階覆寫低階、同狀態回 `200`、回退回 `200 stale_status_transition` 零寫入、異終態回 `409 already_terminal`（nonce 過期清理後，head 未變回 `200` 零寫入，head 已推進則由 AC5 回永久 `409 stale_head_revision` 零寫入）。
+- [x] `CheckerRegistry::run_checks` 顯式跳過 `CheckType::CiStatus`。
+- [x] 測試覆蓋 `503`、`401`（含路徑替換）、`409 nonce_conflict`、`404`、`A->B->A` 舊 `rev=1` 被拒、同代 `RUNNING->PENDING`／`PASSED->RUNNING` 零寫入、同代異終態 `409`、刪除 nonce 列模擬過期後（head 未變回 `200` 與 head 推進回 `409 stale_head_revision` 雙分支）ack-loss 重送及 `run_checks` 隔離。
 
 **Verification:**
 
-- [ ] `for f in cl_ci_check merge_checker:: contract::policy::guard::; do out="$(cd ../mega2 && cargo test --lib "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
-- [ ] `(cd ../mega2 && cargo fmt --all --check)`
-- [ ] `out="$(cd ../mega2 && cargo test --lib api::router::tests 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
+- [x] `for f in cl_ci_check merge_checker:: contract::policy::guard::; do out="$(cd ../mega2 && cargo test --lib "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
+- [x] `(cd ../mega2 && cargo fmt --all --check)`
+- [x] `out="$(cd ../mega2 && cargo test --lib api::router::tests 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
 
 **Full-suite trigger:** `none`
 
@@ -2966,6 +2966,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 17:54:00 UTC | `CLB-10` | `../mega2` `cargo +nightly fmt --all --check`、`cargo check --all-targets`、`cargo test --lib m20261124_000100_add_cl_ci_check_columns::` 2/2、`cargo test --lib migration::` 68/68、Codex Review R2 `PASS` | `complete` | `mega2` 前向遷移 `m20261124_000100_add_cl_ci_check_columns.rs`（`mega_cl.head_revision`、`check_result` 5 CI 欄、`ci_callback_nonces`、`cl_webhook_outbox`＋`(state, next_retry_at)` 索引）與全部 `callisto` 實體及既有資料升級相容測試；無新建證據目錄 |
 | 2026-11-24 18:08:30 UTC | `CLB-11` | `../mega2` `cargo +nightly fmt --all --check`、`cargo test --lib config::` 272/272、Codex Review R1 `PASS` | `complete` | `mega2` 預設安全關閉 `[ci_checks]` 設定、`>= 32B` `hmac_secret` 與 `>= 604800s` 收件端重放保留期 fail-closed 啟動校驗、`known_fields`/`is_sensitive_source_field_path`/`reload.rs` 登記與 `SecretString`/`redaction.rs` 完整脫敏；無新建證據目錄 |
 | 2026-11-24 18:21:00 UTC | `CLB-12` | `../mega2` `cargo +nightly fmt --all --check`、`cargo test --lib config::` 273/273、Codex Review R1 `PASS` | `complete` | `mega2` 預設公網 HTTPS `[webhook_delivery]` 設定、`ParsedCidr` 與全部啟動硬邊界校驗（`max_redrive_age ∈ [3600, 604800]`、`total_deadline ∈ [5, 60]`、`outbox_lease >= deadline + 30`、`max_in_flight ∈ [1, 16]`、禁通配與雲端 metadata `169.254.0.0/16` / `::ffff:169.254.0.0/112`）；無新建證據目錄 |
+| 2026-11-24 19:01:00 UTC | `CLB-13` | `../mega2` `cargo +nightly fmt --all --check`、`cl_ci_check` 5/5、`merge_checker::` 30/30、`contract::policy::guard::`、`api::router::tests`、Codex Review R4 `PASS` | `complete` | `PUT /api/v1/cl/{link}/checks/ci` 規範 V2 常數時間驗簽、`pg_advisory_xact_lock` 序列化 nonce 重放檢查（先於 JSON 解析）、`mega_cl -> check_result` 鎖序與新 `head_revision` 優先覆蓋＋同 revision 單調 `ci_generation`/狀態秩機（含 `{ applied, reason }` 契約）、提交後 `SKIP LOCKED` 過期清理與 `CheckerRegistry::run_checks` 顯式跳過 `CiStatus`；無新建證據目錄 |
 
 ## 完成判據
 
