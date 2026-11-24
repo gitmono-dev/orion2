@@ -44,6 +44,7 @@ ORION_SERVER_TARGETS = (
     "http",
     "task_list",
     "workers_status",
+    "task_retry",
     "ws",
     "ws_ack",
     "ws_output",

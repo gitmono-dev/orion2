@@ -291,6 +291,7 @@ async fn retry_from_failed_creates_new_attempt_and_updates_task() {
         .retry_task(RetryTask {
             environment_id: environment_id.clone(),
             task_id: submitted.task_id.clone(),
+            idempotency_key: None,
             request_id: unique("req"),
             actor: unique("actor"),
         })
@@ -342,6 +343,7 @@ async fn get_latest_attempt_returns_the_highest_attempt_number() {
         .retry_task(RetryTask {
             environment_id: environment_id.clone(),
             task_id: submitted.task_id.clone(),
+            idempotency_key: None,
             request_id: unique("req"),
             actor: unique("actor"),
         })
@@ -373,6 +375,7 @@ async fn retry_on_non_failed_conflicts() {
         .retry_task(RetryTask {
             environment_id: environment_id.clone(),
             task_id: submitted.task_id,
+            idempotency_key: None,
             request_id: unique("req"),
             actor: unique("actor"),
         })
@@ -532,6 +535,7 @@ async fn pending_cap_rejects_retry() {
         .retry_task(RetryTask {
             environment_id: environment_id.clone(),
             task_id: submitted.task_id,
+            idempotency_key: None,
             request_id: unique("req"),
             actor: unique("actor"),
         })
@@ -567,6 +571,7 @@ async fn retry_at_99_creates_hundredth_pending_attempt() {
         .retry_task(RetryTask {
             environment_id: environment_id.clone(),
             task_id: submitted.task_id,
+            idempotency_key: None,
             request_id: unique("req"),
             actor: unique("actor"),
         })

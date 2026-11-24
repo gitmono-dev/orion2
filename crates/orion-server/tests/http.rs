@@ -1031,6 +1031,7 @@ async fn get_task_returns_latest_attempt_canonical_targets_and_task_timestamps()
     db.retry_task(orion_db::RetryTask {
         environment_id: environment_id.clone(),
         task_id: created.task_id.clone(),
+        idempotency_key: None,
         request_id: format!("req-retry-{suffix}"),
         actor: "service01".to_owned(),
     })

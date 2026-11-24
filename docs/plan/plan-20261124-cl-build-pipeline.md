@@ -692,7 +692,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 讓 `POST /v1/tasks/{task_id}/retry` 支援可選 `Idempotency-Key` 標頭與 CL 水位保護：非 CL 任務與省略鍵時維持向後相容；攜帶合法鍵時於 `build_attempts(task_id, idempotency_key)` 冪等重播同一 `attempt_id`；對帶有 `source.cl_link` 之 CL 任務，依全域行鎖偏序先鎖定 `cl_head_watermarks FOR UPDATE`，若 `task.cl_head_revision < accepted_head_revision`（或同 revision commit 不符）一律拒絕回 `409 stale_head_revision`（零建新 attempt），並更新 `docs/api/`。
 
@@ -706,17 +706,17 @@ done
 
 **Acceptance criteria:**
 
-- [ ] 非 CL 任務省略 `Idempotency-Key` 時與既有行為 100% 一致。
-- [ ] 攜帶合法 `Idempotency-Key` 重複重試同一 `task_id` 回 `200` 並返回原 `attempt_id` 且零新增 attempt 或 outbox 列。
-- [ ] 攜帶非法 `Idempotency-Key` 回 `400 invalid_request`。
-- [ ] 重試具 `source.cl_link` 之任務時，於事務內先鎖定 `cl_head_watermarks FOR UPDATE`：若 `task.cl_head_revision < accepted_head_revision` 拒答 `409 stale_head_revision` 且零新增 attempt 或 outbox 列。
-- [ ] `run-integration.sh` 測試覆蓋冪等重播、非 CL 兼容、舊 revision 遭取消後重試被拒 `409 stale_head_revision`，以及並發重試與 head 推進競態。
-- [ ] 更新 `docs/api/` 記錄可選 `Idempotency-Key` 與 `409 stale_head_revision`。
+- [x] 非 CL 任務省略 `Idempotency-Key` 時與既有行為 100% 一致。
+- [x] 攜帶合法 `Idempotency-Key` 重複重試同一 `task_id` 回 `200` 並返回原 `attempt_id` 且零新增 attempt 或 outbox 列。
+- [x] 攜帶非法 `Idempotency-Key` 回 `400 invalid_request`。
+- [x] 重試具 `source.cl_link` 之任務時，於事務內先鎖定 `cl_head_watermarks FOR UPDATE`：若 `task.cl_head_revision < accepted_head_revision` 拒答 `409 stale_head_revision` 且零新增 attempt 或 outbox 列。
+- [x] `run-integration.sh` 測試覆蓋冪等重播、非 CL 兼容、舊 revision 遭取消後重試被拒 `409 stale_head_revision`，以及並發重試與 head 推進競態。
+- [x] 更新 `docs/api/` 記錄可選 `Idempotency-Key` 與 `409 stale_head_revision`。
 
 **Verification:**
 
-- [ ] `RUN_ID="clb05-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
+- [x] `RUN_ID="clb05-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
 
 **Full-suite trigger:** `T-4: 更新 scripts/ci/run-integration.sh`
 
@@ -2957,6 +2957,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 12:46:21 UTC | `CLB-02` | `wire_fixtures` 8/8、`schema_snapshot` 7/7、`cargo fmt/clippy/test/build`、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、`workers_status` 實時 WS 集成測試、`run-integration.sh` (`clb02-123025`, `isolation-test passed`)、Codex Review `PASS` | `complete` | `GET /v1/workers/status`、`deploy/nginx.conf` 白名單同步與重複／未知查詢鍵 fail-closed 400；無新建證據目錄 |
 | 2026-11-24 13:55:19 UTC | `CLB-03` | `cargo fmt/clippy/test/build`、`validate-workflow.py`、`run-integration.sh` (`clb03-132831`, `migrate` 7/7, `forward_upgrade` 3/3, `cl_ci_outbox` 3/3, `production_bootstrap` 42/42, `isolation-test passed`)、R1/R2 修復後 `with-run.sh` 8 套件 (`clb03-r3-135319`, `migrate`/`forward_upgrade`/`tasks`/`leases`/`cancel_and_lock_order`/`cl_ci_outbox`/`http`/`task_list` 全綠)、Codex Review R3 `PASS` | `complete` | `0004_cl_ci_bridge.sql`、全域表序批次鎖定水位線取消、升級相容未帶 revision CL 任務 fail-closed 重試拒收與首次水位取消、`lease_epoch` 隔離 Outbox 與 `[3600, 604800]` 有界 Redrive；無新建證據目錄 |
 | 2026-11-24 14:33:00 UTC | `CLB-04` | `wire_fixtures` 8/8、`schema_snapshot` 7/7、`rejection_cases` 16/16、`cargo fmt/clippy/test/build`、`validate-workflow.py`、`run-integration.sh` (`clb04-140834`, `source_binding` 4/4, `cl_ci_outbox` 4/4, `task_source_binding` 4/4, `task_list` 1/1, `production_bootstrap` 42/42, `isolation-test passed`)、R1/R2 修復後 `with-run.sh` (`clb04-r2-142731`、`clb04-r3-142946`, `task_source_binding` 5/5)、Codex Review R3 `PASS` | `complete` | `TaskSourceRef.head_revision` 寫入嚴格校驗與升級 v3 唯讀/WS `validate_read()` 相容、`POST /v1/tasks` 原子水位校驗與 `409 stale_head_revision`、8 輪 `Barrier` 並發競態驗證、OpenAPI/Schema snapshot 與 `docs/api/orion-v1.md` 同步；無新建證據目錄 |
+| 2026-11-24 15:15:00 UTC | `CLB-05` | `cargo fmt/clippy/test/build`、`validate-workflow.py`、`run-integration.sh` (`clb05-144137`, `task_retry` 4/4, `isolation-test passed`)、R1～R5 修復後 `with-run.sh` (`clb05-r2-150340` 5 套件全綠、`clb05-r5-151320` `task_retry` 5/5 全綠)、Codex Review R5 `PASS` | `complete` | `POST /v1/tasks/{task_id}/retry` 可選 `Idempotency-Key` 單值校驗與 `RetryTaskResult.replayed` 禁重派、水位檢查先於鍵重播 (`409 stale_head_revision`)、雙 WS Worker＋Ping/Pong 同步驗證重播零派發與 4 表零新增列、`docs/api/orion-v1.md` 與 `run-integration.sh`/`validate-workflow.py` 同步；無新建證據目錄 |
 
 ## 完成判據
 

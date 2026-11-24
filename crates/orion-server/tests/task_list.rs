@@ -167,6 +167,7 @@ async fn list_tasks_filters_paginates_resolves_historical_attempt_and_isolates_e
         .retry_task(RetryTask {
             environment_id: env_a.clone(),
             task_id: t1.task_id.clone(),
+            idempotency_key: None,
             request_id: unique("req-retry1"),
             actor: "service01".to_owned(),
         })

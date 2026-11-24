@@ -367,6 +367,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
         .retry_task(RetryTask {
             environment_id: env_id.clone(),
             task_id: second.task_id.clone(),
+            idempotency_key: None,
             request_id: unique("req"),
             actor: "tester".to_owned(),
         })
@@ -417,6 +418,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
         .retry_task(RetryTask {
             environment_id: env_id.clone(),
             task_id: second.task_id.clone(),
+            idempotency_key: None,
             request_id: unique("req"),
             actor: "tester".to_owned(),
         })
@@ -1136,6 +1138,7 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
         .retry_task(RetryTask {
             environment_id: env_retry.clone(),
             task_id: legacy_failed_task_id.clone(),
+            idempotency_key: None,
             request_id: unique("req"),
             actor: "tester".to_owned(),
         })
@@ -1167,6 +1170,7 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
         .retry_task(RetryTask {
             environment_id: env_retry.clone(),
             task_id: legacy_failed_task_id.clone(),
+            idempotency_key: None,
             request_id: unique("req"),
             actor: "tester".to_owned(),
         })

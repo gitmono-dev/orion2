@@ -1186,6 +1186,9 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
     ) -> Result<RetryTaskResult> {
         validate_id("environment_id", &req.environment_id)?;
         validate_id("task_id", &req.task_id)?;
+        if let Some(ref key) = req.idempotency_key {
+            validate_id("idempotency_key", key)?;
+        }
         validate_id("request_id", &req.request_id)?;
         validate_id("actor", &req.actor)?;
         // Global row-lock order: `environments < cl_head_watermarks < tasks < build_attempts`.
@@ -1244,6 +1247,32 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             }
         }
 
+        // Optional idempotency lookup after `tasks FOR UPDATE` and watermark verification,
+        // before status/capacity checks so retries of the same key replay the original attempt_id
+        // without creating extra attempts or outbox rows.
+        if let Some(ref idempotency_key) = req.idempotency_key {
+            let existing_attempt_id: Option<String> = sqlx::query_scalar(
+                "SELECT attempt_id
+                 FROM build_attempts
+                 WHERE environment_id = $1
+                   AND task_id = $2
+                   AND idempotency_key = $3",
+            )
+            .bind(&req.environment_id)
+            .bind(&req.task_id)
+            .bind(idempotency_key)
+            .fetch_optional(&mut **txn)
+            .await
+            .map_err(persist_error)?;
+            if let Some(attempt_id) = existing_attempt_id {
+                return Ok(RetryTaskResult {
+                    task_id: req.task_id,
+                    attempt_id,
+                    replayed: true,
+                });
+            }
+        }
+
         let latest = sqlx::query(
             "SELECT attempt_id, attempt_number, status
              FROM build_attempts
@@ -1275,14 +1304,15 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         let ci_generation: i64 = sqlx::query_scalar(
             "INSERT INTO build_attempts (
                 attempt_id, task_id, environment_id, attempt_number, status,
-                created_at, updated_at
-             ) VALUES ($1, $2, $3, $4, 'pending', $5, $5)
+                idempotency_key, created_at, updated_at
+             ) VALUES ($1, $2, $3, $4, 'pending', $5, $6, $6)
              RETURNING ci_generation",
         )
         .bind(&new_attempt_id)
         .bind(&req.task_id)
         .bind(&req.environment_id)
         .bind(old_number + 1)
+        .bind(req.idempotency_key.as_deref())
         .bind(now)
         .fetch_one(&mut **txn)
         .await
@@ -1350,6 +1380,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         Ok(RetryTaskResult {
             task_id: req.task_id,
             attempt_id: new_attempt_id,
+            replayed: false,
         })
     }
 

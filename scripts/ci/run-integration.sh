@@ -293,6 +293,7 @@ run_orion_server_test http
 run_orion_server_test task_list
 run_orion_server_test workers_status
 run_orion_server_test task_source_binding
+run_orion_server_test task_retry
 run_orion_server_test task_cancel
 run_orion_server_test ws
 run_orion_server_test ws_ack

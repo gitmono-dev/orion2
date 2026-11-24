@@ -276,6 +276,7 @@ async fn retry_then_old_lease_complete_is_stale() {
         .retry_task(RetryTask {
             environment_id: environment_id.clone(),
             task_id: submitted.task_id.clone(),
+            idempotency_key: None,
             request_id: unique("req"),
             actor: unique("actor"),
         })
@@ -551,6 +552,7 @@ async fn retry_in_txn_rollback_and_commit_reconnect() {
             RetryTask {
                 environment_id: environment_id.clone(),
                 task_id: submitted.task_id.clone(),
+                idempotency_key: None,
                 request_id: unique("req"),
                 actor: unique("actor"),
             },
@@ -569,6 +571,7 @@ async fn retry_in_txn_rollback_and_commit_reconnect() {
     db.retry_task(RetryTask {
         environment_id: environment_id.clone(),
         task_id: submitted.task_id.clone(),
+        idempotency_key: None,
         request_id: unique("req"),
         actor: unique("actor"),
     })

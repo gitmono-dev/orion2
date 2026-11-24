@@ -56,6 +56,7 @@ pub struct SubmitTask {
 pub struct RetryTask {
     pub environment_id: String,
     pub task_id: String,
+    pub idempotency_key: Option<String>,
     pub request_id: String,
     pub actor: String,
 }
@@ -97,6 +98,7 @@ pub struct SubmitTaskResult {
 pub struct RetryTaskResult {
     pub task_id: String,
     pub attempt_id: String,
+    pub replayed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -91,7 +91,9 @@ or `unavailable` and is used for the loopback 200 and 503 responses.
 
 `RetryRequest` fields: `namespace`, `version`.
 
-`RetryResponse` fields: `namespace`, `version`, `task_id`, `attempt_id`, `status`.
+`RetryResponse` (`POST /v1/tasks/{task_id}/retry`, scope `task.write`) fields: `namespace`, `version`, `task_id`, `attempt_id`, `status`.
+- Optional `Idempotency-Key` header: when omitted, behavior is unchanged (non-CL and current-head CL retries create a new attempt only when task and latest attempt are `failed`). When present, the header must be a single valid Orion ID (`validate_id`, otherwise `400 invalid_request`; duplicate headers also return `400 invalid_request`). Repeating a retry for the same `task_id` with the same `Idempotency-Key` (while non-CL or at the current CL watermark) returns `200` with the original `attempt_id`, does not trigger worker re-dispatch, and creates zero additional `build_attempts`, `ci_callback_outbox`, `lifecycle_events`, or `audit_events` rows.
+- CL watermark guard (evaluated before idempotency replay and status checks): for tasks with `source.cl_link`, the server locks `cl_head_watermarks FOR UPDATE` before `tasks` in global row-lock order; retrying a task whose `cl_head_revision` is behind `accepted_head_revision` (including cancelled superseded tasks, same-revision `commit_sha` mismatch, legacy pre-0004 CL rows without `cl_head_revision`, or replaying an older `Idempotency-Key` after the CL head has advanced) fails closed with `409 stale_head_revision` and creates zero new attempts, outbox, lifecycle, or audit rows.
 
 `TaskCancelResponse` (`POST /v1/tasks/{task_id}/cancel`, `#[serde(deny_unknown_fields)]`) fields: `namespace`, `version`, `task_id`, `attempt_id` (optional, omitted when `None`), `status` (`"cancelled"`). Error codes: `400 invalid_request` (invalid `task_id` or missing/invalid `X-Request-Id`), `401 invalid_jwt` (missing/invalid JWT or missing `task.write` scope), `404 not_found` (task missing or in another environment), `409 conflict` (task is already in a terminal state).
 

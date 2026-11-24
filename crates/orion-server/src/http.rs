@@ -560,6 +560,7 @@ async fn retry_task(
         )
     })?;
     let (claims, request_id) = authorize(&state, &headers, "task.write")?;
+    let idempotency_key = optional_id_header(&headers, "idempotency-key", &request_id)?;
     validate_id("task_id", &task_id).map_err(|err| request_error(err, &request_id))?;
     validate_id("actor", &claims.sub).map_err(|err| jwt_error(err, &request_id))?;
     request
@@ -572,12 +573,15 @@ async fn retry_task(
         .retry_task(RetryTask {
             environment_id: claims.environment_id,
             task_id,
+            idempotency_key: idempotency_key.map(str::to_owned),
             request_id: request_id.clone(),
             actor: claims.sub,
         })
         .await
         .map_err(|err| submit_error(err, &request_id))?;
-    let _ = crate::ws::try_dispatch_environment(&state, &environment_id).await;
+    if !result.replayed {
+        let _ = crate::ws::try_dispatch_environment(&state, &environment_id).await;
+    }
     Ok(Json(RetryResponse::accepted(
         result.task_id,
         result.attempt_id,
@@ -799,6 +803,35 @@ fn required_id_header<'a>(
     Ok(value)
 }
 
+fn optional_id_header<'a>(
+    headers: &'a HeaderMap,
+    name: &str,
+    request_id: &str,
+) -> Result<Option<&'a str>, ApiError> {
+    let mut values = headers.get_all(name).iter();
+    let Some(first) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorEnvelope::INVALID_REQUEST,
+            format!("duplicate header {name}"),
+            request_id,
+        ));
+    }
+    let value = first.to_str().map_err(|_| {
+        error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorEnvelope::INVALID_REQUEST,
+            format!("invalid header {name}"),
+            request_id,
+        )
+    })?;
+    validate_id(name, value).map_err(|err| request_error(err, request_id))?;
+    Ok(Some(value))
+}
+
 pub(crate) fn request_error(err: ErrorEnvelope, request_id: &str) -> ApiError {
     error_response(
         StatusCode::BAD_REQUEST,
@@ -904,5 +937,44 @@ mod tests {
         assert!(!ready_peer_allowed(link_local_v4, true));
         assert!(!ready_peer_allowed(public_v4, true));
         assert!(!ready_peer_allowed(non_loopback_v6, true));
+    }
+
+    #[test]
+    fn clb05_optional_id_header_validates_absent_valid_invalid_and_duplicate() {
+        use axum::http::HeaderValue;
+
+        let empty = HeaderMap::new();
+        assert_eq!(
+            optional_id_header(&empty, "idempotency-key", "req-1")
+                .ok()
+                .flatten(),
+            None
+        );
+
+        let mut valid = HeaderMap::new();
+        valid.insert("idempotency-key", HeaderValue::from_static("retry-key-01"));
+        assert_eq!(
+            optional_id_header(&valid, "idempotency-key", "req-1")
+                .ok()
+                .flatten(),
+            Some("retry-key-01")
+        );
+
+        for bad in ["", "../escape", "bad space", "-leading-dash"] {
+            let mut invalid = HeaderMap::new();
+            invalid.insert("idempotency-key", HeaderValue::from_str(bad).unwrap());
+            let Err(err) = optional_id_header(&invalid, "idempotency-key", "req-1") else {
+                panic!("invalid idempotency-key must fail");
+            };
+            assert_eq!(err.into_response().status(), StatusCode::BAD_REQUEST);
+        }
+
+        let mut duplicate = HeaderMap::new();
+        duplicate.append("idempotency-key", HeaderValue::from_static("retry-key-01"));
+        duplicate.append("idempotency-key", HeaderValue::from_static("retry-key-02"));
+        let Err(err) = optional_id_header(&duplicate, "idempotency-key", "req-1") else {
+            panic!("duplicate idempotency-key must fail");
+        };
+        assert_eq!(err.into_response().status(), StatusCode::BAD_REQUEST);
     }
 }
