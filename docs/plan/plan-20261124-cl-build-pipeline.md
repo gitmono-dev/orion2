@@ -1720,7 +1720,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `../megaui/packages/engine/src/services/mega2/cl-backend.ts` 建立 Zod 驗證、轉發瀏覽器 `cookie` 之 `mega2` CL 讀寫與授權決策客戶端（封裝 `list`/`detail`/`files-list`/`files-changed`/`merge-box`/`merge`/`close`/`reopen`/`update-branch`/`comment` 及 `checkMega2ClCiAuthz` 呼叫 `GET /api/v1/cl/{link}/ci-authz?action=read|write`），並從 `@megaui/engine` 匯出。
 
@@ -1734,17 +1734,17 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `cl-backend.ts` 定義嚴格 Zod schemas 對應 `ItemRes`、`CLDetailRes`（含 `head_revision`）、`ClFilesRes`、`FilesChangedPage`、`MergeBoxRes`（含 `PENDING` 與 CI 欄位）及 `CiAuthzRes`。
-- [ ] 實作並匯出 10 個 CL 操作函式，僅轉發 `cookie` 標頭並 fail-closed 映射 `401`/`403`/`404`/`5xx` 為 `Mega*Error`。
-- [ ] 實作並匯出 `checkMega2ClCiAuthz(link, action, options)` 呼叫 `GET /api/v1/cl/{link}/ci-authz?action=read|write`，明確區分 `200 allowed`、`401`、`403`（含 `ci_authz_policy_not_enforced`/`ci_authz_denied`）、`404` 與 `503`（`ci_authz_unavailable`）。
-- [ ] 透過 `packages/engine/src/services/mega2/index.ts` 與 `packages/engine/src/index.ts` 匯出並通過 `lint:deps`。
-- [ ] Vitest 契約測試以獨立非零守衛驗證全部端點之正常解析、schema 不符與錯誤分類。
+- [x] `cl-backend.ts` 定義嚴格 Zod schemas 對應 `ItemRes`、`CLDetailRes`（含 `head_revision`）、`ClFilesRes`、`FilesChangedPage`、`MergeBoxRes`（含 `PENDING` 與 CI 欄位）及 `CiAuthzRes`。
+- [x] 實作並匯出 10 個 CL 操作函式，僅轉發 `cookie` 標頭並 fail-closed 映射 `401`/`403`/`404`/`5xx` 為 `Mega*Error`。
+- [x] 實作並匯出 `checkMega2ClCiAuthz(link, action, options)` 呼叫 `GET /api/v1/cl/{link}/ci-authz?action=read|write`，明確區分 `200 allowed`、`401`、`403`（含 `ci_authz_policy_not_enforced`/`ci_authz_denied`）、`404` 與 `503`（`ci_authz_unavailable`）。
+- [x] 透過 `packages/engine/src/services/mega2/index.ts` 與 `packages/engine/src/index.ts` 匯出並通過 `lint:deps`。
+- [x] Vitest 契約測試以獨立非零守衛驗證全部端點之正常解析、schema 不符與錯誤分類。
 
 **Verification:**
 
-- [ ] `out="$(pnpm --dir ../megaui test packages/engine/src/services/mega2/cl-backend.contract.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
-- [ ] `pnpm --dir ../megaui lint:deps`
-- [ ] `pnpm --dir ../megaui turbo run typecheck`
+- [x] `out="$(pnpm --dir ../megaui test packages/engine/src/services/mega2/cl-backend.contract.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
+- [x] `pnpm --dir ../megaui lint:deps`
+- [x] `pnpm --dir ../megaui turbo run typecheck`
 
 **Full-suite trigger:** `none`
 
@@ -2974,6 +2974,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 21:51:00 UTC | `CLB-18` | `../mega2` `cargo +nightly fmt --all --check`、`cargo test --lib webhook_service::` 25/25、Codex Review R7 `PASS` | `complete` | `WebhookService` 背景 `cl_webhook_outbox` 有界連續並發池（`max_in_flight`）、啟動校驗 `outbox_lease_secs ∈ [total_deadline_secs + 30, 86400]`、顯式事務 `FOR UPDATE SKIP LOCKED` + `clock_timestamp()` `lease_epoch` 隔離（含關機／提交異常單輪 `jsonb_to_recordset` 批次隔離釋放與全轉換路徑 5s/關機上界）、每輪新鮮 `X-Mega-Timestamp` 規範 V2 重簽（golden vector 與 `orion2` 一致）、每請求 IP-pinned `reqwest::Client`（`no_proxy` + `Policy::none` + 永禁 metadata/link-local/unspecified/multicast 與 `webhook_router` 共用策略）、有界 `redrive_dead_letter_cl_webhooks(limit <= 100, max_redrive_age)`（`../mega2` `131e07c`）；Phase 2（`CLB-10`～`CLB-18`）全數收口並已清理 `docker-compose.test.yml`，無新建證據目錄 |
 | 2026-11-24 22:03:00 UTC | `CLB-19` | `../megaui` `vitest` `client.test.ts` 14/14、`pnpm lint:deps`（1044 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R4 `PASS` | `complete` | `@megaui/engine/services/orion2` 純伺服端客戶端、`ORION2_*` fail-closed 設定（禁密鑰 `< 32B`、禁內嵌憑證與路徑前綴）、`node:crypto` 60s HS256 JWT（精確對齊 `orion-contracts::JwtClaims` `nbf`/`exp`/`aud[]`/`kid` 與單一最小 scope）、全套嚴格 Zod schemas（`validate_target` `<= 256B` 與 RFC3339 時間戳對齊）、全流程 body 逾時與自訂 abort 原因非重試分類、`redirect: "error"` 與 `./services/orion2` 子路徑匯出（`../megaui` `c27ad1b`）；無新建證據目錄 |
 | 2026-11-24 22:15:00 UTC | `CLB-20` | `../megaui` `csrf.test.ts` 5/5、`[...segments]/route.test.ts` 2/2、`env-sample.test.ts` 2/2、`apps/web/tests/unit` 25/25 檔、`pnpm lint:deps`（1048 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R4 `PASS` | `complete` | `apps/web/lib/adapter/csrf.ts` 規範來源白名單守衛（僅讀 `APP_BASE_URL`/`BETTER_AUTH_URL`/`BETTER_AUTH_TRUSTED_ORIGINS`、對齊 Better Auth 同協議同埠 `localhost <-> 127.0.0.1` 別名、絕不信 `Host`/`X-Forwarded-Host`/`request.url`）、全 `/api/mega/` `POST`/`PUT`/`DELETE` 前置 `403 CSRF_ORIGIN_REJECTED` 防護，並同步補齊 5 個 Playwright E2E、7 個契約測試與 `playwright.config.ts`/`env.example` 合法 `Origin`（`../megaui` `8f0d4ec`）；無新建證據目錄 |
+| 2026-11-24 22:25:00 UTC | `CLB-21` | `../megaui` `cl-backend.contract.test.ts` 5/5、`pnpm lint:deps`（1050 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R4 `PASS` | `complete` | `@megaui/engine/services/mega2/cl-backend.ts` 嚴格 `.strict()` Zod wire schemas（精確對齊 `mega2` `CheckType`/`ConvType`/`MergeStatus`）、全部 10 個 CL 操作（僅轉發 `cookie`、`per_page <= 50`、`Mega2ClRequestOptions` 精簡表面、fail-closed 映射 `Mega*Error`）、`checkMega2ClCiAuthz` 嚴格錯誤碼分類與 `./services/mega2` 子路徑匯出（`../megaui` `7261428`）；無新建證據目錄 |
 
 ## 完成判據
 
