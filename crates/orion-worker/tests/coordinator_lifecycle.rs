@@ -110,6 +110,7 @@ fn sample_task(
             commit_sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             cl_link: Some("cl01".to_owned()),
             ref_name: Some("refs/heads/main".to_owned()),
+            head_revision: Some(1),
         }),
     }
 }
@@ -2404,6 +2405,7 @@ async fn real_server_happy_path_task_lifecycle_and_source_delivery() {
         commit_sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         cl_link: Some("cl-wk04".to_owned()),
         ref_name: Some("refs/heads/main".to_owned()),
+        head_revision: Some(1),
     };
     let created = create_task_http(
         &client,

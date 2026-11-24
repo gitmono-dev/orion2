@@ -239,7 +239,7 @@ pub fn openapi_v1() -> Value {
                         "400": error_response("Fail-closed contract error"),
                         "401": unauthorized_response(),
                         "404": error_response("Task environment was not found"),
-                        "409": error_response("Idempotency key conflict"),
+                        "409": error_response("Idempotency key conflict or stale head_revision"),
                         "503": error_response("Pending attempt queue is full")
                     }
                 }

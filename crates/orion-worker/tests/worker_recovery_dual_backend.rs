@@ -585,6 +585,7 @@ fn sample_source() -> TaskSourceRef {
         commit_sha: TEST_COMMIT_SHA.to_owned(),
         cl_link: None,
         ref_name: Some("main".to_owned()),
+        head_revision: None,
     }
 }
 

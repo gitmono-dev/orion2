@@ -376,6 +376,7 @@ async fn libra_checkout_to_shared_attempts_and_buck2_agent_two_stage_non_overlap
         commit_sha: TIP_COMMIT.to_owned(),
         cl_link: None,
         ref_name: Some("main".to_owned()),
+        head_revision: None,
     };
     let cancel = CancellationToken::new();
     let checkout = fetcher
@@ -530,6 +531,7 @@ async fn libra_to_buck2_via_executor_task_runner_end_to_end_cleans_all_three_roo
             commit_sha: TIP_COMMIT.to_owned(),
             cl_link: None,
             ref_name: Some("main".to_owned()),
+            head_revision: None,
         }),
     )])));
     let invocations = Arc::new(AtomicUsize::new(0));
@@ -559,6 +561,7 @@ async fn libra_to_buck2_via_executor_task_runner_end_to_end_cleans_all_three_roo
             commit_sha: TIP_COMMIT.to_owned(),
             cl_link: None,
             ref_name: Some("main".to_owned()),
+            head_revision: None,
         }),
     };
     let sink = Arc::new(RecordingSink::default());
@@ -651,6 +654,7 @@ async fn libra_to_buck2_cleanup_failure_degrades_and_preserves_shared_attempt_di
             commit_sha: TIP_COMMIT.to_owned(),
             cl_link: None,
             ref_name: Some("main".to_owned()),
+            head_revision: None,
         }),
     )])));
     let invocations = Arc::new(AtomicUsize::new(0));
@@ -680,6 +684,7 @@ async fn libra_to_buck2_cleanup_failure_degrades_and_preserves_shared_attempt_di
             commit_sha: TIP_COMMIT.to_owned(),
             cl_link: None,
             ref_name: Some("main".to_owned()),
+            head_revision: None,
         }),
     };
     let sink = Arc::new(RecordingSink::default());
@@ -784,6 +789,7 @@ async fn libra_to_buck2_checkout_failure_cleans_auth_and_attempt_without_invokin
             commit_sha: MISSING_COMMIT.to_owned(),
             cl_link: None,
             ref_name: Some("main".to_owned()),
+            head_revision: None,
         }),
     )])));
     let invocations = Arc::new(AtomicUsize::new(0));
@@ -813,6 +819,7 @@ async fn libra_to_buck2_checkout_failure_cleans_auth_and_attempt_without_invokin
             commit_sha: MISSING_COMMIT.to_owned(),
             cl_link: None,
             ref_name: Some("main".to_owned()),
+            head_revision: None,
         }),
     };
     let sink = Arc::new(RecordingSink::default());

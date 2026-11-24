@@ -190,7 +190,7 @@ impl WsMessage {
                     ));
                 }
                 if let Some(source) = source {
-                    source.validate()?;
+                    source.validate_read()?;
                 }
             }
             Self::Ack {

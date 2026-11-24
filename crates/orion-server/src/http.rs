@@ -18,8 +18,8 @@ use orion_contracts::{
     WorkerSessionListResponse,
 };
 use orion_db::{
-    CancelTask, OrionDb, RandomIdGenerator, RetryTask, SubmitTask, SystemClock, TaskListQuery,
-    TaskSummaryRecord, WorkerSessionListQuery,
+    CancelTask, OrionDb, RandomIdGenerator, RetryTask, SubmitClTask, SubmitTask, SystemClock,
+    TaskListQuery, TaskSummaryRecord, WorkerSessionListQuery,
 };
 
 type AppLogService = orion_logs::LogService<
@@ -653,23 +653,60 @@ async fn create_task(
         .map_err(|err| request_error(err, &request_id))?;
     let environment_id = claims.environment_id.clone();
 
-    let result = state
-        .db()
-        .submit_task(SubmitTask {
-            environment_id: request.environment_id,
-            idempotency_key: idempotency_key.to_owned(),
-            targets: request.targets,
-            source: request.source,
-            request_id: request_id.clone(),
-            actor: claims.sub,
-        })
-        .await
-        .map_err(|err| submit_error(err, &request_id))?;
+    let (task_id, attempt_id, cancelled_leases) = match request.source {
+        Some(source) if source.cl_link.is_some() => {
+            let Some(head_revision) = source.head_revision else {
+                return Err(request_error(
+                    ErrorEnvelope::new(
+                        ErrorEnvelope::INVALID_REQUEST,
+                        "head_revision is required when source.cl_link is set",
+                    ),
+                    &request_id,
+                ));
+            };
+            let result = state
+                .db()
+                .submit_cl_task_with_watermark(SubmitClTask {
+                    environment_id: request.environment_id,
+                    idempotency_key: idempotency_key.to_owned(),
+                    targets: request.targets,
+                    source,
+                    head_revision,
+                    request_id: request_id.clone(),
+                    actor: claims.sub,
+                })
+                .await
+                .map_err(|err| submit_error(err, &request_id))?;
+            (result.task_id, result.attempt_id, result.cancelled_leases)
+        }
+        source => {
+            let result = state
+                .db()
+                .submit_task(SubmitTask {
+                    environment_id: request.environment_id,
+                    idempotency_key: idempotency_key.to_owned(),
+                    targets: request.targets,
+                    source,
+                    request_id: request_id.clone(),
+                    actor: claims.sub,
+                })
+                .await
+                .map_err(|err| submit_error(err, &request_id))?;
+            (result.task_id, result.attempt_id, Vec::new())
+        }
+    };
+
+    for cancelled_lease in &cancelled_leases {
+        let _ = crate::ws::try_send_cancel(
+            &state,
+            &environment_id,
+            &cancelled_lease.task_id,
+            cancelled_lease,
+        )
+        .await;
+    }
     let _ = crate::ws::try_dispatch_environment(&state, &environment_id).await;
-    Ok(Json(TaskCreateResponse::accepted(
-        result.task_id,
-        result.attempt_id,
-    )))
+    Ok(Json(TaskCreateResponse::accepted(task_id, attempt_id)))
 }
 
 fn authorize(
@@ -783,7 +820,7 @@ fn jwt_error(err: impl std::fmt::Display, request_id: &str) -> ApiError {
 
 pub(crate) fn submit_error(err: ErrorEnvelope, request_id: &str) -> ApiError {
     let status = match err.code() {
-        ErrorEnvelope::CONFLICT => StatusCode::CONFLICT,
+        ErrorEnvelope::CONFLICT | ErrorEnvelope::STALE_HEAD_REVISION => StatusCode::CONFLICT,
         ErrorEnvelope::NOT_FOUND => StatusCode::NOT_FOUND,
         ErrorEnvelope::UNAVAILABLE => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::BAD_REQUEST,
@@ -826,6 +863,7 @@ mod tests {
             commit_sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             cl_link: Some("cl01".to_owned()),
             ref_name: Some("refs/heads/main".to_owned()),
+            head_revision: Some(1),
         });
         assert!(req.validate().is_ok());
 
@@ -834,6 +872,7 @@ mod tests {
             commit_sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             cl_link: None,
             ref_name: None,
+            head_revision: None,
         });
         let err = req
             .validate()

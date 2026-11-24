@@ -206,6 +206,25 @@ fn task_source_ref_roundtrips_and_omits_source_key_when_none() {
     assert_eq!(src.commit_sha.len(), 40);
     assert_eq!(src.cl_link.as_deref(), Some("cl01"));
     assert_eq!(src.ref_name.as_deref(), Some("refs/heads/main"));
+    assert_eq!(src.head_revision, Some(1));
+
+    // Non-CL TaskSourceRef omits `head_revision` on serialization (100% backward compatible).
+    let non_cl = TaskSourceRef {
+        repo_path: "/project/orion2".to_owned(),
+        commit_sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+        cl_link: None,
+        ref_name: Some("refs/heads/main".to_owned()),
+        head_revision: None,
+    };
+    non_cl.validate().expect("non-CL source validates");
+    let non_cl_val = serde_json::to_value(&non_cl).expect("encode non-cl");
+    assert!(
+        !non_cl_val
+            .as_object()
+            .expect("obj")
+            .contains_key("head_revision"),
+        "head_revision=None must omit key on serialization"
+    );
 
     let get_some: TaskGetResponse = fixture_value("http/task.get.with-source.success.json");
     get_some.validate().expect("get with source (64-char sha)");
@@ -220,6 +239,54 @@ fn task_source_ref_roundtrips_and_omits_source_key_when_none() {
             ..
         }
     ));
+
+    // 3. Upgraded historical v3 CL rows (`cl_link: Some, head_revision: None`) remain valid for
+    //    GET/list responses and WS dispatch (`validate_read`), while `TaskCreateRequest::validate`
+    //    strictly rejects them on new submissions.
+    let legacy_v3_cl = TaskSourceRef {
+        repo_path: "/project/orion2".to_owned(),
+        commit_sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+        cl_link: Some("cl-v3-legacy".to_owned()),
+        ref_name: Some("refs/cl/cl-v3-legacy".to_owned()),
+        head_revision: None,
+    };
+    assert_eq!(
+        legacy_v3_cl
+            .validate()
+            .expect_err("strict validate rejects missing head_revision")
+            .code(),
+        ErrorEnvelope::INVALID_REQUEST
+    );
+    legacy_v3_cl
+        .validate_read()
+        .expect("read/dispatch validate allows upgraded v3 CL row");
+    let legacy_get = TaskGetResponse {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        task_id: "task01".to_owned(),
+        attempt_id: "att01".to_owned(),
+        status: "running".to_owned(),
+        targets: vec!["//app:server".to_owned()],
+        source: Some(legacy_v3_cl.clone()),
+        created_at: "2026-11-21T00:00:00Z".to_owned(),
+        updated_at: "2026-11-21T00:00:01Z".to_owned(),
+    };
+    legacy_get
+        .validate()
+        .expect("TaskGetResponse accepts upgraded v3 CL source");
+    let legacy_ws_val = serde_json::to_value(WsMessage::Task {
+        namespace: "orion.v1".to_owned(),
+        version: 1,
+        worker_id: "worker01".to_owned(),
+        environment_id: "env01".to_owned(),
+        task_id: "task01".to_owned(),
+        attempt_id: "att01".to_owned(),
+        lease_id: "lease01".to_owned(),
+        targets: vec!["//app:server".to_owned()],
+        source: Some(legacy_v3_cl),
+    })
+    .expect("encode legacy ws task");
+    decode_ws_message(&legacy_ws_val).expect("worker decoder accepts upgraded v3 CL task frame");
 }
 
 #[test]
@@ -275,6 +342,7 @@ fn task_list_response_roundtrips_and_validates() {
             commit_sha: "a".repeat(40),
             cl_link: Some("cl01".to_owned()),
             ref_name: Some("refs/cl/cl01".to_owned()),
+            head_revision: Some(1),
         }),
         created_at: "2026-11-24T00:00:00Z".to_owned(),
         updated_at: "2026-11-24T00:00:01Z".to_owned(),

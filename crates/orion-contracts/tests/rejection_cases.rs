@@ -283,6 +283,7 @@ fn rejects_invalid_task_source_ref_fixtures_and_edge_cases() {
         commit_sha: valid_sha40.clone(),
         cl_link: None,
         ref_name: None,
+        head_revision: None,
     };
     valid_root.validate().expect("root '/' repo_path is valid");
 
@@ -303,6 +304,7 @@ fn rejects_invalid_task_source_ref_fixtures_and_edge_cases() {
             commit_sha: valid_sha40.clone(),
             cl_link: None,
             ref_name: None,
+            head_revision: None,
         };
         assert_eq!(
             s.validate().expect_err(bad_path).code(),
@@ -316,6 +318,7 @@ fn rejects_invalid_task_source_ref_fixtures_and_edge_cases() {
             commit_sha: bad_commit.to_owned(),
             cl_link: None,
             ref_name: None,
+            head_revision: None,
         };
         assert_eq!(
             s.validate().expect_err(bad_commit).code(),
@@ -338,6 +341,7 @@ fn rejects_invalid_task_source_ref_fixtures_and_edge_cases() {
             commit_sha: valid_sha40.clone(),
             cl_link: None,
             ref_name: Some(bad_ref_name.to_owned()),
+            head_revision: None,
         };
         assert_eq!(
             s.validate().expect_err(bad_ref_name).code(),
@@ -350,9 +354,58 @@ fn rejects_invalid_task_source_ref_fixtures_and_edge_cases() {
         commit_sha: valid_sha40.clone(),
         cl_link: Some("../bad".to_owned()),
         ref_name: None,
+        head_revision: Some(1),
     };
     assert_eq!(
         bad_cl.validate().expect_err("bad cl_link").code(),
+        ErrorEnvelope::INVALID_REQUEST
+    );
+
+    // CLB-04 head_revision coupling checks:
+    // 1. cl_link present without head_revision -> invalid_request
+    let missing_rev = TaskSourceRef {
+        repo_path: "/repo".to_owned(),
+        commit_sha: valid_sha40.clone(),
+        cl_link: Some("cl01".to_owned()),
+        ref_name: Some("refs/cl/cl01".to_owned()),
+        head_revision: None,
+    };
+    assert_eq!(
+        missing_rev
+            .validate()
+            .expect_err("cl_link without head_revision")
+            .code(),
+        ErrorEnvelope::INVALID_REQUEST
+    );
+
+    // 2. cl_link present with head_revision <= 0 -> invalid_request
+    for bad_rev in [0_i64, -1_i64] {
+        let s = TaskSourceRef {
+            repo_path: "/repo".to_owned(),
+            commit_sha: valid_sha40.clone(),
+            cl_link: Some("cl01".to_owned()),
+            ref_name: Some("refs/cl/cl01".to_owned()),
+            head_revision: Some(bad_rev),
+        };
+        assert_eq!(
+            s.validate().expect_err("non-positive head_revision").code(),
+            ErrorEnvelope::INVALID_REQUEST
+        );
+    }
+
+    // 3. cl_link absent with head_revision present -> invalid_request
+    let orphan_rev = TaskSourceRef {
+        repo_path: "/repo".to_owned(),
+        commit_sha: valid_sha40.clone(),
+        cl_link: None,
+        ref_name: Some("refs/heads/main".to_owned()),
+        head_revision: Some(1),
+    };
+    assert_eq!(
+        orphan_rev
+            .validate()
+            .expect_err("head_revision without cl_link")
+            .code(),
         ErrorEnvelope::INVALID_REQUEST
     );
 

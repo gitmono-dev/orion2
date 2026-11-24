@@ -72,6 +72,7 @@ pub struct CancelTask {
 /// Active lease released atomically by `cancel_task`, returned for post-commit WS `Cancel` push.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CancelledLeaseInfo {
+    pub task_id: String,
     pub worker_id: String,
     pub attempt_id: String,
     pub lease_id: String,
@@ -342,7 +343,7 @@ pub const IDEMPOTENCY_NS_CREATE_TASK: &str = "create_task";
 pub const IDEMPOTENCY_NS_MEGA2_WEBHOOK: &str = "mega2-webhook";
 
 /// Machine-readable error code for stale CL head revision rejection.
-pub const STALE_HEAD_REVISION_CODE: &str = "stale_head_revision";
+pub const STALE_HEAD_REVISION_CODE: &str = orion_contracts::ErrorEnvelope::STALE_HEAD_REVISION;
 
 /// Caller-provided CL task submit input with monotonic `head_revision` watermark serialization.
 #[derive(Debug, Clone)]

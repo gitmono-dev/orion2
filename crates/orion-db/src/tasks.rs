@@ -87,7 +87,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
 
         let existing = sqlx::query(
             "SELECT task_id, request_targets::text AS request_targets,
-                    repo_path, commit_sha, cl_link, ref_name
+                    repo_path, commit_sha, cl_link, ref_name, cl_head_revision
              FROM tasks
              WHERE environment_id = $1
                AND idempotency_namespace = $2
@@ -138,21 +138,22 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         let now = self.now();
         let task_id = self.next_id("task");
         let attempt_id = self.next_id("att");
-        let (repo_path, commit_sha, cl_link, ref_name) = match &req.source {
+        let (repo_path, commit_sha, cl_link, ref_name, cl_head_revision) = match &req.source {
             Some(source) => (
                 Some(source.repo_path.as_str()),
                 Some(source.commit_sha.as_str()),
                 source.cl_link.as_deref(),
                 source.ref_name.as_deref(),
+                source.head_revision,
             ),
-            None => (None, None, None, None),
+            None => (None, None, None, None, None),
         };
         sqlx::query(
             "INSERT INTO tasks (
                 task_id, environment_id, idempotency_key, status, request_targets,
-                repo_path, commit_sha, cl_link, ref_name,
+                repo_path, commit_sha, cl_link, ref_name, cl_head_revision,
                 created_at, updated_at
-             ) VALUES ($1, $2, $3, 'accepted', $4::jsonb, $5, $6, $7, $8, $9, $9)",
+             ) VALUES ($1, $2, $3, 'accepted', $4::jsonb, $5, $6, $7, $8, $9, $10, $10)",
         )
         .bind(&task_id)
         .bind(&req.environment_id)
@@ -162,6 +163,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         .bind(commit_sha)
         .bind(cl_link)
         .bind(ref_name)
+        .bind(cl_head_revision)
         .bind(now)
         .execute(&mut **txn)
         .await
@@ -262,6 +264,11 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             .ok_or_else(|| invalid_request("CL task submission requires source.cl_link"))?;
         if req.head_revision < 1 {
             return Err(invalid_request("head_revision must be >= 1"));
+        }
+        if req.source.head_revision != Some(req.head_revision) {
+            return Err(invalid_request(
+                "source.head_revision must match head_revision",
+            ));
         }
         let (canonical, canonical_json) =
             validate_and_encode_targets_in_txn(txn, &req.targets).await?;
@@ -491,6 +498,11 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             .ok_or_else(|| invalid_request("CL webhook requires source.cl_link"))?;
         if req.head_revision < 1 {
             return Err(invalid_request("head_revision must be >= 1"));
+        }
+        if req.source.head_revision != Some(req.head_revision) {
+            return Err(invalid_request(
+                "source.head_revision must match head_revision",
+            ));
         }
         let (canonical, canonical_json) =
             validate_and_encode_targets_in_txn(txn, &req.targets).await?;
@@ -1003,8 +1015,8 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
 
         // Phase 3: Lockless lookup of active leases across all locked attempts, then lock ALL
         //          candidate `dispatch_leases` strictly in `lease_id ASC` order.
-        let mut lease_to_attempt: BTreeMap<String, String> = BTreeMap::new();
-        for attempt in active_attempt_by_task.values() {
+        let mut lease_to_attempt: BTreeMap<String, (String, String)> = BTreeMap::new();
+        for (task_id, attempt) in &active_attempt_by_task {
             let lease_ids: Vec<String> = sqlx::query_scalar(
                 "SELECT lease_id
                  FROM dispatch_leases
@@ -1017,12 +1029,12 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
             .await
             .map_err(persist_error)?;
             for lease_id in lease_ids {
-                lease_to_attempt.insert(lease_id, attempt.attempt_id.clone());
+                lease_to_attempt.insert(lease_id, (attempt.attempt_id.clone(), task_id.clone()));
             }
         }
 
         let mut active_leases_by_attempt: HashMap<String, Vec<CancelledLeaseInfo>> = HashMap::new();
-        for (lease_id, attempt_id) in &lease_to_attempt {
+        for (lease_id, (attempt_id, task_id)) in &lease_to_attempt {
             let row = sqlx::query(
                 "SELECT status, worker_id
                  FROM dispatch_leases
@@ -1046,6 +1058,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
                 .entry(attempt_id.clone())
                 .or_default()
                 .push(CancelledLeaseInfo {
+                    task_id: task_id.clone(),
                     worker_id,
                     attempt_id: attempt_id.clone(),
                     lease_id: lease_id.clone(),
@@ -1438,6 +1451,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
                 .map_err(persist_error)?;
                 if cancelled_lease.is_none() {
                     cancelled_lease = Some(CancelledLeaseInfo {
+                        task_id: req.task_id.clone(),
                         worker_id,
                         attempt_id: attempt_id.clone(),
                         lease_id,
@@ -1545,7 +1559,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
         let row = sqlx::query(
             "SELECT task_id, environment_id, status, idempotency_key,
                     request_targets::text AS request_targets,
-                    repo_path, commit_sha, cl_link, ref_name,
+                    repo_path, commit_sha, cl_link, ref_name, cl_head_revision,
                     created_at, updated_at
              FROM tasks
              WHERE environment_id = $1 AND task_id = $2",
@@ -1644,7 +1658,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
                     latest.attempt_id AS latest_attempt_id,
                     latest.status AS latest_status,
                     t.request_targets::text AS request_targets,
-                    t.repo_path, t.commit_sha, t.cl_link, t.ref_name,
+                    t.repo_path, t.commit_sha, t.cl_link, t.ref_name, t.cl_head_revision,
                     t.created_at, t.updated_at
              FROM tasks t
              JOIN LATERAL (
@@ -1885,6 +1899,7 @@ fn decode_source_from_row(row: &sqlx::postgres::PgRow) -> Result<Option<TaskSour
     let commit_sha: Option<String> = row.try_get("commit_sha").map_err(persist_error)?;
     let cl_link: Option<String> = row.try_get("cl_link").map_err(persist_error)?;
     let ref_name: Option<String> = row.try_get("ref_name").map_err(persist_error)?;
+    let head_revision: Option<i64> = row.try_get("cl_head_revision").map_err(persist_error)?;
     match (repo_path, commit_sha) {
         (Some(repo_path), Some(commit_sha)) => {
             let source = TaskSourceRef {
@@ -1892,11 +1907,14 @@ fn decode_source_from_row(row: &sqlx::postgres::PgRow) -> Result<Option<TaskSour
                 commit_sha,
                 cl_link,
                 ref_name,
+                head_revision,
             };
-            source.validate()?;
+            source.validate_read()?;
             Ok(Some(source))
         }
-        (None, None) if cl_link.is_none() && ref_name.is_none() => Ok(None),
+        (None, None) if cl_link.is_none() && ref_name.is_none() && head_revision.is_none() => {
+            Ok(None)
+        }
         _ => Err(invalid_request(
             "stored task source columns are inconsistent",
         )),

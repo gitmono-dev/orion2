@@ -37,14 +37,48 @@ pub struct TaskSourceRef {
         regex(pattern = r"^[^-\s\\][^\s\\]{0,255}$")
     )]
     pub ref_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub head_revision: Option<i64>,
 }
 
 impl TaskSourceRef {
+    /// Strict validation for all new task submissions (`POST /v1/tasks`, webhook ingress).
+    /// Requires `head_revision >= Some(1)` whenever `cl_link.is_some()`, and `head_revision == None`
+    /// whenever `cl_link.is_none()`.
     pub fn validate(&self) -> Result<()> {
+        self.validate_read()?;
+        if self.cl_link.is_some() && self.head_revision.is_none() {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "head_revision is required and must be >= 1 when cl_link is set",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Read/dispatch validation for persisted tasks (`GET /v1/tasks`, `GET /v1/tasks/{task_id}`,
+    /// and `WsMessage::Task`). Enforces all field formats, `head_revision >= 1` when present,
+    /// and forbids `head_revision` without `cl_link`, while allowing upgraded pre-0004 historical
+    /// CL rows whose `head_revision` is `None`.
+    pub fn validate_read(&self) -> Result<()> {
         validate_repo_path(&self.repo_path)?;
         validate_commit_sha(&self.commit_sha)?;
         if let Some(cl_link) = &self.cl_link {
             validate_id("cl_link", cl_link)?;
+        } else if self.head_revision.is_some() {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "head_revision is only allowed when cl_link is set",
+            ));
+        }
+        if let Some(head_revision) = self.head_revision
+            && head_revision < 1
+        {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "head_revision must be >= 1 when cl_link is set",
+            ));
         }
         if let Some(ref_name) = &self.ref_name {
             validate_ref_name(ref_name)?;
@@ -263,7 +297,7 @@ impl TaskGetResponse {
             validate_target(target)?;
         }
         if let Some(source) = &self.source {
-            source.validate()?;
+            source.validate_read()?;
         }
         require_timestamp("created_at", &self.created_at)?;
         require_timestamp("updated_at", &self.updated_at)?;
@@ -313,7 +347,7 @@ impl TaskSummaryItem {
             validate_target(target)?;
         }
         if let Some(source) = &self.source {
-            source.validate()?;
+            source.validate_read()?;
         }
         require_timestamp("created_at", &self.created_at)?;
         require_timestamp("updated_at", &self.updated_at)?;

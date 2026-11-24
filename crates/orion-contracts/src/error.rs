@@ -39,6 +39,7 @@ impl ErrorEnvelope {
     pub const CONFLICT: &'static str = "conflict";
     pub const NOT_FOUND: &'static str = "not_found";
     pub const STALE_LEASE: &'static str = "stale_lease";
+    pub const STALE_HEAD_REVISION: &'static str = "stale_head_revision";
     pub const UNAVAILABLE: &'static str = "unavailable";
 
     pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {

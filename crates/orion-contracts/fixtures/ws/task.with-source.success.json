@@ -12,6 +12,7 @@
     "repo_path": "/project/orion2",
     "commit_sha": "0123456789abcdef0123456789abcdef01234567",
     "cl_link": "cl01",
-    "ref_name": "refs/heads/main"
+    "ref_name": "refs/heads/main",
+    "head_revision": 1
   }
 }

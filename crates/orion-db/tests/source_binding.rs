@@ -153,20 +153,31 @@ async fn forward_upgrade_v2_to_v3_preserves_existing_tasks_and_enforces_checks()
     .await
     .expect("seed v2 task");
 
-    // Forward-upgrade non-empty v2 DB to v3.
+    // Forward-upgrade non-empty v2 DB to v3 and confirm legacy v2 row is intact with NULL source cols.
     sqlx::raw_sql(SCHEMA_V3)
         .execute(&pool)
         .await
         .expect("apply v3");
 
-    let db = OrionDb::new(
-        pool.clone(),
-        FrozenClock::new(Utc.with_ymd_and_hms(2026, 11, 21, 0, 0, 0).unwrap()),
-        RandomIdGenerator,
+    let (stored_targets, repo_path, commit_sha, cl_link, ref_name): (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT request_targets::text, repo_path, commit_sha, cl_link, ref_name
+         FROM tasks
+         WHERE environment_id = 'env-v2' AND task_id = 'task-v2'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("get v2 task");
+    assert_eq!(stored_targets, "[\"//app:server\"]");
+    assert_eq!(
+        (repo_path, commit_sha, cl_link, ref_name),
+        (None, None, None, None)
     );
-    let legacy_task = db.get_task("env-v2", "task-v2").await.expect("get v2 task");
-    assert_eq!(legacy_task.source, None);
-    assert_eq!(legacy_task.request_targets, vec!["//app:server".to_owned()]);
 
     // Verify paired CHECK constraint rejects orphaned repo_path without commit_sha.
     let orphan_repo = sqlx::query(
@@ -271,12 +282,13 @@ async fn submit_and_get_task_roundtrips_with_and_without_source() {
         .expect("get without source");
     assert_eq!(rec_none.source, None);
 
-    // 2. source = Some(...) with 40-char SHA, cl_link, ref_name.
+    // 2. source = Some(...) with 40-char SHA, cl_link, ref_name, head_revision.
     let source_full = TaskSourceRef {
         repo_path: "/project/orion2".to_owned(),
         commit_sha: SHA40_A.to_owned(),
         cl_link: Some("cl-42".to_owned()),
         ref_name: Some("refs/heads/main".to_owned()),
+        head_revision: Some(1),
     };
     let res_full = db
         .submit_task(SubmitTask {
@@ -295,12 +307,13 @@ async fn submit_and_get_task_roundtrips_with_and_without_source() {
         .expect("get full source");
     assert_eq!(rec_full.source, Some(source_full));
 
-    // 3. source = Some(...) with 64-char SHA and optional cl_link/ref_name = None.
+    // 3. source = Some(...) with 64-char SHA and optional cl_link/ref_name/head_revision = None.
     let source_sha64 = TaskSourceRef {
         repo_path: "/".to_owned(),
         commit_sha: SHA64_A.to_owned(),
         cl_link: None,
         ref_name: None,
+        head_revision: None,
     };
     let res_sha64 = db
         .submit_task(SubmitTask {
@@ -332,6 +345,7 @@ async fn submit_task_idempotency_replays_identical_source_and_conflicts_on_misma
         commit_sha: SHA40_A.to_owned(),
         cl_link: Some("cl01".to_owned()),
         ref_name: Some("refs/heads/main".to_owned()),
+        head_revision: Some(1),
     };
 
     let first = db
@@ -429,6 +443,7 @@ async fn submit_task_rejects_invalid_source_without_writing_rows() {
         commit_sha: SHA40_A.to_owned(),
         cl_link: None,
         ref_name: None,
+        head_revision: None,
     };
     let err = db
         .submit_task(SubmitTask {

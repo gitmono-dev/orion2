@@ -61,6 +61,7 @@ fn sample_source() -> TaskSourceRef {
         commit_sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         cl_link: None,
         ref_name: Some("refs/heads/main".to_owned()),
+        head_revision: None,
     }
 }
 

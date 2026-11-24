@@ -57,13 +57,61 @@ async fn make_db() -> OrionDb<FrozenClock, RandomIdGenerator> {
     OrionDb::new(pool, FrozenClock::new(now), RandomIdGenerator)
 }
 
-fn cl_source(cl_link: &str, commit_sha: &str) -> TaskSourceRef {
+fn cl_source(cl_link: &str, commit_sha: &str, head_revision: i64) -> TaskSourceRef {
     TaskSourceRef {
         repo_path: "/project/orion2".to_owned(),
         commit_sha: commit_sha.to_owned(),
         cl_link: Some(cl_link.to_owned()),
         ref_name: Some(format!("refs/cl/{cl_link}")),
+        head_revision: Some(head_revision),
     }
+}
+
+async fn seed_legacy_unversioned_cl_task(
+    db: &OrionDb<FrozenClock, RandomIdGenerator>,
+    env_id: &str,
+    cl_link: &str,
+    commit_sha: &str,
+) -> (String, String) {
+    db.ensure_environment(env_id).await.expect("ensure env");
+    let task_id = unique("task");
+    let attempt_id = unique("att");
+    let now = db.clock().now();
+    sqlx::query(
+        "INSERT INTO tasks (
+            task_id, environment_id, idempotency_namespace, idempotency_key,
+            status, request_targets, repo_path, commit_sha, cl_link, ref_name,
+            cl_head_revision, created_at, updated_at
+         ) VALUES (
+            $1, $2, 'create_task', $3,
+            'accepted', '[\"//app:server\"]'::jsonb, '/project/orion2', $4, $5, $6,
+            NULL, $7, $7
+         )",
+    )
+    .bind(&task_id)
+    .bind(env_id)
+    .bind(unique("idem"))
+    .bind(commit_sha)
+    .bind(cl_link)
+    .bind(format!("refs/cl/{cl_link}"))
+    .bind(now)
+    .execute(db.pool())
+    .await
+    .expect("seed legacy v3 task");
+    sqlx::query(
+        "INSERT INTO build_attempts (
+            attempt_id, task_id, environment_id, attempt_number, status,
+            created_at, updated_at
+         ) VALUES ($1, $2, $3, 1, 'pending', $4, $4)",
+    )
+    .bind(&attempt_id)
+    .bind(&task_id)
+    .bind(env_id)
+    .bind(now)
+    .execute(db.pool())
+    .await
+    .expect("seed legacy v3 attempt");
+    (task_id, attempt_id)
 }
 
 #[tokio::test]
@@ -81,7 +129,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
             environment_id: env_id.clone(),
             idempotency_key: idem1.clone(),
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_A),
+            source: cl_source(&cl_link, SHA_A, 1),
             head_revision: 1,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -105,7 +153,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
             environment_id: env_id.clone(),
             idempotency_key: idem1.clone(),
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_A),
+            source: cl_source(&cl_link, SHA_A, 1),
             head_revision: 1,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -122,7 +170,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
             environment_id: env_id.clone(),
             idempotency_key: idem1,
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_B),
+            source: cl_source(&cl_link, SHA_B, 1),
             head_revision: 1,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -137,7 +185,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_B),
+            source: cl_source(&cl_link, SHA_B, 1),
             head_revision: 1,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -191,7 +239,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_A),
+            source: cl_source(&cl_link, SHA_A, 1),
             head_revision: 1,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -206,7 +254,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_B),
+            source: cl_source(&cl_link, SHA_B, 2),
             head_revision: 2,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -269,7 +317,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_A),
+            source: cl_source(&cl_link, SHA_A, 1),
             head_revision: 1,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -358,7 +406,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_C),
+            source: cl_source(&cl_link, SHA_C, 3),
             head_revision: 3,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -459,7 +507,7 @@ async fn accept_cl_webhook_replay_conflict_post_expiry_dedupe_and_out_of_order_w
             body_sha256: BODY_SHA_2.to_owned(),
             replay_retention_secs: 3600,
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_B),
+            source: cl_source(&cl_link, SHA_B, 2),
             head_revision: 2,
             request_id: unique("req"),
             actor: "mega2-webhook".to_owned(),
@@ -479,7 +527,7 @@ async fn accept_cl_webhook_replay_conflict_post_expiry_dedupe_and_out_of_order_w
             body_sha256: BODY_SHA_2.to_owned(),
             replay_retention_secs: 3600,
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_B),
+            source: cl_source(&cl_link, SHA_B, 2),
             head_revision: 2,
             request_id: unique("req"),
             actor: "mega2-webhook".to_owned(),
@@ -499,7 +547,7 @@ async fn accept_cl_webhook_replay_conflict_post_expiry_dedupe_and_out_of_order_w
             body_sha256: BODY_SHA_3.to_owned(),
             replay_retention_secs: 3600,
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_B),
+            source: cl_source(&cl_link, SHA_B, 2),
             head_revision: 2,
             request_id: unique("req"),
             actor: "mega2-webhook".to_owned(),
@@ -516,7 +564,7 @@ async fn accept_cl_webhook_replay_conflict_post_expiry_dedupe_and_out_of_order_w
             body_sha256: BODY_SHA_2.to_owned(),
             replay_retention_secs: 3600,
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_B),
+            source: cl_source(&cl_link, SHA_B, 2),
             head_revision: 2,
             request_id: unique("req"),
             actor: "mega2-webhook".to_owned(),
@@ -534,7 +582,7 @@ async fn accept_cl_webhook_replay_conflict_post_expiry_dedupe_and_out_of_order_w
             body_sha256: BODY_SHA_1.to_owned(),
             replay_retention_secs: 3600,
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_A),
+            source: cl_source(&cl_link, SHA_A, 1),
             head_revision: 1,
             request_id: unique("req"),
             actor: "mega2-webhook".to_owned(),
@@ -566,7 +614,7 @@ async fn accept_cl_webhook_replay_conflict_post_expiry_dedupe_and_out_of_order_w
             body_sha256: BODY_SHA_2.to_owned(),
             replay_retention_secs: 3600,
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_B),
+            source: cl_source(&cl_link, SHA_B, 2),
             head_revision: 2,
             request_id: unique("req"),
             actor: "mega2-webhook".to_owned(),
@@ -613,7 +661,7 @@ async fn accept_cl_webhook_replay_conflict_post_expiry_dedupe_and_out_of_order_w
             body_sha256: BODY_SHA_3.to_owned(),
             replay_retention_secs: 3600,
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_A),
+            source: cl_source(&cl_link, SHA_A, 3),
             head_revision: 3,
             request_id: unique("req"),
             actor: "mega2-webhook".to_owned(),
@@ -651,7 +699,7 @@ async fn accept_cl_webhook_replay_conflict_post_expiry_dedupe_and_out_of_order_w
             body_sha256: BODY_SHA_2.to_owned(),
             replay_retention_secs: 3600,
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_link, SHA_B),
+            source: cl_source(&cl_link, SHA_B, 2),
             head_revision: 2,
             request_id: unique("req"),
             actor: "mega2-webhook".to_owned(),
@@ -726,7 +774,7 @@ async fn outbox_claim_lease_epoch_fencing_and_bounded_redrive() {
             environment_id: env_a.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:fresh".to_owned()],
-            source: cl_source(&cl_a, SHA_A),
+            source: cl_source(&cl_a, SHA_A, 1),
             head_revision: 1,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -738,7 +786,7 @@ async fn outbox_claim_lease_epoch_fencing_and_bounded_redrive() {
             environment_id: env_a.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:old".to_owned()],
-            source: cl_source(&cl_a, SHA_B),
+            source: cl_source(&cl_a, SHA_B, 2),
             head_revision: 2,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -750,7 +798,7 @@ async fn outbox_claim_lease_epoch_fencing_and_bounded_redrive() {
             environment_id: env_b.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:other".to_owned()],
-            source: cl_source(&cl_b, SHA_C),
+            source: cl_source(&cl_b, SHA_C, 1),
             head_revision: 1,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -956,17 +1004,8 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
     let worker_id = unique("wrk");
 
     // 1. Seed a legacy pre-0004 active CL task (`cl_head_revision = NULL`) and lease it to a worker.
-    let legacy_manual = db
-        .submit_task(SubmitTask {
-            environment_id: env_id.clone(),
-            idempotency_key: unique("idem"),
-            targets: vec!["//app:server".to_owned()],
-            source: Some(cl_source(&cl_manual, SHA_A)),
-            request_id: unique("req"),
-            actor: "legacy".to_owned(),
-        })
-        .await
-        .expect("legacy manual cl task");
+    let (legacy_manual_task_id, legacy_manual_attempt_id) =
+        seed_legacy_unversioned_cl_task(&db, &env_id, &cl_manual, SHA_A).await;
     db.register_session(RegisterSession {
         environment_id: env_id.clone(),
         worker_id: worker_id.clone(),
@@ -982,7 +1021,7 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
         .await
         .expect("claim legacy")
         .expect("lease legacy");
-    assert_eq!(claim_legacy.attempt_id, legacy_manual.attempt_id);
+    assert_eq!(claim_legacy.attempt_id, legacy_manual_attempt_id);
     db.ack_lease(
         &env_id,
         &worker_id,
@@ -999,7 +1038,7 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_manual, SHA_B),
+            source: cl_source(&cl_manual, SHA_B, 1),
             head_revision: 1,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -1008,11 +1047,15 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
         .expect("first manual watermark");
     assert_eq!(first_manual.cancelled_leases.len(), 1);
     assert_eq!(
+        first_manual.cancelled_leases[0].task_id,
+        legacy_manual_task_id
+    );
+    assert_eq!(
         first_manual.cancelled_leases[0].lease_id,
         claim_legacy.lease_id
     );
     assert_eq!(
-        db.get_task(&env_id, &legacy_manual.task_id)
+        db.get_task(&env_id, &legacy_manual_task_id)
             .await
             .expect("legacy manual cancelled")
             .status,
@@ -1020,17 +1063,8 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
     );
 
     // 2. Seed a legacy active CL task for cl_webhook, then initialize watermark via accept_cl_webhook.
-    let legacy_webhook = db
-        .submit_task(SubmitTask {
-            environment_id: env_id.clone(),
-            idempotency_key: unique("idem"),
-            targets: vec!["//app:server".to_owned()],
-            source: Some(cl_source(&cl_webhook, SHA_A)),
-            request_id: unique("req"),
-            actor: "legacy".to_owned(),
-        })
-        .await
-        .expect("legacy webhook cl task");
+    let (legacy_webhook_task_id, _) =
+        seed_legacy_unversioned_cl_task(&db, &env_id, &cl_webhook, SHA_A).await;
     let first_webhook = db
         .accept_cl_webhook(AcceptClWebhook {
             environment_id: env_id.clone(),
@@ -1039,7 +1073,7 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
             body_sha256: BODY_SHA_1.to_owned(),
             replay_retention_secs: 3600,
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_webhook, SHA_B),
+            source: cl_source(&cl_webhook, SHA_B, 1),
             head_revision: 1,
             request_id: unique("req"),
             actor: "mega2-webhook".to_owned(),
@@ -1048,7 +1082,7 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
         .expect("first webhook watermark");
     assert_eq!(first_webhook.outcome, AcceptClWebhookOutcome::Created);
     assert_eq!(
-        db.get_task(&env_id, &legacy_webhook.task_id)
+        db.get_task(&env_id, &legacy_webhook_task_id)
             .await
             .expect("legacy webhook cancelled")
             .status,
@@ -1059,17 +1093,8 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
     //    both before AND after a watermark is created.
     let env_retry = unique("envr");
     let worker_retry = unique("wrkr");
-    let legacy_failed = db
-        .submit_task(SubmitTask {
-            environment_id: env_retry.clone(),
-            idempotency_key: unique("idem"),
-            targets: vec!["//app:server".to_owned()],
-            source: Some(cl_source(&cl_retry, SHA_A)),
-            request_id: unique("req"),
-            actor: "legacy".to_owned(),
-        })
-        .await
-        .expect("legacy failed cl task");
+    let (legacy_failed_task_id, legacy_failed_attempt_id) =
+        seed_legacy_unversioned_cl_task(&db, &env_retry, &cl_retry, SHA_A).await;
     db.register_session(RegisterSession {
         environment_id: env_retry.clone(),
         worker_id: worker_retry.clone(),
@@ -1110,7 +1135,7 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
     let err_no_wm = db
         .retry_task(RetryTask {
             environment_id: env_retry.clone(),
-            task_id: legacy_failed.task_id.clone(),
+            task_id: legacy_failed_task_id.clone(),
             request_id: unique("req"),
             actor: "tester".to_owned(),
         })
@@ -1118,11 +1143,11 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
         .expect_err("unversioned CL task retry must fail closed even before watermark");
     assert_eq!(err_no_wm.code(), STALE_HEAD_REVISION_CODE);
     assert_eq!(
-        db.get_latest_attempt(&env_retry, &legacy_failed.task_id)
+        db.get_latest_attempt(&env_retry, &legacy_failed_task_id)
             .await
             .expect("attempt unchanged")
             .attempt_id,
-        legacy_failed.attempt_id
+        legacy_failed_attempt_id
     );
 
     // Initialize watermark for cl_retry and confirm retry still fails closed.
@@ -1131,7 +1156,7 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
             environment_id: env_retry.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
-            source: cl_source(&cl_retry, SHA_B),
+            source: cl_source(&cl_retry, SHA_B, 1),
             head_revision: 1,
             request_id: unique("req"),
             actor: "tester".to_owned(),
@@ -1141,7 +1166,7 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
     let err_with_wm = db
         .retry_task(RetryTask {
             environment_id: env_retry.clone(),
-            task_id: legacy_failed.task_id.clone(),
+            task_id: legacy_failed_task_id.clone(),
             request_id: unique("req"),
             actor: "tester".to_owned(),
         })
@@ -1149,10 +1174,10 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
         .expect_err("unversioned CL task retry must fail closed after watermark");
     assert_eq!(err_with_wm.code(), STALE_HEAD_REVISION_CODE);
     assert_eq!(
-        db.get_latest_attempt(&env_retry, &legacy_failed.task_id)
+        db.get_latest_attempt(&env_retry, &legacy_failed_task_id)
             .await
             .expect("attempt still unchanged")
             .attempt_id,
-        legacy_failed.attempt_id
+        legacy_failed_attempt_id
     );
 }

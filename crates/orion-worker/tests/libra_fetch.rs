@@ -138,6 +138,7 @@ async fn tip_commit_uses_shallow_fetch_isolates_auth_sets_no_hooks_and_deletes_a
         commit_sha: TIP_COMMIT.to_owned(),
         cl_link: None,
         ref_name: Some("refs/heads/main".to_owned()),
+        head_revision: None,
     };
     let cancel = CancellationToken::new();
 
@@ -194,6 +195,7 @@ async fn older_commit_falls_back_from_shallow_to_full_fetch_and_checks_out_exact
         commit_sha: OLD_COMMIT.to_owned(),
         cl_link: Some("cl42".to_owned()),
         ref_name: Some("refs/heads/main".to_owned()),
+        head_revision: Some(1),
     };
     let cancel = CancellationToken::new();
 
@@ -236,6 +238,7 @@ async fn missing_commit_returns_commit_not_found_and_still_cleans_auth_dir() {
         commit_sha: MISSING_COMMIT.to_owned(),
         cl_link: None,
         ref_name: Some("refs/heads/main".to_owned()),
+        head_revision: None,
     };
     let cancel = CancellationToken::new();
 
@@ -262,6 +265,7 @@ async fn cancellation_aborts_running_libra_subprocess_promptly_and_cleans_auth_d
         commit_sha: TIP_COMMIT.to_owned(),
         cl_link: None,
         ref_name: Some("refs/heads/main".to_owned()),
+        head_revision: None,
     };
     let cancel = CancellationToken::new();
     let cancel_trigger = cancel.clone();
@@ -320,6 +324,7 @@ async fn timeout_and_missing_source_and_illegal_repo_path_fail_closed() {
         commit_sha: TIP_COMMIT.to_owned(),
         cl_link: None,
         ref_name: None,
+        head_revision: None,
     };
     let err_bad_path = fetcher
         .fetch_checkout(&ws_bad, Some(&bad_source), &cancel)
@@ -335,6 +340,7 @@ async fn timeout_and_missing_source_and_illegal_repo_path_fail_closed() {
         commit_sha: TIP_COMMIT.to_owned(),
         cl_link: None,
         ref_name: Some("refs/heads/main".to_owned()),
+        head_revision: None,
     };
     let start = Instant::now();
     let err_timeout = fetcher
@@ -370,6 +376,7 @@ async fn descendant_holding_stdout_open_is_bounded_by_deadline_and_dropped_futur
         commit_sha: TIP_COMMIT.to_owned(),
         cl_link: None,
         ref_name: Some("refs/heads/main".to_owned()),
+        head_revision: None,
     };
     let cancel = CancellationToken::new();
 

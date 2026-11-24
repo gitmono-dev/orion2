@@ -128,7 +128,13 @@ fn http_dto_schema_field_sets_match_adr() {
     );
     assert_fields(
         "schema.http.task-source-ref.json",
-        &["cl_link", "commit_sha", "ref_name", "repo_path"],
+        &[
+            "cl_link",
+            "commit_sha",
+            "head_revision",
+            "ref_name",
+            "repo_path",
+        ],
     );
     let source_schema: Value = serde_json::from_str(
         &fs::read_to_string(snapshot_path("schema.http.task-source-ref.json"))
@@ -154,6 +160,7 @@ fn http_dto_schema_field_sets_match_adr() {
     assert_eq!(props["ref_name"]["minLength"], 1);
     assert_eq!(props["ref_name"]["maxLength"], 256);
     assert_eq!(props["ref_name"]["pattern"], r"^[^-\s\\][^\s\\]{0,255}$");
+    assert_eq!(props["head_revision"]["minimum"].as_f64(), Some(1.0));
     assert_fields(
         "schema.http.task-get-response.json",
         &[

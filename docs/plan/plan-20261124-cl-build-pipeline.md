@@ -626,7 +626,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion-contracts` 為 `TaskSourceRef` 新增可選欄位 `head_revision: Option<i64>`（`cl_link.is_some()` 時強制必填 `>= 1`，非 CL 任務必須為 `None`），並讓 `orion-server` `POST /v1/tasks` 對 CL 任務透過 `CLB-03` 原子鎖定 `cl_head_watermarks`（處理手動觸發早於 webhook 抵達、拒絕過期手動觸發 `409 stale_head_revision`、高 revision 推進水位並取消舊任務），確保自動與手動觸發皆綁定精確 `head_revision` 並同步 OpenAPI／schema snapshot 與 `docs/api/`。
 
@@ -641,18 +641,18 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `TaskSourceRef` 新增 `#[serde(default, skip_serializing_if = "Option::is_none")] pub head_revision: Option<i64>` 並同步 OpenAPI 與 JSON Schema snapshot（非 CL 任務 `head_revision == None` 100% 向後相容）。
-- [ ] `TaskSourceRef::validate` 強制：`cl_link.is_some()` 必配 `head_revision >= Some(1)`，`cl_link.is_none()` 必為 `head_revision == None`，否則回 `400 invalid_request`。
-- [ ] `POST /v1/tasks` 收到帶 `cl_link` 任務時原子鎖定 `cl_head_watermarks`：水位未建立時初始化為 `(head_revision, commit_sha)` 並入隊 `ci_callback_outbox(pending)`。
-- [ ] 手動觸發攜帶低於當前水位之 `head_revision` 時，回 `409 stale_head_revision` 且零建立任務、零取消活躍任務。
-- [ ] 手動觸發攜帶高於當前水位之 `head_revision` 時，推進水位、原子取消舊 revision 活躍任務並於提交後推播 WS `Cancel`。
-- [ ] 契約與 `run-integration.sh` 測試覆蓋上述全部路徑（含手動觸發早於 webhook、過期觸發競態 `409` 與回呼外箱攜帶精確 `head_revision`）。
+- [x] `TaskSourceRef` 新增 `#[serde(default, skip_serializing_if = "Option::is_none")] pub head_revision: Option<i64>` 並同步 OpenAPI 與 JSON Schema snapshot（非 CL 任務 `head_revision == None` 100% 向後相容）。
+- [x] `TaskSourceRef::validate` 強制：`cl_link.is_some()` 必配 `head_revision >= Some(1)`，`cl_link.is_none()` 必為 `head_revision == None`，否則回 `400 invalid_request`。
+- [x] `POST /v1/tasks` 收到帶 `cl_link` 任務時原子鎖定 `cl_head_watermarks`：水位未建立時初始化為 `(head_revision, commit_sha)` 並入隊 `ci_callback_outbox(pending)`。
+- [x] 手動觸發攜帶低於當前水位之 `head_revision` 時，回 `409 stale_head_revision` 且零建立任務、零取消活躍任務。
+- [x] 手動觸發攜帶高於當前水位之 `head_revision` 時，推進水位、原子取消舊 revision 活躍任務並於提交後推播 WS `Cancel`。
+- [x] 契約與 `run-integration.sh` 測試覆蓋上述全部路徑（含手動觸發早於 webhook、過期觸發競態 `409` 與回呼外箱攜帶精確 `head_revision`）。
 
 **Verification:**
 
-- [ ] `for t in wire_fixtures schema_snapshot; do out="$(cargo test -p orion-contracts --test "$t" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
-- [ ] `RUN_ID="clb04-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
+- [x] `for t in wire_fixtures schema_snapshot; do out="$(cargo test -p orion-contracts --test "$t" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
+- [x] `RUN_ID="clb04-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
 
 **Full-suite trigger:** `T-1: 修改共享 crate orion-contracts 公開型別`
 
@@ -2956,6 +2956,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 12:21:08 UTC | `CLB-01` | `wire_fixtures` 7/7、`schema_snapshot` 7/7、`cargo fmt/clippy/test/build`、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、`run-integration.sh` (`clb01-r2-120357`, `isolation-test passed`)、`with-run.sh task_list` (`clb01-dup-121957`)、Codex Review R2 `PASS` | `complete` | `GET /v1/tasks` 含歷史 `attempt_id` `EXISTS` 反查與重複 query param fail-closed 400；無新建證據目錄 |
 | 2026-11-24 12:46:21 UTC | `CLB-02` | `wire_fixtures` 8/8、`schema_snapshot` 7/7、`cargo fmt/clippy/test/build`、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、`workers_status` 實時 WS 集成測試、`run-integration.sh` (`clb02-123025`, `isolation-test passed`)、Codex Review `PASS` | `complete` | `GET /v1/workers/status`、`deploy/nginx.conf` 白名單同步與重複／未知查詢鍵 fail-closed 400；無新建證據目錄 |
 | 2026-11-24 13:55:19 UTC | `CLB-03` | `cargo fmt/clippy/test/build`、`validate-workflow.py`、`run-integration.sh` (`clb03-132831`, `migrate` 7/7, `forward_upgrade` 3/3, `cl_ci_outbox` 3/3, `production_bootstrap` 42/42, `isolation-test passed`)、R1/R2 修復後 `with-run.sh` 8 套件 (`clb03-r3-135319`, `migrate`/`forward_upgrade`/`tasks`/`leases`/`cancel_and_lock_order`/`cl_ci_outbox`/`http`/`task_list` 全綠)、Codex Review R3 `PASS` | `complete` | `0004_cl_ci_bridge.sql`、全域表序批次鎖定水位線取消、升級相容未帶 revision CL 任務 fail-closed 重試拒收與首次水位取消、`lease_epoch` 隔離 Outbox 與 `[3600, 604800]` 有界 Redrive；無新建證據目錄 |
+| 2026-11-24 14:33:00 UTC | `CLB-04` | `wire_fixtures` 8/8、`schema_snapshot` 7/7、`rejection_cases` 16/16、`cargo fmt/clippy/test/build`、`validate-workflow.py`、`run-integration.sh` (`clb04-140834`, `source_binding` 4/4, `cl_ci_outbox` 4/4, `task_source_binding` 4/4, `task_list` 1/1, `production_bootstrap` 42/42, `isolation-test passed`)、R1/R2 修復後 `with-run.sh` (`clb04-r2-142731`、`clb04-r3-142946`, `task_source_binding` 5/5)、Codex Review R3 `PASS` | `complete` | `TaskSourceRef.head_revision` 寫入嚴格校驗與升級 v3 唯讀/WS `validate_read()` 相容、`POST /v1/tasks` 原子水位校驗與 `409 stale_head_revision`、8 輪 `Barrier` 並發競態驗證、OpenAPI/Schema snapshot 與 `docs/api/orion-v1.md` 同步；無新建證據目錄 |
 
 ## 完成判據
 
