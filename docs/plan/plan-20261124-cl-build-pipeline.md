@@ -1273,7 +1273,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `../mega2` 新增 `GET /api/v1/cl/{link}/ci-authz?action=read|write` 專責 fail-closed 資源授權決策端點，供 `megaui` BFF 與 SSE 複查在簽發 `orion2` Service JWT 前驗權：強制 `LoginUser`（`401`），當 `config.cedar.enforcement != "enforce"` 一律回 `403 ci_authz_policy_not_enforced`，當 entity store 不可用一律回 `503 ci_authz_unavailable`，於 `enforce` 模式下對 `action=read` 嚴格評估 Cedar `viewRepo`、對 `action=write` 嚴格評估 Cedar `editMergeRequest`。
 
@@ -1287,17 +1287,17 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `cl_router.rs` 掛載 `GET /{link}/ci-authz`（附 `#[utoipa::path]`）並於 `guarded_endpoints.json` 登記 `get: { "/{link}/ci-authz": "unprotectedRequest" }`，由端點自身執行嚴格強制授權。
-- [ ] 未登入請求回 `401`；缺漏或非法 `action`（非 `read`/`write`）回 `400`；未知 `link` 回 `404`。
-- [ ] 當 `Enforcement::parse(&config.cedar.enforcement) != Enforcement::Enforce`（包含 `off` 與 `shadow`）時，一律 fail-closed 回 `403 { code: "ci_authz_policy_not_enforced" }`。
-- [ ] 當 `state.storage.entity_store().snapshot()` 為 `None` 時，一律 fail-closed 回 `503 { code: "ci_authz_unavailable" }`。
-- [ ] 於 `Enforce` 模式對 `action=read` 呼叫 `decide_guard(Enforcement::Enforce, &snapshot, "User", &user.username, "viewRepo", &GuardResource::Path(cl.path))`，對 `action=write` 改以 `"editMergeRequest"`；授權通過回 `200 { allowed: true, action, cl_link, principal }`，拒絕回 `403 { code: "ci_authz_denied" }`。
-- [ ] 單元／路由測試覆蓋唯讀用戶（`read=200`、`write=403`）、無權限成員（`read=403`、`write=403`）、`off` 模式（`403`）、`shadow` 模式（`403`）與 entity store 不可用（`503`）。
+- [x] `cl_router.rs` 掛載 `GET /{link}/ci-authz`（附 `#[utoipa::path]`）並於 `guarded_endpoints.json` 登記 `get: { "/{link}/ci-authz": "unprotectedRequest" }`，由端點自身執行嚴格強制授權。
+- [x] 未登入請求回 `401`；缺漏或非法 `action`（非 `read`/`write`）回 `400`；未知 `link` 回 `404`。
+- [x] 當 `Enforcement::parse(&config.cedar.enforcement) != Enforcement::Enforce`（包含 `off` 與 `shadow`）時，一律 fail-closed 回 `403 { code: "ci_authz_policy_not_enforced" }`。
+- [x] 當 `state.storage.entity_store().snapshot()` 為 `None` 時，一律 fail-closed 回 `503 { code: "ci_authz_unavailable" }`。
+- [x] 於 `Enforce` 模式對 `action=read` 呼叫 `decide_guard(Enforcement::Enforce, &snapshot, "User", &user.username, "viewRepo", &GuardResource::Path(cl.path))`，對 `action=write` 改以 `"editMergeRequest"`；授權通過回 `200 { allowed: true, action, cl_link, principal }`，拒絕回 `403 { code: "ci_authz_denied" }`。
+- [x] 單元／路由測試覆蓋唯讀用戶（`read=200`、`write=403`）、無權限成員（`read=403`、`write=403`）、`off` 模式（`403`）、`shadow` 模式（`403`）與 entity store 不可用（`503`）。
 
 **Verification:**
 
-- [ ] `for f in cl_ci_authz contract::policy::guard::; do out="$(cd ../mega2 && cargo test --lib "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
-- [ ] `(cd ../mega2 && cargo fmt --all --check)`
+- [x] `for f in cl_ci_authz contract::policy::guard::; do out="$(cd ../mega2 && cargo test --lib "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
+- [x] `(cd ../mega2 && cargo fmt --all --check)`
 
 **Full-suite trigger:** `none`
 
@@ -2967,6 +2967,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 18:08:30 UTC | `CLB-11` | `../mega2` `cargo +nightly fmt --all --check`、`cargo test --lib config::` 272/272、Codex Review R1 `PASS` | `complete` | `mega2` 預設安全關閉 `[ci_checks]` 設定、`>= 32B` `hmac_secret` 與 `>= 604800s` 收件端重放保留期 fail-closed 啟動校驗、`known_fields`/`is_sensitive_source_field_path`/`reload.rs` 登記與 `SecretString`/`redaction.rs` 完整脫敏；無新建證據目錄 |
 | 2026-11-24 18:21:00 UTC | `CLB-12` | `../mega2` `cargo +nightly fmt --all --check`、`cargo test --lib config::` 273/273、Codex Review R1 `PASS` | `complete` | `mega2` 預設公網 HTTPS `[webhook_delivery]` 設定、`ParsedCidr` 與全部啟動硬邊界校驗（`max_redrive_age ∈ [3600, 604800]`、`total_deadline ∈ [5, 60]`、`outbox_lease >= deadline + 30`、`max_in_flight ∈ [1, 16]`、禁通配與雲端 metadata `169.254.0.0/16` / `::ffff:169.254.0.0/112`）；無新建證據目錄 |
 | 2026-11-24 19:01:00 UTC | `CLB-13` | `../mega2` `cargo +nightly fmt --all --check`、`cl_ci_check` 5/5、`merge_checker::` 30/30、`contract::policy::guard::`、`api::router::tests`、Codex Review R4 `PASS` | `complete` | `PUT /api/v1/cl/{link}/checks/ci` 規範 V2 常數時間驗簽、`pg_advisory_xact_lock` 序列化 nonce 重放檢查（先於 JSON 解析）、`mega_cl -> check_result` 鎖序與新 `head_revision` 優先覆蓋＋同 revision 單調 `ci_generation`/狀態秩機（含 `{ applied, reason }` 契約）、提交後 `SKIP LOCKED` 過期清理與 `CheckerRegistry::run_checks` 顯式跳過 `CiStatus`；無新建證據目錄 |
+| 2026-11-24 19:23:10 UTC | `CLB-14` | `../mega2` `cargo +nightly fmt --all --check`、`cl_ci_authz` 1/1（含正式 `cedar_guard` middleware 與 `Cache-Control: no-store` 斷言）、`contract::policy::guard::` 50/50、`api::router::tests` 4/4、Codex Review R2 `PASS` | `complete` | `GET /api/v1/cl/{link}/ci-authz?action=read|write` 強制 `LoginUser` (`401`)、嚴格 `action` 查詢解析 (`400`)、非 `Enforce` 模式 fail-closed (`403 ci_authz_policy_not_enforced`)、缺 snapshot (`503 ci_authz_unavailable`)、讀寫分離評估 (`viewRepo` vs `editMergeRequest`)、全回應 `Cache-Control: no-store` 與 server-side 錯誤日誌隔離（`../mega2` `d72e871`）；無新建證據目錄 |
 
 ## 完成判據
 
