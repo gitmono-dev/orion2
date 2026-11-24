@@ -1784,7 +1784,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 建立 `../megaui/apps/web/lib/adapter/mega2/cl-projection.ts` 並接線 `apps/web/lib/adapter/handlers/cls.ts`：於 `MEGA_CODE_DATA_BACKEND === "mega2"` 模式時，`mega_cls` **僅持久化不可變 `(link <-> number)` 身分映射**（以 `link` 唯一索引＋advisory lock 冪等分配），所有可變欄位（`title`/`state`/`headCommit`/`headRevision`/`files`/`mergeBox`/`ci`/`merge`）一律即時投影自當次 `mega2` 回應且絕不回寫 `mega_cls`，並將所有 CL 變更在 `CLB-20` CSRF 保護下直接代理至 `mega2`。
 
@@ -1798,18 +1798,18 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `cl-projection.ts` 僅將不可變 `(link <-> number)` 身分映射寫入 `mega_cls`（advisory lock＋冪等查詢，同 `link` 永返同一 `!{number}`），絕不將可變狀態寫回或讀作權威真相。
-- [ ] `MEGA_CODE_DATA_BACKEND === "mega2"` 時，`GET /api/mega/cls`、`GET /api/mega/cls/[n]` 與 `GET /api/mega/cls/[n]/commits` 即時從 `mega2` 投影為 `@megaui/core` `CL` DTO（附 `link`/`repoPath`/`headCommit`/`headRevision`/`mergeBox`）。
-- [ ] `MEGA_CODE_DATA_BACKEND === "mega2"` 時，`POST /api/mega/cls/[n]/transition` 與 `POST /api/mega/cls/[n]/comments` 均於 `CLB-20` CSRF 守衛下轉發 `mega2` 並即時回傳最新狀態。
-- [ ] `MEGA_CODE_DATA_BACKEND !== "mega2"` 時 100% 保留既有本機 PG `createClsService` 行為，`cls.test.ts` 全綠。
-- [ ] 單元測試驗證重疊並發刷新（舊請求後回傳）不覆蓋較新 `headRevision`/狀態，且每個代理寫入均覆蓋跨站 CSRF 拒絕測試。
-- [ ] `pnpm --dir ../megaui lint:deps` 與 `turbo run typecheck` 全綠。
+- [x] `cl-projection.ts` 僅將不可變 `(link <-> number)` 身分映射寫入 `mega_cls`（advisory lock＋冪等查詢，同 `link` 永返同一 `!{number}`），絕不將可變狀態寫回或讀作權威真相。
+- [x] `MEGA_CODE_DATA_BACKEND === "mega2"` 時，`GET /api/mega/cls`、`GET /api/mega/cls/[n]` 與 `GET /api/mega/cls/[n]/commits` 即時從 `mega2` 投影為 `@megaui/core` `CL` DTO（附 `link`/`repoPath`/`headCommit`/`headRevision`/`mergeBox`）。
+- [x] `MEGA_CODE_DATA_BACKEND === "mega2"` 時，`POST /api/mega/cls/[n]/transition` 與 `POST /api/mega/cls/[n]/comments` 均於 `CLB-20` CSRF 守衛下轉發 `mega2` 並即時回傳最新狀態。
+- [x] `MEGA_CODE_DATA_BACKEND !== "mega2"` 時 100% 保留既有本機 PG `createClsService` 行為，`cls.test.ts` 全綠。
+- [x] 單元測試驗證重疊並發刷新（舊請求後回傳）不覆蓋較新 `headRevision`/狀態，且每個代理寫入均覆蓋跨站 CSRF 拒絕測試。
+- [x] `pnpm --dir ../megaui lint:deps` 與 `turbo run typecheck` 全綠。
 
 **Verification:**
 
-- [ ] `for f in apps/web/lib/adapter/mega2/cl-projection.test.ts packages/engine/src/services/cls/cls.test.ts; do out="$(pnpm --dir ../megaui test "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed' || exit 1; done`
-- [ ] `pnpm --dir ../megaui lint:deps`
-- [ ] `pnpm --dir ../megaui turbo run typecheck`
+- [x] `for f in apps/web/lib/adapter/mega2/cl-projection.test.ts packages/engine/src/services/cls/cls.test.ts; do out="$(pnpm --dir ../megaui test "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed' || exit 1; done`
+- [x] `pnpm --dir ../megaui lint:deps`
+- [x] `pnpm --dir ../megaui turbo run typecheck`
 
 **Full-suite trigger:** `none`
 
@@ -2975,6 +2975,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 22:03:00 UTC | `CLB-19` | `../megaui` `vitest` `client.test.ts` 14/14、`pnpm lint:deps`（1044 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R4 `PASS` | `complete` | `@megaui/engine/services/orion2` 純伺服端客戶端、`ORION2_*` fail-closed 設定（禁密鑰 `< 32B`、禁內嵌憑證與路徑前綴）、`node:crypto` 60s HS256 JWT（精確對齊 `orion-contracts::JwtClaims` `nbf`/`exp`/`aud[]`/`kid` 與單一最小 scope）、全套嚴格 Zod schemas（`validate_target` `<= 256B` 與 RFC3339 時間戳對齊）、全流程 body 逾時與自訂 abort 原因非重試分類、`redirect: "error"` 與 `./services/orion2` 子路徑匯出（`../megaui` `c27ad1b`）；無新建證據目錄 |
 | 2026-11-24 22:15:00 UTC | `CLB-20` | `../megaui` `csrf.test.ts` 5/5、`[...segments]/route.test.ts` 2/2、`env-sample.test.ts` 2/2、`apps/web/tests/unit` 25/25 檔、`pnpm lint:deps`（1048 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R4 `PASS` | `complete` | `apps/web/lib/adapter/csrf.ts` 規範來源白名單守衛（僅讀 `APP_BASE_URL`/`BETTER_AUTH_URL`/`BETTER_AUTH_TRUSTED_ORIGINS`、對齊 Better Auth 同協議同埠 `localhost <-> 127.0.0.1` 別名、絕不信 `Host`/`X-Forwarded-Host`/`request.url`）、全 `/api/mega/` `POST`/`PUT`/`DELETE` 前置 `403 CSRF_ORIGIN_REJECTED` 防護，並同步補齊 5 個 Playwright E2E、7 個契約測試與 `playwright.config.ts`/`env.example` 合法 `Origin`（`../megaui` `8f0d4ec`）；無新建證據目錄 |
 | 2026-11-24 22:25:00 UTC | `CLB-21` | `../megaui` `cl-backend.contract.test.ts` 5/5、`pnpm lint:deps`（1050 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R4 `PASS` | `complete` | `@megaui/engine/services/mega2/cl-backend.ts` 嚴格 `.strict()` Zod wire schemas（精確對齊 `mega2` `CheckType`/`ConvType`/`MergeStatus`）、全部 10 個 CL 操作（僅轉發 `cookie`、`per_page <= 50`、`Mega2ClRequestOptions` 精簡表面、fail-closed 映射 `Mega*Error`）、`checkMega2ClCiAuthz` 嚴格錯誤碼分類與 `./services/mega2` 子路徑匯出（`../megaui` `7261428`）；無新建證據目錄 |
+| 2026-11-24 22:59:41 UTC | `CLB-22` | `../megaui` `schema.test.ts` 2/2、`migrate.test.ts` 11/11、`cl-projection.test.ts` 6/6、`cls.test.ts` 10/10（獨立 `postgres:16` 容器＋`db:migrate`）、`drizzle-kit generate` 零差異驗證、`pnpm lint:deps`（1052 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R11 `PASS` | `complete` | 獨立不可變 `mega_cl_links` 身分映射表（`0022_mega_cl_links.sql` + `0022_snapshot.json`，零 user FK、零寫入 `mega_cls`、與本地 `createCL` 共用 `CL_NUMBER_LOCK_NS` 跨雙表取最大編號）、無寫回即時投影（`open`/`closed` 列表＋有界並發 `MERGE_BOX_CONCURRENCY = 8`＋403/404 排除＋`files-changed` 頁數語義完整分頁＋精確 hunk `++`/`--` 計數＋保留 `mega2Action`/`oldPath`＋無證據不偽造 `passing`）、全路由強制登入與 `ViewRepo` 授權、CSRF 防護與嚴謹留言歸屬（`../megaui` `7f24560`）；無新建證據目錄 |
 
 ## 完成判據
 
