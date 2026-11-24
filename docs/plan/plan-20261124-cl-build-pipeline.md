@@ -1337,7 +1337,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 閉合 `../mega2` 全部 CL 建立與 head 推進事務（`create_new_cl`、`update_existing_cl`、`update_branch` 雙變更 head 分支）：於同一 DB 事務內將 `mega_cl.head_revision` 原子 `+1`（新建為 `1`）、原位設既有 `CiStatus` 為 `INVALIDATED`（保留 `ci_generation` 高水位），並於同一事務將含 `head_revision` 之 `cl.created`/`cl.updated` 事件寫入 `cl_webhook_outbox`（`update_branch` `"Already up-to-date"` 零入隊）。
 
@@ -1351,16 +1351,16 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `ClStorage` 新增事務內方法 `invalidate_ci_check_in_txn`（原位設 `INVALIDATED`、清 `ci_task_id`/`ci_attempt_id` 並保留 `ci_generation`）與 `enqueue_cl_webhook_outbox_in_txn`（產生不可變 `event_id` 並寫入含 `head_revision` 之 payload）。
-- [ ] `create_new_cl` 於建 CL 同事務寫入 `head_revision = 1` 並落盤 `cl.created` 至 `cl_webhook_outbox`。
-- [ ] `update_existing_cl` 在 head 實際變更時同事務執行 `head_revision = head_revision + 1`、`invalidate_ci_check_in_txn` 並落盤 `cl.updated` 至 `cl_webhook_outbox`。
-- [ ] `update_branch`（雙變更 head 事務）同事務執行 `head_revision = head_revision + 1`、`invalidate_ci_check_in_txn` 並落盤 `cl.updated`；`"Already up-to-date"` 零寫入外箱並移除 `cl_router.rs:499-503` 重複派發。
-- [ ] 單元／DB 測試驗證 `create -> update_existing_cl -> update_branch` 使 `head_revision` 為 `1 -> 2 -> 3`、舊 CI 轉 `INVALIDATED` 保高水位、事務回滾時外箱零殘留，且 `"Already up-to-date"` 零外箱列。
+- [x] `ClStorage` 新增事務內方法 `invalidate_ci_check_in_txn`（原位設 `INVALIDATED`、清 `ci_task_id`/`ci_attempt_id` 並保留 `ci_generation`）與 `enqueue_cl_webhook_outbox_in_txn`（產生不可變 `event_id` 並寫入含 `head_revision` 之 payload）。
+- [x] `create_new_cl` 於建 CL 同事務寫入 `head_revision = 1` 並落盤 `cl.created` 至 `cl_webhook_outbox`。
+- [x] `update_existing_cl` 在 head 實際變更時同事務執行 `head_revision = head_revision + 1`、`invalidate_ci_check_in_txn` 並落盤 `cl.updated` 至 `cl_webhook_outbox`。
+- [x] `update_branch`（雙變更 head 事務）同事務執行 `head_revision = head_revision + 1`、`invalidate_ci_check_in_txn` 並落盤 `cl.updated`；`"Already up-to-date"` 零寫入外箱並移除 `cl_router.rs:499-503` 重複派發。
+- [x] 單元／DB 測試驗證 `create -> update_existing_cl -> update_branch` 使 `head_revision` 為 `1 -> 2 -> 3`、舊 CI 轉 `INVALIDATED` 保高水位、事務回滾時外箱零殘留，且 `"Already up-to-date"` 零外箱列。
 
 **Verification:**
 
-- [ ] `for f in code_edit:: cl_head_revision_outbox; do out="$(cd ../mega2 && cargo test --lib "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
-- [ ] `(cd ../mega2 && cargo fmt --all --check)`
+- [x] `for f in code_edit:: cl_head_revision_outbox; do out="$(cd ../mega2 && cargo test --lib "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
+- [x] `(cd ../mega2 && cargo fmt --all --check)`
 
 **Full-suite trigger:** `none`
 
@@ -2968,6 +2968,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 18:21:00 UTC | `CLB-12` | `../mega2` `cargo +nightly fmt --all --check`、`cargo test --lib config::` 273/273、Codex Review R1 `PASS` | `complete` | `mega2` 預設公網 HTTPS `[webhook_delivery]` 設定、`ParsedCidr` 與全部啟動硬邊界校驗（`max_redrive_age ∈ [3600, 604800]`、`total_deadline ∈ [5, 60]`、`outbox_lease >= deadline + 30`、`max_in_flight ∈ [1, 16]`、禁通配與雲端 metadata `169.254.0.0/16` / `::ffff:169.254.0.0/112`）；無新建證據目錄 |
 | 2026-11-24 19:01:00 UTC | `CLB-13` | `../mega2` `cargo +nightly fmt --all --check`、`cl_ci_check` 5/5、`merge_checker::` 30/30、`contract::policy::guard::`、`api::router::tests`、Codex Review R4 `PASS` | `complete` | `PUT /api/v1/cl/{link}/checks/ci` 規範 V2 常數時間驗簽、`pg_advisory_xact_lock` 序列化 nonce 重放檢查（先於 JSON 解析）、`mega_cl -> check_result` 鎖序與新 `head_revision` 優先覆蓋＋同 revision 單調 `ci_generation`/狀態秩機（含 `{ applied, reason }` 契約）、提交後 `SKIP LOCKED` 過期清理與 `CheckerRegistry::run_checks` 顯式跳過 `CiStatus`；無新建證據目錄 |
 | 2026-11-24 19:23:10 UTC | `CLB-14` | `../mega2` `cargo +nightly fmt --all --check`、`cl_ci_authz` 1/1（含正式 `cedar_guard` middleware 與 `Cache-Control: no-store` 斷言）、`contract::policy::guard::` 50/50、`api::router::tests` 4/4、Codex Review R2 `PASS` | `complete` | `GET /api/v1/cl/{link}/ci-authz?action=read|write` 強制 `LoginUser` (`401`)、嚴格 `action` 查詢解析 (`400`)、非 `Enforce` 模式 fail-closed (`403 ci_authz_policy_not_enforced`)、缺 snapshot (`503 ci_authz_unavailable`)、讀寫分離評估 (`viewRepo` vs `editMergeRequest`)、全回應 `Cache-Control: no-store` 與 server-side 錯誤日誌隔離（`../mega2` `d72e871`）；無新建證據目錄 |
+| 2026-11-24 19:45:40 UTC | `CLB-15` | `../mega2` `cargo +nightly fmt --all --check`、`code_edit::` 14/14、`cl_head_revision_outbox` 3/3、`update_branch_signs_commit_and_backfills_references` 1/1、Codex Review R2 `PASS` | `complete` | `cas_update_cl_hashes_in_txn` 原子 `head_revision + 1`、`invalidate_ci_check_in_txn` 原位 `INVALIDATED`（清 `ci_task_id`/`ci_attempt_id`/`details_url` 保留 `ci_generation`）、`enqueue_cl_webhook_outbox_in_txn` 落盤不可變 `event_id` 與含 `head_revision` 負載、`create_new_cl` 同事務納入 `CLRefUpdateAcceptor`（`OneditVisitor` `refs/cl/<link>` 原子一致）並移除 `create_new_cl`／`cl_router::update_branch` 事務外重複派發（`../mega2` `070b2e7`）；無新建證據目錄 |
 
 ## 完成判據
 
