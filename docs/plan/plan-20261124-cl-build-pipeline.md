@@ -1141,7 +1141,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 於 `../mega2/src/config/` 新增預設公網 HTTPS 之 `[webhook_delivery]` 設定結構與逐項 fail-closed 啟動校驗：寄件端 7 天重派上限、單輪總 deadline 範圍、租約嚴格大於 deadline + 30s、有界並發上限、禁通配網段與禁雲端 metadata 網段。
 
@@ -1155,18 +1155,18 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `Config` 新增預設公網 HTTPS 之 `webhook_delivery: WebhookDeliveryConfig`（`total_deadline_secs = 60`、`outbox_lease_secs = 90`、`max_in_flight = 4`、`max_redrive_age_secs = 604800`）。
-- [ ] `validate.rs` 強制寄件端重派年齡 `webhook_delivery.max_redrive_age_secs ∈ [3600, 604800]`（`7d` 上限），越界啟動拒絕。
-- [ ] `validate.rs` 強制單輪投遞總上限 `total_deadline_secs ∈ [5, 60]`，越界啟動拒絕。
-- [ ] `validate.rs` 強制租約下界 `outbox_lease_secs >= total_deadline_secs + 30`，小於下界啟動拒絕。
-- [ ] `validate.rs` 強制並發度 `max_in_flight ∈ [1, 16]`，越界啟動拒絕。
-- [ ] `validate.rs` 拒絕 `allowed_private_cidrs` 包含通配網段（`0.0.0.0/0`、`::/0`）。
-- [ ] `validate.rs` 拒絕 `allowed_private_cidrs` 包含雲端 metadata 網段（`169.254.0.0/16`）。
+- [x] `Config` 新增預設公網 HTTPS 之 `webhook_delivery: WebhookDeliveryConfig`（`total_deadline_secs = 60`、`outbox_lease_secs = 90`、`max_in_flight = 4`、`max_redrive_age_secs = 604800`）。
+- [x] `validate.rs` 強制寄件端重派年齡 `webhook_delivery.max_redrive_age_secs ∈ [3600, 604800]`（`7d` 上限），越界啟動拒絕。
+- [x] `validate.rs` 強制單輪投遞總上限 `total_deadline_secs ∈ [5, 60]`，越界啟動拒絕。
+- [x] `validate.rs` 強制租約下界 `outbox_lease_secs >= total_deadline_secs + 30`，小於下界啟動拒絕。
+- [x] `validate.rs` 強制並發度 `max_in_flight ∈ [1, 16]`，越界啟動拒絕。
+- [x] `validate.rs` 拒絕 `allowed_private_cidrs` 包含通配網段（`0.0.0.0/0`、`::/0`）。
+- [x] `validate.rs` 拒絕 `allowed_private_cidrs` 包含雲端 metadata 網段（`169.254.0.0/16`）。
 
 **Verification:**
 
-- [ ] `out="$(cd ../mega2 && cargo test --lib config:: 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
-- [ ] `(cd ../mega2 && cargo fmt --all --check)`
+- [x] `out="$(cd ../mega2 && cargo test --lib config:: 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed'`
+- [x] `(cd ../mega2 && cargo fmt --all --check)`
 
 **Full-suite trigger:** `none`
 
@@ -2965,6 +2965,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 17:13:00 UTC | `CLB-09` | `cargo fmt/clippy`、`orion-worker --lib libra` 4/4、`libra_fetch` 6/6、`libra_to_buck2` 5/5 + 真實 `libra` E2E 1/1、`validate-workflow.py`、Codex Review R1 `PASS`、完整 `run-integration.sh` (`clb09-165944`, `libra_to_buck2` 1/1, `isolation-test passed`) | `complete` | 實測修正真實 `libra` CLI 拒收無 destination 之 `refs/cl/*`（改發顯式 `+<ref>:refs/remotes/origin/<suffix>`）、`cl_link` 安全推導 `refs/cl/<cl_link>`、Stage 2 `.libra/shallow` 重置全量回退與真實 `libra`+`git-http-backend` 未合併 CL 端對端測試；Phase 1（`CLB-01`～`CLB-09`）全數收口，無新建證據目錄 |
 | 2026-11-24 17:54:00 UTC | `CLB-10` | `../mega2` `cargo +nightly fmt --all --check`、`cargo check --all-targets`、`cargo test --lib m20261124_000100_add_cl_ci_check_columns::` 2/2、`cargo test --lib migration::` 68/68、Codex Review R2 `PASS` | `complete` | `mega2` 前向遷移 `m20261124_000100_add_cl_ci_check_columns.rs`（`mega_cl.head_revision`、`check_result` 5 CI 欄、`ci_callback_nonces`、`cl_webhook_outbox`＋`(state, next_retry_at)` 索引）與全部 `callisto` 實體及既有資料升級相容測試；無新建證據目錄 |
 | 2026-11-24 18:08:30 UTC | `CLB-11` | `../mega2` `cargo +nightly fmt --all --check`、`cargo test --lib config::` 272/272、Codex Review R1 `PASS` | `complete` | `mega2` 預設安全關閉 `[ci_checks]` 設定、`>= 32B` `hmac_secret` 與 `>= 604800s` 收件端重放保留期 fail-closed 啟動校驗、`known_fields`/`is_sensitive_source_field_path`/`reload.rs` 登記與 `SecretString`/`redaction.rs` 完整脫敏；無新建證據目錄 |
+| 2026-11-24 18:21:00 UTC | `CLB-12` | `../mega2` `cargo +nightly fmt --all --check`、`cargo test --lib config::` 273/273、Codex Review R1 `PASS` | `complete` | `mega2` 預設公網 HTTPS `[webhook_delivery]` 設定、`ParsedCidr` 與全部啟動硬邊界校驗（`max_redrive_age ∈ [3600, 604800]`、`total_deadline ∈ [5, 60]`、`outbox_lease >= deadline + 30`、`max_in_flight ∈ [1, 16]`、禁通配與雲端 metadata `169.254.0.0/16` / `::ffff:169.254.0.0/112`）；無新建證據目錄 |
 
 ## 完成判據
 
