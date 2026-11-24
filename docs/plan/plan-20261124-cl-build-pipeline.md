@@ -1591,7 +1591,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `../megaui/packages/engine/src/services/orion2/` 建立純伺服端 `orion2` HTTP/SSE 客戶端與短效 HS256 Service JWT 簽發器（`TTL = 60s`、帶 `kid`、唯一 `jti`、單一最小 `scope`），支援 `TaskSourceRef.head_revision` 並透過 `packages/engine/package.json` 公開 `./services/orion2` 子路徑匯出。
 
@@ -1605,18 +1605,18 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `config.ts` 解析 `ORION2_*` 變數：未設 URL 時 `isOrion2Configured()` 回 `false`；已設 URL 時密鑰缺漏或 `< 32` bytes 一律 fail-closed 拋錯。
-- [ ] `jwt.ts` 使用 `node:crypto` 簽發 HS256 JWT（`alg=HS256`、`kid`、`iss`、`aud`、`sub`、`scope`、`environment_id`、`jti`、`exp = iat + 60`），單請求限單一最小 scope。
-- [ ] `types.ts` 定義全套 Zod wire schemas（含 `TaskSourceRef.head_revision`、`TaskListResponse`、`TaskGetResponse`、`TaskCreateResponse`、`RetryResponse`、`TaskCancelResponse`、`TargetStatusListResponse`、`WorkerSessionListResponse`、`ErrorEnvelope`）。
-- [ ] `client.ts` 實作 `listTasks`、`getTask`、`createTask`（含 `head_revision` 與 `Idempotency-Key`）、`retryTask`、`cancelTask`、`listAttemptTargets`、`listWorkers`、`openAttemptLogStream`（`redirect: "error"`）與 `OrionClientError`。
-- [ ] `packages/engine/package.json` 公開 `"./services/orion2": "./src/services/orion2/index.ts"` 並通過 `lint:deps`。
-- [ ] Vitest 契約測試以獨立非零守衛驗證 JWT、全部 HTTP 方法、錯誤信封分類與短密鑰 fail-closed。
+- [x] `config.ts` 解析 `ORION2_*` 變數：未設 URL 時 `isOrion2Configured()` 回 `false`；已設 URL 時密鑰缺漏或 `< 32` bytes 一律 fail-closed 拋錯。
+- [x] `jwt.ts` 使用 `node:crypto` 簽發 HS256 JWT（`alg=HS256`、`kid`、`iss`、`aud`、`sub`、`scope`、`environment_id`、`jti`、`exp = iat + 60`），單請求限單一最小 scope。
+- [x] `types.ts` 定義全套 Zod wire schemas（含 `TaskSourceRef.head_revision`、`TaskListResponse`、`TaskGetResponse`、`TaskCreateResponse`、`RetryResponse`、`TaskCancelResponse`、`TargetStatusListResponse`、`WorkerSessionListResponse`、`ErrorEnvelope`）。
+- [x] `client.ts` 實作 `listTasks`、`getTask`、`createTask`（含 `head_revision` 與 `Idempotency-Key`）、`retryTask`、`cancelTask`、`listAttemptTargets`、`listWorkers`、`openAttemptLogStream`（`redirect: "error"`）與 `OrionClientError`。
+- [x] `packages/engine/package.json` 公開 `"./services/orion2": "./src/services/orion2/index.ts"` 並通過 `lint:deps`。
+- [x] Vitest 契約測試以獨立非零守衛驗證 JWT、全部 HTTP 方法、錯誤信封分類與短密鑰 fail-closed。
 
 **Verification:**
 
-- [ ] `out="$(pnpm --dir ../megaui test packages/engine/src/services/orion2/client.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
-- [ ] `pnpm --dir ../megaui lint:deps`
-- [ ] `pnpm --dir ../megaui turbo run typecheck`
+- [x] `out="$(pnpm --dir ../megaui test packages/engine/src/services/orion2/client.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
+- [x] `pnpm --dir ../megaui lint:deps`
+- [x] `pnpm --dir ../megaui turbo run typecheck`
 
 **Full-suite trigger:** `none`
 
@@ -2972,6 +2972,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 20:04:10 UTC | `CLB-16` | `../mega2` `cargo +nightly fmt --all --check`、`change_list` 5/5、`api::router::tests` 4/4、Codex Review R2 `PASS` | `complete` | `ConditionResult::PENDING` 與無 panic `from_status`（`PASSED`/`PENDING`/其餘→`FAILED`）、以無 panic `TryFrom<check_result::Model>` 取代 `.unwrap()`/`.expect()` 並覆蓋退役 `CodeReview`/`ClaSign` 變體、`Condition` 補齊 7 個可選 CI 中繼欄位、`MergeBoxRes::from_condition` 強制全 `PASSED` 方 `MERGEABLE`、`CLDetailRes`/`ItemRes` 補齊向後相容欄位（`../mega2` `f0d46a9`）；無新建證據目錄 |
 | 2026-11-24 20:34:30 UTC | `CLB-17` | `../mega2` `cargo +nightly fmt --all --check`、`ci_merge_gate` 4/4、`mono_api_service::merge` 3/3、`mono_api_service::authz` 28/28、`queue_merge_add_rejects` 2/2、Codex Review R3 `PASS` | `complete` | `[ci_checks].enabled` 門控 Merge Box 合成 `CiStatus` `PENDING`→`UNMERGEABLE`、`ensure_merge_entry_prechecks` 接入 `ensure_ci_check_passed(&cl)`、`MergePayload` 持久化 `expected_head_revision`、B3 鎖定 `mega_cl FOR UPDATE` 後始終核驗 `cl.to_hash == row.new_id` 並對缺失／失配 `expected_head_revision` fail-closed 拒併（阻斷全情境入隊後 `A->B->A` 含舊負載與新 `rev=3 PASSED`）、鎖內零網路 I/O 重驗 `(head_revision, commit_id, PASSED)`（`../mega2` `c738e56`）；無新建證據目錄 |
 | 2026-11-24 21:51:00 UTC | `CLB-18` | `../mega2` `cargo +nightly fmt --all --check`、`cargo test --lib webhook_service::` 25/25、Codex Review R7 `PASS` | `complete` | `WebhookService` 背景 `cl_webhook_outbox` 有界連續並發池（`max_in_flight`）、啟動校驗 `outbox_lease_secs ∈ [total_deadline_secs + 30, 86400]`、顯式事務 `FOR UPDATE SKIP LOCKED` + `clock_timestamp()` `lease_epoch` 隔離（含關機／提交異常單輪 `jsonb_to_recordset` 批次隔離釋放與全轉換路徑 5s/關機上界）、每輪新鮮 `X-Mega-Timestamp` 規範 V2 重簽（golden vector 與 `orion2` 一致）、每請求 IP-pinned `reqwest::Client`（`no_proxy` + `Policy::none` + 永禁 metadata/link-local/unspecified/multicast 與 `webhook_router` 共用策略）、有界 `redrive_dead_letter_cl_webhooks(limit <= 100, max_redrive_age)`（`../mega2` `131e07c`）；Phase 2（`CLB-10`～`CLB-18`）全數收口並已清理 `docker-compose.test.yml`，無新建證據目錄 |
+| 2026-11-24 22:03:00 UTC | `CLB-19` | `../megaui` `vitest` `client.test.ts` 14/14、`pnpm lint:deps`（1044 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R4 `PASS` | `complete` | `@megaui/engine/services/orion2` 純伺服端客戶端、`ORION2_*` fail-closed 設定（禁密鑰 `< 32B`、禁內嵌憑證與路徑前綴）、`node:crypto` 60s HS256 JWT（精確對齊 `orion-contracts::JwtClaims` `nbf`/`exp`/`aud[]`/`kid` 與單一最小 scope）、全套嚴格 Zod schemas（`validate_target` `<= 256B` 與 RFC3339 時間戳對齊）、全流程 body 逾時與自訂 abort 原因非重試分類、`redirect: "error"` 與 `./services/orion2` 子路徑匯出（`../megaui` `c27ad1b`）；無新建證據目錄 |
 
 ## 完成判據
 
