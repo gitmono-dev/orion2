@@ -1462,7 +1462,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `../mega2` 將精確 `(head_revision, commit_id, status == "PASSED")` `CiStatus` 驗證接入 Merge Box（`cl_router.rs`）、合併預檢（`merge.rs`）與 B3 最終合併事務（`push_queue_service.rs`，鎖內零網路 I/O）；預設 `[ci_checks].enabled == false` 維持既有行為零回歸。
 
@@ -1476,17 +1476,17 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `merge_box`：`config.ci_checks.enabled == true` 且 Open CL 缺 `CiStatus` 列或 `head_revision != cl.head_revision || commit_id != cl.to_hash` 時，合成 `CheckType::CiStatus`（`ConditionResult::PENDING`），使 `MergeBoxRes.state == UNMERGEABLE`。
-- [ ] `merge.rs` `ensure_merge_entry_prechecks` 呼叫 `ensure_ci_check_passed(&cl)`：`enabled == false` 放行；`enabled == true` 強制 `head_revision == cl.head_revision && commit_id == cl.to_hash && status == "PASSED"`。
-- [ ] `push_queue_service.rs` B3 鎖定 `mega_cl FOR UPDATE` 後始終核驗 `cl.to_hash == row.new_id`；`enabled == true` 時於同一事務內重驗 `check_result` 滿足 `head_revision == cl.head_revision && commit_id == cl.to_hash && status == "PASSED"`（零網路 I/O）。
-- [ ] `enabled == false` 下既有合併測試 100% 通過。
-- [ ] 單元／DB 測試驗證 `enabled == true` 時缺列、`PENDING`、`FAILED`、`INVALIDATED`、`CANCELLED` 與同 `commit_id` 舊 `head_revision`（`A->B->A`）皆遭預檢與 B3 拒絕，僅精確匹配 `PASSED` 放行。
-- [ ] 測試驗證入隊後推進 CL head（即使改回原 commit）於 B3 亦遭阻斷。
+- [x] `merge_box`：`config.ci_checks.enabled == true` 且 Open CL 缺 `CiStatus` 列或 `head_revision != cl.head_revision || commit_id != cl.to_hash` 時，合成 `CheckType::CiStatus`（`ConditionResult::PENDING`），使 `MergeBoxRes.state == UNMERGEABLE`。
+- [x] `merge.rs` `ensure_merge_entry_prechecks` 呼叫 `ensure_ci_check_passed(&cl)`：`enabled == false` 放行；`enabled == true` 強制 `head_revision == cl.head_revision && commit_id == cl.to_hash && status == "PASSED"`。
+- [x] `push_queue_service.rs` B3 鎖定 `mega_cl FOR UPDATE` 後始終核驗 `cl.to_hash == row.new_id`；`enabled == true` 時於同一事務內重驗 `check_result` 滿足 `head_revision == cl.head_revision && commit_id == cl.to_hash && status == "PASSED"`（零網路 I/O）。
+- [x] `enabled == false` 下既有合併測試 100% 通過。
+- [x] 單元／DB 測試驗證 `enabled == true` 時缺列、`PENDING`、`FAILED`、`INVALIDATED`、`CANCELLED` 與同 `commit_id` 舊 `head_revision`（`A->B->A`）皆遭預檢與 B3 拒絕，僅精確匹配 `PASSED` 放行。
+- [x] 測試驗證入隊後推進 CL head（即使改回原 commit）於 B3 亦遭阻斷。
 
 **Verification:**
 
-- [ ] `for f in ci_merge_gate mono_api_service::merge; do out="$(cd ../mega2 && cargo test --lib "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
-- [ ] `(cd ../mega2 && cargo fmt --all --check)`
+- [x] `for f in ci_merge_gate mono_api_service::merge; do out="$(cd ../mega2 && cargo test --lib "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
+- [x] `(cd ../mega2 && cargo fmt --all --check)`
 
 **Full-suite trigger:** `none`
 
@@ -2970,6 +2970,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 19:23:10 UTC | `CLB-14` | `../mega2` `cargo +nightly fmt --all --check`、`cl_ci_authz` 1/1（含正式 `cedar_guard` middleware 與 `Cache-Control: no-store` 斷言）、`contract::policy::guard::` 50/50、`api::router::tests` 4/4、Codex Review R2 `PASS` | `complete` | `GET /api/v1/cl/{link}/ci-authz?action=read|write` 強制 `LoginUser` (`401`)、嚴格 `action` 查詢解析 (`400`)、非 `Enforce` 模式 fail-closed (`403 ci_authz_policy_not_enforced`)、缺 snapshot (`503 ci_authz_unavailable`)、讀寫分離評估 (`viewRepo` vs `editMergeRequest`)、全回應 `Cache-Control: no-store` 與 server-side 錯誤日誌隔離（`../mega2` `d72e871`）；無新建證據目錄 |
 | 2026-11-24 19:45:40 UTC | `CLB-15` | `../mega2` `cargo +nightly fmt --all --check`、`code_edit::` 14/14、`cl_head_revision_outbox` 3/3、`update_branch_signs_commit_and_backfills_references` 1/1、Codex Review R2 `PASS` | `complete` | `cas_update_cl_hashes_in_txn` 原子 `head_revision + 1`、`invalidate_ci_check_in_txn` 原位 `INVALIDATED`（清 `ci_task_id`/`ci_attempt_id`/`details_url` 保留 `ci_generation`）、`enqueue_cl_webhook_outbox_in_txn` 落盤不可變 `event_id` 與含 `head_revision` 負載、`create_new_cl` 同事務納入 `CLRefUpdateAcceptor`（`OneditVisitor` `refs/cl/<link>` 原子一致）並移除 `create_new_cl`／`cl_router::update_branch` 事務外重複派發（`../mega2` `070b2e7`）；無新建證據目錄 |
 | 2026-11-24 20:04:10 UTC | `CLB-16` | `../mega2` `cargo +nightly fmt --all --check`、`change_list` 5/5、`api::router::tests` 4/4、Codex Review R2 `PASS` | `complete` | `ConditionResult::PENDING` 與無 panic `from_status`（`PASSED`/`PENDING`/其餘→`FAILED`）、以無 panic `TryFrom<check_result::Model>` 取代 `.unwrap()`/`.expect()` 並覆蓋退役 `CodeReview`/`ClaSign` 變體、`Condition` 補齊 7 個可選 CI 中繼欄位、`MergeBoxRes::from_condition` 強制全 `PASSED` 方 `MERGEABLE`、`CLDetailRes`/`ItemRes` 補齊向後相容欄位（`../mega2` `f0d46a9`）；無新建證據目錄 |
+| 2026-11-24 20:34:30 UTC | `CLB-17` | `../mega2` `cargo +nightly fmt --all --check`、`ci_merge_gate` 4/4、`mono_api_service::merge` 3/3、`mono_api_service::authz` 28/28、`queue_merge_add_rejects` 2/2、Codex Review R3 `PASS` | `complete` | `[ci_checks].enabled` 門控 Merge Box 合成 `CiStatus` `PENDING`→`UNMERGEABLE`、`ensure_merge_entry_prechecks` 接入 `ensure_ci_check_passed(&cl)`、`MergePayload` 持久化 `expected_head_revision`、B3 鎖定 `mega_cl FOR UPDATE` 後始終核驗 `cl.to_hash == row.new_id` 並對缺失／失配 `expected_head_revision` fail-closed 拒併（阻斷全情境入隊後 `A->B->A` 含舊負載與新 `rev=3 PASSED`）、鎖內零網路 I/O 重驗 `(head_revision, commit_id, PASSED)`（`../mega2` `c738e56`）；無新建證據目錄 |
 
 ## 完成判據
 
