@@ -46,6 +46,7 @@ pub struct AppState {
     allow_container_bridge: bool,
     mega2_webhook: Option<crate::Mega2WebhookConfig>,
     mega2_callback: Option<crate::Mega2CallbackConfig>,
+    outbox_max_redrive_age_secs: i64,
     ci_outbox_notify: Arc<tokio::sync::Notify>,
 }
 
@@ -88,6 +89,7 @@ impl AppState {
             allow_container_bridge: false,
             mega2_webhook: None,
             mega2_callback: None,
+            outbox_max_redrive_age_secs: orion_db::CI_OUTBOX_MAX_REDRIVE_AGE_SECS_MAX,
             ci_outbox_notify: Arc::new(tokio::sync::Notify::new()),
         })
     }
@@ -106,6 +108,7 @@ impl AppState {
         state.allow_container_bridge = config.allow_container_bridge();
         state.mega2_webhook = config.mega2_webhook().cloned();
         state.mega2_callback = config.mega2_callback().cloned();
+        state.outbox_max_redrive_age_secs = config.outbox_max_redrive_age_secs();
         Ok(state)
     }
 
@@ -117,6 +120,24 @@ impl AppState {
     pub fn with_mega2_callback(mut self, config: crate::Mega2CallbackConfig) -> Self {
         self.mega2_callback = Some(config);
         self
+    }
+
+    pub fn with_outbox_max_redrive_age_secs(mut self, secs: i64) -> Result<Self, ErrorEnvelope> {
+        if !(orion_db::CI_OUTBOX_MAX_REDRIVE_AGE_SECS_MIN
+            ..=orion_db::CI_OUTBOX_MAX_REDRIVE_AGE_SECS_MAX)
+            .contains(&secs)
+        {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "outbox_max_redrive_age_secs must be within 3600..=604800 seconds",
+            ));
+        }
+        self.outbox_max_redrive_age_secs = secs;
+        Ok(self)
+    }
+
+    pub(crate) fn outbox_max_redrive_age_secs(&self) -> i64 {
+        self.outbox_max_redrive_age_secs
     }
 
     pub(crate) fn mega2_webhook(&self) -> Option<&crate::Mega2WebhookConfig> {
@@ -297,6 +318,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             crate::mega2_webhook::MEGA2_CL_WEBHOOK_PATH,
             post(crate::mega2_webhook::handle_cl_webhook),
+        )
+        .route(
+            crate::ci_callback::MEGA2_OUTBOX_REDRIVE_PATH,
+            post(crate::ci_callback::handle_redrive_outbox),
         )
         .layer(DefaultBodyLimit::max(65536))
         .layer(axum::middleware::from_fn(log_request))
@@ -760,7 +785,7 @@ async fn create_task(
     Ok(Json(TaskCreateResponse::accepted(task_id, attempt_id)))
 }
 
-fn authorize(
+pub(crate) fn authorize(
     state: &AppState,
     headers: &HeaderMap,
     scope: &str,
@@ -888,7 +913,7 @@ pub(crate) fn request_error(err: ErrorEnvelope, request_id: &str) -> ApiError {
     )
 }
 
-fn jwt_error(err: impl std::fmt::Display, request_id: &str) -> ApiError {
+pub(crate) fn jwt_error(err: impl std::fmt::Display, request_id: &str) -> ApiError {
     let _ = err;
     error_response(
         StatusCode::UNAUTHORIZED,

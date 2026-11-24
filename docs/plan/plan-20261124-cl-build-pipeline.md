@@ -889,7 +889,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion-server` 新增受 `task.write` JWT 保護之 `POST /v1/integrations/mega2/outbox/redrive` 端點（嚴格限定 `claims.environment_id`、`limit 1..=100`），將 `dead_letter` 狀態之 `ci_callback_outbox` 列重排為 `pending`（重置 `attempt_count = 0`、`next_retry_at = now()`，保留不可變 `nonce` 與 payload）並即時喚醒分派器以新鮮時間戳重新簽章送達，同步更新 `deploy/nginx.conf`、`check-proxy.py` 與 `docs/api/`。
 
@@ -903,17 +903,17 @@ done
 
 **Acceptance criteria:**
 
-- [ ] 掛載 `POST /v1/integrations/mega2/outbox/redrive`（要求 `task.write` JWT），非法 `limit`（`0` 或 `> 100`）回 `400 invalid_request`。
-- [ ] 啟動強制校驗 `ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS ∈ [3600, 604800]`（預設 `604800`，違規 fail-closed 拒啟）；端點僅重排所屬 `claims.environment_id` 且未超齡之 `dead_letter` 列為 `pending` 並立即喚醒 `CLB-07` 分派器，超齡列跳過並回傳 `{ redriven_count, skipped_expired_count }`。
-- [ ] 重排後分派器以**新鮮時間戳與重算之規範 V2 簽章**（保留原 `nonce` 與 payload）成功送達 `mega2`，克服逾越 `300s` 簽章窗之有界長斷線。
-- [ ] 同步更新 `deploy/nginx.conf`、`scripts/deploy/check-proxy.py` 與 `docs/api/`。
-- [ ] `run-integration.sh` 測試覆蓋非法 `ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS > 604800` 啟動拒絕、跨環境隔離、未授權 `401`、超齡列計入 `skipped_expired_count` 與模擬逾 `300s` 斷線後 redrive 收斂至 `delivered`。
+- [x] 掛載 `POST /v1/integrations/mega2/outbox/redrive`（要求 `task.write` JWT），非法 `limit`（`0` 或 `> 100`）回 `400 invalid_request`。
+- [x] 啟動強制校驗 `ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS ∈ [3600, 604800]`（預設 `604800`，違規 fail-closed 拒啟）；端點僅重排所屬 `claims.environment_id` 且未超齡之 `dead_letter` 列為 `pending` 並立即喚醒 `CLB-07` 分派器，超齡列跳過並回傳 `{ redriven_count, skipped_expired_count }`。
+- [x] 重排後分派器以**新鮮時間戳與重算之規範 V2 簽章**（保留原 `nonce` 與 payload）成功送達 `mega2`，克服逾越 `300s` 簽章窗之有界長斷線。
+- [x] 同步更新 `deploy/nginx.conf`、`scripts/deploy/check-proxy.py` 與 `docs/api/`。
+- [x] `run-integration.sh` 測試覆蓋非法 `ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS > 604800` 啟動拒絕、跨環境隔離、未授權 `401`、超齡列計入 `skipped_expired_count` 與模擬逾 `300s` 斷線後 redrive 收斂至 `delivered`。
 
 **Verification:**
 
-- [ ] `RUN_ID="clb08-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
-- [ ] `for sub in topology tls forwarding; do python3 scripts/deploy/check-proxy.py "$sub" || exit 1; done`
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
+- [x] `RUN_ID="clb08-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
+- [x] `for sub in topology tls forwarding; do python3 scripts/deploy/check-proxy.py "$sub" || exit 1; done`
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
 
 **Full-suite trigger:** `T-4: 更新 scripts/ci/run-integration.sh`
 
@@ -2961,6 +2961,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 15:15:00 UTC | `CLB-05` | `cargo fmt/clippy/test/build`、`validate-workflow.py`、`run-integration.sh` (`clb05-144137`, `task_retry` 4/4, `isolation-test passed`)、R1～R5 修復後 `with-run.sh` (`clb05-r2-150340` 5 套件全綠、`clb05-r5-151320` `task_retry` 5/5 全綠)、Codex Review R5 `PASS` | `complete` | `POST /v1/tasks/{task_id}/retry` 可選 `Idempotency-Key` 單值校驗與 `RetryTaskResult.replayed` 禁重派、水位檢查先於鍵重播 (`409 stale_head_revision`)、雙 WS Worker＋Ping/Pong 同步驗證重播零派發與 4 表零新增列、`docs/api/orion-v1.md` 與 `run-integration.sh`/`validate-workflow.py` 同步；無新建證據目錄 |
 | 2026-11-24 15:49:00 UTC | `CLB-06` | `cargo fmt/clippy/test/build`、`mega2_webhook` 單元 2/2、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、Codex Review R3 `PASS`、完整 `run-integration.sh` (`clb06-153300`, `mega2_webhook` 4/4, `isolation-test passed`) | `complete` | `POST /v1/integrations/mega2/cl-webhooks` 規範 V2 常數時間驗簽、7 天重放保留啟動守衛、忽略事件事務內 `event_id` 佔位防重用、JSON 前優先重放衝突 `409`、重放過期 ack-loss 業務鍵去重、`B(2)->A(1)` 與 `A(1)->B(2)->A(3)` 實時 WS `Cancel`/`Task` 推播、`deploy/nginx.conf` 與 `docs/api/orion-v1.md` 同步（`ORION_MEGA2_DEFAULT_TARGETS` 依 `validate_target`/`targets_target_path_check` 預設 `//:`）；無新建證據目錄 |
 | 2026-11-24 16:25:00 UTC | `CLB-07` | `cargo fmt/clippy/test/build`、`ci_callback` 單元 2/2、`validate-workflow.py`、`with-run.sh` 4 套件 (`clb07-r2-160442`)、Codex Review R2 `PASS`、完整 `run-integration.sh` (`clb07-160955`, `ci_callback` 3/3, `migrate` 7/7, `production_bootstrap` 42/42, `isolation-test passed`) | `complete` | 持久 `ci_callback_outbox` `lease_epoch` 隔離背景分派器、`0005_ci_outbox_payload.sql` 凍結不可變 `payload_json`、`lease >= timeout + 30` 與無路徑前綴 base URL 啟動守衛、`JoinSet` 有界並發派發、白名單永久 `409`/`404` 停止重試與未認定 `404`/`409` 續重試、`Notify` 喚醒與在途請求優雅關機、`docs/operations/server.md` 同步；無新建證據目錄 |
+| 2026-11-24 16:49:00 UTC | `CLB-08` | `cargo fmt/clippy/test/build`、`ci_callback` 單元 2/2、`check-proxy.py topology/tls/forwarding`、`validate-workflow.py`、Codex Review R1 `PASS`、完整 `run-integration.sh` (`clb08-163430`, `outbox_redrive` 2/2, `isolation-test passed`) | `complete` | `POST /v1/integrations/mega2/outbox/redrive` 受 `task.write` JWT 保護與環境隔離、`ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS ∈ [3600, 604800]` 啟動守衛、`limit ∈ [1, 100]` 與 `skipped_expired_count` 統計、重排後以新鮮時間戳與不可變 `nonce`/`payload_json` 重簽送達、`deploy/nginx.conf`、`check-proxy.py`、`docs/api/orion-v1.md` 同步；無新建證據目錄 |
 
 ## 完成判據
 

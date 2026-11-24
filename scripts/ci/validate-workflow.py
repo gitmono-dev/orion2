@@ -47,6 +47,7 @@ ORION_SERVER_TARGETS = (
     "task_retry",
     "mega2_webhook",
     "ci_callback",
+    "outbox_redrive",
     "ws",
     "ws_ack",
     "ws_output",

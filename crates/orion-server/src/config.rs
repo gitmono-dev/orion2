@@ -335,6 +335,7 @@ pub struct ServerConfig {
     jwt_key_ring: Option<orion_contracts::OwnedJwtKeyRing>,
     mega2_webhook: Option<Mega2WebhookConfig>,
     mega2_callback: Option<Mega2CallbackConfig>,
+    outbox_max_redrive_age_secs: i64,
 }
 
 impl ServerConfig {
@@ -432,6 +433,10 @@ impl ServerConfig {
         self.mega2_callback.as_ref()
     }
 
+    pub fn outbox_max_redrive_age_secs(&self) -> i64 {
+        self.outbox_max_redrive_age_secs
+    }
+
     fn is_complete(&self) -> bool {
         !self.listen.is_empty()
             && !self.database_url.is_empty()
@@ -464,6 +469,10 @@ impl fmt::Debug for ServerConfig {
             .field("jwt_key_ring", &self.jwt_key_ring)
             .field("mega2_webhook", &self.mega2_webhook)
             .field("mega2_callback", &self.mega2_callback)
+            .field(
+                "outbox_max_redrive_age_secs",
+                &self.outbox_max_redrive_age_secs,
+            )
             .finish()
     }
 }
@@ -741,6 +750,31 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         outbox_lease_secs,
         outbox_max_in_flight,
     )?;
+    let outbox_max_redrive_age_secs = match get("ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS") {
+        Some(raw) => {
+            let secs = raw.parse::<i64>().map_err(|_| ConfigError {
+                message: format!(
+                    "ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS must be {}..={}",
+                    orion_db::CI_OUTBOX_MAX_REDRIVE_AGE_SECS_MIN,
+                    orion_db::CI_OUTBOX_MAX_REDRIVE_AGE_SECS_MAX
+                ),
+            })?;
+            if !(orion_db::CI_OUTBOX_MAX_REDRIVE_AGE_SECS_MIN
+                ..=orion_db::CI_OUTBOX_MAX_REDRIVE_AGE_SECS_MAX)
+                .contains(&secs)
+            {
+                return Err(ConfigError {
+                    message: format!(
+                        "ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS must be {}..={}",
+                        orion_db::CI_OUTBOX_MAX_REDRIVE_AGE_SECS_MIN,
+                        orion_db::CI_OUTBOX_MAX_REDRIVE_AGE_SECS_MAX
+                    ),
+                });
+            }
+            secs
+        }
+        None => orion_db::CI_OUTBOX_MAX_REDRIVE_AGE_SECS_MAX,
+    };
     let callback_details_url_base = get("ORION_MEGA2_DETAILS_URL_BASE");
     let callback_secret = get("ORION_MEGA2_CALLBACK_SECRET");
     let mega2_callback = match get("ORION_MEGA2_CALLBACK_BASE_URL").filter(|v| !v.is_empty()) {
@@ -791,6 +825,7 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         jwt_key_ring: None,
         mega2_webhook,
         mega2_callback,
+        outbox_max_redrive_age_secs,
     })
 }
 

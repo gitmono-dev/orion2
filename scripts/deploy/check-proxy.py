@@ -29,6 +29,7 @@ EXPECTED_LOCATIONS = {
     "location = /v1/workers {",
     "location = /v1/workers/status {",
     "location = /v1/integrations/mega2/cl-webhooks {",
+    "location = /v1/integrations/mega2/outbox/redrive {",
     "location = /v1/ready {",
     "location / {",
 }
@@ -55,8 +56,8 @@ def validate(compose_text, nginx_text):
     locations = re.findall(r"^\s+(location[^\n]+\{)$", nginx_text, re.MULTILINE)
     if set(locations) != EXPECTED_LOCATIONS or len(locations) != len(EXPECTED_LOCATIONS):
         raise ValueError("proxy allowlist differs from the approved routes")
-    if nginx_text.count("proxy_pass http://127.0.0.1:8080;") != 8:
-        raise ValueError("only eight allowlist blocks may proxy")
+    if nginx_text.count("proxy_pass http://127.0.0.1:8080;") != 9:
+        raise ValueError("only nine allowlist blocks may proxy")
     if "access_log off;" not in nginx_text:
         raise ValueError("proxy access logging must be disabled")
     validate_tls_profile(compose_text, nginx_text)

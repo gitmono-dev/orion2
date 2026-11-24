@@ -4,9 +4,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::extract::rejection::BytesRejection;
+use axum::http::HeaderMap;
 use chrono::{SecondsFormat, TimeDelta, Utc};
 use orion_contracts::ErrorEnvelope;
-use orion_db::{CiCallbackOutboxRecord, OrionDb, RandomIdGenerator, SystemClock};
+use orion_contracts::ids::validate_id;
+use orion_db::{
+    CI_OUTBOX_REDRIVE_LIMIT_MAX, CiCallbackOutboxRecord, OrionDb, RandomIdGenerator, SystemClock,
+};
 use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
@@ -14,7 +22,13 @@ use tokio::task::JoinSet;
 
 use crate::AppState;
 use crate::config::Mega2CallbackConfig;
+use crate::http::{ApiError, authorize, jwt_error, request_error, submit_error};
 use crate::mega2_webhook::{compute_canonical_v2_signature, sha256_hex};
+
+/// Canonical HTTP path for operator-triggered dead-letter CI callback outbox redrive.
+pub const MEGA2_OUTBOX_REDRIVE_PATH: &str = "/v1/integrations/mega2/outbox/redrive";
+
+const DEFAULT_REDRIVE_LIMIT: u32 = 50;
 
 /// Maximum delivery attempts before a retryable callback transitions to `dead_letter`.
 pub const CI_CALLBACK_MAX_ATTEMPTS: i32 = 20;
@@ -423,6 +437,92 @@ pub(crate) fn spawn(state: AppState) -> Result<Option<CiCallbackWorker>, ErrorEn
     Ok(Some(CiCallbackWorker { task }))
 }
 
+fn default_redrive_limit() -> u32 {
+    DEFAULT_REDRIVE_LIMIT
+}
+
+/// Optional JSON request body for `POST /v1/integrations/mega2/outbox/redrive`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RedriveOutboxRequest {
+    #[serde(default = "default_redrive_limit")]
+    pub limit: u32,
+}
+
+/// JSON response body for `POST /v1/integrations/mega2/outbox/redrive`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RedriveOutboxResponse {
+    pub redriven_count: u64,
+    pub skipped_expired_count: u64,
+}
+
+pub(crate) async fn handle_redrive_outbox(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Json<RedriveOutboxResponse>, ApiError> {
+    let header_request_id = headers
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| validate_id("request_id", value).is_ok())
+        .unwrap_or("");
+    let raw_body = body.map_err(|_| {
+        request_error(
+            ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "request body must be at most 65536 bytes",
+            ),
+            header_request_id,
+        )
+    })?;
+    let (claims, request_id) = authorize(&state, &headers, "task.write")?;
+    validate_id("actor", &claims.sub).map_err(|err| jwt_error(err, &request_id))?;
+
+    let limit = if raw_body.is_empty() {
+        DEFAULT_REDRIVE_LIMIT
+    } else {
+        let parsed: RedriveOutboxRequest = serde_json::from_slice(&raw_body).map_err(|_| {
+            request_error(
+                ErrorEnvelope::new(
+                    ErrorEnvelope::INVALID_REQUEST,
+                    "redrive request body must be valid JSON with optional limit (1..=100)",
+                ),
+                &request_id,
+            )
+        })?;
+        parsed.limit
+    };
+    if !(1..=CI_OUTBOX_REDRIVE_LIMIT_MAX).contains(&limit) {
+        return Err(request_error(
+            ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                format!("limit must be within 1..={CI_OUTBOX_REDRIVE_LIMIT_MAX}"),
+            ),
+            &request_id,
+        ));
+    }
+
+    let result = state
+        .db()
+        .redrive_dead_letter_ci_callbacks(
+            &claims.environment_id,
+            limit,
+            state.outbox_max_redrive_age_secs(),
+            Utc::now(),
+        )
+        .await
+        .map_err(|err| submit_error(err, &request_id))?;
+
+    if result.redriven_count > 0 {
+        state.notify_ci_outbox();
+    }
+
+    Ok(Json(RedriveOutboxResponse {
+        redriven_count: result.redriven_count,
+        skipped_expired_count: result.skipped_expired_count,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -608,6 +708,28 @@ mod tests {
         sf_env.insert("ORION_MEGA2_CALLBACK_SECRET".to_owned(), secret.to_owned());
         load_config_with_secret_files(|k| sf_env.get(k).cloned(), reader)
             .expect_err("direct ORION_MEGA2_CALLBACK_SECRET forbidden in secret-file mode");
+
+        // ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS must be within [3600, 604800] (shared 7d safety bound).
+        for bad_age in ["0", "3599", "604801", "not-a-number"] {
+            let mut env = base_env();
+            env.insert(
+                "ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS".to_owned(),
+                bad_age.to_owned(),
+            );
+            load_config(|k| env.get(k).cloned())
+                .expect_err("out-of-range ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS must fail");
+        }
+        for good_age in [3600_i64, 604_800_i64] {
+            let mut env = base_env();
+            env.insert(
+                "ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS".to_owned(),
+                good_age.to_string(),
+            );
+            let cfg = load_config(|k| env.get(k).cloned()).expect("valid max redrive age");
+            assert_eq!(cfg.outbox_max_redrive_age_secs(), good_age);
+        }
+        let default_cfg = load_config(|k| base_env().get(k).cloned()).expect("default cfg");
+        assert_eq!(default_cfg.outbox_max_redrive_age_secs(), 604_800);
     }
 
     #[test]

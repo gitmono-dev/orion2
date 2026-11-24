@@ -42,8 +42,9 @@ Business paths are `GET /v1/health`, `GET /v1/tasks`, `POST /v1/tasks`,
 `GET /v1/tasks/{task_id}`, `POST /v1/tasks/{task_id}/retry`,
 `POST /v1/tasks/{task_id}/cancel`,
 `GET /v1/attempts/{attempt_id}/logs`, `GET /v1/attempts/{attempt_id}/targets`,
-`GET /v1/workers` (WebSocket), `GET /v1/workers/status`, and
-`POST /v1/integrations/mega2/cl-webhooks`. Health is public. `POST /v1/integrations/mega2/cl-webhooks`
+`GET /v1/workers` (WebSocket), `GET /v1/workers/status`,
+`POST /v1/integrations/mega2/cl-webhooks`, and
+`POST /v1/integrations/mega2/outbox/redrive`. Health is public. `POST /v1/integrations/mega2/cl-webhooks`
 authenticates via canonical V2 HMAC-SHA256 headers (`X-Mega-Event`, `X-Mega-Event-Id`,
 `X-Mega-Timestamp`, `X-Mega-Signature-V2`). The other business
 operations declare a 401 response and require `X-Request-Id`; create also
@@ -115,6 +116,11 @@ or `unavailable` and is used for the loopback 200 and 503 responses.
 - Actionable events bind `cl_head_revision`, `ref_name = "refs/cl/<link>"`, and configured `ORION_MEGA2_DEFAULT_TARGETS` (default `["//:"]`, validated at startup against `validate_target`).
 - Persistent replay & durable business deduplication: same `event_id` + same `(event, body_sha256)` returns `200 { "action": "deduplicated", "task_id", "attempt_id", ... }`; same `event_id` + different content returns `409 conflict`; after replay retention expiry (`ORION_MEGA2_WEBHOOK_REPLAY_RETENTION_SECS >= 604800`), redelivered same revision returns `200 { "action": "deduplicated" }` via permanent `tasks(environment_id, 'mega2-webhook', 'mega2-cl:{link}:rev:{rev}')` and stale revision returns `200 { "action": "ignored_stale_revision" }` with zero duplicate tasks.
 - Higher `head_revision` advances `cl_head_watermarks`, atomically cancels superseded active tasks (pushing post-commit WS `Cancel`), creates the new task, enqueues `ci_callback_outbox(status = "pending")`, and dispatches workers.
+
+`POST /v1/integrations/mega2/outbox/redrive` (scope `task.write`, requires `X-Request-Id`):
+- Optional JSON body (`#[serde(deny_unknown_fields)]`): `{ "limit": 1..=100 }` (empty body or `{}` defaults to `50`). `limit == 0`, `limit > 100`, unknown fields, or malformed JSON return `400 invalid_request`. Missing/invalid JWT or wrong scope returns `401 invalid_jwt`.
+- Bounded by `ORION_MEGA2_OUTBOX_MAX_REDRIVE_AGE_SECS` (`3600..=604800`, default `604800`, validated at startup): re-queues eligible `dead_letter` rows belonging strictly to `claims.environment_id` (`created_at >= now - max_age`) back to `pending` (`attempt_count = 0`, `next_retry_at = now`, preserving immutable `nonce` and frozen `payload_json`) and wakes the `ci_callback_outbox` dispatcher via `Notify` to redeliver with a fresh `X-Orion-Timestamp` and recomputed canonical V2 signature.
+- Expired `dead_letter` rows (`created_at < now - max_age`) are skipped and counted in `skipped_expired_count`. Response (`200 OK`): `{ "redriven_count": u64, "skipped_expired_count": u64 }`.
 
 Timestamps are RFC3339 strings. `orion-contracts` does not depend on `chrono`.
 
