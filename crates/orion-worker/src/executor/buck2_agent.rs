@@ -3354,11 +3354,15 @@ fn verify_path_absent_fail_closed(
 ///
 /// On systemd-based Linux hosts, privileged-origin login daemons owned by the same UID (such as
 /// `systemd --user` with elevated `CapPrm` or login-time `(sd-pam)` with `PR_SET_DUMPABLE=0`) may
-/// return `EACCES` on `/proc/<pid>/environ`. Such an `EACCES` is exempted ONLY when:
+/// return `EACCES` on `/proc/<pid>/environ`, and some Linux kernels (e.g. Ubuntu 24.04 6.8/6.11)
+/// also return `EACCES` instead of `ESRCH` for already-terminated zombie/dead tasks (`state`
+/// `'Z'` / `'X'`, whose `mm`, open files, and cwd have already been torn down by `do_exit()`).
+/// Such an `EACCES` is exempted ONLY when:
 /// - `/proc/<pid>/cmdline` is readable and does NOT match `--isolation-dir`, AND
-/// - EITHER the process is an ancestor of self / holds permitted capabilities exceeding self's
-///   `CapPrm`, OR its kernel start time (`btime + starttime / CLK_TCK`) is strictly > 60 seconds
-///   earlier than `recorded_at_utc` (proving it predates the execution record).
+/// - EITHER the process is already dead/zombie (`state` `'Z'` or `'X'`), OR it is an ancestor of
+///   self / holds permitted capabilities exceeding self's `CapPrm`, OR its kernel start time
+///   (`btime + starttime / CLK_TCK`) is strictly > 60 seconds earlier than `recorded_at_utc`
+///   (proving it predates the execution record).
 ///
 /// Any other error (including recently started non-dumpable processes or `EIO`) fails closed.
 fn verify_no_matching_same_uid_proc(
@@ -3482,6 +3486,12 @@ fn verify_no_matching_same_uid_proc(
                 let has_higher_caps =
                     proc_cap_prm.is_some_and(|cap_prm| (cap_prm & !self_cap_prm) != 0);
                 let proc_stat = read_proc_stat(pid).ok();
+                if proc_stat
+                    .as_ref()
+                    .is_some_and(|st| matches!(st.state, 'Z' | 'X'))
+                {
+                    continue;
+                }
                 let proc_ts = match (boot_time_secs, clk_tck, &proc_stat) {
                     (Some(btime), Some(tck), Some(st)) if tck > 0 => {
                         Some(btime.saturating_add((st.start_ticks / tck) as i64))
