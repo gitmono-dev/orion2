@@ -2371,7 +2371,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 建立可獨立測試之 `../megaui/apps/web/app/api/mega/orion/attempts/[attemptId]/logs/sse-proxy.ts` 核心引擎：嚴格驗證設定上界（`interval ∈ [1000, 15000]`、`timeout ∈ [200, 2000]`、`teardown ∈ [100, 1000]`、`maxDuration ∈ [10000, 600000]`），以獨立於下游 `ReadableStream` 寫入背壓之計時器週期呼叫可注入之 `recheckAuth()`，遇失敗／逾時於有界 `teardown` 內中止上游並關閉下游（總上界 `<= 18s`），達 `maxDuration` 輸出 `retry: 1000\n\n` 平滑關閉。
 
@@ -2385,18 +2385,18 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `parseSseProxyConfig(env)` 強制校驗上界與下界（`recheckIntervalMs ∈ [1000, 15000]`、`recheckTimeoutMs ∈ [200, 2000]`、`teardownTimeoutMs ∈ [100, 1000]`、`maxDurationMs ∈ [10000, 600000]`），越界值一律 fail-closed 拋錯。
-- [ ] `createGuardedSseStream` 逐 chunk 轉發上游位元組而不累積完整日誌（`GC-10`）。
-- [ ] 複查計時器獨立於下游 `ReadableStream` 拉取／背壓運作，不因慢客戶端停止讀取而延遲觸發。
-- [ ] 任一次 `recheckAuth()` 返回 `false`、拋錯或逾越 `recheckTimeoutMs` 時，立即呼叫上游 `AbortController.abort()` 並於 `teardownTimeoutMs` 內關閉／錯誤結束下游流。
-- [ ] 達 `maxDurationMs` 時寫出 `retry: 1000\n\n` 後關閉並清理上游與所有計時器；客戶端取消讀取時同步清理（`GC-09`）。
-- [ ] Vitest 單元測試覆蓋越界配置拒絕、正常串流、**慢速／阻塞下游客戶端（stalled client）下撤權即時中止**、**`recheckAuth()` 掛起逾時 fail-closed**與 `maxDuration` `retry:`。
+- [x] `parseSseProxyConfig(env)` 強制校驗上界與下界（`recheckIntervalMs ∈ [1000, 15000]`、`recheckTimeoutMs ∈ [200, 2000]`、`teardownTimeoutMs ∈ [100, 1000]`、`maxDurationMs ∈ [10000, 600000]`），越界值一律 fail-closed 拋錯。
+- [x] `createGuardedSseStream` 逐 chunk 轉發上游位元組而不累積完整日誌（`GC-10`）。
+- [x] 複查計時器獨立於下游 `ReadableStream` 拉取／背壓運作，不因慢客戶端停止讀取而延遲觸發。
+- [x] 任一次 `recheckAuth()` 返回 `false`、拋錯或逾越 `recheckTimeoutMs` 時，立即呼叫上游 `AbortController.abort()` 並於 `teardownTimeoutMs` 內關閉／錯誤結束下游流。
+- [x] 達 `maxDurationMs` 時寫出 `retry: 1000\n\n` 後關閉並清理上游與所有計時器；客戶端取消讀取時同步清理（`GC-09`）。
+- [x] Vitest 單元測試覆蓋越界配置拒絕、正常串流、**慢速／阻塞下游客戶端（stalled client）下撤權即時中止**、**`recheckAuth()` 掛起逾時 fail-closed**與 `maxDuration` `retry:`。
 
 **Verification:**
 
-- [ ] `out="$(pnpm --dir ../megaui test apps/web/app/api/mega/orion/attempts/\[attemptId\]/logs/sse-proxy.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
-- [ ] `pnpm --dir ../megaui lint:deps`
-- [ ] `pnpm --dir ../megaui turbo run typecheck`
+- [x] `out="$(pnpm --dir ../megaui test apps/web/app/api/mega/orion/attempts/\[attemptId\]/logs/sse-proxy.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
+- [x] `pnpm --dir ../megaui lint:deps`
+- [x] `pnpm --dir ../megaui turbo run typecheck`
 
 **Full-suite trigger:** `none`
 
@@ -2984,6 +2984,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 23:53:03 UTC | `CLB-28` | `../megaui` `orion/workers/status/route.test.ts` 2/2、`pnpm lint:deps`（1068 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R2 `PASS` | `complete` | `GET /api/mega/orion/workers/status` 唯讀 BFF 路由：依序校驗配置 (`503 ORION2_UNCONFIGURED`)、登入 (`401`) 與有效非停權工作區成員 (`assertWorkspaceMember` + `!banned`，先於查詢參數校驗，非成員／停權回 `403`、成員 DB 故障回 `503`，零呼叫 Orion2)，嚴格校驗 `status`/`limit`/`cursor` 並固定綁定伺服端 `ORION2_ENVIRONMENT_ID`（忽略客戶端 `environment_id`）以 60s `task.read` JWT 查詢 `GET /v1/workers/status`，全回應 `Cache-Control: no-store` 且零憑證洩漏（`../megaui` `668e5d9`）；無新建證據目錄 |
 | 2026-11-24 23:56:24 UTC | `CLB-29` | `../megaui` `orion/tasks/[taskId]/retry/route.test.ts` 2/2、`pnpm lint:deps`（1070 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R1 `PASS` | `complete` | `POST /api/mega/orion/tasks/[taskId]/retry` 重試寫入 BFF 路由：依序執行規範來源 CSRF (`403 CSRF_ORIGIN_REJECTED`)、配置 (`503`)、登入 (`401`)、零未預期查詢與合法 `taskId` (`400`)、必填單值 `Idempotency-Key` (`400 IDEMPOTENCY_KEY_REQUIRED`) 及 `authorizeTaskAccess({ taskId }, "write")` 強制 Cedar `editMergeRequest` 驗權（唯讀／非成員／`off`/`shadow`／跨環境／缺 `cl_link` 統一回 `403`，不可用回 `503`），通過後以 60s `task.write` JWT 轉發並原樣傳遞 `Idempotency-Key`、白名單透傳 `409 stale_head_revision` 且全回應 `Cache-Control: no-store` 零憑證洩漏（`../megaui` `d74ef1e`）；無新建證據目錄 |
 | 2026-11-24 23:59:20 UTC | `CLB-30` | `../megaui` `orion/tasks/[taskId]/cancel/route.test.ts` 2/2、`pnpm lint:deps`（1072 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R1 `PASS` | `complete` | `POST /api/mega/orion/tasks/[taskId]/cancel` 取消寫入 BFF 路由：依序執行規範來源 CSRF (`403 CSRF_ORIGIN_REJECTED`)、配置 (`503`)、登入 (`401`)、零未預期查詢與合法 `taskId` (`400`) 及 `authorizeTaskAccess({ taskId }, "write")` 強制 Cedar `editMergeRequest` 驗權（唯讀／非成員／`off`/`shadow`／跨環境／缺 `cl_link` 統一回 `403`，不可用回 `503`），通過後以 60s `task.write` JWT 轉發 `POST /v1/tasks/{taskId}/cancel` 且全回應 `Cache-Control: no-store` 零憑證洩漏（`../megaui` `fa23993`）；無新建證據目錄 |
+| 2026-11-25 00:06:05 UTC | `CLB-31` | `../megaui` `attempts/[attemptId]/logs/sse-proxy.test.ts` 5/5、`pnpm lint:deps`（1074 模組零違規）、`pnpm turbo run typecheck`（12/12 套件，cache miss 實測）、Codex Review R2 `PASS` | `complete` | 背壓解耦 SSE 代理引擎 `sse-proxy.ts`：`parseSseProxyConfig` 與 `validateSseProxyConfig` 強制上下界（`interval ∈ [1000,15000]`、`timeout ∈ [200,2000]`、`teardown ∈ [100,1000]`、`maxDuration ∈ [10000,600000]`）、pull-driven `highWaterMark: 1` 逐 chunk 串流零整檔快取、獨立計時器於 stalled client／掛起／拋錯下有界中止上下游、`maxDurationMs` 追蹤末位元組對未換行 chunk 補前導 `\n` 後送 `retry: 1000\n\n`、有界 `cancel()` 與零殘留計時器，並同步將 `.gitignore`/`.libraignore` 之 `logs` 收窄為 `/logs` 避免路由目錄被忽略（`../megaui` `db62501`）；無新建證據目錄 |
 
 ## 完成判據
 
