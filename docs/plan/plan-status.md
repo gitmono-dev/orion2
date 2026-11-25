@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-24 23:56:24 UTC。
+最新同步：2026-11-24 23:59:20 UTC。
 
 ## 计划一览
 
@@ -391,7 +391,7 @@ PRD-50 已完成，本计划 107/108 张卡 done/complete。使用 PRD-97 本地
 | CLB-27 | plan-20261124-cl-build-pipeline | done | complete | CLB-26, DEP-CLB-02 |
 | CLB-28 | plan-20261124-cl-build-pipeline | done | complete | CLB-27, DEP-CLB-02 |
 | CLB-29 | plan-20261124-cl-build-pipeline | done | complete | CLB-28, DEP-CLB-02 |
-| CLB-30 | plan-20261124-cl-build-pipeline | pending | 空 | CLB-29, DEP-CLB-02 |
+| CLB-30 | plan-20261124-cl-build-pipeline | done | complete | CLB-29, DEP-CLB-02 |
 | CLB-31 | plan-20261124-cl-build-pipeline | pending | 空 | CLB-30, DEP-CLB-02 |
 | CLB-32 | plan-20261124-cl-build-pipeline | pending | 空 | CLB-31, DEP-CLB-02 |
 | CLB-33 | plan-20261124-cl-build-pipeline | pending | 空 | CLB-32, DEP-CLB-02 |
