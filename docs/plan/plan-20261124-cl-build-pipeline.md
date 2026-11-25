@@ -2632,7 +2632,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion2/deploy/compose.fullstack-debug.yaml` 以向後相容預設值參數化 `mega2`（`MEGA_MONOREPO__PUSH_POLICY`、`MEGA_CEDAR__ENFORCEMENT`、`MEGA_CI_CHECKS__*`、`MEGA_WEBHOOK_DELIVERY__*`、`MEGA_WEBHOOK_SECRET_ENC_KEY`）、`orion-server`（CL webhook／callback／default env & targets）與 `megaui`（`ORION2_*`），確保 `scripts/deploy/check-worker-deploy.sh` 與既有 trunk `fullstack-debug.sh smoke` 100% 通過零回歸。
 
@@ -2646,17 +2646,17 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `mega2` 參數化 `MEGA_MONOREPO__PUSH_POLICY`（預設 `trunk`）、`MEGA_CEDAR__ENFORCEMENT`（預設 `off`）、`MEGA_CI_CHECKS__ENABLED`（預設 `false`）、`MEGA_CI_CHECKS__HMAC_SECRET`、`MEGA_WEBHOOK_SECRET_ENC_KEY`、`MEGA_WEBHOOK_DELIVERY__ALLOW_PRIVATE_HTTP`（預設 `false`）與 `MEGA_WEBHOOK_DELIVERY__ALLOWED_PRIVATE_CIDRS`。
-- [ ] `orion-server` 參數化可選 CL webhook secret、callback base URL、callback secret 與預設 env／targets，零硬編碼憑證。
-- [ ] `megaui` 參數化可選 `ORION2_BASE_URL`、`ORION2_JWT_HMAC_SECRET`、`ORION2_JWT_ISSUER`、`ORION2_JWT_AUDIENCE`、`ORION2_JWT_KEY_ID`、`ORION2_ENVIRONMENT_ID`。
-- [ ] `bash scripts/deploy/check-worker-deploy.sh` 與 `--self-test` 全綠。
-- [ ] 既有 trunk `fullstack-debug.sh smoke` 維持 100% 通過且零殘留。
+- [x] `mega2` 參數化 `MEGA_MONOREPO__PUSH_POLICY`（預設 `trunk`）、`MEGA_CEDAR__ENFORCEMENT`（預設 `off`）、`MEGA_CI_CHECKS__ENABLED`（預設 `false`）、`MEGA_CI_CHECKS__HMAC_SECRET`、`MEGA_WEBHOOK_SECRET_ENC_KEY`、`MEGA_WEBHOOK_DELIVERY__ALLOW_PRIVATE_HTTP`（預設 `false`）與 `MEGA_WEBHOOK_DELIVERY__ALLOWED_PRIVATE_CIDRS`。
+- [x] `orion-server` 參數化可選 CL webhook secret、callback base URL、callback secret 與預設 env／targets，零硬編碼憑證。
+- [x] `megaui` 參數化可選 `ORION2_BASE_URL`、`ORION2_JWT_HMAC_SECRET`、`ORION2_JWT_ISSUER`、`ORION2_JWT_AUDIENCE`、`ORION2_JWT_KEY_ID`、`ORION2_ENVIRONMENT_ID`。
+- [x] `bash scripts/deploy/check-worker-deploy.sh` 與 `--self-test` 全綠。
+- [x] 既有 trunk `fullstack-debug.sh smoke` 維持 100% 通過且零殘留。
 
 **Verification:**
 
-- [ ] `bash scripts/deploy/check-worker-deploy.sh && bash scripts/deploy/check-worker-deploy.sh --self-test`
-- [ ] `RUN_ID="clb35-trunk-$(date -u +%H%M%S)" bash scripts/deploy/fullstack-debug.sh smoke`
-- [ ] `docker compose -f deploy/compose.fullstack-debug.yaml config >/dev/null`（帶臨時 env 檔退出碼 0）
+- [x] `bash scripts/deploy/check-worker-deploy.sh && bash scripts/deploy/check-worker-deploy.sh --self-test`
+- [x] `RUN_ID="clb35-trunk-$(date -u +%H%M%S)" bash scripts/deploy/fullstack-debug.sh smoke`
+- [x] `docker compose -f deploy/compose.fullstack-debug.yaml config >/dev/null`（帶臨時 env 檔退出碼 0）
 
 **Full-suite trigger:** `none`
 
@@ -2988,6 +2988,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-25 00:11:24 UTC | `CLB-32` | `../megaui` `attempts/[attemptId]/logs/route.test.ts` 4/4、`pnpm lint:deps`（1076 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R2 `PASS` | `complete` | `GET /api/mega/orion/attempts/[attemptId]/logs` SSE 路由接線：依序校驗配置與 SSE 邊界 (`503`)、拒 `Sec-Fetch-Site: cross-site` (`403`)、登入 (`401`)、原始未修剪 `after`/`Last-Event-ID` 與 `attemptId` (`400`)，建連前經 `authorizeTaskAccess({ attemptId }, "read")` 跨歷史 attempt 反查與強制 Cedar `viewRepo` 驗權，建連期間即時轉發客戶端 `AbortSignal`，以 60s `log.read` JWT 連線 Orion2 並設定 `text/event-stream` / `no-cache, no-transform` / `X-Accel-Buffering: no`，串流中注入 `CLB-31` `recheckAuth` 雙重驗證 `resolveWebActor`（含 `sessionId`/`kind` 綁定）與 `authorizeClRead`，任一登出或撤權即時中止上下游（`../megaui` `426ea10`）；Phase 3 BFF 與 SSE 全數收口，無新建證據目錄 |
 | 2026-11-25 00:23:06 UTC | `CLB-33` | `../megaui` `checks/page.test.tsx` 3/3、`packages/i18n/` 20/20、`pnpm lint:deps`（1078 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R3 `PASS` | `complete` | 升級 `apps/web/app/[lang]/workspace/cls/[n]/checks/page.tsx` 與 `build-log-viewer.tsx`（含 `en.ts`/`zh-CN.ts` 對等文案）：100% 保留既有 `data-mega-cls` 選擇器與 stub 回應相容，呈現 Orion2 任務控制列（Trigger/Retry/Cancel＋含重試歷史 attempt 切換）、瀏覽器端綁定 `{ action, commitSha/taskId }` 之穩定 `Idempotency-Key`（失敗重用、成功／換 commit 輪換）、`EventSource` 跨 chunk 行拼接與僅對 `log.chunk` 單調 `sequence` 去重之 5000 行上限日誌視圖、卸載／切換自動斷線，以及任一 `queued`/`running` 項目存在即每 3s 自動輪詢（`../megaui` `1327389`）；無新建證據目錄 |
 | 2026-11-25 00:40:31 UTC | `CLB-34` | `../megaui` `merge-box.test.ts` 2/2（5×5 窮盡開／合矩陣）、`packages/i18n/` 20/20、`pnpm lint:deps`（1081 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、`pnpm turbo run build`（12/12 套件含全部 8 條新 API 路由）、Codex Review R7 `PASS` | `complete` | 整合 Merge Box CI 阻斷與 CL 列表／詳情即時 CI 狀態：`merge-box.tsx` 對所有非 `passing` CI 呈現明確狀態原因與 `data-mega-cls="merge-box-checks-link"` 且維持 `passing`+`queue-ready` 零變動，`cls/[n]/layout.tsx` 顯示 `data-mega-cls="detail-ci"` 連結、即時輪詢、非破壞性背景重整錯誤提示、合併失敗回饋與 `mega2` 合併權限範圍界定，`cls/page.tsx` 顯示 `data-mega-cls="row-ci"` 與即時輪詢，並同步確保 `page.tsx`/`files/page.tsx`/`revisions/page.tsx` 在共用 CL 背景輪詢錯誤時保留快取與依賴查詢（`../megaui` `0a18f7c`）；Phase 4 UI 全數收口，無新建證據目錄 |
+| 2026-11-25 01:19:56 UTC | `CLB-35` | `check-worker-deploy.sh` + `--self-test`（61 例＋零臨時檔洩漏）+ `--check-compose deploy/compose.fullstack-debug.yaml`（15 服務）、`docker compose config`、`RUN_ID=clb35-trunk-011632 bash scripts/deploy/fullstack-debug.sh smoke`（全通＋零殘留）、`../mega2` `webhook_delivery_allowed_private_cidrs_parses_comma_env_and_rejects_empty` 1/1（`../mega2` `3ea3fa7`，Codex R2 `PASS`）、Codex Review R1 `PASS` | `complete` | 參數化 `deploy/compose.fullstack-debug.yaml`：`mega2` 參數化 `MEGA_CONFIG`／`MEGA_MONOREPO__ADMIN`／`MEGA_MONOREPO__PUSH_POLICY`／`MEGA_CEDAR__ENFORCEMENT`／`MEGA_GIT__*`／`MEGA_OCI__ENABLED`／`MEGA_CI_CHECKS__*`／`MEGA_WEBHOOK_SECRET_ENC_KEY`／`MEGA_WEBHOOK_DELIVERY__ALLOW_HTTP`（對齊 `CLB-12` 實碼欄位名）與 `ALLOW_LOOPBACK`／`ALLOWED_PRIVATE_CIDRS`，於 entrypoint 清除空可選變數以保留 `mega2` 嚴格 fail-closed 校驗；`orion-server` 參數化 `ORION_MEGA2_*_FILE` 與 callback/default 設定且零硬編碼憑證；`megaui` 參數化可選 `ORION2_*`；並同步修復 `../mega2` `with_list_parse_key("webhook_delivery.allowed_private_cidrs")` 與打包 `config-review.toml`；既有 trunk 煙霧零回歸且無新建證據目錄 |
 
 ## 完成判據
 

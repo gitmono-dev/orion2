@@ -100,16 +100,23 @@ services:
         condition: service_completed_successfully
     environment:
       MEGA_BASE_DIR: /var/lib/mega2
-      MEGA_CONFIG: /etc/mega2/config.toml
+      MEGA_CONFIG: ${MEGA2_CONFIG_FILE:-/etc/mega2/config.toml}
       MEGA_DATABASE__DB_TYPE: postgres
       MEGA_DATABASE__DB_URL: postgres://${MEGA2_PG_USER:-mega2}:${MEGA2_PG_PASSWORD:?MEGA2_PG_PASSWORD is required}@mega2-postgres:5432/${MEGA2_PG_DB:-mega2}
       MEGA_DATABASE__MIN_CONNECTION: "1"
       MEGA_REDIS__URL: redis://mega2-redis:6379
-      MEGA_MONOREPO__PUSH_POLICY: trunk
-      MEGA_CEDAR__ENFORCEMENT: "off"
-      MEGA_GIT__ANONYMOUS_ACCESS: "true"
-      MEGA_GIT__PUSH_AUTH: none
-      MEGA_GIT__SSH_RECEIVE_PACK: "false"
+      MEGA_MONOREPO__ADMIN: ${MEGA2_ADMIN:-mega2}
+      MEGA_MONOREPO__PUSH_POLICY: ${MEGA2_PUSH_POLICY:-trunk}
+      MEGA_CEDAR__ENFORCEMENT: ${MEGA2_CEDAR_ENFORCEMENT:-off}
+      MEGA_GIT__ANONYMOUS_ACCESS: ${MEGA2_GIT_ANONYMOUS_ACCESS:-true}
+      MEGA_GIT__PUSH_AUTH: ${MEGA2_GIT_PUSH_AUTH-none}
+      MEGA_GIT__SSH_RECEIVE_PACK: ${MEGA2_GIT_SSH_RECEIVE_PACK:-false}
+      MEGA_CI_CHECKS__ENABLED: ${MEGA2_CI_CHECKS_ENABLED:-false}
+      MEGA_CI_CHECKS__HMAC_SECRET: ${MEGA2_CI_CHECKS_HMAC_SECRET}
+      MEGA_WEBHOOK_SECRET_ENC_KEY: ${MEGA2_WEBHOOK_SECRET_ENC_KEY}
+      MEGA_WEBHOOK_DELIVERY__ALLOW_HTTP: ${MEGA2_WEBHOOK_ALLOW_HTTP:-false}
+      MEGA_WEBHOOK_DELIVERY__ALLOW_LOOPBACK: ${MEGA2_WEBHOOK_ALLOW_LOOPBACK:-false}
+      MEGA_WEBHOOK_DELIVERY__ALLOWED_PRIVATE_CIDRS: ${MEGA2_WEBHOOK_ALLOWED_PRIVATE_CIDRS:-}
       MEGA_MST2__ENABLED: "true"
       MEGA_MST2__INSTANCE_UUID: ${MEGA2_MST2_INSTANCE_UUID:-00000000-0000-4000-8000-000000000001}
       MEGA_OBJECT_STORAGE__STORAGE_TYPE: ${MEGA2_OBJECT_STORAGE_TYPE:-local}
@@ -119,10 +126,18 @@ services:
       MEGA_OBJECT_STORAGE__S3__ACCESS_KEY_ID: ${MEGA2_S3_ACCESS_KEY:?MEGA2_S3_ACCESS_KEY is required}
       MEGA_OBJECT_STORAGE__S3__SECRET_ACCESS_KEY: ${MEGA2_S3_SECRET_KEY:?MEGA2_S3_SECRET_KEY is required}
       MEGA_OBJECT_STORAGE__S3__ENDPOINT_URL: http://mega2-rustfs:9000
-      MEGA_OCI__ENABLED: "true"
+      MEGA_OCI__ENABLED: ${MEGA2_OCI_ENABLED:-true}
       MEGA_OAUTH__WEBSITE_API_BASE_URL: http://megaui:7001
       MEGA_LOG__PRINT_STD: "true"
-    command: ["--config", "/etc/mega2/config.toml", "service", "http", "--host", "0.0.0.0", "-p", "8000"]
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ -z "$${MEGA_GIT__PUSH_AUTH:-}" ]; then unset MEGA_GIT__PUSH_AUTH; fi
+        if [ -z "$${MEGA_CI_CHECKS__HMAC_SECRET:-}" ]; then unset MEGA_CI_CHECKS__HMAC_SECRET; fi
+        if [ -z "$${MEGA_WEBHOOK_SECRET_ENC_KEY:-}" ]; then unset MEGA_WEBHOOK_SECRET_ENC_KEY; fi
+        if [ -z "$${MEGA_WEBHOOK_DELIVERY__ALLOWED_PRIVATE_CIDRS:-}" ]; then unset MEGA_WEBHOOK_DELIVERY__ALLOWED_PRIVATE_CIDRS; fi
+        exec /usr/local/bin/mega2 --config "$${MEGA_CONFIG}" service http --host 0.0.0.0 -p 8000
     volumes:
       - mega2-data:/var/lib/mega2
     ports:
@@ -232,6 +247,13 @@ services:
       MEGA_COLLAB_INTERNAL_URL: http://megaui-collab:7002
       MEGA_COLLAB_INTERNAL_TOKEN: ${MEGAUI_COLLAB_TOKEN:?MEGAUI_COLLAB_TOKEN is required}
       NEXT_PUBLIC_MEGA_COLLAB_PUBLIC_URL: ws://127.0.0.1:${MEGAUI_COLLAB_HOST_PORT:-7002}
+      ORION2_BASE_URL: ${ORION2_BASE_URL:-}
+      ORION2_JWT_HMAC_SECRET: ${ORION2_JWT_HMAC_SECRET}
+      ORION2_JWT_ISSUER: ${ORION2_JWT_ISSUER:-https://orion2.internal/issuer}
+      ORION2_JWT_AUDIENCE: ${ORION2_JWT_AUDIENCE:-orion.v1.server}
+      ORION2_JWT_KEY_ID: ${ORION2_JWT_KEY_ID:-orion2-current}
+      ORION2_ENVIRONMENT_ID: ${ORION2_ENVIRONMENT_ID:-env-fullstack-1}
+      ORION2_DEFAULT_TARGETS: ${ORION2_DEFAULT_TARGETS:-//:}
       PORT: "7001"
       HOSTNAME: 0.0.0.0
     ports:
@@ -328,6 +350,12 @@ services:
       ORION_JWT_HMAC_SECRET_FILE: /run/secrets/orion_jwt_hmac_secret
       ORION_S3_ACCESS_KEY_ID_FILE: /run/secrets/orion_s3_access_key_id
       ORION_S3_SECRET_ACCESS_KEY_FILE: /run/secrets/orion_s3_secret_access_key
+      ORION_MEGA2_CL_WEBHOOK_SECRET_FILE: ${ORION_MEGA2_CL_WEBHOOK_SECRET_FILE:-}
+      ORION_MEGA2_CALLBACK_BASE_URL: ${ORION_MEGA2_CALLBACK_BASE_URL:-}
+      ORION_MEGA2_CALLBACK_SECRET_FILE: ${ORION_MEGA2_CALLBACK_SECRET_FILE:-}
+      ORION_MEGA2_DETAILS_URL_BASE: ${ORION_MEGA2_DETAILS_URL_BASE:-}
+      ORION_MEGA2_DEFAULT_ENV_ID: ${ORION_MEGA2_DEFAULT_ENV_ID:-env-fullstack-1}
+      ORION_MEGA2_DEFAULT_TARGETS: ${ORION_MEGA2_DEFAULT_TARGETS:-//:}
     entrypoint:
       - /bin/sh
       - -ec
@@ -354,6 +382,10 @@ services:
           echo "ERROR: GC-13 violation: ORION_DATABASE_URL_FILE must target orion-postgres:5432/<db>" >&2
           exit 1
         fi
+        if [ -z "$${ORION_MEGA2_CL_WEBHOOK_SECRET_FILE:-}" ]; then unset ORION_MEGA2_CL_WEBHOOK_SECRET_FILE; fi
+        if [ -z "$${ORION_MEGA2_CALLBACK_BASE_URL:-}" ]; then unset ORION_MEGA2_CALLBACK_BASE_URL; fi
+        if [ -z "$${ORION_MEGA2_CALLBACK_SECRET_FILE:-}" ]; then unset ORION_MEGA2_CALLBACK_SECRET_FILE; fi
+        if [ -z "$${ORION_MEGA2_DETAILS_URL_BASE:-}" ]; then unset ORION_MEGA2_DETAILS_URL_BASE; fi
         exec /usr/local/bin/orion-server
     volumes:
       - ${ORION_SECRET_DIR:?ORION_SECRET_DIR is required}:/run/secrets:ro
