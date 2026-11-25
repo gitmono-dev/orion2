@@ -2436,7 +2436,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 新增 `../megaui/apps/web/app/api/mega/orion/attempts/[attemptId]/logs/route.ts`，將 `CLB-31` `sse-proxy.ts` 接上真實 pre-connect 驗證（`attemptId` 校驗、`Sec-Fetch-Site != cross-site`、`resolveWebActor`、`authorizeTaskAccess(attemptId, "read")`）與串流中每次複查（同時重驗權威 `resolveWebActor` 與 `mega2` 強制 Cedar `authorizeClRead`），以 60s `log.read` JWT 轉發 `orion2` SSE 並傳遞 `Last-Event-ID`。
 
@@ -2450,20 +2450,20 @@ done
 
 **Acceptance criteria:**
 
-- [ ] 未配置 `ORION2_BASE_URL` 回 `503 ORION2_UNCONFIGURED`。
-- [ ] 非法 `attemptId` 格式回 `400` 且零呼叫 `orion2`。
-- [ ] `Sec-Fetch-Site: cross-site` 請求拒答 `403` 且零呼叫 `orion2`。
-- [ ] 未登入請求遭 `resolveWebActor` 拒答 `401` 且零呼叫 `orion2`。
-- [ ] 建連前經 `authorizeTaskAccess({ attemptId }, "read")`（經 `CLB-01` 跨歷史 attempt 反查所屬任務）驗權：未知 ID、跨環境、缺 `cl_link` 或無 Cedar `viewRepo`（含 `off`/`shadow`）一律回 `403`（`mega2` 不可用回 `503`）。
-- [ ] 授權通過後以 60s `log.read` JWT 連線 `GET /v1/attempts/{attemptId}/logs` 並原樣轉傳 `Last-Event-ID` 標頭。
-- [ ] 回應設定 `Content-Type: text/event-stream`、`Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`。
-- [ ] 注入 `CLB-31` `recheckAuth` 同時呼叫權威 `resolveWebActor` 與 `authorizeClRead(actor, clLink, request.headers)`，任一登出或 Cedar 撤權即 fail-closed 中止上下游。
+- [x] 未配置 `ORION2_BASE_URL` 回 `503 ORION2_UNCONFIGURED`。
+- [x] 非法 `attemptId` 格式回 `400` 且零呼叫 `orion2`。
+- [x] `Sec-Fetch-Site: cross-site` 請求拒答 `403` 且零呼叫 `orion2`。
+- [x] 未登入請求遭 `resolveWebActor` 拒答 `401` 且零呼叫 `orion2`。
+- [x] 建連前經 `authorizeTaskAccess({ attemptId }, "read")`（經 `CLB-01` 跨歷史 attempt 反查所屬任務）驗權：未知 ID、跨環境、缺 `cl_link` 或無 Cedar `viewRepo`（含 `off`/`shadow`）一律回 `403`（`mega2` 不可用回 `503`）。
+- [x] 授權通過後以 60s `log.read` JWT 連線 `GET /v1/attempts/{attemptId}/logs` 並原樣轉傳 `Last-Event-ID` 標頭。
+- [x] 回應設定 `Content-Type: text/event-stream`、`Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`。
+- [x] 注入 `CLB-31` `recheckAuth` 同時呼叫權威 `resolveWebActor` 與 `authorizeClRead(actor, clLink, request.headers)`，任一登出或 Cedar 撤權即 fail-closed 中止上下游。
 
 **Verification:**
 
-- [ ] `out="$(pnpm --dir ../megaui test apps/web/app/api/mega/orion/attempts/\[attemptId\]/logs/route.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
-- [ ] `pnpm --dir ../megaui lint:deps`
-- [ ] `pnpm --dir ../megaui turbo run typecheck`
+- [x] `out="$(pnpm --dir ../megaui test apps/web/app/api/mega/orion/attempts/\[attemptId\]/logs/route.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
+- [x] `pnpm --dir ../megaui lint:deps`
+- [x] `pnpm --dir ../megaui turbo run typecheck`
 
 **Full-suite trigger:** `none`
 
@@ -2985,6 +2985,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 23:56:24 UTC | `CLB-29` | `../megaui` `orion/tasks/[taskId]/retry/route.test.ts` 2/2、`pnpm lint:deps`（1070 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R1 `PASS` | `complete` | `POST /api/mega/orion/tasks/[taskId]/retry` 重試寫入 BFF 路由：依序執行規範來源 CSRF (`403 CSRF_ORIGIN_REJECTED`)、配置 (`503`)、登入 (`401`)、零未預期查詢與合法 `taskId` (`400`)、必填單值 `Idempotency-Key` (`400 IDEMPOTENCY_KEY_REQUIRED`) 及 `authorizeTaskAccess({ taskId }, "write")` 強制 Cedar `editMergeRequest` 驗權（唯讀／非成員／`off`/`shadow`／跨環境／缺 `cl_link` 統一回 `403`，不可用回 `503`），通過後以 60s `task.write` JWT 轉發並原樣傳遞 `Idempotency-Key`、白名單透傳 `409 stale_head_revision` 且全回應 `Cache-Control: no-store` 零憑證洩漏（`../megaui` `d74ef1e`）；無新建證據目錄 |
 | 2026-11-24 23:59:20 UTC | `CLB-30` | `../megaui` `orion/tasks/[taskId]/cancel/route.test.ts` 2/2、`pnpm lint:deps`（1072 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R1 `PASS` | `complete` | `POST /api/mega/orion/tasks/[taskId]/cancel` 取消寫入 BFF 路由：依序執行規範來源 CSRF (`403 CSRF_ORIGIN_REJECTED`)、配置 (`503`)、登入 (`401`)、零未預期查詢與合法 `taskId` (`400`) 及 `authorizeTaskAccess({ taskId }, "write")` 強制 Cedar `editMergeRequest` 驗權（唯讀／非成員／`off`/`shadow`／跨環境／缺 `cl_link` 統一回 `403`，不可用回 `503`），通過後以 60s `task.write` JWT 轉發 `POST /v1/tasks/{taskId}/cancel` 且全回應 `Cache-Control: no-store` 零憑證洩漏（`../megaui` `fa23993`）；無新建證據目錄 |
 | 2026-11-25 00:06:05 UTC | `CLB-31` | `../megaui` `attempts/[attemptId]/logs/sse-proxy.test.ts` 5/5、`pnpm lint:deps`（1074 模組零違規）、`pnpm turbo run typecheck`（12/12 套件，cache miss 實測）、Codex Review R2 `PASS` | `complete` | 背壓解耦 SSE 代理引擎 `sse-proxy.ts`：`parseSseProxyConfig` 與 `validateSseProxyConfig` 強制上下界（`interval ∈ [1000,15000]`、`timeout ∈ [200,2000]`、`teardown ∈ [100,1000]`、`maxDuration ∈ [10000,600000]`）、pull-driven `highWaterMark: 1` 逐 chunk 串流零整檔快取、獨立計時器於 stalled client／掛起／拋錯下有界中止上下游、`maxDurationMs` 追蹤末位元組對未換行 chunk 補前導 `\n` 後送 `retry: 1000\n\n`、有界 `cancel()` 與零殘留計時器，並同步將 `.gitignore`/`.libraignore` 之 `logs` 收窄為 `/logs` 避免路由目錄被忽略（`../megaui` `db62501`）；無新建證據目錄 |
+| 2026-11-25 00:11:24 UTC | `CLB-32` | `../megaui` `attempts/[attemptId]/logs/route.test.ts` 4/4、`pnpm lint:deps`（1076 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R2 `PASS` | `complete` | `GET /api/mega/orion/attempts/[attemptId]/logs` SSE 路由接線：依序校驗配置與 SSE 邊界 (`503`)、拒 `Sec-Fetch-Site: cross-site` (`403`)、登入 (`401`)、原始未修剪 `after`/`Last-Event-ID` 與 `attemptId` (`400`)，建連前經 `authorizeTaskAccess({ attemptId }, "read")` 跨歷史 attempt 反查與強制 Cedar `viewRepo` 驗權，建連期間即時轉發客戶端 `AbortSignal`，以 60s `log.read` JWT 連線 Orion2 並設定 `text/event-stream` / `no-cache, no-transform` / `X-Accel-Buffering: no`，串流中注入 `CLB-31` `recheckAuth` 雙重驗證 `resolveWebActor`（含 `sessionId`/`kind` 綁定）與 `authorizeClRead`，任一登出或撤權即時中止上下游（`../megaui` `426ea10`）；Phase 3 BFF 與 SSE 全數收口，無新建證據目錄 |
 
 ## 完成判據
 
