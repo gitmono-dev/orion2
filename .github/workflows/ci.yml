@@ -29,6 +29,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libxkbcommon-x11-0 libbz2-1.0
           install_dir="${RUNNER_TEMP}/libra-0.30.329/bin"
           mkdir -p "${install_dir}"
           curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused \
