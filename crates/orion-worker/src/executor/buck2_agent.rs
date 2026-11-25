@@ -3470,23 +3470,38 @@ fn verify_no_matching_same_uid_proc(
             }
             Err(err) if is_proc_gone_err(&err) => continue,
             Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                // Re-check `/proc/<pid>` ownership/existence to handle TOCTOU races where a
+                // process exited or exec'd into a different UID between stat and open.
+                match fs::metadata(&proc_dir) {
+                    Ok(re_meta) if re_meta.uid() != my_uid => continue,
+                    Err(re_err) if is_proc_gone_err(&re_err) => continue,
+                    _ => {}
+                }
                 let is_ancestor = self_ancestors.contains(&pid);
+                let proc_cap_prm = read_proc_cap_prm(pid);
                 let has_higher_caps =
-                    read_proc_cap_prm(pid).is_some_and(|cap_prm| (cap_prm & !self_cap_prm) != 0);
-                let started_well_before_record = match (boot_time_secs, clk_tck, record_epoch_secs)
-                {
-                    (Some(btime), Some(tck), Some(rec_ts)) if tck > 0 => read_proc_stat(pid)
-                        .ok()
-                        .map(|st| btime.saturating_add((st.start_ticks / tck) as i64))
-                        .is_some_and(|proc_ts| proc_ts < rec_ts.saturating_sub(60)),
+                    proc_cap_prm.is_some_and(|cap_prm| (cap_prm & !self_cap_prm) != 0);
+                let proc_stat = read_proc_stat(pid).ok();
+                let proc_ts = match (boot_time_secs, clk_tck, &proc_stat) {
+                    (Some(btime), Some(tck), Some(st)) if tck > 0 => {
+                        Some(btime.saturating_add((st.start_ticks / tck) as i64))
+                    }
+                    _ => None,
+                };
+                let started_well_before_record = match (proc_ts, record_epoch_secs) {
+                    (Some(p_ts), Some(rec_ts)) => p_ts < rec_ts.saturating_sub(60),
                     _ => false,
                 };
                 if is_ancestor || has_higher_caps || started_well_before_record {
                     continue;
                 }
+                let comm = fs::read_to_string(proc_dir.join("comm"))
+                    .map(|s| s.trim().to_owned())
+                    .unwrap_or_else(|_| "?".to_owned());
+                let (ppid, state) = proc_stat.map(|st| (st.ppid, st.state)).unwrap_or((-1, '?'));
                 return Err(Buck2AgentError::Degraded {
                     reason: format!(
-                        "refusing clear-degraded: failed reading '/proc/{pid}/environ' (fail-closed): {err}"
+                        "refusing clear-degraded: failed reading '/proc/{pid}/environ' (fail-closed, comm={comm} ppid={ppid} state={state} cap_prm={proc_cap_prm:?} proc_ts={proc_ts:?} rec_ts={record_epoch_secs:?}): {err}"
                     ),
                 });
             }
@@ -6257,7 +6272,11 @@ exit 3
             tmp.path(),
             "stub_env.sh",
             r#"#!/bin/sh
-printf 'HOME=%s\nID=%s\nLAST=%s\n' "$HOME" "$ORION_EXEC_ID" "${@: -1}"
+last=""
+for arg in "$@"; do
+    last="$arg"
+done
+printf 'HOME=%s\nID=%s\nLAST=%s\n' "$HOME" "$ORION_EXEC_ID" "$last"
 "#,
         );
 
