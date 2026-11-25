@@ -2503,7 +2503,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 升級 `../megaui/apps/web/app/[lang]/workspace/cls/[n]/checks/page.tsx` 與 `build-log-viewer.tsx`（含中英文 i18n 文案），呈現真實 `orion2` 任務與 Buck2 目標、提供帶瀏覽器端穩定 `Idempotency-Key` 之 Trigger／Retry／Cancel 控制列、以 `EventSource` 串流顯示即時 Buck2 日誌並於執行中自動輪詢，同時 100% 保留既有 `data-mega-cls` 選擇器。
 
@@ -2517,18 +2517,18 @@ done
 
 **Acceptance criteria:**
 
-- [ ] 完整保留既有選擇器（`data-mega-cls="checks"`、`checks-hero`、`checks-empty`、`checks-failed`、`checks-table`、`check-row`、`retry`），對既有 stub 回應渲染不變。
-- [ ] 當 `ChecksView` 包含 `clLink`/`latestTask`/`tasks` 時呈現最新任務資訊與 **Trigger Build**／**Retry Build**／**Cancel Build** 按鈕。
-- [ ] Trigger 與 Retry 在瀏覽器端生成並保存綁定 `{ action, commitSha/taskId }` 之穩定 `Idempotency-Key`，網路失敗重試沿用原鍵，成功或 commit 變更後輪換。
-- [ ] `build-log-viewer.tsx` 透過 `EventSource('/api/mega/orion/attempts/<attemptId>/logs')` 串流顯示輸出（上限 5000 行防 DOM OOM），卸載或切換 attempt 時關閉連線（`GC-09`）。
-- [ ] 狀態為 `queued`/`running` 時每 3s 自動重刷 Checks，終態停止輪詢。
-- [ ] 補齊 `en.ts` 與 `zh-CN.ts` 文案鍵並通過獨立非零單元測試、`lint:deps` 與 `typecheck`。
+- [x] 完整保留既有選擇器（`data-mega-cls="checks"`、`checks-hero`、`checks-empty`、`checks-failed`、`checks-table`、`check-row`、`retry`），對既有 stub 回應渲染不變。
+- [x] 當 `ChecksView` 包含 `clLink`/`latestTask`/`tasks` 時呈現最新任務資訊與 **Trigger Build**／**Retry Build**／**Cancel Build** 按鈕。
+- [x] Trigger 與 Retry 在瀏覽器端生成並保存綁定 `{ action, commitSha/taskId }` 之穩定 `Idempotency-Key`，網路失敗重試沿用原鍵，成功或 commit 變更後輪換。
+- [x] `build-log-viewer.tsx` 透過 `EventSource('/api/mega/orion/attempts/<attemptId>/logs')` 串流顯示輸出（上限 5000 行防 DOM OOM），卸載或切換 attempt 時關閉連線（`GC-09`）。
+- [x] 狀態為 `queued`/`running` 時每 3s 自動重刷 Checks，終態停止輪詢。
+- [x] 補齊 `en.ts` 與 `zh-CN.ts` 文案鍵並通過獨立非零單元測試、`lint:deps` 與 `typecheck`。
 
 **Verification:**
 
-- [ ] `for f in apps/web/app/\[lang\]/workspace/cls/\[n\]/checks/page.test.tsx packages/i18n/; do out="$(pnpm --dir ../megaui test "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed' || exit 1; done`
-- [ ] `pnpm --dir ../megaui lint:deps`
-- [ ] `pnpm --dir ../megaui turbo run typecheck`
+- [x] `for f in apps/web/app/\[lang\]/workspace/cls/\[n\]/checks/page.test.tsx packages/i18n/; do out="$(pnpm --dir ../megaui test "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed' || exit 1; done`
+- [x] `pnpm --dir ../megaui lint:deps`
+- [x] `pnpm --dir ../megaui turbo run typecheck`
 
 **Full-suite trigger:** `none`
 
@@ -2986,6 +2986,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-24 23:59:20 UTC | `CLB-30` | `../megaui` `orion/tasks/[taskId]/cancel/route.test.ts` 2/2、`pnpm lint:deps`（1072 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R1 `PASS` | `complete` | `POST /api/mega/orion/tasks/[taskId]/cancel` 取消寫入 BFF 路由：依序執行規範來源 CSRF (`403 CSRF_ORIGIN_REJECTED`)、配置 (`503`)、登入 (`401`)、零未預期查詢與合法 `taskId` (`400`) 及 `authorizeTaskAccess({ taskId }, "write")` 強制 Cedar `editMergeRequest` 驗權（唯讀／非成員／`off`/`shadow`／跨環境／缺 `cl_link` 統一回 `403`，不可用回 `503`），通過後以 60s `task.write` JWT 轉發 `POST /v1/tasks/{taskId}/cancel` 且全回應 `Cache-Control: no-store` 零憑證洩漏（`../megaui` `fa23993`）；無新建證據目錄 |
 | 2026-11-25 00:06:05 UTC | `CLB-31` | `../megaui` `attempts/[attemptId]/logs/sse-proxy.test.ts` 5/5、`pnpm lint:deps`（1074 模組零違規）、`pnpm turbo run typecheck`（12/12 套件，cache miss 實測）、Codex Review R2 `PASS` | `complete` | 背壓解耦 SSE 代理引擎 `sse-proxy.ts`：`parseSseProxyConfig` 與 `validateSseProxyConfig` 強制上下界（`interval ∈ [1000,15000]`、`timeout ∈ [200,2000]`、`teardown ∈ [100,1000]`、`maxDuration ∈ [10000,600000]`）、pull-driven `highWaterMark: 1` 逐 chunk 串流零整檔快取、獨立計時器於 stalled client／掛起／拋錯下有界中止上下游、`maxDurationMs` 追蹤末位元組對未換行 chunk 補前導 `\n` 後送 `retry: 1000\n\n`、有界 `cancel()` 與零殘留計時器，並同步將 `.gitignore`/`.libraignore` 之 `logs` 收窄為 `/logs` 避免路由目錄被忽略（`../megaui` `db62501`）；無新建證據目錄 |
 | 2026-11-25 00:11:24 UTC | `CLB-32` | `../megaui` `attempts/[attemptId]/logs/route.test.ts` 4/4、`pnpm lint:deps`（1076 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R2 `PASS` | `complete` | `GET /api/mega/orion/attempts/[attemptId]/logs` SSE 路由接線：依序校驗配置與 SSE 邊界 (`503`)、拒 `Sec-Fetch-Site: cross-site` (`403`)、登入 (`401`)、原始未修剪 `after`/`Last-Event-ID` 與 `attemptId` (`400`)，建連前經 `authorizeTaskAccess({ attemptId }, "read")` 跨歷史 attempt 反查與強制 Cedar `viewRepo` 驗權，建連期間即時轉發客戶端 `AbortSignal`，以 60s `log.read` JWT 連線 Orion2 並設定 `text/event-stream` / `no-cache, no-transform` / `X-Accel-Buffering: no`，串流中注入 `CLB-31` `recheckAuth` 雙重驗證 `resolveWebActor`（含 `sessionId`/`kind` 綁定）與 `authorizeClRead`，任一登出或撤權即時中止上下游（`../megaui` `426ea10`）；Phase 3 BFF 與 SSE 全數收口，無新建證據目錄 |
+| 2026-11-25 00:23:06 UTC | `CLB-33` | `../megaui` `checks/page.test.tsx` 3/3、`packages/i18n/` 20/20、`pnpm lint:deps`（1078 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R3 `PASS` | `complete` | 升級 `apps/web/app/[lang]/workspace/cls/[n]/checks/page.tsx` 與 `build-log-viewer.tsx`（含 `en.ts`/`zh-CN.ts` 對等文案）：100% 保留既有 `data-mega-cls` 選擇器與 stub 回應相容，呈現 Orion2 任務控制列（Trigger/Retry/Cancel＋含重試歷史 attempt 切換）、瀏覽器端綁定 `{ action, commitSha/taskId }` 之穩定 `Idempotency-Key`（失敗重用、成功／換 commit 輪換）、`EventSource` 跨 chunk 行拼接與僅對 `log.chunk` 單調 `sequence` 去重之 5000 行上限日誌視圖、卸載／切換自動斷線，以及任一 `queued`/`running` 項目存在即每 3s 自動輪詢（`../megaui` `1327389`）；無新建證據目錄 |
 
 ## 完成判據
 
