@@ -43,8 +43,8 @@
 | PT-06 | image catalog、digest、presign control API | P0 | 候選 | PT-02 | 待建 |
 | PT-07 | orion-scheduler fake VM 與安全邊界 | P0 | 候選 | PT-06 | 待建 |
 | PT-08 | KVM/QEMU 真實部署與 systemd 發布 | P1 | 候選 | PT-05/PT-07 | 待建 |
-| PT-09 | MegaUI BFF、RBAC、SSE、terminal | P0 | 候選 | PT-04/PT-05/PT-06/PT-08 | 待建 |
-| PT-10 | 全鏈路驗收、切換和運維收口 | P0 | 候選 | PT-08/PT-09 | 待建 |
+| PT-09 | MegaUI BFF、RBAC、SSE、terminal | P0 | 部分實現（CL Checks/Builds BFF 與 UI 子集已實現；獨立全域 Builds 總覽、Image/Runner 管理與 Terminal 仍為候選） | PT-04/PT-05/PT-06/PT-08 | [plan-20261124-cl-build-pipeline.md](plan-20261124-cl-build-pipeline.md)（CL Checks/Builds 子集）；其餘待建 |
+| PT-10 | 全鏈路驗收、切換和運維收口 | P0 | 部分實現（本機三倉真實 Buck2 CL 聯調子集已實現；Staging KVM 全鏈路、正式切換與舊 Orion 停用仍為候選） | PT-08/PT-09 | [plan-20261124-cl-build-pipeline.md](plan-20261124-cl-build-pipeline.md)（本機三倉 CL 聯調子集）；其餘待建 |
 
 ## 規劃原則
 
@@ -216,6 +216,10 @@ schema 變更不可透過歷史資料回填恢復，採 `forward-only` migration
 - browser Origin、session expiry、logout/role revoke 在已開啟 SSE/terminal 上也必須終止或重新授權；terminal close 必須清理 guest shell。
 - Playwright E2E 覆蓋 image → runner → build → log → retry → shutdown。
 
+### 實現記錄
+
+2026-11-25 已實現 **CL Checks/Builds BFF 與 UI 子集**。日期計劃：[plan-20261124-cl-build-pipeline.md](plan-20261124-cl-build-pipeline.md)（`CLB-19`～`CLB-34` 均達 `done / complete`，並已推送至 `../megaui` `main`）。已交付純伺服端 `@megaui/engine/services/orion2` 60s HS256 JWT 客戶端、無 `Host` 信任之全站規範來源 CSRF 守衛、即時無寫回 `mega2` CL 投影、強制 Cedar 資源授權 BFF（CL Checks、Trigger、Orion Tasks/Targets/Workers/Retry/Cancel）、背壓解耦權威 PG Session＋Cedar 複查 SSE 日誌代理（`<= 18s` 撤權收口），以及 CL 列表／詳情／Checks／Merge Box 前端 UI。獨立全域 Builds 總覽頁（`DEFER-CLB-03`）、Image/Runner 管理介面、互動 Terminal 與 scheduler/VM Playwright E2E 仍保留為 `候選` 狀態，留待後續子計劃承接。
+
 ## PT-10：全鏈路驗收與運維收口
 
 ### 目標
@@ -230,6 +234,10 @@ schema 變更不可透過歷史資料回填恢復，採 `forward-only` migration
 - Mega 舊 Orion workflow、deployment、control URL 已停用並有證據；active `orion2` deployment configuration 保留，所有 callers 只走新 BFF/control path。
 
 rollback 證據必須針對已建立的新 DB/object namespace，不能以「首次空庫」代替 upgrade/recovery 驗證。
+
+### 實現記錄
+
+2026-11-25 已實現 **本機三倉真實 Buck2 CL 聯調與運維文檔子集**。日期計劃：[plan-20261124-cl-build-pipeline.md](plan-20261124-cl-build-pipeline.md)（全部 37 張卡 `CLB-01`～`CLB-37` 達成 `done / complete`，運行證據直接記錄於該計劃「實施證據匯總」）。已交付隔離 15 容器全鏈路 E2E 腳本 `scripts/deploy/cl-e2e-smoke.sh`（實測 `libra push` → `mega2` Review＋Cedar `enforce` CL → 規範 V2 Webhook → `orion-server` → `orion-worker` (`libra`) → 真實 `buck2 build //:` → RustFS/SSE → `mega2` CI 回呼與 B3 合併閘門 → `megaui` BFF/UI 合併落地 `main` 並零殘留回收）與運維手冊 [cl-pipeline.md](../operations/cl-pipeline.md)。KVM/QEMU staging 全鏈路（`PT-06`～`PT-08`）、正式環境切換、歷史 Mega 舊 Orion workflow 停用及 `DEFER-CLB-01`/`02`/`03` 仍保留為獨立 `候選`／延後項。
 
 ## 測試與發布門
 

@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-25 03:25:00 UTC。
+最新同步：2026-11-25 09:48:00 UTC。
 
 ## 计划一览
 
@@ -16,7 +16,7 @@
 | [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 测试环境交付 | 已关闭，本地测试环境已实现；未执行 production 上线 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。用户确认无 production 环境、Orion2 是 Mega2 构建系统；当前只做本机/隔离测试环境工作，在本地 `main` 逐卡签名提交，不推送，也不访问 GitHub Actions、远端 registry 或 production。原生产上线与远端 CI 内容仅留作历史；每张剩余卡执行前重基线。PRD-102 已完成本地 operations fixtures aggregate（4/4），PRD-96 已完成 fixed-root/source SHA-256 本地记录读回（13/13），PRD-28 已完成 fake-clock 本地备份调度/RPO/age/failure fixtures（12/12），不创建 host timer。RUN_ID `prd-37-final-20261109t2316z` 的 integration 为 33 组、284 passed、0 failed、0 ignored，`evidence ok`；PRD-37 manifest fixture 26/26、bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB 本地恢复 RTO 35.172 秒，test-infra 资源已清理；workspace fmt/Clippy/tests/test-build 均通过。后续 Codex/Claude review 已按用户要求取消。PRD-38 本地 monitoring manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 33.820 秒；原列 backup deployment files 不在 checkout，未创建。PRD-39 control manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 36.011 秒；installer source 缺失，未创建。 PRD-40 本地 backup fixture manifest 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB restore RTO 26.206 秒；原定七个 backup runtime scripts 缺失，未创建；workspace 本地 gates 全通过。 |
 | [plan-20261119-mega-integration.md](plan-20261119-mega-integration.md) | DEFER-BCP-01 / DEFER-BCP-06 / PT-09（建置子集） / PT-10（本地三倉聯調） | 已关闭，部分实现（Phase 1A 6 卡已完成；其余 44 卡由 `plan-20261124-cl-build-pipeline.md` 取代，禁止再按旧卡派工） | Phase 1A 精确 6 卡（`INT-05`/`INT-25`/`INT-06`/`INT-27`/`INT-07`/`INT-08`）已完成并解锁 `plan-20261120-worker-runner.md` `DEP-WK-01`；其余 44 张 pending 卡成稿于 `orion-worker` 真实执行器落地与 `megaui` `12b35b0` 工作区重塑之前，现由基于最新三仓实码之 [plan-20261124-cl-build-pipeline.md](plan-20261124-cl-build-pipeline.md) 取代，旧 pending 卡禁止派工 |
 | [plan-20261120-worker-runner.md](plan-20261120-worker-runner.md) | PT-05 / DEFER-BCP-02 / DEFER-PRD-01 / DEFER-INT-01（容器化測試執行子集） | 已關閉，已實現（容器化測試執行路徑；生產宿主加固留 `DEFER-WK-02`/`06`/`08` 與 `PT-08`） | 全部 38 張任務卡（`WK-01`～`WK-38`）均已於本地 `main` 達成 `done / complete` 並完成 Codex Review 與收口全量驗證（Cargo 全量門、`scripts/ci/run-integration.sh` `wk14-ci` `isolation-test passed`＋`evidence ok`、`worker-compose-smoke.sh --test-worker-recovery` `wk14-smoke`、`WK-27` 部分啟動失敗退出碼 `42`＋乾淨新 shell `down` `wk14-failup`、`fullstack-debug.sh smoke` `wk14-fs`、`fullstack-debug.sh smoke --backend libra --test-worker-recovery` `wk14-libra`、靜態／文檔／allowlist／ignore 一致性與零新建證據目錄檢查全綠）；交付 `crates/orion-worker`、常駐 `buck2-agent`、`scorpiofs` 與可選 `libra` 雙工作區後端、`deploy/compose.worker.yaml`、`deploy/compose.fullstack-debug.yaml` 與運維文檔 [worker.md](../operations/worker.md)，宿主機安全加固明確留待 `DEFER-WK-02`/`06`/`08` 與 `PT-08`，模板 `v2.14-orion` |
-| [plan-20261124-cl-build-pipeline.md](plan-20261124-cl-build-pipeline.md) | DEFER-BCP-04 / DEFER-PRD-03 / PT-09（CL Checks/Builds BFF 與 UI 子集） / PT-10（本機三倉真實 Buck2 CL 聯調子集） | 執行中（計劃已通過 Codex R7 PASS） | 基於最新 `orion2@896e2fe`、`../mega2@c8b49fc` (`v0.44.0`) 與 `../megaui@16ac5e7` 規劃之端對端 CL 建置閉環計劃（37 張任務卡 `CLB-01`～`CLB-37`，單串行無環鏈，授權跨 `orion2`/`mega2`/`megaui` 協同修改；規劃範圍包含 `orion2` 查詢／`0004` 遷移／`TaskSourceRef.head_revision` 與水位驗證／規範 V2 webhook 入站／`lease_epoch` 隔離 outbox 與新鮮重簽 redrive／`orion-worker` `libra` 拉碼、`mega2` 單調 `head_revision`／規範 V2 CI 回呼／強制 Cedar `ci-authz`／事務外箱與 Merge Box・B3 閘門、`megaui` 規範來源 CSRF／強制 Cedar 資源授權 BFF／即時無寫回 `mega2` CL 投影／背壓解耦 SSE 代理與前端 UI，以及 15 容器全鏈路 `cl-e2e-smoke.sh`；相關防護於各卡實施與驗證後逐項確認，模板 `v2.14-orion`） |
+| [plan-20261124-cl-build-pipeline.md](plan-20261124-cl-build-pipeline.md) | DEFER-BCP-04 / DEFER-PRD-03 / PT-09（CL Checks/Builds BFF 與 UI 子集） / PT-10（本機三倉真實 Buck2 CL 聯調子集） | 已關閉，已實現（CL Checks/Builds BFF 與 UI 子集及本機三倉真實 Buck2 CL 聯調子集；`DEFER-CLB-01`/`02`/`03` 與 `PT-06`～`PT-08` 獨立延後） | 全部 37 張任務卡（`CLB-01`～`CLB-37`）達成 `done / complete`（計畫通過 Codex R7 PASS，`CLB-01`～`CLB-36` 均已於 `orion2`、`../mega2` 與 `../megaui` `main` 簽名提交並推送，`CLB-37` 依終止鏈末端 `no-release` 協議以收口文檔提交落地 `orion2` `main`）。已交付三倉端對端 CL 建置閉環：`orion2` 列表查詢／`0004`+`0005` 遷移／`TaskSourceRef.head_revision` 單調水位線／冪等 retry／規範 V2 webhook 入站／`lease_epoch` 隔離 `ci_callback_outbox` 與新鮮重簽 redrive／`orion-worker` `libra` 未合併 `refs/cl/<link>` 拉碼；`mega2` 單調 `head_revision`＋事務外箱／規範 V2 `PUT /checks/ci`／強制 Cedar `GET /ci-authz`／Merge Box 與 B3 精確 revision 閘門／有界並發 DNS-pinned Webhook 分派器；`megaui` 規範來源 CSRF／即時無寫回 `mega2` CL 投影／強制 Cedar 資源授權 BFF／背壓解耦 SSE 日誌代理（`<= 18s` 撤權）與 Checks/Merge Box UI；15 容器實戰 E2E `scripts/deploy/cl-e2e-smoke.sh`（`clb36-e2e-032204` 全通零殘留）與運維手冊 [cl-pipeline.md](../operations/cl-pipeline.md)。收口驗證：`orion2` Cargo 全量門＋`run-integration.sh`（`clb37-ci-085317`，`isolation-test passed`）＋遠端 `orion2 CI` run `45582445013`（`7d8a0fc`）`success`；`mega2` `cargo +nightly fmt --all --check` 與 8 個獨立過濾器全綠（合計 398/398）；`megaui` `typecheck`（12/12）＋`lint:deps`（1081 模組）＋Vitest（318 檔 / 3075 passed）＋`build`（12/12）＋遠端 `ci` run `45542202709`（`063a564`）`success`；`check-worker-deploy.sh --check-docs`、三倉忽略檔對照基線無新增差異與零新建證據目錄／零殘留容器檢查全綠。`DEFER-CLB-01`/`02`/`03`、`PT-06`～`PT-08` 與 `PT-09`/`PT-10` 未交付項維持獨立候選／延後狀態，模板 `v2.14-orion` |
 
 用户于 2026-11-09 取消本计划后续 Codex/Claude review；历史记录保留。后续只执行本地验收和本地 Libra 提交，不推送远端，也不使用 GitHub Actions。
 
@@ -398,7 +398,7 @@ PRD-50 已完成，本计划 107/108 张卡 done/complete。使用 PRD-97 本地
 | CLB-34 | plan-20261124-cl-build-pipeline | done | complete | CLB-33, DEP-CLB-02 |
 | CLB-35 | plan-20261124-cl-build-pipeline | done | complete | CLB-34, DEP-02, DEP-CLB-03 |
 | CLB-36 | plan-20261124-cl-build-pipeline | done | complete | CLB-35, DEP-02, DEP-CLB-03 |
-| CLB-37 | plan-20261124-cl-build-pipeline | pending | 空 | CLB-36 |
+| CLB-37 | plan-20261124-cl-build-pipeline | done | complete | CLB-36 |
 
 ## 延后项
 
@@ -407,18 +407,18 @@ PRD-50 已完成，本计划 107/108 张卡 done/complete。使用 PRD-97 本地
 | DEFER-BCP-01 | plan-20261027-basic-control-plane | 任务不绑定仓库、commit、CL | 已完成（`plan-20261119-mega-integration.md` Phase 1A 6 卡 `INT-05`/`25`/`06`/`27`/`07`/`08`） |
 | DEFER-BCP-02 | plan-20261027-basic-control-plane | 真实 Buck2 runner | `plan-20261120-worker-runner.md`（PT-05，`WK-01`～`WK-38`，已完成容器化測試執行路徑）；生產主機防逃逸留 `DEFER-WK-02`/`06`/`08` 與 `PT-08` |
 | DEFER-BCP-03 | plan-20261027-basic-control-plane | image catalog HTTP | PT-06 |
-| DEFER-BCP-04 | plan-20261027-basic-control-plane | MegaUI 构建页 | `plan-20261124-cl-build-pipeline.md`（`CLB-19`～`CLB-34`，CL Checks／即時日誌與觸發控制子集；獨立 Builds 總覽頁留 `DEFER-CLB-03`） |
+| DEFER-BCP-04 | plan-20261027-basic-control-plane | MegaUI 构建页 | `plan-20261124-cl-build-pipeline.md`（`CLB-19`～`CLB-34`，已完成 CL Checks／即時日誌與觸發控制子集；獨立 Builds 總覽頁留 `DEFER-CLB-03`） |
 | DEFER-BCP-05 | plan-20261027-basic-control-plane | 非 loopback、mTLS、多 scheduler | plan-long 既有延后项 |
 | DEFER-BCP-06 | plan-20261027-basic-control-plane | mega2 与 megaui 计划原文里的过时 Orion 句子 | 後續文檔維護 |
 | DEFER-PRD-01 | plan-20261030-production-rollout | 真实 Buck2 runner 与真实 build | `plan-20261120-worker-runner.md`（PT-05，`WK-01`～`WK-38`，已完成容器化測試執行路徑）；生產加固留 `DEFER-WK-02`/`06`/`08` 與 `PT-08` |
 | DEFER-PRD-02 | plan-20261030-production-rollout | image catalog、presign、KVM/scheduler | `plan-long.md` PT-06 至 PT-08 |
-| DEFER-PRD-03 | plan-20261030-production-rollout | MegaUI BFF、RBAC、浏览器页面 | `plan-20261124-cl-build-pipeline.md`（CL Checks／Builds BFF 與 UI 子集）；Terminal 留 `plan-long.md` PT-09 |
+| DEFER-PRD-03 | plan-20261030-production-rollout | MegaUI BFF、RBAC、浏览器页面 | `plan-20261124-cl-build-pipeline.md`（已完成 CL Checks／Builds BFF 與 UI 子集）；獨立全域 Builds 總覽與 Terminal 留 `DEFER-CLB-03` / `plan-long.md` PT-09 |
 | DEFER-PRD-04 | plan-20261030-production-rollout | 多 scheduler HA、跨 host VM、强制 mTLS | `plan-long.md` DEFER-ORION-01、05 |
 | DEFER-PRD-05 | plan-20261030-production-rollout | 多 region 日志复制与灾难恢复 | `plan-long.md` DEFER-ORION-02 |
 | DEFER-PRD-06 | plan-20261030-production-rollout | Mega 历史数据迁移或旧 API 兼容 | `plan-long.md` DEFER-ORION-03、04 |
 | DEFER-INT-01 | plan-20261119-mega-integration | 真實生產級 Buck2 Runner 與快取管理 | 容器化 Buck2 執行與 CoW 測試部署由 `plan-20261120-worker-runner.md`（PT-05，`WK-01`～`WK-38`）已完成；生產級宿主機防逃逸、cgroup 與 KVM VM 隔離留 `DEFER-WK-02`/`06`/`08` 與 `plan-long.md` `PT-08` |
 | DEFER-INT-02 | plan-20261119-mega-integration | VM Image Catalog HTTP/presign、orion-scheduler、KVM 與 Terminal | `plan-long.md` PT-06 至 PT-08、PT-09（Terminal 子集） |
-| DEFER-INT-03 | plan-20261119-mega-integration | orion2 → mega2 持久資料庫 Outbox 回呼佇列 | `plan-20261124-cl-build-pipeline.md`（`CLB-03`、`CLB-07`、`CLB-08`、`CLB-10`、`CLB-13`） |
+| DEFER-INT-03 | plan-20261119-mega-integration | orion2 → mega2 持久資料庫 Outbox 回呼佇列 | 已完成（`plan-20261124-cl-build-pipeline.md` `CLB-03`、`CLB-07`、`CLB-08`、`CLB-10`、`CLB-13`） |
 | DEFER-INT-04 | plan-20261119-mega-integration | 清理 mega2 歷史 Orion `m2026*` migration 檔案 | mega2 baseline migration 維護計劃 |
 | DEFER-WK-01 | plan-20261120-worker-runner | 分散式 Buck2 RBE 與跨機共用 CAS 快取 | 後續日期計劃 |
 | DEFER-WK-02 | plan-20261120-worker-runner | cgroup v2 per-attempt 委託、`pids.max`＋`LimitNPROC` 餘量與 CPU/記憶體 QoS 限額 | `plan-long.md` PT-08 |

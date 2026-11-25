@@ -2762,7 +2762,7 @@ done
 
 **Task type:** `docs`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 編寫 `orion2/docs/operations/cl-pipeline.md` 端對端 CL 建置運維與排錯指南，同步 `orion2/docs/plan/plan-long.md`、`orion2/docs/plan/plan-status.md` 與本計劃「實施證據匯總」及「完成判據」，並於 `orion2`、`../mega2`、`../megaui` 執行最終收口全量驗證（每個過濾器獨立斷言非零通過數）、文檔衛生與雙忽略檔一致性檢查。
 
@@ -2776,20 +2776,20 @@ done
 
 **Acceptance criteria:**
 
-- [ ] 新增 `orion2/docs/operations/cl-pipeline.md`，涵蓋三倉架構、設定／密鑰、規範 V2 簽章、強制 Cedar `ci-authz`、單調 `head_revision` 狀態機、outbox redrive 與 `cl-e2e-smoke.sh` 操作指南。
-- [ ] 同步 `orion2/docs/plan/plan-long.md` 與 `orion2/docs/plan/plan-status.md`，誠實記錄 `PT-09`/`PT-10` 已完成子集並保留未交付項獨立狀態。
-- [ ] `orion2` 收口全量門全綠：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`、`scripts/ci/run-integration.sh`、`scripts/deploy/check-worker-deploy.sh --check-docs`。
-- [ ] `../mega2` 靜態門與每個受影響模組測試皆單獨通過非零通過數守衛。
-- [ ] `../megaui` 全量門全綠：`turbo run typecheck`、`lint:deps`、`test`（非零守衛）、`turbo run build`。
-- [ ] 三倉 `.gitignore` 與 `.libraignore` 規則一致，無新建計劃證據目錄或殘留容器／卷。
+- [x] 新增 `orion2/docs/operations/cl-pipeline.md`，涵蓋三倉架構、設定／密鑰、規範 V2 簽章、強制 Cedar `ci-authz`、單調 `head_revision` 狀態機、outbox redrive 與 `cl-e2e-smoke.sh` 操作指南。
+- [x] 同步 `orion2/docs/plan/plan-long.md` 與 `orion2/docs/plan/plan-status.md`，誠實記錄 `PT-09`/`PT-10` 已完成子集並保留未交付項獨立狀態。
+- [x] `orion2` 收口全量門全綠：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`、`scripts/ci/run-integration.sh`、`scripts/deploy/check-worker-deploy.sh --check-docs`。
+- [x] `../mega2` 靜態門與每個受影響模組測試皆單獨通過非零通過數守衛。
+- [x] `../megaui` 全量門全綠：`turbo run typecheck`、`lint:deps`、`test`（非零守衛）、`turbo run build`。
+- [x] 三倉 `.gitignore` 與 `.libraignore` 對照計劃基線無新增差異（`orion2`/`../mega2` 零差異；`../megaui` 自 `16ac5e7..HEAD` 僅 `CLB-31` 同改 `logs`→`/logs`），無新建計劃證據目錄或殘留容器／卷。
 
 **Verification:**
 
-- [ ] `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests`
-- [ ] `RUN_ID="clb32-ci-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
-- [ ] `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/plan/plan-20261124-cl-build-pipeline.md docs/plan/plan-status.md docs/plan/plan-long.md docs/operations/cl-pipeline.md`
-- [ ] `(cd ../mega2 && cargo fmt --all --check) && for f in config:: migration:: cl_ci_check cl_ci_authz code_edit:: change_list ci_merge_gate webhook_service::; do out="$(cd ../mega2 && cargo test --lib "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
-- [ ] `pnpm --dir ../megaui turbo run typecheck && pnpm --dir ../megaui lint:deps && out="$(pnpm --dir ../megaui test 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed' && pnpm --dir ../megaui turbo run build`
+- [x] `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace --tests`
+- [x] `RUN_ID="clb32-ci-$(date -u +%H%M%S)" bash scripts/ci/run-integration.sh </dev/null`
+- [x] `bash scripts/deploy/check-worker-deploy.sh --check-docs docs/plan/plan-20261124-cl-build-pipeline.md docs/plan/plan-status.md docs/plan/plan-long.md docs/operations/cl-pipeline.md`
+- [x] `(cd ../mega2 && cargo fmt --all --check) && for f in config:: migration:: cl_ci_check cl_ci_authz code_edit:: change_list ci_merge_gate webhook_service::; do out="$(cd ../mega2 && cargo test --lib "$f" 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' || exit 1; done`
+- [x] `pnpm --dir ../megaui turbo run typecheck && pnpm --dir ../megaui lint:deps && out="$(pnpm --dir ../megaui test 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed' && pnpm --dir ../megaui turbo run build`
 
 **Full-suite trigger:** `T-5: 計劃最終收口全量驗證`
 
@@ -2920,11 +2920,11 @@ done
 
 ## 兼容與文檔收口
 
-- [ ] `orion2/docs/api/` 已同步（`GET /v1/tasks`、`GET /v1/workers/status`、`TaskSourceRef.head_revision`、冪等與水位保護 `retry`、`POST /v1/integrations/mega2/cl-webhooks`、`POST /v1/integrations/mega2/outbox/redrive`）。
-- [ ] `orion2/docs/operations/server.md` 與 `orion2/docs/operations/cl-pipeline.md` 已同步。
-- [ ] `orion-contracts` OpenAPI 與 JSON Schema snapshot 已同步。
-- [ ] `orion2/docs/plan/plan-long.md` 與 `orion2/docs/plan/plan-status.md` 已同步。
-- [ ] 三倉 `.gitignore` 與 `.libraignore` 無新增差異，且 `scripts/deploy/check-worker-deploy.sh --check-docs` 退出碼 `0`。
+- [x] `orion2/docs/api/` 已同步（`GET /v1/tasks`、`GET /v1/workers/status`、`TaskSourceRef.head_revision`、冪等與水位保護 `retry`、`POST /v1/integrations/mega2/cl-webhooks`、`POST /v1/integrations/mega2/outbox/redrive`）。
+- [x] `orion2/docs/operations/server.md` 與 `orion2/docs/operations/cl-pipeline.md` 已同步。
+- [x] `orion-contracts` OpenAPI 與 JSON Schema snapshot 已同步。
+- [x] `orion2/docs/plan/plan-long.md` 與 `orion2/docs/plan/plan-status.md` 已同步。
+- [x] 三倉 `.gitignore` 與 `.libraignore` 無新增差異，且 `scripts/deploy/check-worker-deploy.sh --check-docs` 退出碼 `0`。
 
 ## Codex review log
 
@@ -2990,17 +2990,18 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-25 00:40:31 UTC | `CLB-34` | `../megaui` `merge-box.test.ts` 2/2（5×5 窮盡開／合矩陣）、`packages/i18n/` 20/20、`pnpm lint:deps`（1081 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、`pnpm turbo run build`（12/12 套件含全部 8 條新 API 路由）、Codex Review R7 `PASS` | `complete` | 整合 Merge Box CI 阻斷與 CL 列表／詳情即時 CI 狀態：`merge-box.tsx` 對所有非 `passing` CI 呈現明確狀態原因與 `data-mega-cls="merge-box-checks-link"` 且維持 `passing`+`queue-ready` 零變動，`cls/[n]/layout.tsx` 顯示 `data-mega-cls="detail-ci"` 連結、即時輪詢、非破壞性背景重整錯誤提示、合併失敗回饋與 `mega2` 合併權限範圍界定，`cls/page.tsx` 顯示 `data-mega-cls="row-ci"` 與即時輪詢，並同步確保 `page.tsx`/`files/page.tsx`/`revisions/page.tsx` 在共用 CL 背景輪詢錯誤時保留快取與依賴查詢（`../megaui` `0a18f7c`）；Phase 4 UI 全數收口，無新建證據目錄 |
 | 2026-11-25 01:19:56 UTC | `CLB-35` | `check-worker-deploy.sh` + `--self-test`（61 例＋零臨時檔洩漏）+ `--check-compose deploy/compose.fullstack-debug.yaml`（15 服務）、`docker compose config`、`RUN_ID=clb35-trunk-011632 bash scripts/deploy/fullstack-debug.sh smoke`（全通＋零殘留）、`../mega2` `webhook_delivery_allowed_private_cidrs_parses_comma_env_and_rejects_empty` 1/1（`../mega2` `3ea3fa7`，Codex R2 `PASS`）、Codex Review R1 `PASS` | `complete` | 參數化 `deploy/compose.fullstack-debug.yaml`：`mega2` 參數化 `MEGA_CONFIG`／`MEGA_MONOREPO__ADMIN`／`MEGA_MONOREPO__PUSH_POLICY`／`MEGA_CEDAR__ENFORCEMENT`／`MEGA_GIT__*`／`MEGA_OCI__ENABLED`／`MEGA_CI_CHECKS__*`／`MEGA_WEBHOOK_SECRET_ENC_KEY`／`MEGA_WEBHOOK_DELIVERY__ALLOW_HTTP`（對齊 `CLB-12` 實碼欄位名）與 `ALLOW_LOOPBACK`／`ALLOWED_PRIVATE_CIDRS`，於 entrypoint 清除空可選變數以保留 `mega2` 嚴格 fail-closed 校驗；`orion-server` 參數化 `ORION_MEGA2_*_FILE` 與 callback/default 設定且零硬編碼憑證；`megaui` 參數化可選 `ORION2_*`；並同步修復 `../mega2` `with_list_parse_key("webhook_delivery.allowed_private_cidrs")` 與打包 `config-review.toml`；既有 trunk 煙霧零回歸且無新建證據目錄 |
 | 2026-11-25 03:24:43 UTC | `CLB-36` | `bash -n scripts/deploy/cl-e2e-smoke.sh`、`cl-e2e-smoke.sh --self-test`（4 valid / 8 invalid RUN_ID）、`check-worker-deploy.sh`（+ `--check-compose deploy/compose.fullstack-debug.yaml`）、實戰 15 容器全鏈路 E2E `RUN_ID=clb36-e2e-032204`（Steps 1–5 全通＋零殘留）、Codex Review R5 `PASS` | `complete` | 新增 `scripts/deploy/cl-e2e-smoke.sh`（動態 `0700` 密鑰、`GIT_ASKPASS`/隔離 `HOME` 零 PAT 入 argv/URL、全程 `timeout` 守衛、外層 `trap` 零殘留清理）實測 Review＋`MEGA_CEDAR__ENFORCEMENT=enforce`＋`libra` 後端＋真實 `buck2 build //...` 完整 5 步閉環（Step 1 CL `OOCUNFFQ` 自動建置 `PASSED`/`MERGEABLE`；Step 2 `megaui` BFF `/cls`/`/cls/1`/`/checks` 與即時 SSE 3168B 日誌含 `CL_E2E_BUCK2_STEP1_LOG_OK`＋`BUILD SUCCEEDED`；Step 3 缺 `Origin`/偽造 `Host`/唯讀 Cedar `403`、缺 `Idempotency-Key` `400` 與授權冪等觸發；Step 4 破壞 `BUCK` 推送 `head_revision=2` 失效舊 CI→`FAILED` 並遭 `mega2` HTTP `409` 與 `megaui` `409 MEGA_CONFLICT` 雙重阻斷合併；Step 5 修復推送 `head_revision=3` `PASSED` 並經 `megaui` 合併落地 `main`）；同卡於 `deploy/compose.fullstack-debug.yaml` 以 `pg_isready -h 127.0.0.1` 消除 Postgres initdb Unix socket 競態，實戰期同步修復並推送跨倉缺陷 `../mega2` (`1de1120`、`80d534d`、`101623b`、`da9de36`) 與 `../megaui` (`16d4a60`)（全數經獨立測試與 Codex `PASS`）；無新建證據目錄 |
+| 2026-11-25 09:50:15 UTC | `CLB-37` | `orion2`: `cargo fmt/clippy/test/build`、`run-integration.sh`（`clb37-ci-085317`, `isolation-test passed`, `libra_to_buck2` 1/1, `staging_worker` 8/8, `restore-db-lifecycle`, `restore-rto-smoke`）、遠端 `orion2 CI` run `45582445013`（`7d8a0fc`）`success`、`check-worker-deploy.sh --check-docs`（4 files OK）；`../mega2`: `cargo +nightly fmt --all --check`＋8 個獨立過濾器全綠（`config::` 274/274、`migration::` 68/68、`cl_ci_check` 5/5、`cl_ci_authz` 1/1、`code_edit::` 14/14、`change_list` 5/5、`ci_merge_gate` 6/6、`webhook_service::` 25/25，合計 398/398）；`../megaui`: `turbo run typecheck`（12/12）、`lint:deps`（1081 模組零違規）、Vitest（318 檔 / 3075 passed）、`turbo run build`（12/12）、遠端 `ci` run `45542202709`（`063a564`）`success`；忽略檔對帳（`orion2`/`mega2` 零差異、`megaui` `libra diff --old 16ac5e7 --new HEAD -- .gitignore .libraignore` 兩檔同改 `logs->/logs` 零新增差異）；Codex Review R2 `PASS` | `complete` | 新增運維指南 `docs/operations/cl-pipeline.md`（同步收口 R2 P2 明確說明 `environment_id` 於 `/tasks` 拒絕、於 `/workers/status` 忽略），同步 `docs/plan/plan-long.md`（誠實標註 `PT-09`/`PT-10` 已交付子集並保留未交付項為獨立 `候選`）與 `docs/plan/plan-status.md`（全 37 卡 `done / complete`，本計劃關閉）；零生產檔改動；`docs/plan/evidence/` 無新建目錄（僅維持既有 `pt01`/`pt02`/`pt03`）、測試容器／卷與暫存檔零殘留；`CLB-01`～`CLB-36` 已簽名提交並推送至三倉 `main`，`CLB-37` 經 Codex Review R2 `PASS` 後以收口提交簽名落地並推送 `orion2` `main`（依終止鏈末端 `no-release` 協議） |
 
 ## 完成判據
 
-- [ ] 所有任務卡（`CLB-01`～`CLB-37`）滿足 `G-*`，粒度審計表已核對。
-- [ ] 全部 37 張非 `DEFER-*` 任務卡為 `Lifecycle=done` 且 `Acceptance=complete`。
-- [ ] 每張卡的 `Verification` 均已實際執行，結果記錄於「實施證據匯總」。
-- [ ] `orion2` 收口全量已跑：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`、`scripts/ci/run-integration.sh`（`passed >= 1`、`failed = 0`、`evidence ok`）。
-- [ ] `../mega2` 與 `../megaui` 收口全量門已跑並全綠（每個過濾器獨立非零通過數守衛）。
-- [ ] 實戰 15 容器全鏈路 E2E（`scripts/deploy/cl-e2e-smoke.sh`）與既有 trunk 煙霧（`scripts/deploy/fullstack-debug.sh smoke`）均通過且零殘留。
-- [ ] 必要 API、運維文檔、OpenAPI snapshot 與 `check-worker-deploy.sh --check-docs` 全綠。
-- [ ] 每張卡的 `Rollback mode` 已驗證或於證據寫明範圍；前向遷移均針對對應獨立 DB namespace 驗證升級。
-- [ ] 計劃與各卡 Codex review 達成明確 `PASS`，P0/P1 全數關閉。
-- [ ] 本計劃未新建任何證據目錄或證據檔案。
-- [ ] `plan-long.md` 與 `plan-status.md` 已同步，全部修改倉庫均已簽名提交並推送至 `main`。
+- [x] 所有任務卡（`CLB-01`～`CLB-37`）滿足 `G-*`，粒度審計表已核對。
+- [x] 全部 37 張非 `DEFER-*` 任務卡為 `Lifecycle=done` 且 `Acceptance=complete`（`CLB-37` 依終止鏈末端 `no-release` 收口協議於本收口提交完成登記）。
+- [x] 每張卡的 `Verification` 均已實際執行，結果記錄於「實施證據匯總」。
+- [x] `orion2` 收口全量已跑：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`、`scripts/ci/run-integration.sh`（`passed >= 1`、`failed = 0`、`evidence ok`）。
+- [x] `../mega2` 與 `../megaui` 收口全量門已跑並全綠（每個過濾器獨立非零通過數守衛）。
+- [x] 實戰 15 容器全鏈路 E2E（`scripts/deploy/cl-e2e-smoke.sh`）與既有 trunk 煙霧（`scripts/deploy/fullstack-debug.sh smoke`）均通過且零殘留。
+- [x] 必要 API、運維文檔、OpenAPI snapshot 與 `check-worker-deploy.sh --check-docs` 全綠。
+- [x] 每張卡的 `Rollback mode` 已驗證或於證據寫明範圍；前向遷移均針對對應獨立 DB namespace 驗證升級。
+- [x] 計劃（R7）與 `CLB-01`～`CLB-36` 各卡 Codex review 均達明確 `PASS`，P0/P1 全數關閉（`CLB-37` 經本輪收口 review `PASS` 後即時提交）。
+- [x] 本計劃未新建任何證據目錄或證據檔案。
+- [x] `plan-long.md` 與 `plan-status.md` 已同步，`CLB-01`～`CLB-36` 修改倉庫均已簽名提交並推送至 `main`（`CLB-37` 隨本收口提交簽名推送 `orion2` `main`）。
