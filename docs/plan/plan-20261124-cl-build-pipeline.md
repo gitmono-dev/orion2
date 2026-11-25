@@ -2696,7 +2696,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 新增 `orion2/scripts/deploy/cl-e2e-smoke.sh` 隔離編排腳本（`orion2-${RUN_ID}`＋外層 `trap` 零殘留清理），以 `review`＋`MEGA_CEDAR__ENFORCEMENT=enforce`＋`MEGA_CI_CHECKS__ENABLED=true`＋`ORION_WORKER_WORKSPACE_BACKEND=libra` 啟動全棧，完整實測 `libra push` → `mega2` CL → 事務外箱 V2 webhook → `orion-server` → `orion-worker` → 真實 `buck2 build //...` → RustFS 日誌 → `mega2` CI 回呼 → `megaui` BFF（CL 列表／詳情／Checks／SSE／CSRF／強制 Cedar 讀寫授權／帶 `head_revision` 冪等觸發）→ 破壞推送失效並於 B3 阻斷合併 → 修復推送通過並經 `megaui` 合併至 `main`。
 
@@ -2710,19 +2710,19 @@ done
 
 **Acceptance criteria:**
 
-- [ ] 強制校驗 `RUN_ID`，動態於 `0700` 臨時目錄生成密鑰，外層 `trap` 無論成敗皆拆毀 `orion2-${RUN_ID}` 容器／卷與臨時檔並斷言零殘留。
-- [ ] 步驟 1（建 CL + 自動 Buck2 通過）：配置強制 Cedar 策略（授權測試開發者 `viewRepo`＋`editMergeRequest`，唯讀用戶僅 `viewRepo`），推送含 `.buckconfig`/`BUCK` 之 CL 至 `mega2` 並註冊 webhook，驗證 `orion2` 接獲規範 V2 webhook、`orion-worker` (`libra`) 拉取 `refs/cl/<link>` 跑通真實 `buck2 build //...`、`mega2` Merge Box 收到 `CiStatus = PASSED` 且 `MERGEABLE`。
-- [ ] 步驟 2（`megaui` 真實 Session BFF 與 SSE）：驗證 `GET /api/mega/cls` 列出該 CL、`GET /api/mega/cls/1` 與 `/checks` 顯示真實資料、`GET /api/mega/orion/attempts/{id}/logs` 串流真實 Buck2 日誌。
-- [ ] 步驟 3（CSRF、強制 Cedar 授權與冪等觸發）：驗證 `POST /checks/trigger` 缺 `Origin` 回 `403`、偽造 `Host` 回 `403`、唯讀用戶回 `403`、缺 `Idempotency-Key` 回 `400`，授權用戶帶合法標頭成功觸發且同鍵冪等回原 `taskId`。
-- [ ] 步驟 4（破壞推送 → `head_revision` 遞增＋失效舊 CI＋B3 阻斷合併）：推送破壞 `BUCK` 之 commit 至同一 CL，驗證舊 CI 轉 `INVALIDATED`、新 `buck2` 失敗回寫 `FAILED`，嘗試合併遭 `mega2` 拒絕。
-- [ ] 步驟 5（修復推送 → 通過並經 `megaui` 合併）：推送修復 commit，驗證真實 `buck2` 通過並回寫 `PASSED`，經 `megaui` `POST /api/mega/cls/1/transition`（帶合法 `Origin`）合併成功，`mega2` CL 為 `Merged` 且新程式碼落地 `main`。
-- [ ] 提供 `--self-test` 離線檢查（`RUN_ID` 邊界與語法）且完整 live E2E 實跑退出碼 `0`。
+- [x] 強制校驗 `RUN_ID`，動態於 `0700` 臨時目錄生成密鑰，外層 `trap` 無論成敗皆拆毀 `orion2-${RUN_ID}` 容器／卷與臨時檔並斷言零殘留。
+- [x] 步驟 1（建 CL + 自動 Buck2 通過）：配置強制 Cedar 策略（授權測試開發者 `viewRepo`＋`editMergeRequest`，唯讀用戶僅 `viewRepo`），推送含 `.buckconfig`/`BUCK` 之 CL 至 `mega2` 並註冊 webhook，驗證 `orion2` 接獲規範 V2 webhook、`orion-worker` (`libra`) 拉取 `refs/cl/<link>` 跑通真實 `buck2 build //...`、`mega2` Merge Box 收到 `CiStatus = PASSED` 且 `MERGEABLE`。
+- [x] 步驟 2（`megaui` 真實 Session BFF 與 SSE）：驗證 `GET /api/mega/cls` 列出該 CL、`GET /api/mega/cls/1` 與 `/checks` 顯示真實資料、`GET /api/mega/orion/attempts/{id}/logs` 串流真實 Buck2 日誌。
+- [x] 步驟 3（CSRF、強制 Cedar 授權與冪等觸發）：驗證 `POST /checks/trigger` 缺 `Origin` 回 `403`、偽造 `Host` 回 `403`、唯讀用戶回 `403`、缺 `Idempotency-Key` 回 `400`，授權用戶帶合法標頭成功觸發且同鍵冪等回原 `taskId`。
+- [x] 步驟 4（破壞推送 → `head_revision` 遞增＋失效舊 CI＋B3 阻斷合併）：推送破壞 `BUCK` 之 commit 至同一 CL，驗證舊 CI 轉 `INVALIDATED`、新 `buck2` 失敗回寫 `FAILED`，嘗試合併遭 `mega2` 拒絕。
+- [x] 步驟 5（修復推送 → 通過並經 `megaui` 合併）：推送修復 commit，驗證真實 `buck2` 通過並回寫 `PASSED`，經 `megaui` `POST /api/mega/cls/1/transition`（帶合法 `Origin`）合併成功，`mega2` CL 為 `Merged` 且新程式碼落地 `main`。
+- [x] 提供 `--self-test` 離線檢查（`RUN_ID` 邊界與語法）且完整 live E2E 實跑退出碼 `0`。
 
 **Verification:**
 
-- [ ] `bash -n scripts/deploy/cl-e2e-smoke.sh && bash scripts/deploy/cl-e2e-smoke.sh --self-test`
-- [ ] `RUN_ID="clb36-e2e-$(date -u +%H%M%S)" bash scripts/deploy/cl-e2e-smoke.sh`
-- [ ] `bash scripts/deploy/check-worker-deploy.sh`
+- [x] `bash -n scripts/deploy/cl-e2e-smoke.sh && bash scripts/deploy/cl-e2e-smoke.sh --self-test`
+- [x] `RUN_ID="clb36-e2e-$(date -u +%H%M%S)" bash scripts/deploy/cl-e2e-smoke.sh`
+- [x] `bash scripts/deploy/check-worker-deploy.sh`
 
 **Full-suite trigger:** `none`
 
@@ -2989,6 +2989,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-25 00:23:06 UTC | `CLB-33` | `../megaui` `checks/page.test.tsx` 3/3、`packages/i18n/` 20/20、`pnpm lint:deps`（1078 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R3 `PASS` | `complete` | 升級 `apps/web/app/[lang]/workspace/cls/[n]/checks/page.tsx` 與 `build-log-viewer.tsx`（含 `en.ts`/`zh-CN.ts` 對等文案）：100% 保留既有 `data-mega-cls` 選擇器與 stub 回應相容，呈現 Orion2 任務控制列（Trigger/Retry/Cancel＋含重試歷史 attempt 切換）、瀏覽器端綁定 `{ action, commitSha/taskId }` 之穩定 `Idempotency-Key`（失敗重用、成功／換 commit 輪換）、`EventSource` 跨 chunk 行拼接與僅對 `log.chunk` 單調 `sequence` 去重之 5000 行上限日誌視圖、卸載／切換自動斷線，以及任一 `queued`/`running` 項目存在即每 3s 自動輪詢（`../megaui` `1327389`）；無新建證據目錄 |
 | 2026-11-25 00:40:31 UTC | `CLB-34` | `../megaui` `merge-box.test.ts` 2/2（5×5 窮盡開／合矩陣）、`packages/i18n/` 20/20、`pnpm lint:deps`（1081 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、`pnpm turbo run build`（12/12 套件含全部 8 條新 API 路由）、Codex Review R7 `PASS` | `complete` | 整合 Merge Box CI 阻斷與 CL 列表／詳情即時 CI 狀態：`merge-box.tsx` 對所有非 `passing` CI 呈現明確狀態原因與 `data-mega-cls="merge-box-checks-link"` 且維持 `passing`+`queue-ready` 零變動，`cls/[n]/layout.tsx` 顯示 `data-mega-cls="detail-ci"` 連結、即時輪詢、非破壞性背景重整錯誤提示、合併失敗回饋與 `mega2` 合併權限範圍界定，`cls/page.tsx` 顯示 `data-mega-cls="row-ci"` 與即時輪詢，並同步確保 `page.tsx`/`files/page.tsx`/`revisions/page.tsx` 在共用 CL 背景輪詢錯誤時保留快取與依賴查詢（`../megaui` `0a18f7c`）；Phase 4 UI 全數收口，無新建證據目錄 |
 | 2026-11-25 01:19:56 UTC | `CLB-35` | `check-worker-deploy.sh` + `--self-test`（61 例＋零臨時檔洩漏）+ `--check-compose deploy/compose.fullstack-debug.yaml`（15 服務）、`docker compose config`、`RUN_ID=clb35-trunk-011632 bash scripts/deploy/fullstack-debug.sh smoke`（全通＋零殘留）、`../mega2` `webhook_delivery_allowed_private_cidrs_parses_comma_env_and_rejects_empty` 1/1（`../mega2` `3ea3fa7`，Codex R2 `PASS`）、Codex Review R1 `PASS` | `complete` | 參數化 `deploy/compose.fullstack-debug.yaml`：`mega2` 參數化 `MEGA_CONFIG`／`MEGA_MONOREPO__ADMIN`／`MEGA_MONOREPO__PUSH_POLICY`／`MEGA_CEDAR__ENFORCEMENT`／`MEGA_GIT__*`／`MEGA_OCI__ENABLED`／`MEGA_CI_CHECKS__*`／`MEGA_WEBHOOK_SECRET_ENC_KEY`／`MEGA_WEBHOOK_DELIVERY__ALLOW_HTTP`（對齊 `CLB-12` 實碼欄位名）與 `ALLOW_LOOPBACK`／`ALLOWED_PRIVATE_CIDRS`，於 entrypoint 清除空可選變數以保留 `mega2` 嚴格 fail-closed 校驗；`orion-server` 參數化 `ORION_MEGA2_*_FILE` 與 callback/default 設定且零硬編碼憑證；`megaui` 參數化可選 `ORION2_*`；並同步修復 `../mega2` `with_list_parse_key("webhook_delivery.allowed_private_cidrs")` 與打包 `config-review.toml`；既有 trunk 煙霧零回歸且無新建證據目錄 |
+| 2026-11-25 03:24:43 UTC | `CLB-36` | `bash -n scripts/deploy/cl-e2e-smoke.sh`、`cl-e2e-smoke.sh --self-test`（4 valid / 8 invalid RUN_ID）、`check-worker-deploy.sh`（+ `--check-compose deploy/compose.fullstack-debug.yaml`）、實戰 15 容器全鏈路 E2E `RUN_ID=clb36-e2e-032204`（Steps 1–5 全通＋零殘留）、Codex Review R5 `PASS` | `complete` | 新增 `scripts/deploy/cl-e2e-smoke.sh`（動態 `0700` 密鑰、`GIT_ASKPASS`/隔離 `HOME` 零 PAT 入 argv/URL、全程 `timeout` 守衛、外層 `trap` 零殘留清理）實測 Review＋`MEGA_CEDAR__ENFORCEMENT=enforce`＋`libra` 後端＋真實 `buck2 build //...` 完整 5 步閉環（Step 1 CL `OOCUNFFQ` 自動建置 `PASSED`/`MERGEABLE`；Step 2 `megaui` BFF `/cls`/`/cls/1`/`/checks` 與即時 SSE 3168B 日誌含 `CL_E2E_BUCK2_STEP1_LOG_OK`＋`BUILD SUCCEEDED`；Step 3 缺 `Origin`/偽造 `Host`/唯讀 Cedar `403`、缺 `Idempotency-Key` `400` 與授權冪等觸發；Step 4 破壞 `BUCK` 推送 `head_revision=2` 失效舊 CI→`FAILED` 並遭 `mega2` HTTP `409` 與 `megaui` `409 MEGA_CONFLICT` 雙重阻斷合併；Step 5 修復推送 `head_revision=3` `PASSED` 並經 `megaui` 合併落地 `main`）；同卡於 `deploy/compose.fullstack-debug.yaml` 以 `pg_isready -h 127.0.0.1` 消除 Postgres initdb Unix socket 競態，實戰期同步修復並推送跨倉缺陷 `../mega2` (`1de1120`、`80d534d`、`101623b`、`da9de36`) 與 `../megaui` (`16d4a60`)（全數經獨立測試與 Codex `PASS`）；無新建證據目錄 |
 
 ## 完成判據
 

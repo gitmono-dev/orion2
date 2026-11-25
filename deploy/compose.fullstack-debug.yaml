@@ -30,7 +30,7 @@ services:
     volumes:
       - mega2-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${MEGA2_PG_USER:-mega2} -d ${MEGA2_PG_DB:-mega2}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${MEGA2_PG_USER:-mega2} -d ${MEGA2_PG_DB:-mega2}"]
       interval: 3s
       timeout: 5s
       retries: 20
@@ -278,7 +278,7 @@ services:
     volumes:
       - orion-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${ORION_PG_USER:-orion2} -d ${ORION_PG_DB:-orion2}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${ORION_PG_USER:-orion2} -d ${ORION_PG_DB:-orion2}"]
       interval: 3s
       timeout: 5s
       retries: 20
