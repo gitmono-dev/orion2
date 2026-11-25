@@ -2568,7 +2568,7 @@ done
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 更新 `../megaui/apps/web/app/[lang]/workspace/cls/components/merge-box.tsx`、`cls/[n]/layout.tsx` 與 `cls/page.tsx`：於 CL 列表與詳情頂部呈現即時 CI 狀態徽章（連往 Checks），於 Merge Box 呈現 CI 阻斷原因（CI 未通過時禁止合併按鈕；CI 通過且 `mega2` 回 `MERGEABLE` 時啟用合併），維持既有 E2E 選擇器 100% 相容。
 
@@ -2582,17 +2582,17 @@ done
 
 **Acceptance criteria:**
 
-- [ ] `cls/page.tsx` 每筆 CL 列顯示具 `data-mega-cls="row-ci"` 標記之即時 CI 狀態徽章。
-- [ ] `cls/[n]/layout.tsx` 詳情頂部呈現 CI 狀態並連往 `checks` 頁籤；當 `cl.merge === "queue-ready"` 且 `cl.ci === "passing"` 時允許授權使用者觸發合併，當 `cl.ci` 為 `failing`/`running`/`queued` 時禁止合併。
-- [ ] `merge-box.tsx` 於 CI 未通過時呈現明確阻斷說明與 Checks 連結，對既有 `passing`＋`queue-ready` 維持完全相同渲染與選擇器。
-- [ ] 單元測試覆蓋 `mergeVisual` 全部 CI 與合併狀態組合並通過獨立非零守衛。
-- [ ] `pnpm --dir ../megaui turbo run typecheck`、`lint:deps` 與 `turbo run build` 全綠。
+- [x] `cls/page.tsx` 每筆 CL 列顯示具 `data-mega-cls="row-ci"` 標記之即時 CI 狀態徽章。
+- [x] `cls/[n]/layout.tsx` 詳情頂部呈現 CI 狀態並連往 `checks` 頁籤；當 `cl.merge === "queue-ready"` 且 `cl.ci === "passing"` 時允許授權使用者觸發合併，當 `cl.ci` 為 `failing`/`running`/`queued` 時禁止合併。
+- [x] `merge-box.tsx` 於 CI 未通過時呈現明確阻斷說明與 Checks 連結，對既有 `passing`＋`queue-ready` 維持完全相同渲染與選擇器。
+- [x] 單元測試覆蓋 `mergeVisual` 全部 CI 與合併狀態組合並通過獨立非零守衛。
+- [x] `pnpm --dir ../megaui turbo run typecheck`、`lint:deps` 與 `turbo run build` 全綠。
 
 **Verification:**
 
-- [ ] `out="$(pnpm --dir ../megaui test apps/web/app/\[lang\]/workspace/cls/components/merge-box.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
-- [ ] `pnpm --dir ../megaui turbo run typecheck && pnpm --dir ../megaui lint:deps`
-- [ ] `pnpm --dir ../megaui turbo run build`
+- [x] `out="$(pnpm --dir ../megaui test apps/web/app/\[lang\]/workspace/cls/components/merge-box.test.ts 2>&1)" && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed'`
+- [x] `pnpm --dir ../megaui turbo run typecheck && pnpm --dir ../megaui lint:deps`
+- [x] `pnpm --dir ../megaui turbo run build`
 
 **Full-suite trigger:** `none`
 
@@ -2987,6 +2987,7 @@ Result 只允許 `PASS` 或 `FAIL`。
 | 2026-11-25 00:06:05 UTC | `CLB-31` | `../megaui` `attempts/[attemptId]/logs/sse-proxy.test.ts` 5/5、`pnpm lint:deps`（1074 模組零違規）、`pnpm turbo run typecheck`（12/12 套件，cache miss 實測）、Codex Review R2 `PASS` | `complete` | 背壓解耦 SSE 代理引擎 `sse-proxy.ts`：`parseSseProxyConfig` 與 `validateSseProxyConfig` 強制上下界（`interval ∈ [1000,15000]`、`timeout ∈ [200,2000]`、`teardown ∈ [100,1000]`、`maxDuration ∈ [10000,600000]`）、pull-driven `highWaterMark: 1` 逐 chunk 串流零整檔快取、獨立計時器於 stalled client／掛起／拋錯下有界中止上下游、`maxDurationMs` 追蹤末位元組對未換行 chunk 補前導 `\n` 後送 `retry: 1000\n\n`、有界 `cancel()` 與零殘留計時器，並同步將 `.gitignore`/`.libraignore` 之 `logs` 收窄為 `/logs` 避免路由目錄被忽略（`../megaui` `db62501`）；無新建證據目錄 |
 | 2026-11-25 00:11:24 UTC | `CLB-32` | `../megaui` `attempts/[attemptId]/logs/route.test.ts` 4/4、`pnpm lint:deps`（1076 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R2 `PASS` | `complete` | `GET /api/mega/orion/attempts/[attemptId]/logs` SSE 路由接線：依序校驗配置與 SSE 邊界 (`503`)、拒 `Sec-Fetch-Site: cross-site` (`403`)、登入 (`401`)、原始未修剪 `after`/`Last-Event-ID` 與 `attemptId` (`400`)，建連前經 `authorizeTaskAccess({ attemptId }, "read")` 跨歷史 attempt 反查與強制 Cedar `viewRepo` 驗權，建連期間即時轉發客戶端 `AbortSignal`，以 60s `log.read` JWT 連線 Orion2 並設定 `text/event-stream` / `no-cache, no-transform` / `X-Accel-Buffering: no`，串流中注入 `CLB-31` `recheckAuth` 雙重驗證 `resolveWebActor`（含 `sessionId`/`kind` 綁定）與 `authorizeClRead`，任一登出或撤權即時中止上下游（`../megaui` `426ea10`）；Phase 3 BFF 與 SSE 全數收口，無新建證據目錄 |
 | 2026-11-25 00:23:06 UTC | `CLB-33` | `../megaui` `checks/page.test.tsx` 3/3、`packages/i18n/` 20/20、`pnpm lint:deps`（1078 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、Codex Review R3 `PASS` | `complete` | 升級 `apps/web/app/[lang]/workspace/cls/[n]/checks/page.tsx` 與 `build-log-viewer.tsx`（含 `en.ts`/`zh-CN.ts` 對等文案）：100% 保留既有 `data-mega-cls` 選擇器與 stub 回應相容，呈現 Orion2 任務控制列（Trigger/Retry/Cancel＋含重試歷史 attempt 切換）、瀏覽器端綁定 `{ action, commitSha/taskId }` 之穩定 `Idempotency-Key`（失敗重用、成功／換 commit 輪換）、`EventSource` 跨 chunk 行拼接與僅對 `log.chunk` 單調 `sequence` 去重之 5000 行上限日誌視圖、卸載／切換自動斷線，以及任一 `queued`/`running` 項目存在即每 3s 自動輪詢（`../megaui` `1327389`）；無新建證據目錄 |
+| 2026-11-25 00:40:31 UTC | `CLB-34` | `../megaui` `merge-box.test.ts` 2/2（5×5 窮盡開／合矩陣）、`packages/i18n/` 20/20、`pnpm lint:deps`（1081 模組零違規）、`pnpm turbo run typecheck`（12/12 套件）、`pnpm turbo run build`（12/12 套件含全部 8 條新 API 路由）、Codex Review R7 `PASS` | `complete` | 整合 Merge Box CI 阻斷與 CL 列表／詳情即時 CI 狀態：`merge-box.tsx` 對所有非 `passing` CI 呈現明確狀態原因與 `data-mega-cls="merge-box-checks-link"` 且維持 `passing`+`queue-ready` 零變動，`cls/[n]/layout.tsx` 顯示 `data-mega-cls="detail-ci"` 連結、即時輪詢、非破壞性背景重整錯誤提示、合併失敗回饋與 `mega2` 合併權限範圍界定，`cls/page.tsx` 顯示 `data-mega-cls="row-ci"` 與即時輪詢，並同步確保 `page.tsx`/`files/page.tsx`/`revisions/page.tsx` 在共用 CL 背景輪詢錯誤時保留快取與依賴查詢（`../megaui` `0a18f7c`）；Phase 4 UI 全數收口，無新建證據目錄 |
 
 ## 完成判據
 
