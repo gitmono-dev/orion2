@@ -2439,6 +2439,7 @@ async fn clear_degraded_and_clear_dirty_require_clean_verification() {
         fs::create_dir_all(cwd.join("buck-out/iso-spawn-4f")).expect("mkdir buck-out");
         fs::create_dir_all(state_root.join("iso-spawn-4f")).expect("mkdir state iso");
 
+        let now_utc = chrono::Utc::now().to_rfc3339();
         let spawning = InflightExecRecord {
             schema_version: 1,
             exec_id: "exec-spawn-4f".to_owned(),
@@ -2447,7 +2448,7 @@ async fn clear_degraded_and_clear_dirty_require_clean_verification() {
             state: "spawning".to_owned(),
             pgid: None,
             leader_start_ticks: None,
-            recorded_at_utc: "2026-11-23T00:00:00Z".to_owned(),
+            recorded_at_utc: now_utc.clone(),
         };
         let inflight_file = inflight_dir.join("exec-spawn-4f.json");
         fs::write(
@@ -2476,7 +2477,7 @@ async fn clear_degraded_and_clear_dirty_require_clean_verification() {
             schema_version: 1,
             reason: "spawning crash".to_owned(),
             preserved_paths: vec![state_root.to_string_lossy().into_owned()],
-            recorded_at_utc: "2026-11-23T00:00:00Z".to_owned(),
+            recorded_at_utc: now_utc,
         };
         fs::write(
             &deg_file,

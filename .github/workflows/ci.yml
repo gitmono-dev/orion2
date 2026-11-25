@@ -29,14 +29,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          install_dir="${RUNNER_TEMP}/libra-0.30.108/bin"
+          install_dir="${RUNNER_TEMP}/libra-0.30.329/bin"
           mkdir -p "${install_dir}"
           curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused \
             --fail --location --silent --show-error \
-            https://download.libra.tools/libra/releases/v0.30.108/libra-linux-amd64 \
+            https://download.libra.tools/libra/releases/v0.30.329/libra-linux-amd64 \
             --output "${install_dir}/libra"
           printf '%s  %s\n' \
-            '0fe136a733b7a5f8b16e5044a8013c2d580fcea73d52570b4df74d26b43bcfb4' \
+            '2f0bfbcb698b0e46ae794afa7012f91ab24f215d4a6102c7339b113a5a0bfc82' \
             "${install_dir}/libra" | sha256sum --check --strict
           chmod 0755 "${install_dir}/libra"
           printf '%s\n' "${install_dir}" >> "${GITHUB_PATH}"
