@@ -416,7 +416,7 @@ async fn worker_instance_lock_prevents_concurrent_worker_and_is_cloexec() {
     // (proven by receiving "READY\n" from `/bin/sh` stdout), then drop parent lock and verify the
     // lock is IMMEDIATELY re-acquirable while the child is still alive (proves O_CLOEXEC!).
     let mut child = Command::new("/bin/sh")
-        .args(["-c", "echo READY; sleep 2"])
+        .args(["-c", "echo READY; exec sleep 2"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -2503,7 +2503,7 @@ async fn clear_degraded_and_clear_dirty_require_clean_verification() {
         fs::remove_dir_all(state_root.join("iso-spawn-4f")).expect("rm state iso");
 
         let mut matching_proc = Command::new("/bin/sh")
-            .args(["-c", "echo READY; sleep 30"])
+            .args(["-c", "echo READY; exec sleep 30"])
             .env("ORION_EXEC_ID", "exec-spawn-4f")
             .env("HOME", state_root.join("iso-spawn-4f"))
             .stdout(Stdio::piped())

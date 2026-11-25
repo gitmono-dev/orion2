@@ -7205,13 +7205,16 @@ exit 0
         // (iii) Live same-UID process carrying `ORION_EXEC_ID=spawn-crash-01` -> MUST refuse!
         let mut live_proc = std::process::Command::new("/bin/sh")
             .arg("-c")
-            .arg("sleep 30")
+            .arg("exec sleep 30")
             .env("ORION_EXEC_ID", "spawn-crash-01")
             .spawn()
             .expect("spawn matching proc");
         let proc_err = verify_clean_and_clear_degraded(&state_root)
             .expect_err("must refuse when live same-UID /proc carries ORION_EXEC_ID");
-        assert!(proc_err.to_string().contains("ORION_EXEC_ID"));
+        assert!(
+            proc_err.to_string().contains("ORION_EXEC_ID"),
+            "proc_err={proc_err}"
+        );
         let _ = live_proc.kill();
         let _ = live_proc.wait();
 
@@ -7227,7 +7230,7 @@ exit 0
             Some(&work_dir.join("buck-out")),
         )
         .expect_err("EIO probing buck-out must fail closed");
-        assert!(eio_err.to_string().contains("EIO"));
+        assert!(eio_err.to_string().contains("EIO"), "eio_err={eio_err}");
 
         // All 4 factors satisfied -> offline `verify_clean_and_clear_degraded` SUCCEEDS and
         // removes both `.inflight_execs/spawn-crash-01.json` and `.agent_degraded.json`!
