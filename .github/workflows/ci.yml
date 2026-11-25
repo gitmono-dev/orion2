@@ -50,6 +50,12 @@ jobs:
           chmod 0755 "${install_dir}/libra"
           printf '%s\n' "${install_dir}" >> "${GITHUB_PATH}"
           "${install_dir}/libra" --version
+          if [[ ! -d .libra ]]; then
+            if ! git symbolic-ref -q HEAD >/dev/null 2>&1; then
+              git checkout -q -B ci-head
+            fi
+            "${install_dir}/libra" init --from-git-repository .
+          fi
 
       - name: Ignore sync
         run: python3 scripts/check-ignore-sync.py

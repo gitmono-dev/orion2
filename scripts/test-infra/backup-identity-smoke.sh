@@ -256,7 +256,7 @@ PY
 OBJECT="${ORION_TEST_S3_BUCKET}/${ORION_TEST_S3_PREFIX}/backup-source.txt"
 docker exec "${STORAGE_CONTAINER}" /usr/bin/rc ls "backup-reader/${ORION_TEST_S3_BUCKET}/${ORION_TEST_S3_PREFIX}/" \
   >"${WORK}/object-list.txt"
-if ! rg -q 'backup-source\.txt' "${WORK}/object-list.txt"; then
+if ! grep -Eq 'backup-source\.txt' "${WORK}/object-list.txt"; then
   echo "RustFS backup identity could not list its RUN_ID prefix" >&2
   exit 1
 fi
