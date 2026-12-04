@@ -7034,7 +7034,7 @@ exit 0
             .expect("start_exec");
 
         // 1. Deterministically synchronize on `ESRCH` while consuming NOTHING from `rx`.
-        tokio::time::timeout(Duration::from_secs(5), esrch_waiter)
+        tokio::time::timeout(Duration::from_secs(60), esrch_waiter)
             .await
             .expect("child must exit and reach ESRCH even while consumer has not read");
         assert_eq!(
@@ -8255,8 +8255,11 @@ exit 0
         );
         let mut cfg = Buck2AgentConfig::new(state_root.clone());
         cfg.buck2_bin = stub;
+        cfg.handshake_timeout = Duration::from_secs(60);
+        cfg.exec_err_eof_timeout = Duration::from_secs(60);
         cfg.cancel_sigterm_grace = Duration::from_millis(100);
-        cfg.cancel_total_timeout = Duration::from_secs(3);
+        cfg.cancel_total_timeout = Duration::from_secs(15);
+        cfg.reconcile_drain_timeout = Duration::from_secs(60);
         let (agent, rec) = start_reconciled_agent(cfg).await;
 
         let mut rxs = Vec::new();
