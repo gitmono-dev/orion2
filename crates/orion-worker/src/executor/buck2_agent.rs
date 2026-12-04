@@ -8451,10 +8451,10 @@ exit 0
         let stub = write_executable_script(tmp.path(), "stub_cancel_to.sh", "#!/bin/sh\nsleep 5\n");
 
         let hooks = Arc::new(Buck2AgentTestHooks {
-            pre_settle_delay: StdMutex::new(Some(Duration::from_millis(350))),
+            pre_settle_delay: StdMutex::new(Some(Duration::from_millis(1500))),
             cancel_wait_timeout_overrides: StdMutex::new(VecDeque::from([
-                Duration::from_millis(70),
-                Duration::from_secs(2),
+                Duration::from_secs(1),
+                Duration::from_secs(3),
             ])),
             ..Default::default()
         });
@@ -8487,7 +8487,7 @@ exit 0
             sleep(Duration::from_millis(10)).await;
         }
 
-        // Launch Request 1 (FIFO 70ms timeout) AND overlapping Request 2 (FIFO 2s timeout,
+        // Launch Request 1 (FIFO 1s timeout) AND overlapping Request 2 (FIFO 3s timeout,
         // subscribed while `exec-cancel-to` is STILL active so it waits across settlement!).
         let url = format!("{}/v1/exec/exec-cancel-to/cancel", srv.base_url);
         let c1 = client.clone();
@@ -8498,9 +8498,25 @@ exit 0
             let body = resp.text().await.expect("body");
             (s, body)
         });
-        // Wait briefly so Request 1 enters `cancel_exec` first and takes the 70ms override,
-        // while still well before the 70ms timeout so Request 2 subscribes while exec is active.
-        sleep(Duration::from_millis(15)).await;
+        // Wait until Request 1 is inside `cancel_exec` and has taken the first timeout override.
+        let req1_waiting = Instant::now() + Duration::from_millis(400);
+        loop {
+            let subscribed = agent
+                .admission
+                .lock()
+                .await
+                .active_execs
+                .get("exec-cancel-to")
+                .is_some_and(|entry| entry.done_tx.receiver_count() >= 1);
+            if subscribed {
+                break;
+            }
+            assert!(
+                Instant::now() < req1_waiting,
+                "request 1 did not subscribe before its timeout"
+            );
+            sleep(Duration::from_millis(5)).await;
+        }
         let c2 = client.clone();
         let u2 = url.clone();
         let req2 = tokio::spawn(async move {
@@ -8509,6 +8525,25 @@ exit 0
             let body = resp.text().await.expect("body");
             (s, body)
         });
+        // Do not let Request 1 time out until Request 2 is also waiting across settlement.
+        let req2_waiting = Instant::now() + Duration::from_millis(400);
+        loop {
+            let subscribed = agent
+                .admission
+                .lock()
+                .await
+                .active_execs
+                .get("exec-cancel-to")
+                .is_some_and(|entry| entry.done_tx.receiver_count() >= 2);
+            if subscribed {
+                break;
+            }
+            assert!(
+                Instant::now() < req2_waiting,
+                "request 2 did not subscribe before request 1 timed out"
+            );
+            sleep(Duration::from_millis(5)).await;
+        }
 
         // Request 1 times out first -> MUST persist `.agent_degraded.json` and return 500.
         let (s1, raw1) = req1.await.expect("join req1");
