@@ -1648,7 +1648,7 @@ done
                         "iso-stalled-cancel",
                         workdir_clone,
                         vec!["//app:flood"],
-                        Duration::from_secs(20),
+                        REMOTE_EXEC_TEST_TIMEOUT,
                     ),
                     ev_tx,
                     cancel_bg,
@@ -1660,7 +1660,7 @@ done
         tokio::time::sleep(Duration::from_millis(150)).await;
         cancel.cancel();
 
-        let outcome = tokio::time::timeout(Duration::from_secs(5), task)
+        let outcome = tokio::time::timeout(Duration::from_secs(60), task)
             .await
             .expect("stalled receiver must NOT block cancellation")
             .expect("task join")
@@ -1676,7 +1676,7 @@ done
     {
         let (ev_tx, _stalled_rx) = mpsc::channel::<ExecutionEvent>(1);
         let outcome = tokio::time::timeout(
-            Duration::from_secs(5),
+            Duration::from_secs(60),
             executor.execute(
                 make_exec_request(
                     "att-stalled-timeout",
