@@ -23,7 +23,7 @@ jobs:
     steps:
       - name: Free disk space
         run: |
-          df -h /
+          df -h "$GITHUB_WORKSPACE"
 
       - name: Runner preflight
         run: |
