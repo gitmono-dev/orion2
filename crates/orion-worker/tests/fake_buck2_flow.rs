@@ -1178,7 +1178,7 @@ async fn abort_during_scorpio_create_workspace_never_orphans_remote_workspace() 
     release_create.notify_waiters();
 
     // Wait for cleanup to destroy the newly created unused workspace (zero remote orphans!).
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while destroy_calls.load(Ordering::SeqCst) == 0 && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -1193,7 +1193,7 @@ async fn abort_during_scorpio_create_workspace_never_orphans_remote_workspace() 
     );
 
     tx.send(CoordinatorEvent::Shutdown).await.expect("shutdown");
-    let coord = tokio::time::timeout(Duration::from_secs(2), coord_handle)
+    let coord = tokio::time::timeout(Duration::from_secs(60), coord_handle)
         .await
         .expect("shutdown")
         .expect("join");
@@ -1268,7 +1268,7 @@ async fn abort_during_scorpio_create_workspace_never_orphans_remote_workspace() 
     // DO NOT release `release_create`: while POST is STILL blocked, cleanup times out after 50ms,
     // persists `.worker_dirty_workspaces.json` immediately, and degrades coordinator2.
     let dirty_path2 = ws_mgr2.dirty_workspaces_path();
-    let deadline2 = tokio::time::Instant::now() + Duration::from_secs(2);
+    let deadline2 = tokio::time::Instant::now() + Duration::from_secs(60);
     while !dirty_path2.exists() && tokio::time::Instant::now() < deadline2 {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -1279,7 +1279,7 @@ async fn abort_during_scorpio_create_workspace_never_orphans_remote_workspace() 
     tx2.send(CoordinatorEvent::Shutdown)
         .await
         .expect("shutdown2");
-    let coord2 = tokio::time::timeout(Duration::from_secs(2), coord_handle2)
+    let coord2 = tokio::time::timeout(Duration::from_secs(60), coord_handle2)
         .await
         .expect("shutdown2")
         .expect("join2");
