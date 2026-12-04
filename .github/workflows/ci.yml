@@ -11,7 +11,10 @@ permissions:
 
 jobs:
   pt01:
-    runs-on: ubuntu-latest
+    # Requires a self-hosted runner with Docker Engine, Rust, Python 3 and network access
+    # to GitHub, crates.io and download.libra.tools. Keep the runner Linux/amd64 because
+    # the integration targets run Linux containers.
+    runs-on: [self-hosted, linux, amd64]
     timeout-minutes: 75
     env:
       CARGO_TERM_COLOR: never
@@ -22,6 +25,14 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/powershell /usr/local/share/boost
           df -h /
+
+      - name: Runner preflight
+        run: |
+          set -euo pipefail
+          command -v cargo rustc docker curl sha256sum python3
+          docker info >/dev/null
+          docker compose version
+          python3 -c 'import sys; assert sys.version_info >= (3, 9)'
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
