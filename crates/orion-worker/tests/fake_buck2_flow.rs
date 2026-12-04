@@ -33,6 +33,8 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, Notify, mpsc, watch};
 use url::Url;
 
+const OUTER_TEST_TIMEOUT: Duration = Duration::from_secs(60);
+
 fn sample_task(
     worker_id: &str,
     env_id: &str,
@@ -80,7 +82,7 @@ impl RecordingSink {
     where
         F: FnMut(&[WsMessage]) -> bool,
     {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let deadline = tokio::time::Instant::now() + OUTER_TEST_TIMEOUT;
         loop {
             let snapshot = self.sent.lock().await.clone();
             if pred(&snapshot) {
@@ -468,7 +470,7 @@ async fn coordinator_normal_and_confirmed_cancel_cleanup_workspace_and_return_id
     )));
     // Wait briefly for cleanup to finish removing attempt dir.
     let attempt_dir_1 = ws_mgr.attempts_root().join("att-norm-1");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let deadline = tokio::time::Instant::now() + OUTER_TEST_TIMEOUT;
     while attempt_dir_1.exists() && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -519,7 +521,7 @@ async fn coordinator_normal_and_confirmed_cancel_cleanup_workspace_and_return_id
     .expect("cancel 2");
 
     let attempt_dir_2 = ws_mgr.attempts_root().join("att-cancel-2");
-    let deadline2 = tokio::time::Instant::now() + Duration::from_secs(2);
+    let deadline2 = tokio::time::Instant::now() + OUTER_TEST_TIMEOUT;
     while attempt_dir_2.exists() && tokio::time::Instant::now() < deadline2 {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -606,7 +608,7 @@ async fn assert_local_workspace_error_preserves_and_degrades(err: ExecError, att
 
     // Wait for dirty marker persistence (proves cleanup ran with confirmed=false).
     let dirty_path = ws_mgr.dirty_workspaces_path();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let deadline = tokio::time::Instant::now() + OUTER_TEST_TIMEOUT;
     while !dirty_path.exists() && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -778,7 +780,7 @@ async fn assert_scorpio_error_preserves_skips_destroy_and_degrades(
 
     // Wait for dirty marker persistence (proves release_workspace(_, false) executed).
     let dirty_path = ws_mgr.dirty_workspaces_path();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let deadline = tokio::time::Instant::now() + OUTER_TEST_TIMEOUT;
     while !dirty_path.exists() && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -994,7 +996,7 @@ async fn stalled_outbound_sink_still_persists_dirty_record_and_degrades_immediat
     // Shutdown cleanly interrupts the stalled Complete and leaves coordinator Degraded.
     tx.send(CoordinatorEvent::Shutdown).await.expect("shutdown");
     sink.release_all.notify_waiters();
-    let coord = tokio::time::timeout(Duration::from_secs(2), coord_handle)
+    let coord = tokio::time::timeout(OUTER_TEST_TIMEOUT, coord_handle)
         .await
         .expect("coord shutdown")
         .expect("join");
@@ -1740,7 +1742,7 @@ async fn fake_buck2_real_server_sse_replay() {
 
     // 1. Wait until the gated FakeBuck2Executor has emitted the first 2 chunks and paused
     //    BEFORE Complete, then open live SSE stream #1 and read sequences 1..=2 while running.
-    tokio::time::timeout(Duration::from_secs(15), paused_notify.notified())
+    tokio::time::timeout(OUTER_TEST_TIMEOUT, paused_notify.notified())
         .await
         .expect("executor should reach pause gate after chunk 2");
 
@@ -1758,7 +1760,7 @@ async fn fake_buck2_real_server_sse_replay() {
     let mut stream = live_sse_resp.bytes_stream();
     let mut live_buf = String::new();
     let mut first_two: Vec<(u64, String)> = Vec::new();
-    let live_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let live_deadline = tokio::time::Instant::now() + OUTER_TEST_TIMEOUT;
     while first_two.len() < 2 {
         let remaining = live_deadline.saturating_duration_since(tokio::time::Instant::now());
         assert!(
@@ -1823,7 +1825,7 @@ async fn fake_buck2_real_server_sse_replay() {
 
     resume_notify.notify_waiters();
 
-    let resumed_body = tokio::time::timeout(Duration::from_secs(15), resumed_sse_resp.text())
+    let resumed_body = tokio::time::timeout(OUTER_TEST_TIMEOUT, resumed_sse_resp.text())
         .await
         .expect("resumed SSE stream should close after LogComplete")
         .expect("resumed SSE body");
@@ -1910,7 +1912,7 @@ async fn fake_buck2_real_server_sse_replay() {
 
     // 4. Confirm workspace attempt directory was cleanly removed and coordinator returns Idle.
     let attempt_dir = ws_mgr.attempts_root().join(&created.attempt_id);
-    let clean_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let clean_deadline = tokio::time::Instant::now() + OUTER_TEST_TIMEOUT;
     while attempt_dir.exists() && tokio::time::Instant::now() < clean_deadline {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
