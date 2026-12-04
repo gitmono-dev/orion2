@@ -23,7 +23,6 @@ jobs:
     steps:
       - name: Free disk space
         run: |
-          sudo -n rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/powershell /usr/local/share/boost
           df -h /
 
       - name: Runner preflight
@@ -47,18 +46,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo -n apt-get update
-          sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libxkbcommon-x11-0 libbz2-1.0
           install_dir="${RUNNER_TEMP}/libra-0.30.329/bin"
           mkdir -p "${install_dir}"
-          curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused \
-            --fail --location --silent --show-error \
-            https://download.libra.tools/libra/releases/v0.30.329/libra-linux-amd64 \
-            --output "${install_dir}/libra"
-          printf '%s  %s\n' \
-            '2f0bfbcb698b0e46ae794afa7012f91ab24f215d4a6102c7339b113a5a0bfc82' \
-            "${install_dir}/libra" | sha256sum --check --strict
-          chmod 0755 "${install_dir}/libra"
+          NO_COLOR=1 LIBRA_NO_TUI=1 curl -fsSL https://download.libra.tools/install.sh | sh -s -- -v v0.30.329 -d "${install_dir}" --no-modify-path --no-alias
           printf '%s\n' "${install_dir}" >> "${GITHUB_PATH}"
           "${install_dir}/libra" --version
           if [[ ! -d .libra ]]; then
