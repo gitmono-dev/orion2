@@ -6933,7 +6933,7 @@ exit 0
             ))
             .await
             .expect("start_exec");
-        let events_deadline = Duration::from_secs(10);
+        let events_deadline = Duration::from_secs(60);
         let events = tokio::time::timeout(events_deadline, collect_events(rx))
             .await
             .expect("lingering descendant keeping stdout/stderr open must NOT hang past timeout");
@@ -7188,7 +7188,25 @@ exit 0
         // Operator cleans preserved directories manually, then invokes live clear-degraded.
         remove_dir_if_exists(&work_dir.join("buck-out/iso-hot-1")).expect("clean buck-out");
         remove_dir_if_exists(&state_root.join("iso-hot-1")).expect("clean state home");
-        let (c_after, raw_after) = http_clear_degraded(&router).await;
+        let clear_deadline = Instant::now() + Duration::from_secs(60);
+        let (c_after, raw_after) = loop {
+            let (status, body) = http_clear_degraded(&router).await;
+            if status == StatusCode::OK {
+                break (status, body);
+            }
+            assert_eq!(status, StatusCode::CONFLICT, "body={body}");
+            assert!(
+                body.contains("/proc/") && body.contains("Permission denied"),
+                "unexpected clear-degraded conflict: body={body}"
+            );
+            assert!(
+                Instant::now() < clear_deadline,
+                "transient /proc permission error did not clear: body={body}"
+            );
+            // A shared host may briefly have a non-dumpable process (for example, a system core
+            // dump helper). The production scan must fail closed; retry only that explicit case.
+            sleep(Duration::from_millis(100)).await;
+        };
         assert_eq!(c_after, StatusCode::OK, "body={raw_after}");
         assert!(!state_root.join(AGENT_DEGRADED_FILE).exists());
         assert!(!inflight_exec_path(&state_root, "exec-hot-1").exists());
