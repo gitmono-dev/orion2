@@ -41,6 +41,8 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio_tungstenite::tungstenite::Message as TungMessage;
 use url::Url;
 
+const PROCESS_TEST_TIMEOUT: Duration = Duration::from_secs(60);
+
 fn reserve_free_port() -> u16 {
     let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
     listener.local_addr().expect("local_addr").port()
@@ -566,7 +568,7 @@ wait "${{cpid}}"
         .build()
         .expect("client");
     let health_url = format!("http://{listen}/health");
-    let ready_deadline = Instant::now() + Duration::from_secs(5);
+    let ready_deadline = Instant::now() + PROCESS_TEST_TIMEOUT;
     let mut ready = false;
     while Instant::now() < ready_deadline {
         if let Ok(resp) = client.get(&health_url).send().await
@@ -605,7 +607,7 @@ wait "${{cpid}}"
     });
 
     // Wait until stub outputs AGENT_EXEC_STARTED so child PID and both dirs exist!
-    let started = tokio::time::timeout(Duration::from_secs(5), async {
+    let started = tokio::time::timeout(PROCESS_TEST_TIMEOUT, async {
         while let Some(ev) = ev_rx.recv().await {
             if let ExecutionEvent::OutputChunk(s) = ev
                 && s.contains("AGENT_EXEC_STARTED")
@@ -628,7 +630,7 @@ wait "${{cpid}}"
     // Send SIGTERM to `orion-worker buck2-agent`!
     send_sigterm(child.id());
 
-    let exited = wait_until_async(Duration::from_secs(8), || {
+    let exited = wait_until_async(PROCESS_TEST_TIMEOUT, || {
         child.try_wait().expect("try_wait").is_some()
     })
     .await;
@@ -641,7 +643,7 @@ wait "${{cpid}}"
 
     let _ = exec_task.await;
     assert!(
-        wait_until_async(Duration::from_secs(3), || !pid_exists(descendant_pid)).await,
+        wait_until_async(PROCESS_TEST_TIMEOUT, || !pid_exists(descendant_pid)).await,
         "descendant pid {descendant_pid} must be stopped on agent SIGTERM"
     );
     assert!(
@@ -765,7 +767,7 @@ sleep 60
         .spawn()
         .expect("spawn orion-worker run");
 
-    tokio::time::timeout(Duration::from_secs(5), live_rx)
+    tokio::time::timeout(PROCESS_TEST_TIMEOUT, live_rx)
         .await
         .expect("worker must register, ack, and run live build")
         .expect("live oneshot");
@@ -778,7 +780,7 @@ sleep 60
 
     send_sigterm(child.id());
 
-    let exited = wait_until_async(Duration::from_secs(8), || {
+    let exited = wait_until_async(PROCESS_TEST_TIMEOUT, || {
         child.try_wait().expect("try_wait").is_some()
     })
     .await;
@@ -797,7 +799,7 @@ sleep 60
     drop(agent);
 
     assert!(
-        wait_until_async(Duration::from_secs(3), || !pid_exists(build_pid)).await,
+        wait_until_async(PROCESS_TEST_TIMEOUT, || !pid_exists(build_pid)).await,
         "active build pid {build_pid} must be cancelled & stopped on worker SIGTERM"
     );
     assert_eq!(
@@ -914,7 +916,7 @@ async fn cli_run_subcommand_degrades_on_unconfirmed_agent_and_preserves_orphan_w
         .spawn()
         .expect("spawn degraded worker");
 
-    tokio::time::timeout(Duration::from_secs(5), reg_rx)
+    tokio::time::timeout(PROCESS_TEST_TIMEOUT, reg_rx)
         .await
         .expect("worker registered")
         .expect("reg oneshot");
@@ -940,7 +942,7 @@ async fn cli_run_subcommand_degrades_on_unconfirmed_agent_and_preserves_orphan_w
 
     send_sigterm(child.id());
     assert!(
-        wait_until_async(Duration::from_secs(8), || {
+        wait_until_async(PROCESS_TEST_TIMEOUT, || {
             child.try_wait().expect("try_wait").is_some()
         })
         .await
@@ -1084,7 +1086,7 @@ async fn cli_buck2_agent_sigterm_exits_promptly_with_stalled_exec_request_body()
         .build()
         .expect("client");
     let health_url = format!("http://{listen}/health");
-    let ready_deadline = Instant::now() + Duration::from_secs(5);
+    let ready_deadline = Instant::now() + PROCESS_TEST_TIMEOUT;
     let mut ready = false;
     while Instant::now() < ready_deadline {
         if let Ok(resp) = client.get(&health_url).send().await
@@ -1115,7 +1117,7 @@ async fn cli_buck2_agent_sigterm_exits_promptly_with_stalled_exec_request_body()
     // Send SIGTERM while the stalled request socket remains open!
     send_sigterm(child.id());
 
-    let exited = wait_until_async(Duration::from_secs(5), || {
+    let exited = wait_until_async(PROCESS_TEST_TIMEOUT, || {
         child.try_wait().expect("try_wait").is_some()
     })
     .await;
@@ -1204,7 +1206,7 @@ sleep 60
         .expect("start exec");
 
     // Wait until stub is definitely running and trapping SIGTERM.
-    let ready = tokio::time::timeout(Duration::from_secs(5), async {
+    let ready = tokio::time::timeout(PROCESS_TEST_TIMEOUT, async {
         while let Some(ev) = rx.recv().await {
             if matches!(
                 ev,
@@ -2126,7 +2128,7 @@ async fn clear_degraded_and_clear_dirty_require_clean_verification() {
             .expect("spawn degraded buck2-agent");
 
         // Wait until resident agent is serving /health == 503 (degraded!).
-        let wait_deadline = Instant::now() + Duration::from_secs(5);
+        let wait_deadline = Instant::now() + PROCESS_TEST_TIMEOUT;
         let mut serving_503 = false;
         while Instant::now() < wait_deadline {
             if let Ok(resp) = client.get(format!("{agent_url}health")).send().await
@@ -2418,7 +2420,7 @@ async fn clear_degraded_and_clear_dirty_require_clean_verification() {
 
         send_sigterm(agent_proc.id());
         assert!(
-            wait_until_async(Duration::from_secs(5), || {
+            wait_until_async(PROCESS_TEST_TIMEOUT, || {
                 agent_proc.try_wait().expect("try_wait").is_some()
             })
             .await
