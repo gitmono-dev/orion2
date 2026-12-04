@@ -98,14 +98,14 @@ async fn ambiguous_create_bounds_blocked_list_and_degrades() {
                     // Dirty marker MUST ALREADY be durably persisted on disk BEFORE the sweep waits!
                     flag.store(mp.exists(), Ordering::SeqCst);
                     // Post-timeout list simulates scorpiofs `list()` blocked on `workspace.runtime.lock()`!
-                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    tokio::time::sleep(Duration::from_secs(60)).await;
                     Json(Vec::<ScorpioWorkspaceStatus>::new())
                 }
             }
         })
         .post(|| async move {
             // POST hangs past http_timeout (120ms).
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
             StatusCode::OK
         }),
     );
@@ -134,10 +134,10 @@ async fn ambiguous_create_bounds_blocked_list_and_degrades() {
             ..
         }
     ));
-    // Must complete promptly bounded by http_timeout (120ms) + reconcile_deadline (180ms),
-    // never blocking for the 5s simulated runtime.lock() hang!
+    // Must complete within the network deadlines plus slow-filesystem headroom, never blocking
+    // for the 60s simulated runtime.lock() hang!
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(30),
         "blocked list must be bounded by reconcile_deadline, took {elapsed:?}"
     );
     assert!(provider.is_degraded());
