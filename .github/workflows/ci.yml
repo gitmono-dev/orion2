@@ -48,7 +48,7 @@ jobs:
           set -euo pipefail
           install_dir="${RUNNER_TEMP}/libra-0.30.329/bin"
           mkdir -p "${install_dir}"
-          NO_COLOR=1 LIBRA_NO_TUI=1 curl -fsSL https://download.libra.tools/install.sh | sh -s -- -v v0.30.329 -d "${install_dir}" --no-modify-path --no-alias
+          NO_COLOR=1 LIBRA_NO_TUI=1 curl -fsSL https://download.libra.tools/install.sh | sh -s -- -d "${install_dir}" --no-modify-path --no-alias
           printf '%s\n' "${install_dir}" >> "${GITHUB_PATH}"
           "${install_dir}/libra" --version
           if [[ ! -d .libra ]]; then
