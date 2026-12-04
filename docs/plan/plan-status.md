@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-11-25 09:48:00 UTC。
+最新同步：2026-12-04 02:15:00 UTC。
 
 ## 计划一览
 
@@ -13,6 +13,7 @@
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
+| [plan-20261203-gcs-backend.md](plan-20261203-gcs-backend.md) | PT-03 扩展 | 待执行（0/6 卡） | 新增 GCS 原生对象存储后端；O2-GCS-01/02 GCS adapter，O2-GCS-03 配置契约，O2-GCS-04 装配/snapshot，O2-GCS-06 真实 GCS 契约 target，O2-GCS-05 REL-GCS-01 release 点；默认 s3 不变；真实 GCS code contract 由 DEFER-GCS-01、部署镜像/WI/preflight 由 DEFER-GCS-06 承接 |
 | [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 测试环境交付 | 已关闭，本地测试环境已实现；未执行 production 上线 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。用户确认无 production 环境、Orion2 是 Mega2 构建系统；当前只做本机/隔离测试环境工作，在本地 `main` 逐卡签名提交，不推送，也不访问 GitHub Actions、远端 registry 或 production。原生产上线与远端 CI 内容仅留作历史；每张剩余卡执行前重基线。PRD-102 已完成本地 operations fixtures aggregate（4/4），PRD-96 已完成 fixed-root/source SHA-256 本地记录读回（13/13），PRD-28 已完成 fake-clock 本地备份调度/RPO/age/failure fixtures（12/12），不创建 host timer。RUN_ID `prd-37-final-20261109t2316z` 的 integration 为 33 组、284 passed、0 failed、0 ignored，`evidence ok`；PRD-37 manifest fixture 26/26、bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB 本地恢复 RTO 35.172 秒，test-infra 资源已清理；workspace fmt/Clippy/tests/test-build 均通过。后续 Codex/Claude review 已按用户要求取消。PRD-38 本地 monitoring manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 33.820 秒；原列 backup deployment files 不在 checkout，未创建。PRD-39 control manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 36.011 秒；installer source 缺失，未创建。 PRD-40 本地 backup fixture manifest 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB restore RTO 26.206 秒；原定七个 backup runtime scripts 缺失，未创建；workspace 本地 gates 全通过。 |
 | [plan-20261119-mega-integration.md](plan-20261119-mega-integration.md) | DEFER-BCP-01 / DEFER-BCP-06 / PT-09（建置子集） / PT-10（本地三倉聯調） | 已关闭，部分实现（Phase 1A 6 卡已完成；其余 44 卡由 `plan-20261124-cl-build-pipeline.md` 取代，禁止再按旧卡派工） | Phase 1A 精确 6 卡（`INT-05`/`INT-25`/`INT-06`/`INT-27`/`INT-07`/`INT-08`）已完成并解锁 `plan-20261120-worker-runner.md` `DEP-WK-01`；其余 44 张 pending 卡成稿于 `orion-worker` 真实执行器落地与 `megaui` `12b35b0` 工作区重塑之前，现由基于最新三仓实码之 [plan-20261124-cl-build-pipeline.md](plan-20261124-cl-build-pipeline.md) 取代，旧 pending 卡禁止派工 |
 | [plan-20261120-worker-runner.md](plan-20261120-worker-runner.md) | PT-05 / DEFER-BCP-02 / DEFER-PRD-01 / DEFER-INT-01（容器化測試執行子集） | 已關閉，已實現（容器化測試執行路徑；生產宿主加固留 `DEFER-WK-02`/`06`/`08` 與 `PT-08`） | 全部 38 張任務卡（`WK-01`～`WK-38`）均已於本地 `main` 達成 `done / complete` 並完成 Codex Review 與收口全量驗證（Cargo 全量門、`scripts/ci/run-integration.sh` `wk14-ci` `isolation-test passed`＋`evidence ok`、`worker-compose-smoke.sh --test-worker-recovery` `wk14-smoke`、`WK-27` 部分啟動失敗退出碼 `42`＋乾淨新 shell `down` `wk14-failup`、`fullstack-debug.sh smoke` `wk14-fs`、`fullstack-debug.sh smoke --backend libra --test-worker-recovery` `wk14-libra`、靜態／文檔／allowlist／ignore 一致性與零新建證據目錄檢查全綠）；交付 `crates/orion-worker`、常駐 `buck2-agent`、`scorpiofs` 與可選 `libra` 雙工作區後端、`deploy/compose.worker.yaml`、`deploy/compose.fullstack-debug.yaml` 與運維文檔 [worker.md](../operations/worker.md)，宿主機安全加固明確留待 `DEFER-WK-02`/`06`/`08` 與 `PT-08`，模板 `v2.14-orion` |
@@ -159,6 +160,17 @@ PRD-50 已完成，本计划 107/108 张卡 done/complete。使用 PRD-97 本地
 | PT04-23 | plan-20261027-basic-control-plane | done | complete | PT04-69 |
 | PT04-26 | plan-20261027-basic-control-plane | done | complete | PT04-23 |
 | PT04-09 | plan-20261027-basic-control-plane | done | complete | PT04-26 |
+
+## GCS 后端任务卡
+
+| 任务 | 计划 | Lifecycle | Acceptance | 阻塞 |
+|---|---|---|---|---|
+| O2-GCS-01 | plan-20261203-gcs-backend | pending | 空 | DEP-GCS-01 |
+| O2-GCS-02 | plan-20261203-gcs-backend | pending | 空 | O2-GCS-01 |
+| O2-GCS-03 | plan-20261203-gcs-backend | pending | 空 | O2-GCS-02 |
+| O2-GCS-04 | plan-20261203-gcs-backend | pending | 空 | O2-GCS-02、O2-GCS-03 |
+| O2-GCS-06 | plan-20261203-gcs-backend | pending | 空 | O2-GCS-04 |
+| O2-GCS-05 | plan-20261203-gcs-backend | pending | 空 | O2-GCS-01、O2-GCS-02、O2-GCS-03、O2-GCS-04、O2-GCS-06 |
 
 ## 生产上线任务卡
 
@@ -431,6 +443,12 @@ PRD-50 已完成，本计划 107/108 张卡 done/complete。使用 PRD-97 本地
 | DEFER-CLB-01 | plan-20261124-cl-build-pipeline | `mega2` MST/2 對未合併 CL 發布固定 `namespace_view_id`（`scorpiofs` 建置 CL） | `DEFER-WK-07` / `mega2` MST/2 後續計劃 |
 | DEFER-CLB-02 | plan-20261124-cl-build-pipeline | `mega2` 依變更檔案自動推導細粒度 Buck2 目標子集 | 後續建置加速日期計劃 |
 | DEFER-CLB-03 | plan-20261124-cl-build-pipeline | `megaui` 獨立全域 Builds 總覽導覽頁與 Terminal | `plan-long.md` `PT-09` 後續子計劃 |
+| DEFER-GCS-01 | plan-20261203-gcs-backend | 真实 GCS bucket 的 generation precondition code contract | 本计划 DEFER-GCS-01 证据行 + orion2 maintainer |
+| DEFER-GCS-02 | plan-20261203-gcs-backend | check-config、GCS env 样例、Prometheus/alerts 的 GCS 模式 | deployment2 + 后续 observability 计划 |
+| DEFER-GCS-03 | plan-20261203-gcs-backend | 移除 rclone sidecar、HMAC 前端与 S3 env | deployment2 |
+| DEFER-GCS-04 | plan-20261203-gcs-backend | GCS multipart / 大对象上传 | 后续计划 |
+| DEFER-GCS-05 | plan-20261203-gcs-backend | GCS bucket 生命周期、版本、PAP 策略 | deployment2 |
+| DEFER-GCS-06 | plan-20261203-gcs-backend | 部署镜像 provenance、Pod KSA/WI、runtime bucket 与 preflight | deployment2 staging 计划 |
 
 ## 跨计划依赖
 
@@ -448,6 +466,12 @@ PRD-50 已完成，本计划 107/108 张卡 done/complete。使用 PRD-97 本地
 | DEP-WK-01 | 执行时检查 | `plan-20261119-mega-integration.md` Phase 1 精確 6 卡集合（`INT-05`、`INT-25`、`INT-06`、`INT-27`、`INT-07`、`INT-08`）均於 `plan-status.md` 達 `done / complete` 且 `cargo test -p orion-contracts --test wire_fixtures --test schema_snapshot` 驗證 `TaskSourceRef` 與 `WsMessage::Cancel` 通過，供 `WK-04`/`WK-06`/`WK-07` 消費 |
 | DEP-WK-04 | 执行时检查 | `../scorpiofs/Dockerfile`（`v0.4.1`）、`../libra/Cargo.toml`（`0.30.147`）、宿主 `/dev/fuse` ＋ `${SCORPIO_HOST_STORE_DIR}` 父掛載點 `findmnt -no PROPAGATION` 含 `shared` 且規範化路徑不位於 `/var/lib/docker/volumes` 之下（用於 `WK-12`/`WK-30`/`WK-24` 四容器 Compose Smoke 與 `WK-27`/`WK-25`/`WK-26`/`WK-35`/`WK-37` 全鏈路調試 Compose；欠缺時標記 `blocked`） |
 | DEP-WK-05 | 执行时检查 | 同層倉庫 `../mega2/Dockerfile`、`../megaui/apps/web/Dockerfile` 與 `../megaui/apps/collab-server/Dockerfile`（用於 `WK-27`/`WK-25`/`WK-26`/`WK-35`/`WK-37` 全鏈路調試 Compose 建置與 Smoke；欠缺時標記 `blocked`） |
+| DEP-01 | 可用 | PT-01 至 PT-04 的库和控制面已在仓库中 |
+| DEP-02 | 执行时检查 | PostgreSQL 与 RustFS 由 `scripts/test-infra` 提供 |
+| DEP-03 | 不阻塞 | 不修改 mega2 与 megaui |
+| DEP-GCS-01 | 执行时检查 | `object_store = 0.14.1` 的 `gcp` feature 可由 crates.io 获取并与 Rust 1.98 兼容；`cargo metadata` / `cargo build -p orion-logs` 证明 |
+| DEP-GCS-02 | 执行时检查 | deployment2 创建 GCS bucket、Workload Identity 与 `.readiness/sentinel`；`gcloud storage ls gs://<bucket>/.readiness/sentinel` 证明 |
+| DEP-GCS-03 | 执行时检查 | GitHub `origin` 与 `orion2 CI` 可用；`libra remote -v`、`gh run list` 证明 |
 | DEP-PRD-01 | 执行时检查 | 单 host、私网、registry、secret manager、NTP、固定版本备份工具、独立故障域 repository/容量、短效 DB 管理身份、只读 deploy key/mirror、Python3/gh/jq/libra；受保护配置提供 out-of-band bootstrap SHA、ORION_EXPECTED_PIN_TOOL_SHA、ORION_EXPECTED_OPERATOR_TOOL_SHA、ORION_EXPECTED_RESOLVER_TOOL_SHA、ORION_EXPECTED_STAGING_TOOL_SHA 与 ORION_EXPECTED_INSTALL_TOOL_SHA，独立 PIN_TOOL_ROOT、FIXED_RESOLVER_ROOT、RELEASE_TOOL_ROOT、OPERATOR_TOOL_ROOT、STAGING_TOOL_ROOT 与 INSTALL_TOOL_ROOT 为 root-owned、每个祖先 non-symlink 且不可写的绝对 clean detached checkout；使用批准的 canonical host layout，merged-/usr 的 /bin 不得作为工具 root，缺值或不符即 blocked |
 | DEP-PRD-02 | 执行时检查 | 至少一个非测试维护 caller、独立 staging/生产凭证与目标环境未确认前，不执行流量切换 |
 | DEP-PRD-03 | 执行时检查 | PRD-69/70 角色执行器；PRD-11/28/31/76/77/80/83/86/93/95/96/97 的 Environment variable 写权限，以及 PRD-12/37-40/31 的 actions:write dispatch；审批不得绕过，禁止用于 PRD-18；PRD-84/85/87/88/89/90/91/92/94 不是 write consumer |
