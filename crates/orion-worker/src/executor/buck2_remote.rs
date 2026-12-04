@@ -26,8 +26,10 @@ pub const DEFAULT_REMOTE_AGENT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5
 /// Default timeout for `POST /v1/reconcile`.
 pub const DEFAULT_REMOTE_AGENT_RECONCILE_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Default timeout for `POST /v1/exec/{exec_id}/cancel`.
-pub const DEFAULT_REMOTE_AGENT_CANCEL_TIMEOUT: Duration = Duration::from_secs(15);
+/// Default timeout for `POST /v1/exec/{exec_id}/cancel`. This must exceed the agent's default
+/// handshake, process-group cancellation, and settlement budget so the client does not time out
+/// before the agent can return a definitive cleanup result.
+pub const DEFAULT_REMOTE_AGENT_CANCEL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Maximum size of a single NDJSON line accepted from `buck2-agent` (`256 KiB`).
 pub const DEFAULT_MAX_NDJSON_LINE_BYTES: usize = 256 * 1024;
