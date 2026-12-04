@@ -2132,7 +2132,8 @@ impl Buck2Agent {
                 return;
             }
         };
-        let exec_err = read_exec_err_pipe(&err_afd, self.config.exec_err_eof_timeout).await;
+        let exec_err =
+            read_exec_err_pipe(&err_afd, self.config.exec_err_eof_timeout, &mut cancel_rx).await;
         drop(err_afd);
         #[cfg(test)]
         {
@@ -2149,6 +2150,11 @@ impl Buck2Agent {
         let execve_error = match exec_err {
             Ok(None) => None,
             Ok(Some(errno_val)) => Some(io::Error::from_raw_os_error(errno_val)),
+            Err(_) if *cancel_rx.borrow() => {
+                // Cancellation no longer needs the execve result. Continue through the Running
+                // cancellation path so escaped processes and both directories are cleaned.
+                None
+            }
             Err(reason) => {
                 self.degrade_and_emit_failure(
                     &request.exec_id,
@@ -4130,7 +4136,13 @@ async fn wait_for_adoption_and_pgid(
 async fn read_exec_err_pipe(
     err_afd: &AsyncFd<OwnedFd>,
     timeout: Duration,
+    cancel_rx: &mut watch::Receiver<bool>,
 ) -> Result<Option<i32>, String> {
+    if *cancel_rx.borrow() {
+        return Err(
+            "internal cancel triggered while waiting for exec err_pipe EOF/errno".to_owned(),
+        );
+    }
     let deadline = Instant::now() + timeout;
     let mut buf = [0u8; 4];
     let mut offset = 0usize;
@@ -4143,6 +4155,11 @@ async fn read_exec_err_pipe(
             r = err_afd.readable() => r.map_err(|e| format!("err_r poll error: {e}"))?,
             _ = sleep(remaining) => {
                 return Err("timed out waiting for exec err_pipe EOF/errno".to_owned());
+            }
+            _ = wait_cancelled(cancel_rx) => {
+                return Err(
+                    "internal cancel triggered while waiting for exec err_pipe EOF/errno".to_owned(),
+                );
             }
         };
         // SAFETY: `buf[offset..]` is a valid writable slice.
@@ -6496,6 +6513,26 @@ printf 'HOME=%s\nID=%s\nLAST=%s\n' "$HOME" "$ORION_EXEC_ID" "$last"
         ));
         assert!(!state_root.join(AGENT_DEGRADED_FILE).exists());
         assert!(!state_root.join("iso-enoent").exists());
+    }
+
+    #[tokio::test]
+    async fn exec_err_pipe_wait_honours_cancellation() {
+        let (err_r, err_w) = create_cloexec_pipe().expect("err pipe");
+        let err_afd = make_async_fd(err_r).expect("register err pipe");
+        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+        let wait = tokio::spawn(async move {
+            read_exec_err_pipe(&err_afd, Duration::from_secs(30), &mut cancel_rx).await
+        });
+        sleep(Duration::from_millis(10)).await;
+        cancel_tx.send(true).expect("send cancellation");
+
+        let err = tokio::time::timeout(Duration::from_secs(1), wait)
+            .await
+            .expect("err-pipe wait must observe cancellation")
+            .expect("join err-pipe wait")
+            .expect_err("cancelled err-pipe wait must not report execve success");
+        assert!(err.contains("internal cancel"), "error={err}");
+        drop(err_w);
     }
 
     #[tokio::test]
