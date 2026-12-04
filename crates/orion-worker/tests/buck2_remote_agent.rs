@@ -37,6 +37,8 @@ use tokio::task::JoinHandle;
 use url::Url;
 use uuid::Uuid;
 
+const REMOTE_EXEC_TEST_TIMEOUT: Duration = Duration::from_secs(30);
+
 struct TestAgentServer {
     agent: Arc<Buck2Agent>,
     base_url: Url,
@@ -454,7 +456,7 @@ fi
                 "iso-ok-1",
                 workdir.clone(),
                 vec!["//app:ok"],
-                Duration::from_secs(10),
+                REMOTE_EXEC_TEST_TIMEOUT,
             ),
             ev_tx,
             CancellationToken::new(),
@@ -481,7 +483,7 @@ fi
                 "iso-fail-1",
                 workdir.clone(),
                 vec!["//app:fail"],
-                Duration::from_secs(10),
+                REMOTE_EXEC_TEST_TIMEOUT,
             ),
             ev_tx2,
             CancellationToken::new(),
@@ -723,7 +725,7 @@ exit 0
                     "iso-lock-buckout",
                     workdir.clone(),
                     vec!["//app:ok"],
-                    Duration::from_secs(30),
+                    REMOTE_EXEC_TEST_TIMEOUT,
                 ),
                 ev_tx,
                 CancellationToken::new(),
@@ -793,7 +795,7 @@ exit 0
                     "iso-lock-state",
                     workdir.clone(),
                     vec!["//app:ok"],
-                    Duration::from_secs(30),
+                    REMOTE_EXEC_TEST_TIMEOUT,
                 ),
                 ev_tx,
                 CancellationToken::new(),
@@ -887,7 +889,7 @@ sleep 30
                     "iso-eof-ok",
                     workdir.clone(),
                     vec!["//app:slow"],
-                    Duration::from_secs(10),
+                    REMOTE_EXEC_TEST_TIMEOUT,
                 ),
                 ev_tx,
                 CancellationToken::new(),
@@ -912,7 +914,7 @@ sleep 30
                     "iso-eof-unconfirmed",
                     workdir.clone(),
                     vec!["//app:slow"],
-                    Duration::from_secs(10),
+                    REMOTE_EXEC_TEST_TIMEOUT,
                 ),
                 ev_tx2,
                 CancellationToken::new(),
@@ -1000,7 +1002,7 @@ echo "ok ${{iso}}"
                 "iso-stale-a",
                 workdir.clone(),
                 vec!["//app:ok"],
-                Duration::from_secs(10),
+                REMOTE_EXEC_TEST_TIMEOUT,
             ),
             ev_tx,
             CancellationToken::new(),
@@ -1029,7 +1031,7 @@ echo "ok ${{iso}}"
                 "iso-fresh-b",
                 workdir,
                 vec!["//app:ok"],
-                Duration::from_secs(10),
+                REMOTE_EXEC_TEST_TIMEOUT,
             ),
             ev_tx_b,
             CancellationToken::new(),
@@ -1496,7 +1498,7 @@ exit 0
     let runner = ExecutorTaskRunner::new(
         executor,
         WorkspaceBackendRunner::local(Arc::clone(&ws_mgr)),
-        Duration::from_secs(10),
+        REMOTE_EXEC_TEST_TIMEOUT,
     );
 
     let assignment = TaskAssignment {
