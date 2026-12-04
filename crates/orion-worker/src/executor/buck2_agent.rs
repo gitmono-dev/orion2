@@ -551,7 +551,7 @@ impl PreLockSpawner {
 
         if *cancel_rx.borrow() {
             drop(passed_fds);
-            return Err(SpawnWaitError::Cancelled);
+            return Err(SpawnWaitError::CancelledBeforeSpawn);
         }
 
         let sock_guard = tokio::select! {
@@ -562,7 +562,7 @@ impl PreLockSpawner {
             }
             _ = wait_cancelled(cancel_rx) => {
                 drop(passed_fds);
-                return Err(SpawnWaitError::Cancelled);
+                return Err(SpawnWaitError::CancelledBeforeSpawn);
             }
         };
 
@@ -581,7 +581,7 @@ impl PreLockSpawner {
                 }
                 _ = wait_cancelled(cancel_rx) => {
                     drop(passed_fds);
-                    return Err(SpawnWaitError::Cancelled);
+                    return Err(SpawnWaitError::CancelledBeforeSpawn);
                 }
             };
             match send_seqpacket_with_fds(sock_guard.as_raw_fd(), &payload, &raw_fds) {
@@ -599,6 +599,9 @@ impl PreLockSpawner {
 
         // Wait for spawner reply with matching `req_seq` (discards any stale late reply from a
         // prior timed-out spawn).
+        // Once the request is sent, cancellation must not abandon its reply: the spawner may
+        // already have created a child, and its PID is required for a bounded handshake and clean
+        // process-group shutdown. A stuck spawner still fails closed via this timeout.
         let deadline = Instant::now() + timeout;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -608,7 +611,6 @@ impl PreLockSpawner {
             let mut readable = tokio::select! {
                 r = sock_guard.readable() => r.map_err(SpawnWaitError::Io)?,
                 _ = sleep(remaining) => return Err(SpawnWaitError::Timeout),
-                _ = wait_cancelled(cancel_rx) => return Err(SpawnWaitError::Cancelled),
             };
             let mut reply_buf = [0u8; 24];
             // SAFETY: `reply_buf` is a valid writable stack buffer.
@@ -702,8 +704,8 @@ impl Drop for PreLockSpawner {
 enum SpawnWaitError {
     #[error("timed out waiting for PreLockSpawner reply")]
     Timeout,
-    #[error("cancelled while waiting for PreLockSpawner reply")]
-    Cancelled,
+    #[error("cancelled before the spawn request was sent")]
+    CancelledBeforeSpawn,
     #[error("PreLockSpawner rejected request (status={status}, errno={errno})")]
     SpawnerRejected { status: i32, errno: i32 },
     #[error("PreLockSpawner protocol error: {0}")]
@@ -1870,6 +1872,19 @@ impl Buck2Agent {
             .await
         {
             Ok(pid) => pid,
+            Err(SpawnWaitError::CancelledBeforeSpawn) => {
+                close_go_w_slot(&go_w_slot);
+                self.finish_cancelled_before_spawn(
+                    &request.exec_id,
+                    &buck_out_iso,
+                    &state_home,
+                    &inflight_path,
+                    preserved_paths,
+                    &tx,
+                )
+                .await;
+                return;
+            }
             Err(spawn_err) => {
                 close_go_w_slot(&go_w_slot);
                 let reason = format!(
@@ -1887,24 +1902,12 @@ impl Buck2Agent {
             }
         };
 
-        // Transition ReservedSpawning -> HandshakePending { child_pid }.
+        // Transition ReservedSpawning -> HandshakePending { child_pid }. Cancellation is handled
+        // only after the bounded handshake completes and the PGID can be stopped safely.
         {
             let mut adm = self.admission.lock().await;
             if let Some(entry) = adm.active_execs.get_mut(&request.exec_id) {
                 entry.lifecycle = ExecLifecycle::HandshakePending { child_pid };
-                if entry.aborted {
-                    drop(adm);
-                    close_go_w_slot(&go_w_slot);
-                    self.degrade_and_emit_failure(
-                        &request.exec_id,
-                        "execution aborted in HandshakePending (ESRCH forbidden before handshake)",
-                        preserved_paths,
-                        None,
-                        &tx,
-                    )
-                    .await;
-                    return;
-                }
             }
         }
 
@@ -1929,7 +1932,12 @@ impl Buck2Agent {
             }
         };
 
-        let rdy_result = wait_for_ready_p(&rdy_afd, handshake_deadline, &mut cancel_rx).await;
+        // After sending the spawn request, always wait for the bounded 'P' handshake even if
+        // cancel was requested. Before 'P', the child's PGID is not proven; after 'P', the cancel
+        // path can stop that PGID and clean up safely. A stuck handshake still degrades on timeout.
+        let (_handshake_cancel_tx, mut handshake_cancel_rx) = watch::channel(false);
+        let rdy_result =
+            wait_for_ready_p(&rdy_afd, handshake_deadline, &mut handshake_cancel_rx).await;
         drop(rdy_afd);
         if let Err(reason) = rdy_result {
             close_go_w_slot(&go_w_slot);
@@ -1955,16 +1963,31 @@ impl Buck2Agent {
             Ok(ticks) => ticks,
             Err(reason) => {
                 close_go_w_slot(&go_w_slot);
-                self.degrade_and_emit_failure(
-                    &request.exec_id,
-                    &format!(
-                        "adoption/PGID verification failed in HandshakePending (ESRCH forbidden): {reason}"
-                    ),
-                    preserved_paths,
-                    None,
-                    &tx,
-                )
-                .await;
+                if *cancel_rx.borrow() {
+                    // 'P' already proved setpgid(0, 0), so cancellation can safely stop this PGID
+                    // even if the child exited after observing the closed go pipe.
+                    self.finish_cancelled_pgid(
+                        &request.exec_id,
+                        child_pid,
+                        &buck_out_iso,
+                        &state_home,
+                        &inflight_path,
+                        preserved_paths,
+                        &tx,
+                    )
+                    .await;
+                } else {
+                    self.degrade_and_emit_failure(
+                        &request.exec_id,
+                        &format!(
+                            "adoption/PGID verification failed in HandshakePending (ESRCH forbidden): {reason}"
+                        ),
+                        preserved_paths,
+                        None,
+                        &tx,
+                    )
+                    .await;
+                }
                 return;
             }
         };
@@ -2355,6 +2378,37 @@ impl Buck2Agent {
         } else {
             let _ = tx.send(exit_ev).await;
         }
+    }
+
+    async fn finish_cancelled_before_spawn(
+        &self,
+        exec_id: &str,
+        buck_out_iso: &Path,
+        state_home: &Path,
+        inflight_path: &Path,
+        preserved_paths: Vec<String>,
+        tx: &mpsc::Sender<AgentExecEvent>,
+    ) {
+        if let Err(reason) =
+            self.cleanup_dual_dirs_and_inflight(buck_out_iso, state_home, inflight_path)
+        {
+            self.degrade_and_emit_failure(exec_id, &reason, preserved_paths, None, tx)
+                .await;
+            return;
+        }
+
+        self.settle_exec(exec_id, ExecTerminalOutcome::Clean, None)
+            .await;
+        let _ = tokio::time::timeout(
+            Duration::from_millis(200),
+            tx.send(AgentExecEvent::Exit {
+                success: false,
+                exit_code: None,
+                cleanup_ok: true,
+                cleanup_error: None,
+            }),
+        )
+        .await;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -7975,6 +8029,151 @@ sleep 30
         assert!(
             raw_after_restart.contains("STALE_RECONCILE_EPOCH"),
             "raw={raw_after_restart}"
+        );
+    }
+
+    #[tokio::test]
+    async fn reconcile_cancels_exec_before_spawner_request_cleanly() {
+        let tmp = TempDir::new().expect("tmp");
+        let state_root = tmp.path().join("state");
+        let work_dir = tmp.path().join("work");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+        let stub = write_executable_script(
+            tmp.path(),
+            "stub_pre_spawn_cancel.sh",
+            "#!/bin/sh\nexit 0\n",
+        );
+        let mut cfg = Buck2AgentConfig::new(state_root.clone());
+        cfg.buck2_bin = stub;
+        let (agent, rec) = start_reconciled_agent(cfg).await;
+
+        // Hold the spawner lock so this execution cannot send its request or create a child.
+        // Cancelling it must therefore clean up normally instead of preserving a degraded agent.
+        let spawner_guard = agent.spawner.sock.lock().await;
+        let _rx = agent
+            .start_exec(exec_req_with_session(
+                "exec-pre-spawn-cancel",
+                "iso-pre-spawn-cancel",
+                work_dir.clone(),
+                vec!["//smoke:ok"],
+                &rec,
+            ))
+            .await
+            .expect("start pre-spawn execution");
+        assert_eq!(
+            agent.exec_lifecycle("exec-pre-spawn-cancel").await,
+            Some(ExecLifecycle::ReservedSpawning)
+        );
+
+        let rec2 = agent
+            .reconcile(ReconcileRequest {
+                worker_boot_seq: 2,
+                session_id: "sess-pre-spawn-cancel".to_owned(),
+                reconcile_seq: 1,
+            })
+            .await
+            .expect("pre-spawn cancellation must drain cleanly");
+        drop(spawner_guard);
+
+        assert_eq!(rec2.status, "clean");
+        assert!(!work_dir.join("buck-out/iso-pre-spawn-cancel").exists());
+        assert!(!state_root.join("iso-pre-spawn-cancel").exists());
+        assert!(
+            !inflight_exec_path(&state_root, "exec-pre-spawn-cancel").exists(),
+            "pre-spawn cancellation must remove its inflight marker"
+        );
+    }
+
+    #[tokio::test]
+    async fn reconcile_finishes_sent_spawn_handshake_before_clean_cancellation() {
+        let tmp = TempDir::new().expect("tmp");
+        let state_root = tmp.path().join("state");
+        let work_dir = tmp.path().join("work");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+        let stub = write_executable_script(
+            tmp.path(),
+            "stub_sent_spawn_cancel.sh",
+            "#!/bin/sh\nexit 0\n",
+        );
+        let (mn_r, mn_w) = create_cloexec_pipe().expect("m notify");
+        let (mr_r, mr_w) = create_cloexec_pipe().expect("m release");
+        let mut cfg = Buck2AgentConfig::new(state_root.clone());
+        cfg.buck2_bin = stub;
+        cfg.handshake_timeout = Duration::from_secs(2);
+        cfg.test_hooks = Some(Arc::new(Buck2AgentTestHooks {
+            m_pre_exit_gate: StdMutex::new(Some((mn_w, mr_r))),
+            ..Default::default()
+        }));
+        let (agent, rec) = start_reconciled_agent(cfg).await;
+        let _rx = agent
+            .start_exec(exec_req_with_session(
+                "exec-sent-spawn-cancel",
+                "iso-sent-spawn-cancel",
+                work_dir.clone(),
+                vec!["//smoke:ok"],
+                &rec,
+            ))
+            .await
+            .expect("start sent-spawn execution");
+
+        // Pause M before its reply to prove the request was sent while no child PID is known yet.
+        let mn_raw = mn_r.as_raw_fd();
+        let m_buf = tokio::task::spawn_blocking(move || {
+            let mut b = [0u8; 8];
+            read_exact_raw(mn_raw, &mut b).then_some(b)
+        })
+        .await
+        .expect("join m gate")
+        .expect("read m gate");
+        let child_pid = i32::from_le_bytes([m_buf[4], m_buf[5], m_buf[6], m_buf[7]]);
+        assert!(child_pid > 0);
+        assert_eq!(
+            agent.exec_lifecycle("exec-sent-spawn-cancel").await,
+            Some(ExecLifecycle::ReservedSpawning)
+        );
+
+        let reconcile_agent = Arc::clone(&agent);
+        let reconcile_task = tokio::spawn(async move {
+            reconcile_agent
+                .reconcile(ReconcileRequest {
+                    worker_boot_seq: 2,
+                    session_id: "sess-sent-spawn-cancel".to_owned(),
+                    reconcile_seq: 1,
+                })
+                .await
+        });
+        let dl = Instant::now() + Duration::from_secs(2);
+        loop {
+            let aborted = agent
+                .admission
+                .lock()
+                .await
+                .active_execs
+                .get("exec-sent-spawn-cancel")
+                .is_none_or(|entry| entry.aborted);
+            if aborted {
+                break;
+            }
+            assert!(Instant::now() < dl, "reconcile did not cancel execution");
+            sleep(Duration::from_millis(5)).await;
+        }
+
+        // Let the already-sent request finish normally. Reconcile must retain the reply, complete
+        // the bounded handshake, and use the resulting PGID for clean cancellation.
+        write_all_raw(mr_w.as_raw_fd(), b"R").expect("release M");
+        drop(mr_w);
+        drop(mn_r);
+        let rec2 = reconcile_task
+            .await
+            .expect("join reconcile")
+            .expect("sent-spawn cancellation must drain cleanly");
+
+        assert_eq!(rec2.status, "clean");
+        assert!(!work_dir.join("buck-out/iso-sent-spawn-cancel").exists());
+        assert!(!state_root.join("iso-sent-spawn-cancel").exists());
+        assert!(
+            !inflight_exec_path(&state_root, "exec-sent-spawn-cancel").exists(),
+            "sent-spawn cancellation must remove its inflight marker"
         );
     }
 
