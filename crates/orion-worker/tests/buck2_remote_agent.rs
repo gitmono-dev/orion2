@@ -876,8 +876,9 @@ sleep 30
         });
         let proxy_url = Url::parse(&format!("http://{proxy_addr}/")).expect("proxy url");
 
-        let executor = RemoteBuck2Executor::new(RemoteBuck2Config::new(proxy_url, 1))
-            .expect("new remote executor");
+        let mut remote_cfg = RemoteBuck2Config::new(proxy_url, 1);
+        remote_cfg.cancel_timeout = REMOTE_EXEC_TEST_TIMEOUT;
+        let executor = RemoteBuck2Executor::new(remote_cfg).expect("new remote executor");
         executor.reconcile_startup(1).await.expect("reconcile ok");
 
         // 3a: Premature EOF -> /cancel 200 -> ConfirmedFailure + both dirs cleaned
