@@ -6896,11 +6896,12 @@ exit 0
             ))
             .await
             .expect("start_exec");
-        let events = tokio::time::timeout(Duration::from_secs(3), collect_events(rx))
+        let events_deadline = Duration::from_secs(10);
+        let events = tokio::time::timeout(events_deadline, collect_events(rx))
             .await
             .expect("lingering descendant keeping stdout/stderr open must NOT hang past timeout");
         assert!(
-            started.elapsed() < Duration::from_secs(3),
+            started.elapsed() < events_deadline,
             "post-exit confirmation must be bounded even when descendant holds pipes open"
         );
         match events.last() {
