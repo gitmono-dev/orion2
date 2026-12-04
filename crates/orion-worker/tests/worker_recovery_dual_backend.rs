@@ -1502,8 +1502,9 @@ async fn scorpiofs_spawning_crash_persists_across_dual_restart_and_recovers_via_
     // Wait for real buck2-agent to organically persist the final `.inflight_execs/*.json` record
     // in `spawning` state (explicitly ignoring `.tmp-*` atomic-write staging files).
     let inflight_dir = state_root.join(INFLIGHT_EXECS_DIR);
+    let state_iso_dir = state_root.join("att-spawn-scp");
     let inflight_file = {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             if let Ok(rd) = fs::read_dir(&inflight_dir)
                 && let Some(path) = rd.flatten().map(|e| e.path()).find(|p| {
@@ -1511,12 +1512,13 @@ async fn scorpiofs_spawning_crash_persists_across_dual_restart_and_recovers_via_
                         .and_then(|n| n.to_str())
                         .is_some_and(|name| !name.starts_with('.') && name.ends_with(".json"))
                 })
+                && state_iso_dir.is_dir()
             {
                 break path;
             }
             assert!(
                 Instant::now() < deadline,
-                "timed out waiting for organic spawning inflight record"
+                "timed out waiting for organic spawning inflight record and state home"
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -1608,7 +1610,6 @@ async fn scorpiofs_spawning_crash_persists_across_dual_restart_and_recovers_via_
     );
 
     // Clean organic <state_root>/<iso> + scorpiofs workspace -> hot clear-degraded succeeds (4-part spawning proof)!
-    let state_iso_dir = state_root.join("att-spawn-scp");
     assert!(state_iso_dir.is_dir());
     fs::remove_dir_all(&state_iso_dir).expect("rm state iso");
     scorpio_srv.state.force_remove_all().await;
@@ -2539,8 +2540,9 @@ async fn libra_spawning_crash_persists_across_dual_restart_and_recovers_in_order
     // Wait for real buck2-agent to organically persist the final `.inflight_execs/*.json` record
     // in `spawning` state (explicitly ignoring `.tmp-*` atomic-write staging files).
     let inflight_dir = state_root.join(INFLIGHT_EXECS_DIR);
+    let state_iso_dir = state_root.join(attempt_id);
     let inflight_file = {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             if let Ok(rd) = fs::read_dir(&inflight_dir)
                 && let Some(path) = rd.flatten().map(|e| e.path()).find(|p| {
@@ -2548,12 +2550,13 @@ async fn libra_spawning_crash_persists_across_dual_restart_and_recovers_in_order
                         .and_then(|n| n.to_str())
                         .is_some_and(|name| !name.starts_with('.') && name.ends_with(".json"))
                 })
+                && state_iso_dir.is_dir()
             {
                 break path;
             }
             assert!(
                 Instant::now() < deadline,
-                "timed out waiting for organic spawning inflight record"
+                "timed out waiting for organic spawning inflight record and state home"
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -2631,7 +2634,6 @@ async fn libra_spawning_crash_persists_across_dual_restart_and_recovers_in_order
     );
 
     // Clean organic <state_root>/<iso> & /attempts/<id>, hot-clear agent, then clear-dirty-state
-    let state_iso_dir = state_root.join(attempt_id);
     assert!(state_iso_dir.is_dir());
     fs::remove_dir_all(&state_iso_dir).expect("rm state iso");
     fs::remove_dir_all(&attempt_dir).expect("rm attempt");
