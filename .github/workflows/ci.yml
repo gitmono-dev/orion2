@@ -71,7 +71,7 @@ jobs:
         run: cargo build --workspace --tests
 
       - name: Workspace test
-        run: cargo test --workspace
+        run: cargo test --workspace -- --test-threads=1
 
       - name: Black-box target
         run: cargo test -p orion-test-support --test blackbox -- --nocapture
