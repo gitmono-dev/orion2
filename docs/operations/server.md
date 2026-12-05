@@ -390,8 +390,10 @@ inner retries disabled and bounded `ClientOptions` timeouts strictly below
 
 - `get` and `head_object` `404` map to `not_found`; `delete` `404` succeeds
   idempotently. `get` enforces a bounded 1 MiB read cap (`GCS_MAX_GET_BYTES`) on
-  both declared length and streamed chunks, rejecting oversized objects as
-  `invalid_request` without unbounded buffering.
+  declared length and streamed chunks, rejecting oversized objects as
+  `invalid_request` (non-retryable) without unbounded buffering; responses
+  omitting `Content-Length` fail closed at header parsing as non-retryable
+  `unavailable`.
 - `5xx` responses (including transient `5xx` from the metadata/OAuth token
   endpoint) map to `unavailable` with message `http {status}`, and
   request/connect/read timeouts map to `unavailable` with
@@ -464,14 +466,17 @@ Backend selection via `ORION_OBJECT_STORE`:
   - Rejects `ORION_GCS_BUCKET`.
 - Native GCS (`ORION_OBJECT_STORE=gcs`):
   - Requires `ORION_GCS_BUCKET`.
-  - Rejects any `ORION_S3_*` variable (including `ORION_S3_ENDPOINT`,
-    `ORION_S3_ENDPOINT_FILE`, `ORION_S3_BUCKET`, `ORION_S3_BUCKET_FILE`,
-    `ORION_S3_ACCESS_KEY_ID`, `ORION_S3_ACCESS_KEY_ID_FILE`,
-    `ORION_S3_SECRET_ACCESS_KEY`, `ORION_S3_SECRET_ACCESS_KEY_FILE`,
-    `ORION_S3_REGION`, etc.; process entrypoints `main` and
-    `boot_from_process_env` additionally reject every `ORION_S3_*`, `GOOGLE_*`,
-    and `GCE_METADATA_*` prefix in the process environment) and never reads S3
-    secret files.
+  - Rejects all 14 S3 configuration variables in closure-based loaders
+    (`ORION_S3_ENDPOINT`, `ORION_S3_ENDPOINT_FILE`, `ORION_S3_BUCKET`,
+    `ORION_S3_BUCKET_FILE`, `ORION_S3_ACCESS_KEY_ID`,
+    `ORION_S3_ACCESS_KEY_ID_FILE`, `ORION_S3_SECRET_ACCESS_KEY`,
+    `ORION_S3_SECRET_ACCESS_KEY_FILE`, `ORION_S3_REGION`,
+    `ORION_S3_REGION_FILE`, `ORION_S3_FORCE_PATH_STYLE`, `ORION_S3_PREFIX`,
+    `ORION_S3_SESSION_TOKEN`, `ORION_S3_SESSION_TOKEN_FILE`) without reading S3
+    secret files; process entrypoints (`main`, `load_config_from_process_env`,
+    `boot_from_process_env`) additionally reject every `ORION_S3_*`, `GOOGLE_*`,
+    and `GCE_METADATA_*` prefix in `std::env::vars_os()` (including non-UTF-8
+    Unix names).
   - Rejects `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_SERVICE_ACCOUNT`,
     `GOOGLE_SERVICE_ACCOUNT_PATH`, `GOOGLE_SERVICE_ACCOUNT_KEY`,
     `GOOGLE_BUCKET`, `GOOGLE_BUCKET_NAME`, `GOOGLE_BASE_URL`,

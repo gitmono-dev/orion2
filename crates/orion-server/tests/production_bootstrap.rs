@@ -4212,3 +4212,51 @@ async fn o2_gcs04_from_config_reports_gcs_in_production_snapshot() {
     let snapshot = state.production_snapshot();
     assert_eq!(snapshot.object_store, "Gcs");
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn o2_gcs03_process_startup_rejects_arbitrary_s3_prefix_before_bind() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    config.retain(|key, _| {
+        !key.starts_with("ORION_S3_")
+            && !key.starts_with("GOOGLE_")
+            && !key.starts_with("GCE_METADATA_")
+    });
+    let canary = "orion-s3-custom-secret-canary-999";
+    config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    config.insert("ORION_OBJECT_STORE".to_owned(), "gcs".to_owned());
+    config.insert(
+        "ORION_GCS_BUCKET".to_owned(),
+        format!("orion2-startup-{}", session.run_id().to_ascii_lowercase()),
+    );
+    config.insert("ORION_S3_CUSTOM_EXTRA".to_owned(), canary.to_owned());
+
+    let mut command = Command::new(server_binary());
+    let process = command
+        .env_clear()
+        .envs(child_config(&config))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn rejected gcs configuration");
+    let output = wait_output(TestProcess(process));
+    assert!(
+        !output.status.success(),
+        "server must fail closed before bind when ORION_S3_* is set in gcs mode"
+    );
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        combined.contains("ORION_S3_CUSTOM_EXTRA"),
+        "startup diagnostic must name rejected variable: {combined}"
+    );
+    assert!(
+        !combined.contains(canary),
+        "startup diagnostic must not echo forbidden variable value: {combined}"
+    );
+}

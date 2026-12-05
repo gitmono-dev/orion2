@@ -1171,7 +1171,8 @@ mod tests {
             StoreRetryClass::NoRetry
         );
 
-        // Chunked response without Content-Length also fails closed without unbounded buffering.
+        // Chunked response without Content-Length is rejected by object_store 0.14.1 header
+        // validation as non-retryable UNAVAILABLE before body reads (no unbounded buffering).
         let stub_oversized_chunked = spawn_stub(StubAction::OversizedChunked(
             super::GCS_MAX_GET_BYTES + 4096,
         ))

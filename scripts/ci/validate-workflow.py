@@ -191,7 +191,7 @@ def main() -> int:
     for name in ORION_LOGS_OPTIONAL_TARGETS:
         guarded = re.compile(
             r'(?m)^if\s+"?\$\{ROOT\}/scripts/ci/gcs-target-enabled\.sh"?;\s*then\n'
-            rf'(?:(?!fi\b|else\b|elif\b).*\n)*?(?:run_orion_logs_test\s+{re.escape(name)}|cargo\s+test\s+-p\s+orion-logs\s+--test\s+{re.escape(name)}(?:\s.*)?)\n'
+            rf'(?:(?!fi\b|else\b|elif\b).*\n)*?(?:run_orion_logs_test\s+{re.escape(name)}|cargo\s+test\s+-p\s+orion-logs\s+--test\s+{re.escape(name)}(?:\s+--(?:\s+(?:--ignored|--nocapture|--test-threads=[0-9]+))+)?)\n'
             r'(?:(?!fi\b|else\b|elif\b).*\n)*?fi$'
         )
         matches = list(guarded.finditer(active_script))

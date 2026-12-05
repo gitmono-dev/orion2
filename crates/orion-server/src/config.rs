@@ -1217,30 +1217,42 @@ pub fn boot_with(
 
 /// Rejects any forbidden backend-conflicting variable prefixes from a full
 /// environment key list (used by process-env entrypoints before secret-file reads).
+/// Matches ASCII prefix bytes directly so non-UTF-8 Unix names also fail closed.
 fn reject_forbidden_env_names_for_backend(
     kind: ObjectStoreKind,
     names: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Result<(), ConfigError> {
+    let format_rejected = |raw: &std::ffi::OsStr, prefix: &str, mode: &str| {
+        if let Some(name) = raw.to_str() {
+            ConfigError {
+                message: format!("{name} is forbidden when ORION_OBJECT_STORE={mode}"),
+            }
+        } else {
+            ConfigError {
+                message: format!(
+                    "{prefix}* (non-utf8 name) is forbidden when ORION_OBJECT_STORE={mode}"
+                ),
+            }
+        }
+    };
+
     for raw_name in names {
-        let Some(name) = raw_name.to_str() else {
-            continue;
-        };
+        let bytes = raw_name.as_encoded_bytes();
         match kind {
             ObjectStoreKind::S3 => {
-                if name.starts_with("ORION_GCS_") {
-                    return Err(ConfigError {
-                        message: format!("{name} is forbidden when ORION_OBJECT_STORE=s3"),
-                    });
+                if bytes.starts_with(b"ORION_GCS_") {
+                    return Err(format_rejected(&raw_name, "ORION_GCS_", "s3"));
                 }
             }
             ObjectStoreKind::Gcs => {
-                if name.starts_with("ORION_S3_")
-                    || name.starts_with("GOOGLE_")
-                    || name.starts_with("GCE_METADATA_")
-                {
-                    return Err(ConfigError {
-                        message: format!("{name} is forbidden when ORION_OBJECT_STORE=gcs"),
-                    });
+                for (prefix_bytes, prefix_str) in [
+                    (&b"ORION_S3_"[..], "ORION_S3_"),
+                    (&b"GOOGLE_"[..], "GOOGLE_"),
+                    (&b"GCE_METADATA_"[..], "GCE_METADATA_"),
+                ] {
+                    if bytes.starts_with(prefix_bytes) {
+                        return Err(format_rejected(&raw_name, prefix_str, "gcs"));
+                    }
                 }
             }
         }
@@ -1881,6 +1893,36 @@ mod tests {
         )
         .expect_err("prefix scanner must reject ORION_GCS_* in s3 mode");
         assert!(s3_prefix_err.to_string().contains("ORION_GCS_CUSTOM"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt as _;
+            for (kind, raw_prefix, expected_prefix) in [
+                (
+                    super::ObjectStoreKind::Gcs,
+                    &b"ORION_S3_\xff"[..],
+                    "ORION_S3_",
+                ),
+                (super::ObjectStoreKind::Gcs, &b"GOOGLE_\xff"[..], "GOOGLE_"),
+                (
+                    super::ObjectStoreKind::Gcs,
+                    &b"GCE_METADATA_\xff"[..],
+                    "GCE_METADATA_",
+                ),
+                (
+                    super::ObjectStoreKind::S3,
+                    &b"ORION_GCS_\xff"[..],
+                    "ORION_GCS_",
+                ),
+            ] {
+                let err = super::reject_forbidden_env_names_for_backend(
+                    kind,
+                    [std::ffi::OsString::from_vec(raw_prefix.to_vec())],
+                )
+                .expect_err("non-utf8 forbidden prefix name must fail closed");
+                assert!(err.to_string().contains(expected_prefix));
+            }
+        }
 
         for name in forbidden_vars {
             let canary = format!("canary-value-for-{name}-secret");

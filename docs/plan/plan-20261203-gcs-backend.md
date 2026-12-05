@@ -120,6 +120,7 @@
 | 2026-12-04 02:05:00 UTC | R19 Codex/Claude FAIL | 04 Arc 测试移 store.rs；03 count 14/8；04 VER5；relationship DEFER-06 | O2-GCS-03/04/05 → 保持 | 任务卡、audit、tests、plan-status |
 | 2026-12-04 02:10:00 UTC | R20 Codex FAIL / Claude PASS | 04 去掉 Arc AC（7/8）；03 predicate count 34/8；03 waiver 记录 | O2-GCS-03/04 → 保持 | 任务卡、audit、tests、plan-status |
 | 2026-12-04 02:09:35 UTC | R21 Codex/Claude PASS | 双方确认 G-03 counts、waiver 与全部 P0/P1 已关闭；计划可提交 | N/A | review log、plan-status |
+| 2026-12-05 14:38:00 UTC | 实施评审 Codex R3 对齐 | 与 ADR-GCS-02 及 R11 不可枚举闭包约束对齐：明确闭包含参入口（保持 `Fn(&str) -> Option<String>` 向后兼容签名）校验 14 项显式 S3 禁用列表与 12 项 Google/GCE 禁用列表，进程环境入口（`main`/`load_config_from_process_env`/`boot_from_process_env`）额外做全量前缀扫描（含非 UTF-8 名称） | O2-GCS-03 → 保持 | O2-GCS-03、docs/operations/server.md |
 
 ## 已决议设计决策
 
@@ -525,7 +526,7 @@ fi
 
 **Lifecycle / Acceptance:** `in-progress` / `locally-accepted`
 
-**Description:** 在 `orion-server` 增加 `ORION_OBJECT_STORE=s3|gcs` 的配置契约；`gcs` 模式要求 `ORION_GCS_BUCKET`、拒绝全部 S3 变量，`s3` 模式保持现有变量并要求拒绝 GCS bucket；`load_config`、`load_config_with_secret_files`、`is_complete`、`boot_with`、`boot_from_process_env` 共用同一矩阵；更新配置文档。
+**Description:** 在 `orion-server` 增加 `ORION_OBJECT_STORE=s3|gcs` 的配置契约；`gcs` 模式要求 `ORION_GCS_BUCKET`、在闭包入口拒绝全部 14 项显式 S3 变量（4 项 S3 变量及 `_FILE` 形式与 `ORION_S3_REGION`/`_FILE`/`FORCE_PATH_STYLE`/`PREFIX`/`SESSION_TOKEN`/`_FILE`）与 12 项 Google/GCE 变量，并在进程环境入口额外拒绝任意 `ORION_S3_*`/`GOOGLE_*`/`GCE_METADATA_*` 前缀（含非 UTF-8 名称）；`s3` 模式保持现有变量并拒绝 `ORION_GCS_BUCKET`（进程入口亦拒绝任意 `ORION_GCS_*`）；`load_config`、`load_config_with_secret_files`、`is_complete`、`boot_with`、`load_config_from_process_env`/`boot_from_process_env` 共用同一核心矩阵；更新配置文档。
 
 **Out of scope:** `AppState` 装配与 snapshot（O2-GCS-04）；GCS adapter 实现（O2-GCS-01/02）；family release（O2-GCS-05）；真实 GCS staging（`DEFER-GCS-01`）。
 
@@ -543,7 +544,7 @@ fi
 - [x] 默认 `s3` 模式及现有 S3 变量要求保持不变。
 - [x] 非法 `ORION_OBJECT_STORE` 在 bind 前返回 `ConfigError`。
 - [x] `gcs` 模式要求 `ORION_GCS_BUCKET`。
-- [x] `gcs` 模式拒绝 `ORION_S3_*`。
+- [x] `gcs` 模式在闭包入口拒绝 14 项显式 S3 变量（`ORION_S3_ENDPOINT`/`_FILE`、`ORION_S3_BUCKET`/`_FILE`、`ORION_S3_ACCESS_KEY_ID`/`_FILE`、`ORION_S3_SECRET_ACCESS_KEY`/`_FILE`、`ORION_S3_REGION`/`_FILE`、`ORION_S3_FORCE_PATH_STYLE`、`ORION_S3_PREFIX`、`ORION_S3_SESSION_TOKEN`/`_FILE`），并在进程环境入口（`main`/`load_config_from_process_env`/`boot_from_process_env`）额外拒绝任意 `ORION_S3_*` 前缀（含非 UTF-8 名称）。
 - [x] `gcs` 模式拒绝 `GOOGLE_APPLICATION_CREDENTIALS`、`GOOGLE_SERVICE_ACCOUNT`、`GOOGLE_SERVICE_ACCOUNT_PATH`、`GOOGLE_SERVICE_ACCOUNT_KEY`、`GOOGLE_BUCKET`、`GOOGLE_BUCKET_NAME`、`GOOGLE_BASE_URL`、`GOOGLE_BEARER_TOKEN`、`GOOGLE_SKIP_SIGNATURE`、`GCE_METADATA_HOST`、`GCE_METADATA_ROOT`、`GCE_METADATA_IP`。
 - [x] `gcs` 模式不读取 S3 secret 文件。
 - [x] `load_config` 与 `load_config_with_secret_files` 共用同一套 backend 规则。
