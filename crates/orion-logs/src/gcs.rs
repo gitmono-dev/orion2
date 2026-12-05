@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures_util::StreamExt as _;
 use object_store::client::{HttpError, HttpErrorKind};
 use object_store::gcp::GoogleCloudStorageBuilder;
 use object_store::path::Path as ObjectPath;
@@ -27,6 +28,9 @@ use crate::store::{ObjectStore, PutOutcome};
 pub const GCS_CONNECT_TIMEOUT_MS: u64 = 2_000;
 /// Request/read timeout for GCS HTTP requests (strictly below [`PUT_TIMEOUT_MS`]).
 pub const GCS_REQUEST_TIMEOUT_MS: u64 = 4_000;
+/// Hard upper bound on a single GCS object GET body (GC-10: no unbounded bodies).
+/// Covers the largest JSON-encoded `MAX_CHUNK_BYTES` (64 KiB) log chunk and any manifest.
+pub const GCS_MAX_GET_BYTES: usize = 1024 * 1024;
 
 const _: () = assert!(GCS_CONNECT_TIMEOUT_MS < PUT_TIMEOUT_MS);
 const _: () = assert!(GCS_REQUEST_TIMEOUT_MS < PUT_TIMEOUT_MS);
@@ -157,6 +161,7 @@ fn map_gcs_error(err: &object_store::Error) -> ErrorEnvelope {
     }
 
     let mut saw_credential_error = false;
+    let mut credential_5xx: Option<u16> = None;
     let mut cursor: Option<&(dyn std::error::Error + 'static)> = Some(err);
     while let Some(current) = cursor {
         if let Some(http_err) = current.downcast_ref::<HttpError>()
@@ -171,13 +176,21 @@ fn map_gcs_error(err: &object_store::Error) -> ErrorEnvelope {
         {
             saw_credential_error = true;
         }
-        if !saw_credential_error && let Some(status) = parse_non_2xx_status(&rendered) {
-            return map_http_status(status);
+        if let Some(status) = parse_non_2xx_status(&rendered) {
+            if !saw_credential_error {
+                return map_http_status(status);
+            }
+            if (500..=599).contains(&status) && credential_5xx.is_none() {
+                credential_5xx = Some(status);
+            }
         }
         cursor = current.source();
     }
 
     if saw_credential_error {
+        if let Some(status) = credential_5xx {
+            return ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, format!("http {status}"));
+        }
         return ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "gcs credential request failed");
     }
 
@@ -240,6 +253,26 @@ impl ObjectStoreGcs {
     }
 }
 
+async fn collect_bounded_stream<S, B>(mut stream: S, max_bytes: usize) -> Result<Vec<u8>>
+where
+    S: futures_util::Stream<Item = object_store::Result<B>> + Unpin,
+    B: AsRef<[u8]>,
+{
+    let mut out = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|err| map_gcs_error(&err))?;
+        let slice = chunk.as_ref();
+        if out.len().saturating_add(slice.len()) > max_bytes {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "object exceeds maximum read size",
+            ));
+        }
+        out.extend_from_slice(slice);
+    }
+    Ok(out)
+}
+
 #[async_trait]
 impl GcsBackend for ObjectStoreGcs {
     async fn put_if_absent(&self, path: &ObjectPath, body: &[u8]) -> Result<PutOutcome> {
@@ -267,8 +300,16 @@ impl GcsBackend for ObjectStoreGcs {
             .get(path)
             .await
             .map_err(|err| map_gcs_error(&err))?;
-        let bytes = result.bytes().await.map_err(|err| map_gcs_error(&err))?;
-        Ok(bytes.to_vec())
+        let max_bytes = u64::try_from(GCS_MAX_GET_BYTES).unwrap_or(u64::MAX);
+        if result.meta.size > max_bytes
+            || result.range.end.saturating_sub(result.range.start) > max_bytes
+        {
+            return Err(ErrorEnvelope::new(
+                ErrorEnvelope::INVALID_REQUEST,
+                "object exceeds maximum read size",
+            ));
+        }
+        collect_bounded_stream(result.into_stream(), GCS_MAX_GET_BYTES).await
     }
 
     async fn head_object(&self, path: &ObjectPath) -> Result<()> {
@@ -480,6 +521,8 @@ mod tests {
         },
         StallHeaders(Duration),
         StallBody(Duration),
+        OversizedDeclared(usize),
+        OversizedChunked(usize),
     }
 
     struct StubServer {
@@ -604,6 +647,44 @@ mod tests {
                             let _ = stream.write_all(headers.as_bytes()).await;
                             let _ = stream.flush().await;
                             tokio::time::sleep(*delay).await;
+                        }
+                        StubAction::OversizedDeclared(declared) => {
+                            let headers = format!(
+                                "HTTP/1.1 200 OK\r\n\
+                                 ETag: \"stub-etag\"\r\n\
+                                 Last-Modified: Thu, 03 Dec 2026 00:00:00 GMT\r\n\
+                                 x-goog-generation: 1\r\n\
+                                 Content-Length: {declared}\r\n\
+                                 Connection: close\r\n\r\n"
+                            );
+                            let _ = stream.write_all(headers.as_bytes()).await;
+                            let _ = stream.flush().await;
+                        }
+                        StubAction::OversizedChunked(total_bytes) => {
+                            let headers = concat!(
+                                "HTTP/1.1 200 OK\r\n",
+                                "ETag: \"stub-etag\"\r\n",
+                                "Last-Modified: Thu, 03 Dec 2026 00:00:00 GMT\r\n",
+                                "x-goog-generation: 1\r\n",
+                                "Transfer-Encoding: chunked\r\n",
+                                "Connection: close\r\n\r\n",
+                            );
+                            let _ = stream.write_all(headers.as_bytes()).await;
+                            let chunk = vec![b'x'; 65_536];
+                            let mut sent = 0usize;
+                            while sent < *total_bytes {
+                                let n = chunk.len().min(*total_bytes - sent);
+                                let prefix = format!("{n:x}\r\n");
+                                if stream.write_all(prefix.as_bytes()).await.is_err()
+                                    || stream.write_all(&chunk[..n]).await.is_err()
+                                    || stream.write_all(b"\r\n").await.is_err()
+                                {
+                                    break;
+                                }
+                                sent += n;
+                            }
+                            let _ = stream.write_all(b"0\r\n\r\n").await;
+                            let _ = stream.flush().await;
                         }
                         StubAction::Memory => {
                             let response: Vec<u8> = {
@@ -1037,6 +1118,9 @@ mod tests {
         for token_err_text in [
             "Error performing token request: Server returned non-2xx status code: 404 Not Found: secret-token-canary",
             "Error getting token response body: Server returned non-2xx status code: 400 Bad Request: secret-token-canary",
+            "Unable to open service account file from /secret/path: permission denied",
+            "Unable to decode service account file: invalid json secret-token-canary",
+            "Error encoding jwt payload: secret-token-canary",
         ] {
             let synthetic = object_store::Error::Generic {
                 store: "GCS",
@@ -1046,8 +1130,84 @@ mod tests {
             assert_eq!(mapped.code(), ErrorEnvelope::UNAVAILABLE);
             assert_eq!(mapped.error.message, "gcs credential request failed");
             assert_eq!(classify_store_retry(&mapped), StoreRetryClass::NoRetry);
-            assert!(!format!("{mapped:?} {mapped}").contains("secret-token-canary"));
+            let serialized = format!("{mapped:?} {mapped}");
+            assert!(!serialized.contains("secret-token-canary"));
+            assert!(!serialized.contains("/secret/path"));
         }
+
+        // Transient 5xx from metadata/OAuth token endpoint stays retryable via RetryingStore.
+        let transient_token_503 = object_store::Error::Generic {
+            store: "GCS",
+            source: Box::new(SyntheticErr(
+                "Error performing token request: Server returned non-2xx status code: 503 Service Unavailable: secret-token-canary",
+            )),
+        };
+        let mapped_token_503 = super::map_gcs_error(&transient_token_503);
+        assert_eq!(mapped_token_503.code(), ErrorEnvelope::UNAVAILABLE);
+        assert_eq!(mapped_token_503.error.message, "http 503");
+        assert_eq!(
+            classify_store_retry(&mapped_token_503),
+            StoreRetryClass::Http5xx
+        );
+        assert!(
+            !format!("{mapped_token_503:?} {mapped_token_503}").contains("secret-token-canary")
+        );
+
+        // GC-10: Oversized GET responses (declared Content-Length or chunked stream) fail closed.
+        let stub_oversized_declared =
+            spawn_stub(StubAction::OversizedDeclared(super::GCS_MAX_GET_BYTES + 1)).await?;
+        let store_oversized_declared = GcsStore::new_for_loopback_test_with_bearer(
+            "orion2-test-bucket",
+            &stub_oversized_declared.base_url,
+            Duration::from_millis(2_000),
+            bearer_canary,
+        )?;
+        let Err(err_declared) = store_oversized_declared.get("k").await else {
+            return Err("expected oversized declared body rejection".into());
+        };
+        assert_eq!(err_declared.code(), ErrorEnvelope::INVALID_REQUEST);
+        assert_eq!(
+            classify_store_retry(&err_declared),
+            StoreRetryClass::NoRetry
+        );
+
+        // Chunked response without Content-Length also fails closed without unbounded buffering.
+        let stub_oversized_chunked = spawn_stub(StubAction::OversizedChunked(
+            super::GCS_MAX_GET_BYTES + 4096,
+        ))
+        .await?;
+        let store_oversized_chunked = GcsStore::new_for_loopback_test_with_bearer(
+            "orion2-test-bucket",
+            &stub_oversized_chunked.base_url,
+            Duration::from_millis(2_000),
+            bearer_canary,
+        )?;
+        let Err(err_chunked) = store_oversized_chunked.get("k").await else {
+            return Err("expected oversized chunked body rejection".into());
+        };
+        assert_eq!(err_chunked.code(), ErrorEnvelope::UNAVAILABLE);
+        assert_eq!(classify_store_retry(&err_chunked), StoreRetryClass::NoRetry);
+
+        // Stream accumulator enforces the byte cap even if headers lied about body length.
+        let bounded_ok = super::collect_bounded_stream(
+            futures_util::stream::iter([Ok(&b"abcd"[..]), Ok(&b"ef"[..])]),
+            6,
+        )
+        .await?;
+        assert_eq!(bounded_ok, b"abcdef");
+        let Err(err_stream_cap) = super::collect_bounded_stream(
+            futures_util::stream::iter([Ok(&b"abcd"[..]), Ok(&b"efg"[..])]),
+            6,
+        )
+        .await
+        else {
+            return Err("expected stream cap rejection".into());
+        };
+        assert_eq!(err_stream_cap.code(), ErrorEnvelope::INVALID_REQUEST);
+        assert_eq!(
+            classify_store_retry(&err_stream_cap),
+            StoreRetryClass::NoRetry
+        );
         Ok(())
     }
 }

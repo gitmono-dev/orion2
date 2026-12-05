@@ -18,7 +18,7 @@ const REQUIRED_S3: [&str; 4] = [
     "ORION_S3_SECRET_ACCESS_KEY",
 ];
 
-const FORBIDDEN_S3_IN_GCS: [&str; 8] = [
+const FORBIDDEN_S3_IN_GCS: [&str; 14] = [
     "ORION_S3_ENDPOINT",
     "ORION_S3_ENDPOINT_FILE",
     "ORION_S3_BUCKET",
@@ -27,6 +27,12 @@ const FORBIDDEN_S3_IN_GCS: [&str; 8] = [
     "ORION_S3_SECRET_ACCESS_KEY",
     "ORION_S3_ACCESS_KEY_ID_FILE",
     "ORION_S3_SECRET_ACCESS_KEY_FILE",
+    "ORION_S3_REGION",
+    "ORION_S3_REGION_FILE",
+    "ORION_S3_FORCE_PATH_STYLE",
+    "ORION_S3_PREFIX",
+    "ORION_S3_SESSION_TOKEN",
+    "ORION_S3_SESSION_TOKEN_FILE",
 ];
 
 const FORBIDDEN_GOOGLE_IN_GCS: [&str; 12] = [
@@ -490,19 +496,8 @@ impl ServerConfig {
         &self.object_store
     }
 
-    pub fn object_store_kind(&self) -> ObjectStoreKind {
-        self.object_store.kind()
-    }
-
     pub fn object_store_label(&self) -> &'static str {
         self.object_store.label()
-    }
-
-    pub fn gcs_bucket(&self) -> Option<&str> {
-        match &self.object_store {
-            ObjectStoreConfig::Gcs { bucket } => Some(bucket.as_str()),
-            ObjectStoreConfig::S3 { .. } => None,
-        }
     }
 
     pub(crate) fn s3_config(&self) -> orion_logs::AwsS3Config {
@@ -1220,14 +1215,56 @@ pub fn boot_with(
     Ok(())
 }
 
+/// Rejects any forbidden backend-conflicting variable prefixes from a full
+/// environment key list (used by process-env entrypoints before secret-file reads).
+fn reject_forbidden_env_names_for_backend(
+    kind: ObjectStoreKind,
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Result<(), ConfigError> {
+    for raw_name in names {
+        let Some(name) = raw_name.to_str() else {
+            continue;
+        };
+        match kind {
+            ObjectStoreKind::S3 => {
+                if name.starts_with("ORION_GCS_") {
+                    return Err(ConfigError {
+                        message: format!("{name} is forbidden when ORION_OBJECT_STORE=s3"),
+                    });
+                }
+            }
+            ObjectStoreKind::Gcs => {
+                if name.starts_with("ORION_S3_")
+                    || name.starts_with("GOOGLE_")
+                    || name.starts_with("GCE_METADATA_")
+                {
+                    return Err(ConfigError {
+                        message: format!("{name} is forbidden when ORION_OBJECT_STORE=gcs"),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Load production configuration from the process environment, rejecting any
+/// `ORION_S3_*`, `GOOGLE_*`, or `GCE_METADATA_*` prefix in GCS mode (and any
+/// `ORION_GCS_*` prefix in S3 mode) before reading any secret files.
+pub fn load_config_from_process_env() -> Result<ServerConfig, ConfigError> {
+    let kind = parse_object_store_kind(&|name| std::env::var(name).ok())?;
+    reject_forbidden_env_names_for_backend(kind, std::env::vars_os().map(|(name, _)| name))?;
+    load_config_with_secret_files(
+        |name| std::env::var(name).ok(),
+        |path| std::fs::read_to_string(path).ok(),
+    )
+}
+
 /// Load process environment and bind `ORION_LISTEN`.
 ///
 /// Returns before `TcpListener::bind` when configuration is rejected.
 pub fn boot_from_process_env() -> Result<std::net::TcpListener, ConfigError> {
-    let config = load_config_with_secret_files(
-        |name| std::env::var(name).ok(),
-        |path| std::fs::read_to_string(path).ok(),
-    )?;
+    let config = load_config_from_process_env()?;
     if !config.is_complete() {
         return Err(ConfigError::short_hmac());
     }
@@ -1812,13 +1849,38 @@ mod tests {
             "gcs mode must never read S3 secret files"
         );
 
-        // All 8 S3 variables (including all *_FILE forms) and all 12 Google/GCE variables must be
-        // rejected across all loaders without reading S3 secret files and without echoing values.
+        // All 14 known S3 variables (including *_FILE and ORION_S3_REGION) and all 12 Google/GCE
+        // variables must be rejected across all loaders without reading S3 secret files or echoing values.
         let forbidden_vars: Vec<&str> = super::FORBIDDEN_S3_IN_GCS
             .into_iter()
             .chain(super::FORBIDDEN_GOOGLE_IN_GCS)
             .collect();
-        assert_eq!(forbidden_vars.len(), 20);
+        assert_eq!(forbidden_vars.len(), 26);
+
+        // Process-env prefix scanner must reject ANY arbitrary ORION_S3_*, GOOGLE_*, or GCE_METADATA_*
+        // variable in GCS mode and any ORION_GCS_* variable in S3 mode.
+        for arbitrary_gcs_forbidden in [
+            "ORION_S3_REGION",
+            "ORION_S3_CUSTOM_EXTRA",
+            "GOOGLE_CLOUD_PROJECT",
+            "GCE_METADATA_CUSTOM",
+        ] {
+            let err = super::reject_forbidden_env_names_for_backend(
+                super::ObjectStoreKind::Gcs,
+                [
+                    std::ffi::OsString::from("ORION_OBJECT_STORE"),
+                    std::ffi::OsString::from(arbitrary_gcs_forbidden),
+                ],
+            )
+            .expect_err("prefix scanner must reject forbidden prefix in gcs mode");
+            assert!(err.to_string().contains(arbitrary_gcs_forbidden));
+        }
+        let s3_prefix_err = super::reject_forbidden_env_names_for_backend(
+            super::ObjectStoreKind::S3,
+            [std::ffi::OsString::from("ORION_GCS_CUSTOM")],
+        )
+        .expect_err("prefix scanner must reject ORION_GCS_* in s3 mode");
+        assert!(s3_prefix_err.to_string().contains("ORION_GCS_CUSTOM"));
 
         for name in forbidden_vars {
             let canary = format!("canary-value-for-{name}-secret");

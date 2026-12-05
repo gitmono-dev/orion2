@@ -14,7 +14,8 @@ mod ws;
 
 pub use config::{
     ConfigError, Mega2CallbackConfig, Mega2WebhookConfig, ObjectStoreKind, ServerConfig,
-    boot_from_process_env, boot_with, load_config, load_config_with_secret_files,
+    boot_from_process_env, boot_with, load_config, load_config_from_process_env,
+    load_config_with_secret_files,
 };
 pub use http::{AppState, DynamicObjectStore, build_log_store};
 pub use janitor::tick as janitor_tick;

@@ -222,10 +222,7 @@ async fn health_check(ready: bool) -> std::io::Result<()> {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let config = orion_server::load_config_with_secret_files(
-        |name| std::env::var(name).ok(),
-        |path| std::fs::read_to_string(path).ok(),
-    )?;
+    let config = orion_server::load_config_from_process_env()?;
     let startup_shutdown = orion_server::Shutdown::new(config.shutdown_timeout());
     let signals = spawn_signal_handler(startup_shutdown.clone())?;
     let service = match tokio::time::timeout(

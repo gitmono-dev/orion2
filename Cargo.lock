@@ -2001,6 +2001,7 @@ dependencies = [
  "aws-credential-types",
  "aws-sdk-s3",
  "chrono",
+ "futures-util",
  "object_store",
  "orion-contracts",
  "orion-db",

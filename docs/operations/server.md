@@ -389,13 +389,19 @@ inner retries disabled and bounded `ClientOptions` timeouts strictly below
 `PUT_TIMEOUT_MS`), error mapping and retry semantics are:
 
 - `get` and `head_object` `404` map to `not_found`; `delete` `404` succeeds
-  idempotently.
-- `5xx` responses map to `unavailable` with message `http {status}`, and
+  idempotently. `get` enforces a bounded 1 MiB read cap (`GCS_MAX_GET_BYTES`) on
+  both declared length and streamed chunks, rejecting oversized objects as
+  `invalid_request` without unbounded buffering.
+- `5xx` responses (including transient `5xx` from the metadata/OAuth token
+  endpoint) map to `unavailable` with message `http {status}`, and
   request/connect/read timeouts map to `unavailable` with
   `object store operation timed out`; both are retried exclusively by the outer
   `RetryingStore`.
 - `401` and `403` authentication/authorization failures fail closed as
-  `unavailable` with message `http 401` or `http 403` and are **not** retried.
+  `unavailable` with message `http 401` or `http 403`, and non-`5xx`
+  credential-provider failures (such as metadata `404`, OAuth `400`, or
+  malformed ADC files) map to `unavailable` with message
+  `gcs credential request failed`; none of these are retried.
   Unlike S3 (which preserves `invalid_request` / `http 403`), GCS intentionally
   surfaces `401`/`403` as `unavailable` so staging/production alerting catches
   Workload Identity or IAM failures. Error envelopes and `Debug` output never
@@ -458,10 +464,14 @@ Backend selection via `ORION_OBJECT_STORE`:
   - Rejects `ORION_GCS_BUCKET`.
 - Native GCS (`ORION_OBJECT_STORE=gcs`):
   - Requires `ORION_GCS_BUCKET`.
-  - Rejects any S3 variable (`ORION_S3_ENDPOINT`, `ORION_S3_ENDPOINT_FILE`,
-    `ORION_S3_BUCKET`, `ORION_S3_BUCKET_FILE`, `ORION_S3_ACCESS_KEY_ID`,
-    `ORION_S3_ACCESS_KEY_ID_FILE`, `ORION_S3_SECRET_ACCESS_KEY`,
-    `ORION_S3_SECRET_ACCESS_KEY_FILE`) and never reads S3 secret files.
+  - Rejects any `ORION_S3_*` variable (including `ORION_S3_ENDPOINT`,
+    `ORION_S3_ENDPOINT_FILE`, `ORION_S3_BUCKET`, `ORION_S3_BUCKET_FILE`,
+    `ORION_S3_ACCESS_KEY_ID`, `ORION_S3_ACCESS_KEY_ID_FILE`,
+    `ORION_S3_SECRET_ACCESS_KEY`, `ORION_S3_SECRET_ACCESS_KEY_FILE`,
+    `ORION_S3_REGION`, etc.; process entrypoints `main` and
+    `boot_from_process_env` additionally reject every `ORION_S3_*`, `GOOGLE_*`,
+    and `GCE_METADATA_*` prefix in the process environment) and never reads S3
+    secret files.
   - Rejects `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_SERVICE_ACCOUNT`,
     `GOOGLE_SERVICE_ACCOUNT_PATH`, `GOOGLE_SERVICE_ACCOUNT_KEY`,
     `GOOGLE_BUCKET`, `GOOGLE_BUCKET_NAME`, `GOOGLE_BASE_URL`,
