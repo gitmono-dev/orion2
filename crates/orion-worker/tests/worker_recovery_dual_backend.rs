@@ -45,6 +45,33 @@ use url::Url;
 
 const TEST_COMMIT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
+async fn post_clear_degraded_tolerating_proc_transient(
+    client: &reqwest::Client,
+    base_url: &Url,
+) -> (StatusCode, String) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let resp = client
+            .post(format!("{base_url}v1/recover/clear-degraded"))
+            .send()
+            .await
+            .expect("clear-degraded");
+        let status = resp.status();
+        let body = resp.text().await.expect("clear-degraded body");
+        if status == StatusCode::CONFLICT
+            && body.contains("/proc/")
+            && body.contains("Permission denied")
+            && Instant::now() < deadline
+        {
+            // A shared CI host may briefly spawn a non-dumpable process (e.g. ssh-agent).
+            // Production clear-degraded stays fail-closed; retry only that explicit transient.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        }
+        return (status, body);
+    }
+}
+
 struct AlwaysNotMountedProbe;
 
 impl MountProbe for AlwaysNotMountedProbe {
@@ -1032,13 +1059,9 @@ sleep 15
     );
 
     // Guard 4 (isolated): live POST /v1/recover/clear-degraded while residual buck-out still exists!
-    let clear_with_buckout = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-        .send()
-        .await
-        .expect("clear-degraded");
-    assert!(!clear_with_buckout.status().is_success());
-    let buckout_body = clear_with_buckout.text().await.expect("body");
+    let (buckout_status, buckout_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
+    assert!(!buckout_status.is_success());
     assert!(
         buckout_body.contains("buck-out") || buckout_body.contains("still exists"),
         "expected residual buck-out refusal, got: {buckout_body}"
@@ -1069,13 +1092,9 @@ sleep 15
         .expect("json"),
     )
     .expect("write bad running");
-    let clear_bad_running = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-        .send()
-        .await
-        .expect("clear-degraded");
-    assert!(!clear_bad_running.status().is_success());
-    let bad_running_body = clear_bad_running.text().await.expect("body");
+    let (bad_running_status, bad_running_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
+    assert!(!bad_running_status.is_success());
     assert!(
         bad_running_body.contains("missing valid pgid"),
         "expected missing valid pgid refusal, got: {bad_running_body}"
@@ -1085,13 +1104,9 @@ sleep 15
     // Guard 6 (isolated, zero residual dirs): corrupt .agent_degraded.json blocks clear-degraded!
     let orig_degraded_bytes = fs::read(state_root.join(AGENT_DEGRADED_FILE)).expect("read deg");
     fs::write(state_root.join(AGENT_DEGRADED_FILE), b"{not-valid-json").expect("corrupt deg");
-    let clear_corrupt_deg = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-        .send()
-        .await
-        .expect("clear corrupt deg");
-    assert!(!clear_corrupt_deg.status().is_success());
-    let corrupt_deg_body = clear_corrupt_deg.text().await.expect("body");
+    let (corrupt_deg_status, corrupt_deg_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
+    assert!(!corrupt_deg_status.is_success());
     assert!(
         corrupt_deg_body.contains("corrupt .agent_degraded.json"),
         "expected corrupt .agent_degraded.json refusal, got: {corrupt_deg_body}"
@@ -1099,15 +1114,12 @@ sleep 15
     fs::write(state_root.join(AGENT_DEGRADED_FILE), &orig_degraded_bytes).expect("restore deg");
 
     // Now hot-clear live agent -> /health IMMEDIATELY returns 200 without restart!
-    let hot_clear = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-        .send()
-        .await
-        .expect("hot clear-degraded");
+    let (hot_clear_status, hot_clear_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
     assert_eq!(
-        hot_clear.status(),
+        hot_clear_status,
         StatusCode::OK,
-        "live POST /v1/recover/clear-degraded must succeed once residual dirs are clean"
+        "live POST /v1/recover/clear-degraded must succeed once residual dirs are clean: body={hot_clear_body}"
     );
     assert_eq!(
         client
@@ -1348,13 +1360,9 @@ exit 0
     drop(rep2.instance_lock);
 
     // Hot clear rejected while undeletable buck-out/<iso> remains!
-    let rej = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-        .send()
-        .await
-        .expect("rej");
-    assert!(!rej.status().is_success());
-    let rej_body = rej.text().await.expect("body");
+    let (rej_status, rej_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
+    assert!(!rej_status.is_success());
     assert!(
         rej_body.contains("buck-out") || rej_body.contains("still exists"),
         "expected residual buck-out refusal, got: {rej_body}"
@@ -1370,15 +1378,9 @@ exit 0
         .expect("rm buck-out");
     scorpio_srv.state.force_remove_all().await;
 
-    assert_eq!(
-        client
-            .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-            .send()
-            .await
-            .expect("hot clear")
-            .status(),
-        StatusCode::OK
-    );
+    let (ok_status, ok_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
+    assert_eq!(ok_status, StatusCode::OK, "hot clear body={ok_body}");
     assert_eq!(
         client
             .get(format!("{}health", agent_srv_2.base_url))
@@ -1597,13 +1599,9 @@ async fn scorpiofs_spawning_crash_persists_across_dual_restart_and_recovers_via_
     drop(rep.instance_lock);
 
     // Hot clear-degraded rejected while organic <state_root>/<iso> directory still exists!
-    let rej = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv.base_url))
-        .send()
-        .await
-        .expect("clear");
-    assert!(!rej.status().is_success());
-    let rej_body = rej.text().await.expect("body");
+    let (rej_status, rej_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv.base_url).await;
+    assert!(!rej_status.is_success());
     assert!(
         rej_body.contains("still exists") || rej_body.contains("att-spawn-scp"),
         "expected residual state_root/<iso> refusal, got: {rej_body}"
@@ -1614,12 +1612,9 @@ async fn scorpiofs_spawning_crash_persists_across_dual_restart_and_recovers_via_
     fs::remove_dir_all(&state_iso_dir).expect("rm state iso");
     scorpio_srv.state.force_remove_all().await;
 
-    let ok = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv.base_url))
-        .send()
-        .await
-        .expect("clear ok");
-    assert_eq!(ok.status(), StatusCode::OK);
+    let (ok_status, ok_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv.base_url).await;
+    assert_eq!(ok_status, StatusCode::OK, "clear ok body={ok_body}");
     assert_eq!(
         client
             .get(format!("{}health", agent_srv.base_url))
@@ -2113,13 +2108,9 @@ sleep 15
     );
 
     // Isolated Guard 4: live POST /v1/recover/clear-degraded fails while residual buck-out/<iso> exists
-    let rej_buckout = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-        .send()
-        .await
-        .expect("clear");
-    assert!(!rej_buckout.status().is_success());
-    let rej_buckout_body = rej_buckout.text().await.expect("body");
+    let (rej_buckout_status, rej_buckout_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
+    assert!(!rej_buckout_status.is_success());
     assert!(
         rej_buckout_body.contains("buck-out") || rej_buckout_body.contains("still exists"),
         "expected residual buck-out refusal, got: {rej_buckout_body}"
@@ -2150,13 +2141,9 @@ sleep 15
         .expect("json"),
     )
     .expect("write bad running");
-    let rej_pgid = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-        .send()
-        .await
-        .expect("clear");
-    assert!(!rej_pgid.status().is_success());
-    let rej_pgid_body = rej_pgid.text().await.expect("body");
+    let (rej_pgid_status, rej_pgid_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
+    assert!(!rej_pgid_status.is_success());
     assert!(
         rej_pgid_body.contains("missing valid pgid"),
         "expected missing valid pgid, got: {rej_pgid_body}"
@@ -2166,13 +2153,9 @@ sleep 15
     // Isolated Guard 6: corrupt .agent_degraded.json blocks recovery!
     let orig_deg = fs::read(state_root.join(AGENT_DEGRADED_FILE)).expect("read deg");
     fs::write(state_root.join(AGENT_DEGRADED_FILE), b"{corrupt").expect("corrupt deg");
-    let rej_corrupt = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-        .send()
-        .await
-        .expect("clear");
-    assert!(!rej_corrupt.status().is_success());
-    let rej_corrupt_body = rej_corrupt.text().await.expect("body");
+    let (rej_corrupt_status, rej_corrupt_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
+    assert!(!rej_corrupt_status.is_success());
     assert!(
         rej_corrupt_body.contains("corrupt .agent_degraded.json"),
         "expected corrupt .agent_degraded.json, got: {rej_corrupt_body}"
@@ -2183,7 +2166,7 @@ sleep 15
     let mut sleeper = {
         use std::os::unix::process::CommandExt;
         let mut cmd = Command::new("sleep");
-        cmd.arg("20")
+        cmd.arg("90")
             .env("ORION_EXEC_ID", "live-proc")
             .process_group(0);
         cmd.spawn().expect("spawn sleeper")
@@ -2205,13 +2188,9 @@ sleep 15
         .expect("json"),
     )
     .expect("write live proc rec");
-    let rej_proc = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-        .send()
-        .await
-        .expect("clear live proc");
-    assert!(!rej_proc.status().is_success());
-    let rej_proc_body = rej_proc.text().await.expect("body");
+    let (rej_proc_status, rej_proc_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
+    assert!(!rej_proc_status.is_success());
     assert!(
         rej_proc_body.contains("still alive") || rej_proc_body.contains("process group"),
         "expected live /proc pgid refusal, got: {rej_proc_body}"
@@ -2221,14 +2200,12 @@ sleep 15
     fs::remove_file(&live_proc_rec).expect("rm live proc rec");
 
     // Ordered recovery Step 1: hot clear-degraded immediately restores /health 200 without restart!
+    let (hot_clear_status, hot_clear_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
     assert_eq!(
-        client
-            .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-            .send()
-            .await
-            .expect("hot clear")
-            .status(),
-        StatusCode::OK
+        hot_clear_status,
+        StatusCode::OK,
+        "hot clear body={hot_clear_body}"
     );
     assert_eq!(
         client
@@ -2400,13 +2377,9 @@ exit 0
     drop(rep2.instance_lock);
 
     // Hot clear rejected citing residual buck-out
-    let rej = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-        .send()
-        .await
-        .expect("clear");
-    assert!(!rej.status().is_success());
-    let rej_body = rej.text().await.expect("body");
+    let (rej_status, rej_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
+    assert!(!rej_status.is_success());
     assert!(
         rej_body.contains("buck-out") || rej_body.contains("still exists"),
         "expected residual buck-out refusal, got: {rej_body}"
@@ -2421,14 +2394,12 @@ exit 0
     fs::remove_dir_all(&preserved_attempt_dir).expect("rm preserved attempt");
 
     // Ordered recovery Step 1: hot clear-degraded immediately restores /health 200 without restart!
+    let (hot_clear_status, hot_clear_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv_2.base_url).await;
     assert_eq!(
-        client
-            .post(format!("{}v1/recover/clear-degraded", agent_srv_2.base_url))
-            .send()
-            .await
-            .expect("hot clear")
-            .status(),
-        StatusCode::OK
+        hot_clear_status,
+        StatusCode::OK,
+        "hot clear body={hot_clear_body}"
     );
     assert_eq!(
         client
@@ -2621,13 +2592,9 @@ async fn libra_spawning_crash_persists_across_dual_restart_and_recovers_in_order
     drop(rep.instance_lock);
 
     // Hot clear rejected while organic <state_root>/<iso> remains
-    let rej = client
-        .post(format!("{}v1/recover/clear-degraded", agent_srv.base_url))
-        .send()
-        .await
-        .expect("clear");
-    assert!(!rej.status().is_success());
-    let rej_body = rej.text().await.expect("body");
+    let (rej_status, rej_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv.base_url).await;
+    assert!(!rej_status.is_success());
     assert!(
         rej_body.contains("still exists") || rej_body.contains(attempt_id),
         "expected residual state_root/<iso> refusal, got: {rej_body}"
@@ -2638,14 +2605,12 @@ async fn libra_spawning_crash_persists_across_dual_restart_and_recovers_in_order
     fs::remove_dir_all(&state_iso_dir).expect("rm state iso");
     fs::remove_dir_all(&attempt_dir).expect("rm attempt");
 
+    let (hot_clear_status, hot_clear_body) =
+        post_clear_degraded_tolerating_proc_transient(&client, &agent_srv.base_url).await;
     assert_eq!(
-        client
-            .post(format!("{}v1/recover/clear-degraded", agent_srv.base_url))
-            .send()
-            .await
-            .expect("hot clear")
-            .status(),
-        StatusCode::OK
+        hot_clear_status,
+        StatusCode::OK,
+        "hot clear body={hot_clear_body}"
     );
     assert_eq!(
         client

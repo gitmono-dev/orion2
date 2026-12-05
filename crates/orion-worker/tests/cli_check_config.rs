@@ -43,6 +43,30 @@ use url::Url;
 
 const PROCESS_TEST_TIMEOUT: Duration = Duration::from_secs(60);
 
+fn run_clear_degraded_tolerating_proc_transient(bin: &str, args: &[&str]) -> std::process::Output {
+    let deadline = Instant::now() + PROCESS_TEST_TIMEOUT;
+    loop {
+        let out = Command::new(bin)
+            .args(args)
+            .output()
+            .expect("run clear-degraded");
+        if out.status.success() {
+            return out;
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.contains("/proc/")
+            && stderr.contains("Permission denied")
+            && Instant::now() < deadline
+        {
+            // A shared CI host may briefly spawn a non-dumpable process (e.g. ssh-agent).
+            // Production clear-degraded stays fail-closed; retry only that explicit transient.
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        return out;
+    }
+}
+
 fn reserve_free_port() -> u16 {
     let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
     listener.local_addr().expect("local_addr").port()
@@ -2212,16 +2236,16 @@ async fn clear_degraded_and_clear_dirty_require_clean_verification() {
         let live_clear = tokio::task::spawn_blocking({
             let agent_url = agent_url.clone();
             move || {
-                Command::new(bin)
-                    .args([
+                run_clear_degraded_tolerating_proc_transient(
+                    bin,
+                    &[
                         "buck2-agent",
                         "clear-degraded",
                         "--verify-clean",
                         "--agent-url",
                         &agent_url,
-                    ])
-                    .output()
-                    .expect("run live clear-degraded")
+                    ],
+                )
             }
         })
         .await
@@ -2540,16 +2564,16 @@ async fn clear_degraded_and_clear_dirty_require_clean_verification() {
         let _ = matching_proc.kill();
         let _ = matching_proc.wait();
 
-        let out_clean = Command::new(bin)
-            .args([
+        let out_clean = run_clear_degraded_tolerating_proc_transient(
+            bin,
+            &[
                 "buck2-agent",
                 "--state-root",
                 state_root.to_str().expect("utf8"),
                 "clear-degraded",
                 "--verify-clean",
-            ])
-            .output()
-            .expect("offline clear clean");
+            ],
+        );
         assert!(
             out_clean.status.success(),
             "offline clear-degraded must succeed once all 4 factors clean: stderr={}",

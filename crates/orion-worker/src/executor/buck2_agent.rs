@@ -5654,6 +5654,30 @@ mod tests {
         (status, raw)
     }
 
+    fn is_transient_proc_permission_err(msg: &str) -> bool {
+        msg.contains("/proc/") && msg.contains("Permission denied")
+    }
+
+    async fn clear_degraded_tolerating_proc_transient<F>(mut op: F) -> Result<(), Buck2AgentError>
+    where
+        F: FnMut() -> Result<(), Buck2AgentError>,
+    {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            match op() {
+                Ok(()) => return Ok(()),
+                Err(err) if is_transient_proc_permission_err(&err.to_string()) => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "transient /proc permission error did not clear: err={err}"
+                    );
+                    sleep(Duration::from_millis(100)).await;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
     async fn http_clear_degraded(router: &Router) -> (StatusCode, String) {
         let srv = TestServer::start(router.clone()).await;
         let client = reqwest::Client::new();
@@ -7313,14 +7337,16 @@ exit 0
         .expect("write degraded");
 
         // (iii) Live same-UID process carrying `ORION_EXEC_ID=spawn-crash-01` -> MUST refuse!
-        let mut live_proc = std::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg("exec sleep 30")
+        let mut live_proc = std::process::Command::new("sleep")
+            .arg("90")
             .env("ORION_EXEC_ID", "spawn-crash-01")
             .spawn()
             .expect("spawn matching proc");
-        let proc_err = verify_clean_and_clear_degraded(&state_root)
-            .expect_err("must refuse when live same-UID /proc carries ORION_EXEC_ID");
+        let proc_err = clear_degraded_tolerating_proc_transient(|| {
+            verify_clean_and_clear_degraded(&state_root)
+        })
+        .await
+        .expect_err("must refuse when live same-UID /proc carries ORION_EXEC_ID");
         assert!(
             proc_err.to_string().contains("ORION_EXEC_ID"),
             "proc_err={proc_err}"
@@ -7335,16 +7361,21 @@ exit 0
         fs::remove_dir_all(&leftover_buck).expect("rm leftover buck-out");
 
         // (iv-b) EIO probing `<cwd>/buck-out/<iso>` -> MUST fail-closed refuse!
-        let eio_err = verify_clean_and_clear_degraded_locked_impl(
-            &state_root,
-            Some(&work_dir.join("buck-out")),
-        )
+        let eio_err = clear_degraded_tolerating_proc_transient(|| {
+            verify_clean_and_clear_degraded_locked_impl(
+                &state_root,
+                Some(&work_dir.join("buck-out")),
+            )
+        })
+        .await
         .expect_err("EIO probing buck-out must fail closed");
         assert!(eio_err.to_string().contains("EIO"), "eio_err={eio_err}");
 
         // All 4 factors satisfied -> offline `verify_clean_and_clear_degraded` SUCCEEDS and
         // removes both `.inflight_execs/spawn-crash-01.json` and `.agent_degraded.json`!
-        verify_clean_and_clear_degraded(&state_root).expect("4-factor spawning proof passes");
+        clear_degraded_tolerating_proc_transient(|| verify_clean_and_clear_degraded(&state_root))
+            .await
+            .expect("4-factor spawning proof passes");
         assert!(!spawning_path.exists());
         assert!(!degraded_path.exists());
     }
