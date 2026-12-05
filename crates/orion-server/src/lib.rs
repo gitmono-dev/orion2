@@ -13,10 +13,10 @@ mod targets;
 mod ws;
 
 pub use config::{
-    ConfigError, Mega2CallbackConfig, Mega2WebhookConfig, ServerConfig, boot_from_process_env,
-    boot_with, load_config, load_config_with_secret_files,
+    ConfigError, Mega2CallbackConfig, Mega2WebhookConfig, ObjectStoreConfig, ObjectStoreKind,
+    ServerConfig, boot_from_process_env, boot_with, load_config, load_config_with_secret_files,
 };
-pub use http::AppState;
+pub use http::{AppState, DynamicObjectStore, build_log_store};
 pub use janitor::tick as janitor_tick;
 
 #[derive(Clone)]

@@ -102,3 +102,53 @@ impl ObjectStore for MemoryObjectStore {
         Ok(())
     }
 }
+
+#[async_trait]
+impl<T: ObjectStore + ?Sized> ObjectStore for std::sync::Arc<T> {
+    async fn put_if_absent(&self, key: &str, body: &[u8]) -> Result<PutOutcome> {
+        (**self).put_if_absent(key, body).await
+    }
+
+    async fn get(&self, key: &str) -> Result<Vec<u8>> {
+        (**self).get(key).await
+    }
+
+    async fn head_object(&self, key: &str) -> Result<()> {
+        (**self).head_object(key).await
+    }
+
+    async fn delete(&self, key: &str) -> Result<()> {
+        (**self).delete(key).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use orion_contracts::error::ErrorEnvelope;
+
+    use super::{MemoryObjectStore, ObjectStore, PutOutcome};
+
+    #[tokio::test]
+    async fn arc_dyn_object_store_delegates_all_operations()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let store: Arc<dyn ObjectStore> = Arc::new(MemoryObjectStore::new());
+        let key = "environment/e/build/a/log/1.json";
+
+        assert_eq!(
+            store.put_if_absent(key, b"alpha").await?,
+            PutOutcome::Created
+        );
+        assert_eq!(store.put_if_absent(key, b"beta").await?, PutOutcome::Exists);
+        store.head_object(key).await?;
+        assert_eq!(store.get(key).await?, b"alpha");
+        store.delete(key).await?;
+        let missing = store.get(key).await;
+        assert!(matches!(
+            missing,
+            Err(ref err) if err.code() == ErrorEnvelope::NOT_FOUND
+        ));
+        Ok(())
+    }
+}

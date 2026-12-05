@@ -4187,3 +4187,31 @@ async fn prd52_key_ring_overlap_and_restart_revocation() {
     assert_eq!(task_status(restarted_address, &current).await, 404);
     assert_eq!(task_status(restarted_address, &previous).await, 401);
 }
+
+#[tokio::test]
+#[ignore = "requires test infrastructure"]
+async fn o2_gcs04_from_config_reports_gcs_in_production_snapshot() {
+    let session = InfraSession::from_env().expect("test infra");
+    let _lock = PROCESS_DB_LOCK.lock().await;
+    let mut config = isolated_config(&session).await;
+    for s3_key in [
+        "ORION_S3_ENDPOINT",
+        "ORION_S3_BUCKET",
+        "ORION_S3_ACCESS_KEY_ID",
+        "ORION_S3_SECRET_ACCESS_KEY",
+    ] {
+        config.remove(s3_key);
+    }
+    config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
+    config.insert("ORION_OBJECT_STORE".to_owned(), "gcs".to_owned());
+    config.insert(
+        "ORION_GCS_BUCKET".to_owned(),
+        format!("orion2-snapshot-{}", session.run_id().to_ascii_lowercase()),
+    );
+    let loaded = orion_server::load_config(|name| config.get(name).cloned()).expect("gcs config");
+    let state = AppState::from_config(&loaded)
+        .await
+        .expect("gcs production state");
+    let snapshot = state.production_snapshot();
+    assert_eq!(snapshot.object_store, "Gcs");
+}

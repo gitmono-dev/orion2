@@ -22,11 +22,44 @@ use orion_db::{
     TaskListQuery, TaskSummaryRecord, WorkerSessionListQuery,
 };
 
-type AppLogService = orion_logs::LogService<
-    SystemClock,
-    RandomIdGenerator,
-    orion_logs::RetryingStore<orion_logs::AwsS3Store>,
->;
+/// Retrying wrapper around a dynamically dispatched [`orion_logs::ObjectStore`].
+pub type DynamicObjectStore = orion_logs::RetryingStore<Arc<dyn orion_logs::ObjectStore>>;
+
+type AppLogService = orion_logs::LogService<SystemClock, RandomIdGenerator, DynamicObjectStore>;
+
+/// Database-free object-store factory selecting S3 or GCS from validated config.
+pub fn build_log_store(
+    config: &crate::ServerConfig,
+) -> Result<(DynamicObjectStore, &'static str), ErrorEnvelope> {
+    match config.object_store() {
+        crate::ObjectStoreConfig::S3 { .. } => {
+            let s3 = orion_logs::AwsS3Store::new_with_bridge_opt_in(
+                config.s3_config(),
+                config.allow_container_bridge(),
+            )?;
+            let store: Arc<dyn orion_logs::ObjectStore> = Arc::new(s3);
+            Ok((orion_logs::RetryingStore::new(store), "AwsS3"))
+        }
+        crate::ObjectStoreConfig::Gcs { bucket } => {
+            let gcs = orion_logs::GcsStore::new(orion_logs::GcsConfig {
+                bucket: bucket.clone(),
+            })?;
+            let store: Arc<dyn orion_logs::ObjectStore> = Arc::new(gcs);
+            Ok((orion_logs::RetryingStore::new(store), "Gcs"))
+        }
+    }
+}
+
+fn snapshot_object_store_label(
+    logs_configured: bool,
+    backend_label: Option<&'static str>,
+) -> &'static str {
+    if logs_configured {
+        backend_label.unwrap_or("unavailable")
+    } else {
+        "unavailable"
+    }
+}
 
 const STARTUP_READY: u8 = 1;
 const STARTUP_FAILED: u8 = 2;
@@ -41,6 +74,7 @@ pub struct AppState {
     runner_jwt_policy: orion_contracts::OwnedJwtPolicy,
     workers: crate::ws::WorkerRegistry,
     logs: Option<Arc<AppLogService>>,
+    object_store_label: Option<&'static str>,
     shutdown: crate::Shutdown,
     startup_readiness: Arc<std::sync::atomic::AtomicU8>,
     allow_container_bridge: bool,
@@ -84,6 +118,7 @@ impl AppState {
             ),
             workers: crate::ws::WorkerRegistry::default(),
             logs: None,
+            object_store_label: None,
             shutdown: crate::Shutdown::new(crate::ServerConfig::SHUTDOWN_TIMEOUT_DEFAULT),
             startup_readiness: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             allow_container_bridge: false,
@@ -95,13 +130,16 @@ impl AppState {
     }
 
     pub async fn from_config(config: &crate::ServerConfig) -> Result<Self, ErrorEnvelope> {
+        let (store, label) = build_log_store(config)?;
         let mut state = Self::connect_with_max_connections(
             config.database_url(),
             config.jwt_hmac_secret(),
             config.database_max_connections(),
         )
-        .await?
-        .with_log_store(config.s3_config())?;
+        .await?;
+        let db = OrionDb::new(state.db.pool().clone(), SystemClock, RandomIdGenerator);
+        state.logs = Some(Arc::new(AppLogService::new(db, store)));
+        state.object_store_label = Some(label);
         (state.http_jwt_policy, state.runner_jwt_policy) = config.jwt_policies();
         state.jwt_key_ring = config.jwt_key_ring();
         state.shutdown = crate::Shutdown::new(config.shutdown_timeout());
@@ -262,11 +300,7 @@ impl AppState {
         ProductionStateSnapshot {
             database_max_connections: self.db.pool().options().get_max_connections(),
             jwt_hmac_secret_bytes: self.jwt_hmac_secret.len(),
-            object_store: if self.logs.is_some() {
-                "AwsS3"
-            } else {
-                "unavailable"
-            },
+            object_store: snapshot_object_store_label(self.logs.is_some(), self.object_store_label),
             jwt_issuer: self.http_jwt_policy.iss.clone(),
             jwt_audience: self.http_jwt_policy.aud.clone(),
         }
@@ -276,12 +310,14 @@ impl AppState {
         mut self,
         config: orion_logs::AwsS3Config,
     ) -> Result<Self, ErrorEnvelope> {
-        let store = orion_logs::AwsS3Store::new(config)?;
+        let store: Arc<dyn orion_logs::ObjectStore> =
+            Arc::new(orion_logs::AwsS3Store::new(config)?);
         let db = OrionDb::new(self.db.pool().clone(), SystemClock, RandomIdGenerator);
         self.logs = Some(Arc::new(AppLogService::new(
             db,
             orion_logs::RetryingStore::new(store),
         )));
+        self.object_store_label = Some("AwsS3");
         Ok(self)
     }
 
@@ -1048,5 +1084,65 @@ mod tests {
             panic!("duplicate idempotency-key must fail");
         };
         assert_eq!(err.into_response().status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn object_store_factory_builds_s3_and_gcs_without_database() {
+        let s3_env = HashMap::from([
+            ("ORION_LISTEN".to_owned(), "127.0.0.1:8080".to_owned()),
+            (
+                "ORION_DATABASE_URL".to_owned(),
+                "postgres://127.0.0.1/orion2".to_owned(),
+            ),
+            (
+                "ORION_JWT_HMAC_SECRET".to_owned(),
+                "orion2-test-only-jwt-hmac-secret-32b".to_owned(),
+            ),
+            (
+                "ORION_S3_ENDPOINT".to_owned(),
+                "http://127.0.0.1:9000".to_owned(),
+            ),
+            ("ORION_S3_BUCKET".to_owned(), "orion2-test".to_owned()),
+            ("ORION_S3_ACCESS_KEY_ID".to_owned(), "access".to_owned()),
+            (
+                "ORION_S3_SECRET_ACCESS_KEY".to_owned(),
+                "secret-value".to_owned(),
+            ),
+        ]);
+        let s3_cfg = crate::load_config(|k| s3_env.get(k).cloned()).expect("s3 config");
+        let (_s3_store, s3_label) = build_log_store(&s3_cfg).expect("build s3 store");
+        assert_eq!(s3_label, "AwsS3");
+
+        let gcs_env = HashMap::from([
+            ("ORION_LISTEN".to_owned(), "127.0.0.1:8080".to_owned()),
+            (
+                "ORION_DATABASE_URL".to_owned(),
+                "postgres://127.0.0.1/orion2".to_owned(),
+            ),
+            (
+                "ORION_JWT_HMAC_SECRET".to_owned(),
+                "orion2-test-only-jwt-hmac-secret-32b".to_owned(),
+            ),
+            ("ORION_OBJECT_STORE".to_owned(), "gcs".to_owned()),
+            (
+                "ORION_GCS_BUCKET".to_owned(),
+                "orion2-test-gcs-bucket".to_owned(),
+            ),
+        ]);
+        let gcs_cfg = crate::load_config(|k| gcs_env.get(k).cloned()).expect("gcs config");
+        let (_gcs_store, gcs_label) = build_log_store(&gcs_cfg).expect("build gcs store");
+        assert_eq!(gcs_label, "Gcs");
+    }
+
+    #[test]
+    fn object_store_label_matches_configured_backend_or_unavailable() {
+        assert_eq!(snapshot_object_store_label(false, None), "unavailable");
+        assert_eq!(
+            snapshot_object_store_label(false, Some("AwsS3")),
+            "unavailable"
+        );
+        assert_eq!(snapshot_object_store_label(true, Some("AwsS3")), "AwsS3");
+        assert_eq!(snapshot_object_store_label(true, Some("Gcs")), "Gcs");
+        assert_eq!(snapshot_object_store_label(true, None), "unavailable");
     }
 }

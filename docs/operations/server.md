@@ -499,6 +499,14 @@ callers. The additive `connect_with_max_connections` APIs and `from_config`
 apply the configured pool limit without consuming a connection from the
 independent advisory-lock session. No request path creates a new pool.
 
+`AppState::from_config` delegates object-store construction to the database-free
+`build_log_store` factory, wrapping `AwsS3Store` or `GcsStore` inside
+`RetryingStore<Arc<dyn ObjectStore>>`. `production_snapshot().object_store`
+reports `"AwsS3"`, `"Gcs"`, or `"unavailable"` accordingly without exposing
+credentials. `AppState::with_log_store(AwsS3Config)` remains unchanged as the
+S3-compatible entrypoint, and `deploy/compose.yaml` keeps S3 as the default
+deployment backend.
+
 `deploy/orion-server.env.example` contains only non-sensitive environment
 variables and secret file paths; it does not use shell eval. Validate it and
 the additive configuration tests with `python3 scripts/deploy/check-config.py`.

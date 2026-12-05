@@ -592,7 +592,7 @@ fi
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `in-progress` / `locally-accepted`
 
 **Description:** 让 `AppState` 持有 `RetryingStore<Arc<dyn ObjectStore>>`（或等价 enum），通过不连接数据库的 `build_log_store` factory 按配置构造 `GcsStore` 或 `AwsS3Store`；在 `orion-logs` 增加 `Arc<T>` 委托；保留 `with_log_store(AwsS3Config)` 兼容入口；`production_snapshot.object_store` 返回真实后端；更新 ignored bootstrap 断言与运维文档。
 
@@ -610,20 +610,20 @@ fi
 
 **Acceptance criteria:**
 
-- [ ] `AppState` 的 log store 类型可同时持有 S3/GCS adapter（`RetryingStore<Arc<dyn ObjectStore>>` 或等价 enum）。
-- [ ] DB-free `build_log_store` factory 在 `gcs` 配置下构造 `GcsStore`。
-- [ ] DB-free `build_log_store` factory 在 `s3` 配置下构造 `AwsS3Store`。
-- [ ] `AppState::from_config` 调用该 factory。
-- [ ] `with_log_store(AwsS3Config)` 作为 S3 兼容入口保留。
-- [ ] S3 兼容调用签名保持不变。
-- [ ] `production_snapshot.object_store` 报告实际后端。
+- [x] `AppState` 的 log store 类型可同时持有 S3/GCS adapter（`RetryingStore<Arc<dyn ObjectStore>>` 或等价 enum）。
+- [x] DB-free `build_log_store` factory 在 `gcs` 配置下构造 `GcsStore`。
+- [x] DB-free `build_log_store` factory 在 `s3` 配置下构造 `AwsS3Store`。
+- [x] `AppState::from_config` 调用该 factory。
+- [x] `with_log_store(AwsS3Config)` 作为 S3 兼容入口保留。
+- [x] S3 兼容调用签名保持不变。
+- [x] `production_snapshot.object_store` 报告实际后端。
 
 **Verification:**
 
-- [ ] `out="$(cargo test -p orion-server --lib object_store_factory 2>&1)"; rc=$?; printf '%s\n' "$out"; [ "$rc" -eq 0 ] || exit "$rc"; printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed'`
-- [ ] `out="$(cargo test -p orion-server --lib object_store_label 2>&1)"; rc=$?; printf '%s\n' "$out"; [ "$rc" -eq 0 ] || exit "$rc"; printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed'`
-- [ ] `cargo test -p orion-server --lib`
-- [ ] `cargo test -p orion-server --tests --no-run`
+- [x] `out="$(cargo test -p orion-server --lib object_store_factory 2>&1)"; rc=$?; printf '%s\n' "$out"; [ "$rc" -eq 0 ] || exit "$rc"; printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed'`
+- [x] `out="$(cargo test -p orion-server --lib object_store_label 2>&1)"; rc=$?; printf '%s\n' "$out"; [ "$rc" -eq 0 ] || exit "$rc"; printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed'`
+- [x] `cargo test -p orion-server --lib`
+- [x] `cargo test -p orion-server --tests --no-run`
 
 **Full-suite trigger:** `T-1: 修改 orion-server 装配与观测行为`
 
@@ -1002,6 +1002,7 @@ grep -Eq 'test result: ok\. [1-9][0-9]* passed' /tmp/gcs-contract.log
 | 2026-12-05 13:46:13 UTC | O2-GCS-01 | `gcs_store_create` (2 passed)、`gcs_store_retry` (1 passed)、`rg from_env` (exit 1)、`orion-logs --lib` (7 passed)、`bootstrap` (5/5 非 Linux 全仓用例)、`fmt`/`clippy -p orion-logs` | PASS (`locally-accepted`) | `object_store` 精确锁定 `0.14.1`；`ClientOptions` 超时 2s/4s < 5000ms 且 `allow_http=false`；内部 retry=0 经 loopback 503 证明单请求；本地分支 `plan/20261203-gcs-backend` |
 | 2026-12-05 13:51:42 UTC | O2-GCS-02 | `gcs_store_error` (1 passed)、`gcs_store_read_delete` (1 passed)、`orion-logs --lib` (9 passed)、`bootstrap` (5/5)、`rg from_env` (exit 1)、`fmt`/`clippy -p orion-logs` | PASS (`locally-accepted`) | loopback HTTP stub 证明 `x-goog-if-generation-match: 0`、412→Exists、404 get/head→NOT_FOUND、delete 幂等、503→`http 503`、header/body stall→`STORE_TIMEOUT_MESSAGE`、401/403→UNAVAILABLE 不重试且无 secret/body 泄露；同步更新 `docs/operations/server.md` |
 | 2026-12-05 13:55:46 UTC | O2-GCS-03 | `cargo test -p orion-server --lib gcs_config` (3 passed)、`cargo test -p orion-server --lib` (55 passed/2 ignored)、`fmt`/`clippy -p orion-server` | PASS (`locally-accepted`) | 实现 `ORION_OBJECT_STORE=s3|gcs`（默认 `s3`）、`ORION_GCS_BUCKET`、拒绝 6 个 S3 与 12 个 GOOGLE/GCE 变量、`s3` 拒 GCS、不读 S3 secret 文件、所有错误不回显值；同步更新 `docs/operations/server.md` 含 ADR-GCS-05 凭据优先级 |
+| 2026-12-05 13:59:46 UTC | O2-GCS-04 | `object_store_factory` (1 passed)、`object_store_label` (1 passed)、`orion-server --lib` (57 passed/2 ignored)、`orion-server --tests --no-run` (18 targets OK)、`orion-logs --lib` (10 passed)、`fmt`/`clippy` | PASS (`locally-accepted`) | `orion-logs` 增加 `Arc<T: ObjectStore + ?Sized>` 委托；`AppState` 改持 `RetryingStore<Arc<dyn ObjectStore>>`、`from_config` 经 DB-free `build_log_store` 装配；保留 `with_log_store(AwsS3Config)`；`production_snapshot.object_store` 返回实际后端；新增 `o2_gcs04_from_config_reports_gcs_in_production_snapshot` 并同步 `docs/operations/server.md` |
 
 ## 完成判据
 
