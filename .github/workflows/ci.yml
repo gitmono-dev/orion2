@@ -77,7 +77,22 @@ jobs:
         run: cargo test -p orion-test-support --test blackbox -- --nocapture
 
       - name: Install PyYAML
-        run: python3 -m pip install --user --break-system-packages 'pyyaml==6.0.3'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if python3 -c 'import yaml' >/dev/null 2>&1; then
+            exit 0
+          fi
+          if python3 -m pip --version >/dev/null 2>&1; then
+            python3 -m pip install --user --break-system-packages 'pyyaml==6.0.3'
+            exit 0
+          fi
+          pydeps="${RUNNER_TEMP}/pyyaml-6.0.3"
+          mkdir -p "${pydeps}"
+          curl -fsSL https://files.pythonhosted.org/packages/05/8e/961c0007c59b8dd7729d542c61a4d537767a59645b82a0b521206e1e25c2/pyyaml-6.0.3.tar.gz -o "${pydeps}/pyyaml.tar.gz"
+          echo "d76623373421df22fb4cf8817020cbb7ef15c725b9d5e45f17e189bfc384190f  ${pydeps}/pyyaml.tar.gz" | sha256sum -c -
+          tar -xzf "${pydeps}/pyyaml.tar.gz" -C "${pydeps}"
+          printf 'PYTHONPATH=%s\n' "${pydeps}/pyyaml-6.0.3/lib${PYTHONPATH:+:${PYTHONPATH}}" >> "${GITHUB_ENV}"
 
       - name: Validate workflow
         run: python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml
