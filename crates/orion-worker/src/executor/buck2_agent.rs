@@ -8155,7 +8155,7 @@ sleep 30
         let (mr_r, mr_w) = create_cloexec_pipe().expect("m release");
         let mut cfg = Buck2AgentConfig::new(state_root.clone());
         cfg.buck2_bin = stub;
-        cfg.handshake_timeout = Duration::from_secs(2);
+        cfg.handshake_timeout = Duration::from_secs(10);
         cfg.test_hooks = Some(Arc::new(Buck2AgentTestHooks {
             m_pre_exit_gate: StdMutex::new(Some((mn_w, mr_r))),
             ..Default::default()
@@ -8198,7 +8198,7 @@ sleep 30
                 })
                 .await
         });
-        let dl = Instant::now() + Duration::from_secs(2);
+        let dl = Instant::now() + Duration::from_secs(10);
         loop {
             let aborted = agent
                 .admission

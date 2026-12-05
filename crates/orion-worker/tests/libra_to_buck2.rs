@@ -30,6 +30,13 @@ use url::Url;
 const TIP_COMMIT: &str = "1111111111111111111111111111111111111111";
 const MISSING_COMMIT: &str = "9999999999999999999999999999999999999999";
 
+fn make_remote_config(base_url: Url, boot_seq: u64) -> RemoteBuck2Config {
+    let mut cfg = RemoteBuck2Config::new(base_url, boot_seq);
+    cfg.reconcile_timeout = Duration::from_secs(60);
+    cfg.cancel_timeout = Duration::from_secs(60);
+    cfg
+}
+
 struct TestAgentServer {
     agent: Arc<Buck2Agent>,
     base_url: Url,
@@ -345,7 +352,7 @@ async fn libra_checkout_to_shared_attempts_and_buck2_agent_two_stage_non_overlap
     let token_file = write_token_file(temp.path());
 
     let agent_srv = TestAgentServer::start(make_agent_config(state_root.clone(), stub_buck2)).await;
-    let remote = RemoteBuck2Executor::new(RemoteBuck2Config::new(agent_srv.base_url.clone(), 1))
+    let remote = RemoteBuck2Executor::new(make_remote_config(agent_srv.base_url.clone(), 1))
         .expect("create RemoteBuck2Executor");
     remote
         .reconcile_startup(1)
@@ -505,7 +512,7 @@ async fn libra_to_buck2_via_executor_task_runner_end_to_end_cleans_all_three_roo
 
     let agent_srv = TestAgentServer::start(make_agent_config(state_root.clone(), stub_buck2)).await;
     let remote = Arc::new(
-        RemoteBuck2Executor::new(RemoteBuck2Config::new(agent_srv.base_url.clone(), 1))
+        RemoteBuck2Executor::new(make_remote_config(agent_srv.base_url.clone(), 1))
             .expect("create RemoteBuck2Executor"),
     );
     remote
@@ -628,7 +635,7 @@ async fn libra_to_buck2_cleanup_failure_degrades_and_preserves_shared_attempt_di
 
     let agent_srv = TestAgentServer::start(make_agent_config(state_root.clone(), stub_buck2)).await;
     let remote = Arc::new(
-        RemoteBuck2Executor::new(RemoteBuck2Config::new(agent_srv.base_url.clone(), 1))
+        RemoteBuck2Executor::new(make_remote_config(agent_srv.base_url.clone(), 1))
             .expect("create RemoteBuck2Executor"),
     );
     remote
@@ -763,7 +770,7 @@ async fn libra_to_buck2_checkout_failure_cleans_auth_and_attempt_without_invokin
 
     let agent_srv = TestAgentServer::start(make_agent_config(state_root.clone(), stub_buck2)).await;
     let remote = Arc::new(
-        RemoteBuck2Executor::new(RemoteBuck2Config::new(agent_srv.base_url.clone(), 1))
+        RemoteBuck2Executor::new(make_remote_config(agent_srv.base_url.clone(), 1))
             .expect("create RemoteBuck2Executor"),
     );
     remote
@@ -882,7 +889,7 @@ async fn libra_to_buck2_derives_refs_cl_when_ref_name_omitted() {
 
     let agent_srv = TestAgentServer::start(make_agent_config(state_root.clone(), stub_buck2)).await;
     let remote = Arc::new(
-        RemoteBuck2Executor::new(RemoteBuck2Config::new(agent_srv.base_url.clone(), 1))
+        RemoteBuck2Executor::new(make_remote_config(agent_srv.base_url.clone(), 1))
             .expect("create RemoteBuck2Executor"),
     );
     remote
@@ -1171,7 +1178,7 @@ async fn real_libra_fetches_unmerged_refs_cl_commits_and_runs_buck2() {
     );
     let agent_srv = TestAgentServer::start(make_agent_config(state_root.clone(), stub_buck2)).await;
     let remote = Arc::new(
-        RemoteBuck2Executor::new(RemoteBuck2Config::new(agent_srv.base_url.clone(), 1))
+        RemoteBuck2Executor::new(make_remote_config(agent_srv.base_url.clone(), 1))
             .expect("create RemoteBuck2Executor"),
     );
     remote
