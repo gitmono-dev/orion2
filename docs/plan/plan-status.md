@@ -2,7 +2,7 @@
 
 本文件是 `docs/plan/` 的执行状况视图。推进任务卡时同步更新本文件。时间用 `YYYY-MM-DD HH:MM:SS UTC`。
 
-最新同步：2026-12-05 13:51:42 UTC。
+最新同步：2026-12-05 13:55:46 UTC。
 
 ## 计划一览
 
@@ -13,7 +13,7 @@
 | [plan-20260914.md](plan-20260914.md) | PT-03 | 已关闭，已实现 | v1 计划。证据在 `docs/plan/evidence/pt03/` |
 | [plan-20260915.md](plan-20260915.md) | PT-04 | 已关闭，未执行 | 由 2026-10-27 计划取代。卡片保持 pending，禁止派工 |
 | [plan-20261027-basic-control-plane.md](plan-20261027-basic-control-plane.md) | PT-04 | 已关闭，已实现 | 六十二张任务卡均完成。模板 `v2.14-orion` |
-| [plan-20261203-gcs-backend.md](plan-20261203-gcs-backend.md) | PT-03 扩展 | 进行中（O2-GCS-01/02 locally-accepted，本地分支 `plan/20261203-gcs-backend`） | 新增 GCS 原生对象存储后端；O2-GCS-01/02 GCS adapter，O2-GCS-03 配置契约，O2-GCS-04 装配/snapshot，O2-GCS-06 真实 GCS 契约 target，O2-GCS-05 REL-GCS-01 release 点；默认 s3 不变；真实 GCS code contract 由 DEFER-GCS-01、部署镜像/WI/preflight 由 DEFER-GCS-06 承接 |
+| [plan-20261203-gcs-backend.md](plan-20261203-gcs-backend.md) | PT-03 扩展 | 进行中（O2-GCS-01/02/03 locally-accepted，本地分支 `plan/20261203-gcs-backend`） | 新增 GCS 原生对象存储后端；O2-GCS-01/02 GCS adapter，O2-GCS-03 配置契约，O2-GCS-04 装配/snapshot，O2-GCS-06 真实 GCS 契约 target，O2-GCS-05 REL-GCS-01 release 点；默认 s3 不变；真实 GCS code contract 由 DEFER-GCS-01、部署镜像/WI/preflight 由 DEFER-GCS-06 承接 |
 | [plan-20261030-production-rollout.md](plan-20261030-production-rollout.md) | PT-04 测试环境交付 | 已关闭，本地测试环境已实现；未执行 production 上线 | 一百零七张 PRD 卡与一张执行期 FIX 卡串行推进。用户确认无 production 环境、Orion2 是 Mega2 构建系统；当前只做本机/隔离测试环境工作，在本地 `main` 逐卡签名提交，不推送，也不访问 GitHub Actions、远端 registry 或 production。原生产上线与远端 CI 内容仅留作历史；每张剩余卡执行前重基线。PRD-102 已完成本地 operations fixtures aggregate（4/4），PRD-96 已完成 fixed-root/source SHA-256 本地记录读回（13/13），PRD-28 已完成 fake-clock 本地备份调度/RPO/age/failure fixtures（12/12），不创建 host timer。RUN_ID `prd-37-final-20261109t2316z` 的 integration 为 33 组、284 passed、0 failed、0 ignored，`evidence ok`；PRD-37 manifest fixture 26/26、bootstrap 42/42、healthcheck 1/1、staging worker 4/4，1 GiB 本地恢复 RTO 35.172 秒，test-infra 资源已清理；workspace fmt/Clippy/tests/test-build 均通过。后续 Codex/Claude review 已按用户要求取消。PRD-38 本地 monitoring manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 33.820 秒；原列 backup deployment files 不在 checkout，未创建。PRD-39 control manifest fixture 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB 本地 restore RTO 36.011 秒；installer source 缺失，未创建。 PRD-40 本地 backup fixture manifest 26/26，integration 33 组/284 passed/0 failed/0 ignored、`evidence ok`，1 GiB restore RTO 26.206 秒；原定七个 backup runtime scripts 缺失，未创建；workspace 本地 gates 全通过。 |
 | [plan-20261119-mega-integration.md](plan-20261119-mega-integration.md) | DEFER-BCP-01 / DEFER-BCP-06 / PT-09（建置子集） / PT-10（本地三倉聯調） | 已关闭，部分实现（Phase 1A 6 卡已完成；其余 44 卡由 `plan-20261124-cl-build-pipeline.md` 取代，禁止再按旧卡派工） | Phase 1A 精确 6 卡（`INT-05`/`INT-25`/`INT-06`/`INT-27`/`INT-07`/`INT-08`）已完成并解锁 `plan-20261120-worker-runner.md` `DEP-WK-01`；其余 44 张 pending 卡成稿于 `orion-worker` 真实执行器落地与 `megaui` `12b35b0` 工作区重塑之前，现由基于最新三仓实码之 [plan-20261124-cl-build-pipeline.md](plan-20261124-cl-build-pipeline.md) 取代，旧 pending 卡禁止派工 |
 | [plan-20261120-worker-runner.md](plan-20261120-worker-runner.md) | PT-05 / DEFER-BCP-02 / DEFER-PRD-01 / DEFER-INT-01（容器化測試執行子集） | 已關閉，已實現（容器化測試執行路徑；生產宿主加固留 `DEFER-WK-02`/`06`/`08` 與 `PT-08`） | 全部 38 張任務卡（`WK-01`～`WK-38`）均已於本地 `main` 達成 `done / complete` 並完成 Codex Review 與收口全量驗證（Cargo 全量門、`scripts/ci/run-integration.sh` `wk14-ci` `isolation-test passed`＋`evidence ok`、`worker-compose-smoke.sh --test-worker-recovery` `wk14-smoke`、`WK-27` 部分啟動失敗退出碼 `42`＋乾淨新 shell `down` `wk14-failup`、`fullstack-debug.sh smoke` `wk14-fs`、`fullstack-debug.sh smoke --backend libra --test-worker-recovery` `wk14-libra`、靜態／文檔／allowlist／ignore 一致性與零新建證據目錄檢查全綠）；交付 `crates/orion-worker`、常駐 `buck2-agent`、`scorpiofs` 與可選 `libra` 雙工作區後端、`deploy/compose.worker.yaml`、`deploy/compose.fullstack-debug.yaml` 與運維文檔 [worker.md](../operations/worker.md)，宿主機安全加固明確留待 `DEFER-WK-02`/`06`/`08` 與 `PT-08`，模板 `v2.14-orion` |
@@ -167,7 +167,7 @@ PRD-50 已完成，本计划 107/108 张卡 done/complete。使用 PRD-97 本地
 |---|---|---|---|---|
 | O2-GCS-01 | plan-20261203-gcs-backend | in-progress | locally-accepted | DEP-GCS-01 |
 | O2-GCS-02 | plan-20261203-gcs-backend | in-progress | locally-accepted | O2-GCS-01 |
-| O2-GCS-03 | plan-20261203-gcs-backend | pending | 空 | O2-GCS-02 |
+| O2-GCS-03 | plan-20261203-gcs-backend | in-progress | locally-accepted | O2-GCS-02 |
 | O2-GCS-04 | plan-20261203-gcs-backend | pending | 空 | O2-GCS-02、O2-GCS-03 |
 | O2-GCS-06 | plan-20261203-gcs-backend | pending | 空 | O2-GCS-04 |
 | O2-GCS-05 | plan-20261203-gcs-backend | pending | 空 | O2-GCS-01、O2-GCS-02、O2-GCS-03、O2-GCS-04、O2-GCS-06 |

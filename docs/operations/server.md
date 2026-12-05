@@ -441,18 +441,51 @@ rows are created.
 
 Required variables, without values or credentials in diagnostics:
 
+Common variables (all object-store modes):
+
 - `ORION_LISTEN` (loopback host and a non-zero port)
-- `ORION_S3_ENDPOINT`
-- `ORION_S3_BUCKET`
 - `ORION_JWT_ISSUER`
 - `ORION_JWT_AUDIENCE`
 - `ORION_JWT_CURRENT_KEY_ID`
 - `ORION_DATABASE_URL_FILE`
 - `ORION_JWT_HMAC_SECRET_FILE` (the HMAC must contain at least 32 bytes)
-- `ORION_S3_ACCESS_KEY_ID_FILE`
-- `ORION_S3_SECRET_ACCESS_KEY_FILE`
 
-The four secret files each contain one value with an optional final newline.
+Backend selection via `ORION_OBJECT_STORE`:
+
+- Default (`ORION_OBJECT_STORE` unset or `ORION_OBJECT_STORE=s3`):
+  - Requires `ORION_S3_ENDPOINT`, `ORION_S3_BUCKET`,
+    `ORION_S3_ACCESS_KEY_ID_FILE`, and `ORION_S3_SECRET_ACCESS_KEY_FILE`.
+  - Rejects `ORION_GCS_BUCKET`.
+- Native GCS (`ORION_OBJECT_STORE=gcs`):
+  - Requires `ORION_GCS_BUCKET`.
+  - Rejects any S3 variable (`ORION_S3_ENDPOINT`, `ORION_S3_BUCKET`,
+    `ORION_S3_ACCESS_KEY_ID`, `ORION_S3_SECRET_ACCESS_KEY`,
+    `ORION_S3_ACCESS_KEY_ID_FILE`, `ORION_S3_SECRET_ACCESS_KEY_FILE`) and never
+    reads S3 secret files.
+  - Rejects `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_SERVICE_ACCOUNT`,
+    `GOOGLE_SERVICE_ACCOUNT_PATH`, `GOOGLE_SERVICE_ACCOUNT_KEY`,
+    `GOOGLE_BUCKET`, `GOOGLE_BUCKET_NAME`, `GOOGLE_BASE_URL`,
+    `GOOGLE_BEARER_TOKEN`, `GOOGLE_SKIP_SIGNATURE`, `GCE_METADATA_HOST`,
+    `GCE_METADATA_ROOT`, and `GCE_METADATA_IP`.
+  - Any unknown `ORION_OBJECT_STORE` value fails closed before socket bind;
+    configuration diagnostics name only the rejected variable and never print
+    its value.
+
+GCS credential modes and precedence (ADR-GCS-05):
+
+1. Well-known local ADC file
+   (`$HOME/.config/gcloud/application_default_credentials.json`, types
+   `service_account` or `authorized_user` only): used if present (for example
+   local `gcs_contract` runs after `gcloud auth application-default login`), and
+   takes precedence over the metadata server.
+2. GKE Workload Identity (GCE metadata server): used when the well-known ADC
+   file is absent; this is the default path for staging/production KSA `orion2`.
+3. Explicit `GOOGLE_APPLICATION_CREDENTIALS`, service-account JSON key files or
+   inline keys, external-account federation ADC, `GOOGLE_*` builder overrides,
+   and `GCE_METADATA_*` endpoint redirects are unsupported and rejected during
+   configuration loading.
+
+The secret files each contain one value with an optional final newline.
 Missing, empty, unreadable, or internally multiline files are rejected. Direct
 `ORION_DATABASE_URL`, `ORION_JWT_HMAC_SECRET`, `ORION_S3_ACCESS_KEY_ID`, and
 `ORION_S3_SECRET_ACCESS_KEY` environment variables are rejected by the

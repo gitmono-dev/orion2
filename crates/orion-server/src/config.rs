@@ -5,15 +5,106 @@
 
 use std::fmt;
 
-const REQUIRED: [&str; 7] = [
+const REQUIRED_COMMON: [&str; 3] = [
     "ORION_LISTEN",
     "ORION_DATABASE_URL",
     "ORION_JWT_HMAC_SECRET",
+];
+
+const REQUIRED_S3: [&str; 4] = [
     "ORION_S3_ENDPOINT",
     "ORION_S3_BUCKET",
     "ORION_S3_ACCESS_KEY_ID",
     "ORION_S3_SECRET_ACCESS_KEY",
 ];
+
+const FORBIDDEN_S3_IN_GCS: [&str; 6] = [
+    "ORION_S3_ENDPOINT",
+    "ORION_S3_BUCKET",
+    "ORION_S3_ACCESS_KEY_ID",
+    "ORION_S3_SECRET_ACCESS_KEY",
+    "ORION_S3_ACCESS_KEY_ID_FILE",
+    "ORION_S3_SECRET_ACCESS_KEY_FILE",
+];
+
+const FORBIDDEN_GOOGLE_IN_GCS: [&str; 12] = [
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_SERVICE_ACCOUNT",
+    "GOOGLE_SERVICE_ACCOUNT_PATH",
+    "GOOGLE_SERVICE_ACCOUNT_KEY",
+    "GOOGLE_BUCKET",
+    "GOOGLE_BUCKET_NAME",
+    "GOOGLE_BASE_URL",
+    "GOOGLE_BEARER_TOKEN",
+    "GOOGLE_SKIP_SIGNATURE",
+    "GCE_METADATA_HOST",
+    "GCE_METADATA_ROOT",
+    "GCE_METADATA_IP",
+];
+
+/// Selected object storage backend kind. Defaults to [`ObjectStoreKind::S3`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectStoreKind {
+    S3,
+    Gcs,
+}
+
+/// Validated object storage backend configuration. Secrets stay out of `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub enum ObjectStoreConfig {
+    S3 {
+        endpoint: String,
+        bucket: String,
+        access_key_id: String,
+        secret_access_key: String,
+    },
+    Gcs {
+        bucket: String,
+    },
+}
+
+impl ObjectStoreConfig {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::S3 { .. } => "AwsS3",
+            Self::Gcs { .. } => "Gcs",
+        }
+    }
+
+    pub fn is_complete(&self) -> bool {
+        match self {
+            Self::S3 {
+                endpoint,
+                bucket,
+                access_key_id,
+                secret_access_key,
+            } => {
+                !endpoint.is_empty()
+                    && !bucket.is_empty()
+                    && !access_key_id.is_empty()
+                    && !secret_access_key.is_empty()
+            }
+            Self::Gcs { bucket } => !bucket.is_empty(),
+        }
+    }
+}
+
+impl fmt::Debug for ObjectStoreConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::S3 {
+                endpoint, bucket, ..
+            } => f
+                .debug_struct("S3")
+                .field("endpoint", endpoint)
+                .field("bucket", bucket)
+                .field("access_key_id", &"***")
+                .field("secret_access_key", &"***")
+                .finish(),
+            Self::Gcs { bucket } => f.debug_struct("Gcs").field("bucket", bucket).finish(),
+        }
+    }
+}
 
 /// Explicit opt-in environment variable allowing container bridge test-network
 /// bindings (`0.0.0.0:<nonzero-port>`) and internal service S3 endpoints.
@@ -322,10 +413,7 @@ pub struct ServerConfig {
     allow_container_bridge: bool,
     database_url: String,
     jwt_hmac_secret: String,
-    s3_endpoint: String,
-    s3_bucket: String,
-    s3_access_key_id: String,
-    s3_secret_access_key: String,
+    object_store: ObjectStoreConfig,
     migration_timeout: std::time::Duration,
     shutdown_timeout: std::time::Duration,
     lock_key: String,
@@ -382,12 +470,33 @@ impl ServerConfig {
         &self.jwt_hmac_secret
     }
 
+    pub fn object_store(&self) -> &ObjectStoreConfig {
+        &self.object_store
+    }
+
+    pub fn object_store_label(&self) -> &'static str {
+        self.object_store.label()
+    }
+
     pub(crate) fn s3_config(&self) -> orion_logs::AwsS3Config {
-        orion_logs::AwsS3Config {
-            endpoint: self.s3_endpoint.clone(),
-            bucket: self.s3_bucket.clone(),
-            access_key_id: self.s3_access_key_id.clone(),
-            secret: self.s3_secret_access_key.clone(),
+        match &self.object_store {
+            ObjectStoreConfig::S3 {
+                endpoint,
+                bucket,
+                access_key_id,
+                secret_access_key,
+            } => orion_logs::AwsS3Config {
+                endpoint: endpoint.clone(),
+                bucket: bucket.clone(),
+                access_key_id: access_key_id.clone(),
+                secret: secret_access_key.clone(),
+            },
+            ObjectStoreConfig::Gcs { .. } => orion_logs::AwsS3Config {
+                endpoint: String::new(),
+                bucket: String::new(),
+                access_key_id: String::new(),
+                secret: String::new(),
+            },
         }
     }
 
@@ -441,10 +550,7 @@ impl ServerConfig {
         !self.listen.is_empty()
             && !self.database_url.is_empty()
             && self.jwt_hmac_secret.len() >= 32
-            && !self.s3_endpoint.is_empty()
-            && !self.s3_bucket.is_empty()
-            && !self.s3_access_key_id.is_empty()
-            && !self.s3_secret_access_key.is_empty()
+            && self.object_store.is_complete()
             && !self.jwt_issuer.is_empty()
             && !self.jwt_audience.is_empty()
     }
@@ -457,10 +563,7 @@ impl fmt::Debug for ServerConfig {
             .field("allow_container_bridge", &self.allow_container_bridge)
             .field("database_url", &"***")
             .field("jwt_hmac_secret", &"***")
-            .field("s3_endpoint", &self.s3_endpoint)
-            .field("s3_bucket", &self.s3_bucket)
-            .field("s3_access_key_id", &"***")
-            .field("s3_secret_access_key", &"***")
+            .field("object_store", &self.object_store)
             .field("migration_timeout", &self.migration_timeout)
             .field("shutdown_timeout", &self.shutdown_timeout)
             .field("lock_key", &self.lock_key)
@@ -553,15 +656,112 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-/// Read the seven required variables. Does not bind a socket.
+fn parse_object_store_kind(
+    get: &impl Fn(&str) -> Option<String>,
+) -> Result<ObjectStoreKind, ConfigError> {
+    match get("ORION_OBJECT_STORE").as_deref() {
+        None | Some("s3") => Ok(ObjectStoreKind::S3),
+        Some("gcs") => Ok(ObjectStoreKind::Gcs),
+        Some(_) => Err(ConfigError {
+            message: "ORION_OBJECT_STORE must be 's3' or 'gcs'".to_owned(),
+        }),
+    }
+}
+
+fn validate_gcs_bucket_name(bucket: &str) -> Result<(), ConfigError> {
+    let bytes = bucket.as_bytes();
+    if bytes.len() < 3 || bytes.len() > 222 {
+        return Err(ConfigError {
+            message: "ORION_GCS_BUCKET is invalid".to_owned(),
+        });
+    }
+    let valid_edge = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    let valid_char = |b: u8| valid_edge(b) || matches!(b, b'-' | b'_' | b'.');
+    if !valid_edge(bytes[0])
+        || !valid_edge(bytes[bytes.len() - 1])
+        || !bytes.iter().copied().all(valid_char)
+        || bucket.contains("..")
+    {
+        return Err(ConfigError {
+            message: "ORION_GCS_BUCKET is invalid".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn reject_forbidden_for_backend(
+    kind: ObjectStoreKind,
+    get: &impl Fn(&str) -> Option<String>,
+) -> Result<(), ConfigError> {
+    match kind {
+        ObjectStoreKind::S3 => {
+            if get("ORION_GCS_BUCKET").is_some() {
+                return Err(ConfigError {
+                    message: "ORION_GCS_BUCKET is forbidden when ORION_OBJECT_STORE=s3".to_owned(),
+                });
+            }
+        }
+        ObjectStoreKind::Gcs => {
+            for name in FORBIDDEN_S3_IN_GCS {
+                if get(name).is_some() {
+                    return Err(ConfigError {
+                        message: format!("{name} is forbidden when ORION_OBJECT_STORE=gcs"),
+                    });
+                }
+            }
+            for name in FORBIDDEN_GOOGLE_IN_GCS {
+                if get(name).is_some() {
+                    return Err(ConfigError {
+                        message: format!("{name} is forbidden when ORION_OBJECT_STORE=gcs"),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn load_object_store_config(
+    get: &impl Fn(&str) -> Option<String>,
+) -> Result<ObjectStoreConfig, ConfigError> {
+    let kind = parse_object_store_kind(get)?;
+    reject_forbidden_for_backend(kind, get)?;
+    match kind {
+        ObjectStoreKind::S3 => {
+            let mut values = Vec::with_capacity(REQUIRED_S3.len());
+            for name in REQUIRED_S3 {
+                match get(name).filter(|value| !value.is_empty()) {
+                    Some(value) => values.push(value),
+                    None => return Err(ConfigError::missing(name)),
+                }
+            }
+            Ok(ObjectStoreConfig::S3 {
+                endpoint: values[0].clone(),
+                bucket: values[1].clone(),
+                access_key_id: values[2].clone(),
+                secret_access_key: values[3].clone(),
+            })
+        }
+        ObjectStoreKind::Gcs => {
+            let Some(bucket) = get("ORION_GCS_BUCKET").filter(|value| !value.is_empty()) else {
+                return Err(ConfigError::missing("ORION_GCS_BUCKET"));
+            };
+            validate_gcs_bucket_name(&bucket)?;
+            Ok(ObjectStoreConfig::Gcs { bucket })
+        }
+    }
+}
+
+/// Read the required variables for the selected backend. Does not bind a socket.
 pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig, ConfigError> {
-    let mut values = Vec::with_capacity(REQUIRED.len());
-    for name in REQUIRED {
+    let mut values = Vec::with_capacity(REQUIRED_COMMON.len());
+    for name in REQUIRED_COMMON {
         match get(name).filter(|value| !value.is_empty()) {
             Some(value) => values.push(value),
             None => return Err(ConfigError::missing(name)),
         }
     }
+    let object_store = load_object_store_config(&get)?;
     let jwt_hmac_secret = values[2].clone();
     if jwt_hmac_secret.len() < 32 {
         return Err(ConfigError::short_hmac());
@@ -812,10 +1012,7 @@ pub fn load_config(get: impl Fn(&str) -> Option<String>) -> Result<ServerConfig,
         allow_container_bridge,
         database_url: values[1].clone(),
         jwt_hmac_secret,
-        s3_endpoint: values[3].clone(),
-        s3_bucket: values[4].clone(),
-        s3_access_key_id: values[5].clone(),
-        s3_secret_access_key: values[6].clone(),
+        object_store,
         migration_timeout,
         shutdown_timeout,
         lock_key,
@@ -833,6 +1030,8 @@ pub fn load_config_with_secret_files(
     get: impl Fn(&str) -> Option<String>,
     read: impl Fn(&str) -> Option<String>,
 ) -> Result<ServerConfig, ConfigError> {
+    let store_kind = parse_object_store_kind(&get)?;
+    reject_forbidden_for_backend(store_kind, &get)?;
     for name in ["ORION_JWT_ISSUER", "ORION_JWT_AUDIENCE"] {
         if get(name).filter(|value| !value.is_empty()).is_none() {
             return Err(ConfigError::missing(name));
@@ -888,9 +1087,11 @@ pub fn load_config_with_secret_files(
         (None, None) => None,
         _ => unreachable!(),
     };
-    const SECRETS: [(&str, &str); 4] = [
+    const COMMON_SECRETS: [(&str, &str); 2] = [
         ("ORION_DATABASE_URL", "ORION_DATABASE_URL_FILE"),
         ("ORION_JWT_HMAC_SECRET", "ORION_JWT_HMAC_SECRET_FILE"),
+    ];
+    const S3_SECRETS: [(&str, &str); 2] = [
         ("ORION_S3_ACCESS_KEY_ID", "ORION_S3_ACCESS_KEY_ID_FILE"),
         (
             "ORION_S3_SECRET_ACCESS_KEY",
@@ -898,7 +1099,11 @@ pub fn load_config_with_secret_files(
         ),
     ];
     let mut secrets = std::collections::HashMap::new();
-    for (name, file) in SECRETS {
+    let required_secrets: Vec<(&str, &str)> = match store_kind {
+        ObjectStoreKind::S3 => COMMON_SECRETS.into_iter().chain(S3_SECRETS).collect(),
+        ObjectStoreKind::Gcs => COMMON_SECRETS.into_iter().collect(),
+    };
+    for (name, file) in required_secrets {
         if get(name).is_some() {
             return Err(ConfigError {
                 message: format!("{name} is forbidden; use {file}"),
@@ -1188,12 +1393,11 @@ mod tests {
         assert_ne!(staging.listen, production.listen);
         assert_ne!(staging.database_url, production.database_url);
         assert_ne!(staging.jwt_hmac_secret, production.jwt_hmac_secret);
-        assert_ne!(staging.s3_bucket, production.s3_bucket);
-        assert_ne!(staging.s3_access_key_id, production.s3_access_key_id);
-        assert_ne!(
-            staging.s3_secret_access_key,
-            production.s3_secret_access_key
-        );
+        let staging_s3 = staging.s3_config();
+        let production_s3 = production.s3_config();
+        assert_ne!(staging_s3.bucket, production_s3.bucket);
+        assert_ne!(staging_s3.access_key_id, production_s3.access_key_id);
+        assert_ne!(staging_s3.secret, production_s3.secret);
         assert_ne!(staging.jwt_issuer, production.jwt_issuer);
         assert_ne!(staging.jwt_audience, production.jwt_audience);
     }
@@ -1313,14 +1517,14 @@ mod tests {
         }
         let new = load();
         assert_eq!(old.database_url, "postgres://127.0.0.1/orion2");
-        assert_eq!(old.s3_access_key_id, "access");
+        assert_eq!(old.s3_config().access_key_id, "access");
         assert_eq!(new.database_url, "postgres://new-role@127.0.0.1/orion2");
         assert_eq!(
             new.jwt_hmac_secret,
             "new-test-only-jwt-hmac-secret-32-bytes"
         );
-        assert_eq!(new.s3_access_key_id, "new-access");
-        assert_eq!(new.s3_secret_access_key, "new-secret-value");
+        assert_eq!(new.s3_config().access_key_id, "new-access");
+        assert_eq!(new.s3_config().secret, "new-secret-value");
         assert!(!format!("{new:?}").contains("new-secret-value"));
     }
 
@@ -1409,6 +1613,242 @@ mod tests {
             let err = boot_with(|key| env.get(key).cloned(), |_| bound = true)
                 .expect_err("must reject invalid or non-bridge listen");
             assert!(!bound, "must not bind for rejected={rejected}: {err}");
+        }
+    }
+
+    fn legal_gcs_env() -> HashMap<String, String> {
+        HashMap::from([
+            ("ORION_LISTEN".to_owned(), "127.0.0.1:8080".to_owned()),
+            (
+                "ORION_DATABASE_URL".to_owned(),
+                "postgres://127.0.0.1/orion2".to_owned(),
+            ),
+            (
+                "ORION_JWT_HMAC_SECRET".to_owned(),
+                "orion2-test-only-jwt-hmac-secret-32b".to_owned(),
+            ),
+            ("ORION_OBJECT_STORE".to_owned(), "gcs".to_owned()),
+            (
+                "ORION_GCS_BUCKET".to_owned(),
+                "orion2-staging-logs".to_owned(),
+            ),
+        ])
+    }
+
+    fn secret_file_gcs_env() -> HashMap<String, String> {
+        HashMap::from([
+            ("ORION_LISTEN".to_owned(), "127.0.0.1:8080".to_owned()),
+            ("ORION_DATABASE_URL_FILE".to_owned(), "/database".to_owned()),
+            ("ORION_JWT_HMAC_SECRET_FILE".to_owned(), "/jwt".to_owned()),
+            (
+                "ORION_JWT_ISSUER".to_owned(),
+                "https://orion.staging.test/issuer".to_owned(),
+            ),
+            (
+                "ORION_JWT_AUDIENCE".to_owned(),
+                "orion.v1.staging.server".to_owned(),
+            ),
+            (
+                "ORION_JWT_CURRENT_KEY_ID".to_owned(),
+                "staging-current".to_owned(),
+            ),
+            ("ORION_OBJECT_STORE".to_owned(), "gcs".to_owned()),
+            (
+                "ORION_GCS_BUCKET".to_owned(),
+                "orion2-staging-logs".to_owned(),
+            ),
+        ])
+    }
+
+    #[test]
+    fn gcs_config_default_and_explicit_s3_preserve_behavior_and_reject_gcs_bucket() {
+        let default_s3 = load_config(|k| legal_env().get(k).cloned()).expect("default s3");
+        assert_eq!(default_s3.object_store_label(), "AwsS3");
+        assert!(default_s3.is_complete());
+
+        let mut explicit_s3_env = legal_env();
+        explicit_s3_env.insert("ORION_OBJECT_STORE".to_owned(), "s3".to_owned());
+        let explicit_s3 = load_config(|k| explicit_s3_env.get(k).cloned()).expect("explicit s3");
+        assert_eq!(explicit_s3.object_store_label(), "AwsS3");
+        assert!(explicit_s3.is_complete());
+
+        let canary = "gcs-bucket-secret-canary-42";
+        for mode in [None, Some("s3")] {
+            let mut env = legal_env();
+            if let Some(m) = mode {
+                env.insert("ORION_OBJECT_STORE".to_owned(), m.to_owned());
+            }
+            env.insert("ORION_GCS_BUCKET".to_owned(), canary.to_owned());
+
+            let err = load_config(|k| env.get(k).cloned()).expect_err("s3 must reject gcs bucket");
+            let msg = format!("{err} {err:?}");
+            assert!(msg.contains("ORION_GCS_BUCKET"), "msg={msg}");
+            assert!(!msg.contains(canary), "error must not leak value: {msg}");
+
+            let mut bound = false;
+            let boot_err = boot_with(|k| env.get(k).cloned(), |_| bound = true)
+                .expect_err("boot_with must reject s3+gcs");
+            assert!(!bound);
+            assert!(boot_err.to_string().contains("ORION_GCS_BUCKET"));
+            assert!(!boot_err.to_string().contains(canary));
+
+            let mut sec_env = secret_file_env();
+            if let Some(m) = mode {
+                sec_env.insert("ORION_OBJECT_STORE".to_owned(), m.to_owned());
+            }
+            sec_env.insert("ORION_GCS_BUCKET".to_owned(), canary.to_owned());
+            let sec_err =
+                super::load_config_with_secret_files(|k| sec_env.get(k).cloned(), read_test_secret)
+                    .expect_err("secret-file loader must reject s3+gcs");
+            assert!(sec_err.to_string().contains("ORION_GCS_BUCKET"));
+            assert!(!sec_err.to_string().contains(canary));
+        }
+    }
+
+    #[test]
+    fn gcs_config_rejects_invalid_backend_and_missing_or_invalid_gcs_bucket() {
+        for bad_backend in [
+            "",
+            "S3",
+            "GCS",
+            "r2",
+            "local",
+            "gcs ",
+            "secret-backend-canary",
+        ] {
+            let mut env = legal_env();
+            env.insert("ORION_OBJECT_STORE".to_owned(), bad_backend.to_owned());
+            let err = load_config(|k| env.get(k).cloned()).expect_err("invalid backend");
+            let msg = format!("{err} {err:?}");
+            assert!(msg.contains("ORION_OBJECT_STORE"), "msg={msg}");
+            if !bad_backend.is_empty() && bad_backend != "s3" && bad_backend != "gcs" {
+                assert!(!msg.contains(bad_backend), "must not leak value: {msg}");
+            }
+
+            let mut bound = false;
+            assert!(boot_with(|k| env.get(k).cloned(), |_| bound = true).is_err());
+            assert!(!bound);
+
+            let mut sec_env = secret_file_env();
+            sec_env.insert("ORION_OBJECT_STORE".to_owned(), bad_backend.to_owned());
+            let sec_err =
+                super::load_config_with_secret_files(|k| sec_env.get(k).cloned(), read_test_secret)
+                    .expect_err("secret-file loader must reject invalid backend");
+            assert!(sec_err.to_string().contains("ORION_OBJECT_STORE"));
+        }
+
+        // Missing or empty ORION_GCS_BUCKET in gcs mode.
+        let mut missing = legal_gcs_env();
+        missing.remove("ORION_GCS_BUCKET");
+        let err = load_config(|k| missing.get(k).cloned()).expect_err("missing bucket");
+        assert!(err.to_string().contains("ORION_GCS_BUCKET"));
+
+        let mut empty = legal_gcs_env();
+        empty.insert("ORION_GCS_BUCKET".to_owned(), String::new());
+        let err = load_config(|k| empty.get(k).cloned()).expect_err("empty bucket");
+        assert!(err.to_string().contains("ORION_GCS_BUCKET"));
+
+        // Invalid bucket value must fail without leaking the value.
+        let bad_bucket = "INVALID/BUCKET?canary=secret999";
+        let mut invalid = legal_gcs_env();
+        invalid.insert("ORION_GCS_BUCKET".to_owned(), bad_bucket.to_owned());
+        let err = load_config(|k| invalid.get(k).cloned()).expect_err("invalid bucket");
+        assert!(err.to_string().contains("ORION_GCS_BUCKET"));
+        assert!(!err.to_string().contains(bad_bucket));
+    }
+
+    #[test]
+    fn gcs_config_loads_without_reading_s3_secrets_and_rejects_s3_and_google_denylist() {
+        // Valid GCS config via load_config + boot_with + is_complete.
+        let env = legal_gcs_env();
+        let cfg = load_config(|k| env.get(k).cloned()).expect("valid gcs config");
+        assert_eq!(cfg.object_store_label(), "Gcs");
+        assert!(cfg.is_complete());
+        assert_eq!(
+            cfg.object_store(),
+            &super::ObjectStoreConfig::Gcs {
+                bucket: "orion2-staging-logs".to_owned(),
+            }
+        );
+        let mut bound = false;
+        boot_with(
+            |k| env.get(k).cloned(),
+            |loaded| {
+                assert_eq!(loaded.object_store_label(), "Gcs");
+                bound = true;
+            },
+        )
+        .expect("boot_with succeeds for valid gcs config");
+        assert!(bound);
+
+        // Valid GCS config via load_config_with_secret_files must NOT read any S3 secret files.
+        let sec_env = secret_file_gcs_env();
+        let read_paths = std::cell::RefCell::new(Vec::<String>::new());
+        let sec_cfg = super::load_config_with_secret_files(
+            |k| sec_env.get(k).cloned(),
+            |path| {
+                read_paths.borrow_mut().push(path.to_owned());
+                read_test_secret(path)
+            },
+        )
+        .expect("secret-file gcs config");
+        assert_eq!(sec_cfg.object_store_label(), "Gcs");
+        assert!(sec_cfg.is_complete());
+        assert_eq!(
+            read_paths.borrow().as_slice(),
+            &["/database".to_owned(), "/jwt".to_owned()],
+            "gcs mode must never read S3 secret files"
+        );
+
+        // All 6 S3 variables and all 12 Google/GCE variables must be rejected across all loaders
+        // without reading S3 secret files and without echoing the variable's value.
+        let forbidden_vars: Vec<&str> = super::FORBIDDEN_S3_IN_GCS
+            .into_iter()
+            .chain(super::FORBIDDEN_GOOGLE_IN_GCS)
+            .collect();
+        assert_eq!(forbidden_vars.len(), 18);
+
+        for name in forbidden_vars {
+            let canary = format!("canary-value-for-{name}-secret");
+
+            let mut e = legal_gcs_env();
+            e.insert(name.to_owned(), canary.clone());
+            let err = load_config(|k| e.get(k).cloned())
+                .expect_err(&format!("load_config must reject {name} in gcs mode"));
+            let msg = format!("{err} {err:?}");
+            assert!(msg.contains(name), "error must name {name}: {msg}");
+            assert!(!msg.contains(&canary), "error must not leak value: {msg}");
+
+            let mut bound = false;
+            let boot_err = boot_with(|k| e.get(k).cloned(), |_| bound = true)
+                .expect_err(&format!("boot_with must reject {name} in gcs mode"));
+            assert!(!bound);
+            assert!(boot_err.to_string().contains(name));
+            assert!(!boot_err.to_string().contains(&canary));
+
+            let mut se = secret_file_gcs_env();
+            se.insert(name.to_owned(), canary.clone());
+            let called_read = std::cell::Cell::new(false);
+            let sec_err = super::load_config_with_secret_files(
+                |k| se.get(k).cloned(),
+                |path| {
+                    called_read.set(true);
+                    read_test_secret(path)
+                },
+            )
+            .expect_err(&format!(
+                "load_config_with_secret_files must reject {name} in gcs mode"
+            ));
+            assert!(
+                !called_read.get(),
+                "must reject forbidden {name} before reading any secret file"
+            );
+            let sec_msg = format!("{sec_err} {sec_err:?}");
+            assert!(sec_msg.contains(name), "error must name {name}: {sec_msg}");
+            assert!(
+                !sec_msg.contains(&canary),
+                "error must not leak value: {sec_msg}"
+            );
         }
     }
 }
