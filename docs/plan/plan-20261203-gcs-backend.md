@@ -386,7 +386,7 @@ fi
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `in-progress` / `locally-accepted`
 
 **Description:** 在 `orion-logs` 新增 `GcsStore` 的构造与四个 trait 方法的最小可运行实现：生产构造使用 `object_store = 0.14.1` 的 GCS backend 与 `GoogleCloudStorageBuilder::new()`，显式关闭内部 retry；`put_if_absent` 使用 `PutMode::Create`；object key 使用 `Path::parse`，拒绝非法路径。精确错误/重试矩阵与真实 GCS 契约测试由 O2-GCS-02 承接。
 
@@ -404,21 +404,21 @@ fi
 
 **Acceptance criteria:**
 
-- [ ] `GcsStore` 是 `orion-logs` 的公开类型并实现 `ObjectStore`。
-- [ ] 生产构造使用 `GoogleCloudStorageBuilder::new().with_bucket_name(bucket)`，不调用 `from_env()`。
-- [ ] 生产构造设置低于 `PUT_TIMEOUT_MS` 的 bounded `ClientOptions`。
-- [ ] `put_if_absent` 使用 `PutMode::Create`。
-- [ ] loopback stub 观察到 503 时只发出一个请求（内部 retry 为 0）。
-- [ ] 首次 PUT 返回 `Created`。
-- [ ] 同 key 第二次 PUT 返回 `Exists`。
-- [ ] 同 key 第二次 PUT 后原对象内容不变。
+- [x] `GcsStore` 是 `orion-logs` 的公开类型并实现 `ObjectStore`。
+- [x] 生产构造使用 `GoogleCloudStorageBuilder::new().with_bucket_name(bucket)`，不调用 `from_env()`。
+- [x] 生产构造设置低于 `PUT_TIMEOUT_MS` 的 bounded `ClientOptions`。
+- [x] `put_if_absent` 使用 `PutMode::Create`。
+- [x] loopback stub 观察到 503 时只发出一个请求（内部 retry 为 0）。
+- [x] 首次 PUT 返回 `Created`。
+- [x] 同 key 第二次 PUT 返回 `Exists`。
+- [x] 同 key 第二次 PUT 后原对象内容不变。
 
 **Verification:**
 
-- [ ] `out="$(cargo test -p orion-logs --lib gcs_store_create 2>&1)"; rc=$?; printf '%s\n' "$out"; [ "$rc" -eq 0 ] || exit "$rc"; printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed'`
-- [ ] `out="$(cargo test -p orion-logs --lib gcs_store_retry 2>&1)"; rc=$?; printf '%s\n' "$out"; [ "$rc" -eq 0 ] || exit "$rc"; printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed'`
-- [ ] `if rg -n "GoogleCloudStorageBuilder::from_env" crates/orion-logs; then echo "from_env forbidden"; exit 1; else rc=$?; [ "$rc" -eq 1 ] || exit "$rc"; fi`
-- [ ] `cargo test -p orion-logs`
+- [x] `out="$(cargo test -p orion-logs --lib gcs_store_create 2>&1)"; rc=$?; printf '%s\n' "$out"; [ "$rc" -eq 0 ] || exit "$rc"; printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed'`
+- [x] `out="$(cargo test -p orion-logs --lib gcs_store_retry 2>&1)"; rc=$?; printf '%s\n' "$out"; [ "$rc" -eq 0 ] || exit "$rc"; printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed'`
+- [x] `if rg -n "GoogleCloudStorageBuilder::from_env" crates/orion-logs; then echo "from_env forbidden"; exit 1; else rc=$?; [ "$rc" -eq 1 ] || exit "$rc"; fi`
+- [x] `cargo test -p orion-logs`
 
 **Full-suite trigger:** `T-1: 新增 orion-logs 公开类型与共享 crate 依赖`
 
@@ -998,7 +998,8 @@ grep -Eq 'test result: ok\. [1-9][0-9]* passed' /tmp/gcs-contract.log
 
 | 时间 | 任务 | 命令或 CI | 结果 | 备注 |
 |---|---|---|---|---|
-| N/A | N/A | N/A | N/A | 计划尚未执行 |
+| 2026-12-05 13:39:23 UTC | Phase 0 | `libra status --short --branch`、`cargo test -p orion-logs --lib`、`cargo test -p orion-server --lib`、`python3 scripts/check-ignore-sync.py` | PASS | 基线工作树干净（HEAD `736619b`）；`orion-logs --lib` 4 passed、`orion-server --lib` 52 passed/2 ignored；ignore 同步通过；注：`orion-worker` 仅 Linux 编译，`cargo test -p orion-logs --test bootstrap` 中的全仓构建在 O2-GCS-05 Linux 容器/CI 验证 |
+| 2026-12-05 13:46:13 UTC | O2-GCS-01 | `gcs_store_create` (2 passed)、`gcs_store_retry` (1 passed)、`rg from_env` (exit 1)、`orion-logs --lib` (7 passed)、`bootstrap` (5/5 非 Linux 全仓用例)、`fmt`/`clippy -p orion-logs` | PASS (`locally-accepted`) | `object_store` 精确锁定 `0.14.1`；`ClientOptions` 超时 2s/4s < 5000ms 且 `allow_http=false`；内部 retry=0 经 loopback 503 证明单请求；本地分支 `plan/20261203-gcs-backend` |
 
 ## 完成判据
 
