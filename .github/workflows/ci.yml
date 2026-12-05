@@ -46,16 +46,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          install_dir="${RUNNER_TEMP}/libra-0.30.329/bin"
-          mkdir -p "${install_dir}"
-          NO_COLOR=1 LIBRA_NO_TUI=1 curl -fsSL https://download.libra.tools/install.sh | sh -s -- -d "${install_dir}" --no-modify-path --no-alias
-          printf '%s\n' "${install_dir}" >> "${GITHUB_PATH}"
-          "${install_dir}/libra" --version
+          if command -v libra >/dev/null 2>&1; then
+            libra_bin="$(command -v libra)"
+          elif [[ -x "${HOME}/.libra/bin/libra" ]]; then
+            libra_bin="${HOME}/.libra/bin/libra"
+            printf '%s\n' "${HOME}/.libra/bin" >> "${GITHUB_PATH}"
+          else
+            install_dir="${RUNNER_TEMP}/libra-0.30.329/bin"
+            mkdir -p "${install_dir}"
+            NO_COLOR=1 LIBRA_NO_TUI=1 curl -fsSL https://download.libra.tools/install.sh | sh -s -- -d "${install_dir}" --no-modify-path --no-alias
+            printf '%s\n' "${install_dir}" >> "${GITHUB_PATH}"
+            libra_bin="${install_dir}/libra"
+          fi
+          "${libra_bin}" --version
           if [[ ! -d .libra ]]; then
             if ! git symbolic-ref -q HEAD >/dev/null 2>&1; then
               git checkout -q -B ci-head
             fi
-            "${install_dir}/libra" init --from-git-repository .
+            "${libra_bin}" init --from-git-repository .
           fi
 
       - name: Ignore sync

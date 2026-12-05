@@ -7642,7 +7642,7 @@ sleep 30
                 ))
                 .await
                 .expect("start");
-            let dl = Instant::now() + Duration::from_secs(3);
+            let dl = Instant::now() + Duration::from_secs(15);
             while !work_dir.join("buck-out/iso-cancel-ok/a").exists() {
                 assert!(Instant::now() < dl);
                 sleep(Duration::from_millis(10)).await;

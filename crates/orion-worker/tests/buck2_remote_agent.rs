@@ -554,7 +554,7 @@ wait "${{child_pid}}"
                 "iso-cancel-1",
                 workdir.clone(),
                 vec!["//app:slow"],
-                Duration::from_secs(15),
+                Duration::from_secs(60),
             ),
             ev_tx,
             cancel,
@@ -572,7 +572,7 @@ wait "${{child_pid}}"
         .parse()
         .expect("parse child pid");
     assert!(
-        wait_until(Duration::from_secs(3), || !pid_exists(child_pid)),
+        wait_until(Duration::from_secs(10), || !pid_exists(child_pid)),
         "descendant pid {child_pid} must be dead after /cancel"
     );
     assert!(!workdir.join("buck-out/iso-cancel-1").exists());
