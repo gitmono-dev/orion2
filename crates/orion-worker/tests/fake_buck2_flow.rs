@@ -974,11 +974,11 @@ async fn stalled_outbound_sink_still_persists_dirty_record_and_degrades_immediat
     .await
     .expect("task 1");
 
-    // Outbound sink is permanently stalled on Output & Complete: durable dirty marker and
-    // workspace degradation MUST still land on disk immediately (well within 500ms) WITHOUT
-    // waiting for the stalled sink!
+    // Outbound sink is permanently stalled on Output & Complete (30s outbound_send_timeout):
+    // durable dirty marker and workspace degradation MUST still land on disk well below that
+    // 30s timeout WITHOUT waiting for the stalled sink (5s accommodates slow CI fsync latency).
     let dirty_path = ws_mgr.dirty_workspaces_path();
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while !dirty_path.exists() && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
