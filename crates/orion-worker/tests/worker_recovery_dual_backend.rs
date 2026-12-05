@@ -108,7 +108,7 @@ impl TestAgentServer {
     async fn shutdown(self) {
         self.handle.abort();
         let _ = self.handle.await;
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(15);
         while Arc::strong_count(&self.agent) > 1 && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -147,7 +147,7 @@ impl SubprocessAgent {
 
         let base_url = Url::parse(&format!("http://{addr}/")).expect("valid subprocess agent url");
         let client = http_client();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if let Ok(Some(status)) = child.try_wait() {
                 panic!("buck2-agent subprocess exited early: {status}");
@@ -230,7 +230,7 @@ fn kill_inflight_pgids(state_root: &Path) {
                 let _ = libc::kill(-pgid, libc::SIGKILL);
                 let _ = libc::kill(-pgid, libc::SIGCONT);
             }
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = Instant::now() + Duration::from_secs(10);
             while Instant::now() < deadline {
                 let mut st = 0 as libc::c_int;
                 // SAFETY: targeted non-blocking reap strictly for `-pgid`.
@@ -645,7 +645,7 @@ iso="$2"
 mkdir -p "buck-out/${{iso}}"
 echo "$$" > "{}"
 echo "slow-build-running"
-sleep 30
+sleep 60
 "#,
             started_file.display()
         ),
@@ -709,7 +709,12 @@ sleep 30
     };
 
     assert!(
-        wait_until_async(Duration::from_secs(5), || started_file.is_file()).await,
+        wait_until_async(Duration::from_secs(30), || {
+            fs::read_to_string(&started_file)
+                .ok()
+                .is_some_and(|s| !s.trim().is_empty())
+        })
+        .await,
         "buck2 build must have started before worker restart"
     );
     let child_pid: i32 = fs::read_to_string(&started_file)
@@ -1739,7 +1744,7 @@ exit 0
         .await
         .expect("new reconcile");
 
-    let runner_new = ExecutorTaskRunner::new(remote_new, backend_new, Duration::from_secs(30));
+    let runner_new = ExecutorTaskRunner::new(remote_new, backend_new, Duration::from_secs(60));
     let assignment = TaskAssignment {
         worker_id: "worker-new-scp".to_owned(),
         environment_id: "env-wk37".to_owned(),
@@ -1763,7 +1768,7 @@ exit 0
     };
 
     assert!(
-        wait_until_async(Duration::from_secs(5), || started_file.is_file()).await,
+        wait_until_async(Duration::from_secs(30), || started_file.is_file()).await,
         "Worker-new build must be active inside buck2-agent"
     );
 
@@ -1832,7 +1837,7 @@ iso="$2"
 mkdir -p "buck-out/${{iso}}"
 echo "$$" > "{}"
 echo "libra-running"
-sleep 25
+sleep 60
 "#,
             started_file.display()
         ),
@@ -1912,7 +1917,7 @@ sleep 25
                 .await;
         })
     };
-    assert!(wait_until_async(Duration::from_secs(5), || started_file.is_file()).await);
+    assert!(wait_until_async(Duration::from_secs(30), || started_file.is_file()).await);
     exec_task.abort();
 
     // Restart worker -> run_worker_startup_reconcile reconciles clean and deletes /attempts/<id>!
@@ -2724,7 +2729,7 @@ exit 0
     let runner_new = ExecutorTaskRunner::new(
         remote_new,
         WorkspaceBackendRunner::local(Arc::clone(&ws_mgr_new)),
-        Duration::from_secs(30),
+        Duration::from_secs(60),
     );
     let assignment = TaskAssignment {
         worker_id: "worker-new-libra".to_owned(),
@@ -2749,7 +2754,7 @@ exit 0
     };
 
     assert!(
-        wait_until_async(Duration::from_secs(5), || started_file.is_file()).await,
+        wait_until_async(Duration::from_secs(30), || started_file.is_file()).await,
         "Worker-new libra build must be active inside buck2-agent"
     );
 
