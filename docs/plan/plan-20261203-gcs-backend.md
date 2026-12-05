@@ -661,7 +661,7 @@ fi
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `in-progress` / `locally-accepted`
 
 **Description:** 新增 `gcs_contract` 真实 GCS 契约 target，使用生产 `GcsStore` 与 `ORION_TEST_GCS_BUCKET`，断言 Created、Exists、不覆盖、get/head/delete 与 `RUN_ID` 清理；新增 `scripts/ci/gcs-target-enabled.sh` 作为条件选择器，把 target 注册到 `scripts/ci/run-integration.sh` 与 `scripts/ci/validate-workflow.py`，普通 CI 未设置 bucket 时不选中，若手工以 `--ignored` 运行但未设置 bucket 必须失败。
 
@@ -677,24 +677,24 @@ fi
 
 **Acceptance criteria:**
 
-- [ ] `gcs_contract` 断言首次 PUT 返回 Created。
-- [ ] `gcs_contract` 断言同 key 第二次 PUT 返回 Exists。
-- [ ] `gcs_contract` 断言第二次 PUT 后原内容不变。
-- [ ] `gcs_contract` 断言 get/head 可读。
-- [ ] `gcs_contract` 断言 delete 成功。
-- [ ] `gcs_contract` 使用唯一 `RUN_ID` key 并清理。
-- [ ] 手工以 `--ignored` 运行但未设置 `ORION_TEST_GCS_BUCKET` 时 target 以 `ORION_TEST_GCS_BUCKET is required` 失败。
-- [ ] `scripts/ci/gcs-target-enabled.sh` 未设置 bucket 返回 1，设置后返回 0；runner 使用该脚本选择 target。
+- [x] `gcs_contract` 断言首次 PUT 返回 Created。
+- [x] `gcs_contract` 断言同 key 第二次 PUT 返回 Exists。
+- [x] `gcs_contract` 断言第二次 PUT 后原内容不变。
+- [x] `gcs_contract` 断言 get/head 可读。
+- [x] `gcs_contract` 断言 delete 成功。
+- [x] `gcs_contract` 使用唯一 `RUN_ID` key 并清理。
+- [x] 手工以 `--ignored` 运行但未设置 `ORION_TEST_GCS_BUCKET` 时 target 以 `ORION_TEST_GCS_BUCKET is required` 失败。
+- [x] `scripts/ci/gcs-target-enabled.sh` 未设置 bucket 返回 1，设置后返回 0；runner 使用该脚本选择 target。
 
 **Verification:**
 
-- [ ] `cargo test -p orion-logs --tests --no-run`
-- [ ] `env -u ORION_TEST_GCS_BUCKET scripts/ci/gcs-target-enabled.sh; rc=$?; [ "$rc" -eq 1 ]`
-- [ ] `ORION_TEST_GCS_BUCKET=test scripts/ci/gcs-target-enabled.sh; rc=$?; [ "$rc" -eq 0 ]`
-- [ ] `env -u ORION_TEST_GCS_BUCKET cargo test -p orion-logs --test gcs_contract -- --ignored --nocapture > /tmp/gcs-negative.log 2>&1; rc=$?; [ "$rc" -ne 0 ] && grep -q "ORION_TEST_GCS_BUCKET is required" /tmp/gcs-negative.log`
-- [ ] `rg -n "gcs-target-enabled" scripts/ci/run-integration.sh`
-- [ ] `rg -n "gcs_contract" scripts/ci/validate-workflow.py`
-- [ ] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
+- [x] `cargo test -p orion-logs --tests --no-run`
+- [x] `env -u ORION_TEST_GCS_BUCKET scripts/ci/gcs-target-enabled.sh; rc=$?; [ "$rc" -eq 1 ]`
+- [x] `ORION_TEST_GCS_BUCKET=test scripts/ci/gcs-target-enabled.sh; rc=$?; [ "$rc" -eq 0 ]`
+- [x] `env -u ORION_TEST_GCS_BUCKET cargo test -p orion-logs --test gcs_contract -- --ignored --nocapture > /tmp/gcs-negative.log 2>&1; rc=$?; [ "$rc" -ne 0 ] && grep -q "ORION_TEST_GCS_BUCKET is required" /tmp/gcs-negative.log`
+- [x] `rg -n "gcs-target-enabled" scripts/ci/run-integration.sh`
+- [x] `rg -n "gcs_contract" scripts/ci/validate-workflow.py`
+- [x] `python3 scripts/ci/validate-workflow.py .github/workflows/ci.yml`
 
 **Full-suite trigger:** `T-4: 修改 scripts/ci`
 
@@ -1003,6 +1003,7 @@ grep -Eq 'test result: ok\. [1-9][0-9]* passed' /tmp/gcs-contract.log
 | 2026-12-05 13:51:42 UTC | O2-GCS-02 | `gcs_store_error` (1 passed)、`gcs_store_read_delete` (1 passed)、`orion-logs --lib` (9 passed)、`bootstrap` (5/5)、`rg from_env` (exit 1)、`fmt`/`clippy -p orion-logs` | PASS (`locally-accepted`) | loopback HTTP stub 证明 `x-goog-if-generation-match: 0`、412→Exists、404 get/head→NOT_FOUND、delete 幂等、503→`http 503`、header/body stall→`STORE_TIMEOUT_MESSAGE`、401/403→UNAVAILABLE 不重试且无 secret/body 泄露；同步更新 `docs/operations/server.md` |
 | 2026-12-05 13:55:46 UTC | O2-GCS-03 | `cargo test -p orion-server --lib gcs_config` (3 passed)、`cargo test -p orion-server --lib` (55 passed/2 ignored)、`fmt`/`clippy -p orion-server` | PASS (`locally-accepted`) | 实现 `ORION_OBJECT_STORE=s3|gcs`（默认 `s3`）、`ORION_GCS_BUCKET`、拒绝 6 个 S3 与 12 个 GOOGLE/GCE 变量、`s3` 拒 GCS、不读 S3 secret 文件、所有错误不回显值；同步更新 `docs/operations/server.md` 含 ADR-GCS-05 凭据优先级 |
 | 2026-12-05 13:59:46 UTC | O2-GCS-04 | `object_store_factory` (1 passed)、`object_store_label` (1 passed)、`orion-server --lib` (57 passed/2 ignored)、`orion-server --tests --no-run` (18 targets OK)、`orion-logs --lib` (10 passed)、`fmt`/`clippy` | PASS (`locally-accepted`) | `orion-logs` 增加 `Arc<T: ObjectStore + ?Sized>` 委托；`AppState` 改持 `RetryingStore<Arc<dyn ObjectStore>>`、`from_config` 经 DB-free `build_log_store` 装配；保留 `with_log_store(AwsS3Config)`；`production_snapshot.object_store` 返回实际后端；新增 `o2_gcs04_from_config_reports_gcs_in_production_snapshot` 并同步 `docs/operations/server.md` |
+| 2026-12-05 14:03:55 UTC | O2-GCS-06 | `cargo test -p orion-logs --tests --no-run`、`gcs-target-enabled.sh`（未设/空白 rc=1，已设 rc=0）、`gcs_contract --ignored` 负例（rc=101 且含 `ORION_TEST_GCS_BUCKET is required`）、`rg gcs-target-enabled`/`rg gcs_contract`、`validate-workflow.py`（workflow ok）、`fmt`/`clippy -p orion-logs` | PASS (`locally-accepted`) | 新增 `crates/orion-logs/tests/gcs_contract.rs`（Created/Exists/不覆盖/get/head/delete/`RUN_ID` 清理）与 `scripts/ci/gcs-target-enabled.sh`，并在 `run-integration.sh` 与 `validate-workflow.py` 注册条件门；默认 CI 未设 bucket 不选中 |
 
 ## 完成判据
 

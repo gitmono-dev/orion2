@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -39,6 +40,8 @@ ORION_LOGS_TARGETS = (
     "resume",
     "rustfs",
 )
+
+ORION_LOGS_OPTIONAL_TARGETS = ("gcs_contract",)
 
 ORION_SERVER_TARGETS = (
     "http",
@@ -174,6 +177,18 @@ def main() -> int:
         helper = f"run_orion_logs_test {name}"
         if needle not in integration_text and helper not in integration_text:
             fail(f"run-integration.sh must run cargo test -p orion-logs --test {name}")
+    gcs_selector = path.resolve().parents[2] / "scripts" / "ci" / "gcs-target-enabled.sh"
+    if not gcs_selector.is_file():
+        fail(f"missing {gcs_selector}")
+    if not os.access(gcs_selector, os.X_OK):
+        fail(f"{gcs_selector} must be executable")
+    if "gcs-target-enabled.sh" not in integration_text:
+        fail("run-integration.sh must gate gcs_contract with scripts/ci/gcs-target-enabled.sh")
+    for name in ORION_LOGS_OPTIONAL_TARGETS:
+        needle = f"cargo test -p orion-logs --test {name}"
+        helper = f"run_orion_logs_test {name}"
+        if needle not in integration_text and helper not in integration_text:
+            fail(f"run-integration.sh must conditionally wire cargo test -p orion-logs --test {name}")
     for name in ORION_SERVER_TARGETS:
         needle = f"cargo test -p orion-server --test {name}"
         helper = f"run_orion_server_test {name}"

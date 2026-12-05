@@ -289,6 +289,9 @@ run_orion_logs_test append
 run_orion_logs_test hub
 run_orion_logs_test resume
 run_orion_logs_test rustfs
+if "${ROOT}/scripts/ci/gcs-target-enabled.sh"; then
+  run_orion_logs_test gcs_contract
+fi
 run_orion_server_test http
 run_orion_server_test task_list
 run_orion_server_test workers_status
