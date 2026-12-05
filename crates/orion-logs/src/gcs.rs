@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use object_store::client::{HttpError, HttpErrorKind};
 use object_store::gcp::GoogleCloudStorageBuilder;
 use object_store::path::Path as ObjectPath;
 use object_store::{
@@ -19,6 +20,7 @@ use object_store::{
 use orion_contracts::error::{ErrorEnvelope, Result};
 
 use crate::constants::PUT_TIMEOUT_MS;
+use crate::retry::STORE_TIMEOUT_MESSAGE;
 use crate::store::{ObjectStore, PutOutcome};
 
 /// Connect timeout for GCS HTTP requests (strictly below [`PUT_TIMEOUT_MS`]).
@@ -28,6 +30,9 @@ pub const GCS_REQUEST_TIMEOUT_MS: u64 = 4_000;
 
 const _: () = assert!(GCS_CONNECT_TIMEOUT_MS < PUT_TIMEOUT_MS);
 const _: () = assert!(GCS_REQUEST_TIMEOUT_MS < PUT_TIMEOUT_MS);
+
+/// Pinned `object_store 0.14.1` non-2xx HTTP status diagnostic prefix.
+const NON_2XX_STATUS_PREFIX: &str = "Server returned non-2xx status code: ";
 
 /// Connection parameters for [`GcsStore`]. Holds only the bucket name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,16 +106,61 @@ fn parse_object_path(key: &str) -> Result<ObjectPath> {
     Ok(parsed)
 }
 
-fn map_basic_gcs_error(err: &object_store::Error) -> ErrorEnvelope {
+fn parse_non_2xx_status(text: &str) -> Option<u16> {
+    let idx = text.find(NON_2XX_STATUS_PREFIX)?;
+    let rest = &text[idx + NON_2XX_STATUS_PREFIX.len()..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.len() != 3 {
+        return None;
+    }
+    digits.parse::<u16>().ok()
+}
+
+fn map_http_status(status: u16) -> ErrorEnvelope {
+    match status {
+        404 => ErrorEnvelope::new(ErrorEnvelope::NOT_FOUND, "object was not found"),
+        401 => ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "http 401"),
+        403 => ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "http 403"),
+        500..=599 => ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, format!("http {status}")),
+        _ => ErrorEnvelope::new(ErrorEnvelope::INVALID_REQUEST, format!("http {status}")),
+    }
+}
+
+/// Maps `object_store 0.14.1` errors into sanitized [`ErrorEnvelope`] values
+/// compatible with [`crate::RetryingStore`].
+///
+/// Response bodies, credentials, URLs, and object contents are never included.
+fn map_gcs_error(err: &object_store::Error) -> ErrorEnvelope {
     match err {
         object_store::Error::NotFound { .. } => {
-            ErrorEnvelope::new(ErrorEnvelope::NOT_FOUND, "object was not found")
+            return ErrorEnvelope::new(ErrorEnvelope::NOT_FOUND, "object was not found");
+        }
+        object_store::Error::Unauthenticated { .. } => {
+            return ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "http 401");
+        }
+        object_store::Error::PermissionDenied { .. } => {
+            return ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "http 403");
         }
         object_store::Error::InvalidPath { .. } => {
-            ErrorEnvelope::new(ErrorEnvelope::INVALID_REQUEST, "invalid object key")
+            return ErrorEnvelope::new(ErrorEnvelope::INVALID_REQUEST, "invalid object key");
         }
-        _ => ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "object store request failed"),
+        _ => {}
     }
+
+    let mut cursor: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(current) = cursor {
+        if let Some(http_err) = current.downcast_ref::<HttpError>()
+            && http_err.kind() == HttpErrorKind::Timeout
+        {
+            return ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, STORE_TIMEOUT_MESSAGE);
+        }
+        if let Some(status) = parse_non_2xx_status(&current.to_string()) {
+            return map_http_status(status);
+        }
+        cursor = current.source();
+    }
+
+    ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "object store request failed")
 }
 
 struct ObjectStoreGcs {
@@ -136,10 +186,15 @@ impl ObjectStoreGcs {
     }
 
     #[cfg(test)]
-    fn new_loopback_stub(bucket: &str, base_url: &str, timeout: Duration) -> Result<Self> {
+    fn new_loopback_stub(
+        bucket: &str,
+        base_url: &str,
+        timeout: Duration,
+        bearer: &str,
+    ) -> Result<Self> {
         let creds = Arc::new(object_store::StaticCredentialProvider::new(
             object_store::gcp::GcpCredential {
-                bearer: "orion2-test-only-static-token".to_owned(),
+                bearer: bearer.to_owned(),
             },
         ));
         let client_options = ClientOptions::new()
@@ -181,7 +236,7 @@ impl GcsBackend for ObjectStoreGcs {
                 object_store::Error::AlreadyExists { .. }
                 | object_store::Error::Precondition { .. },
             ) => Ok(PutOutcome::Exists),
-            Err(err) => Err(map_basic_gcs_error(&err)),
+            Err(err) => Err(map_gcs_error(&err)),
         }
     }
 
@@ -190,11 +245,8 @@ impl GcsBackend for ObjectStoreGcs {
             .client
             .get(path)
             .await
-            .map_err(|err| map_basic_gcs_error(&err))?;
-        let bytes = result
-            .bytes()
-            .await
-            .map_err(|err| map_basic_gcs_error(&err))?;
+            .map_err(|err| map_gcs_error(&err))?;
+        let bytes = result.bytes().await.map_err(|err| map_gcs_error(&err))?;
         Ok(bytes.to_vec())
     }
 
@@ -203,13 +255,13 @@ impl GcsBackend for ObjectStoreGcs {
             .head(path)
             .await
             .map(|_| ())
-            .map_err(|err| map_basic_gcs_error(&err))
+            .map_err(|err| map_gcs_error(&err))
     }
 
     async fn delete(&self, path: &ObjectPath) -> Result<()> {
         match self.client.delete(path).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
-            Err(err) => Err(map_basic_gcs_error(&err)),
+            Err(err) => Err(map_gcs_error(&err)),
         }
     }
 }
@@ -258,9 +310,24 @@ impl GcsStore {
         base_url: &str,
         timeout: Duration,
     ) -> Result<Self> {
+        Self::new_for_loopback_test_with_bearer(
+            bucket,
+            base_url,
+            timeout,
+            "orion2-test-only-static-token",
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_loopback_test_with_bearer(
+        bucket: impl Into<String>,
+        base_url: &str,
+        timeout: Duration,
+        bearer: &str,
+    ) -> Result<Self> {
         let bucket = bucket.into();
         validate_bucket(&bucket)?;
-        let backend = ObjectStoreGcs::new_loopback_stub(&bucket, base_url, timeout)?;
+        let backend = ObjectStoreGcs::new_loopback_stub(&bucket, base_url, timeout, bearer)?;
         Ok(Self {
             bucket,
             backend: Arc::new(backend),
@@ -306,9 +373,12 @@ mod tests {
 
     use super::{
         GCS_CONNECT_TIMEOUT_MS, GCS_REQUEST_TIMEOUT_MS, GcsBackend, GcsConfig, GcsStore,
-        parse_object_path, production_client_options, validate_bucket,
+        parse_non_2xx_status, parse_object_path, production_client_options, validate_bucket,
     };
     use crate::constants::PUT_TIMEOUT_MS;
+    use crate::retry::{
+        RetryingStore, STORE_TIMEOUT_MESSAGE, StoreRetryClass, classify_store_retry,
+    };
     use crate::store::{ObjectStore, PutOutcome};
 
     struct FakeGcsBackend {
@@ -372,6 +442,225 @@ mod tests {
             objects.remove(path.as_ref());
             Ok(())
         }
+    }
+
+    #[derive(Clone, Debug)]
+    struct RecordedRequest {
+        method: String,
+        target: String,
+        headers: HashMap<String, String>,
+    }
+
+    enum StubAction {
+        Memory,
+        FixedStatus {
+            status_line: &'static str,
+            body: &'static str,
+        },
+        StallHeaders(Duration),
+        StallBody(Duration),
+    }
+
+    struct StubServer {
+        base_url: String,
+        hits: Arc<AtomicUsize>,
+        requests: Arc<Mutex<Vec<RecordedRequest>>>,
+        handle: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for StubServer {
+        fn drop(&mut self) {
+            self.handle.abort();
+        }
+    }
+
+    async fn read_http_request(
+        stream: &mut tokio::net::TcpStream,
+    ) -> std::io::Result<Option<(RecordedRequest, Vec<u8>)>> {
+        let mut raw = Vec::new();
+        let mut buf = [0_u8; 4096];
+        let header_end = loop {
+            let n = stream.read(&mut buf).await?;
+            if n == 0 {
+                return Ok(None);
+            }
+            raw.extend_from_slice(&buf[..n]);
+            if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+
+        let header_text = String::from_utf8_lossy(&raw[..header_end - 4]).into_owned();
+        let mut lines = header_text.split("\r\n");
+        let Some(request_line) = lines.next() else {
+            return Ok(None);
+        };
+        let mut parts = request_line.split_whitespace();
+        let Some(method) = parts.next().map(str::to_owned) else {
+            return Ok(None);
+        };
+        let Some(target) = parts.next().map(str::to_owned) else {
+            return Ok(None);
+        };
+        let mut headers = HashMap::new();
+        for line in lines {
+            if let Some((name, value)) = line.split_once(':') {
+                headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
+            }
+        }
+        let content_length: usize = headers
+            .get("content-length")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        while raw.len() < header_end + content_length {
+            let n = stream.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&buf[..n]);
+        }
+        let body = raw[header_end..(header_end + content_length).min(raw.len())].to_vec();
+        Ok(Some((
+            RecordedRequest {
+                method,
+                target,
+                headers,
+            },
+            body,
+        )))
+    }
+
+    async fn spawn_stub(action: StubAction) -> std::io::Result<StubServer> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let hits = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let objects: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let action = Arc::new(action);
+
+        let srv_hits = Arc::clone(&hits);
+        let srv_requests = Arc::clone(&requests);
+        let srv_objects = Arc::clone(&objects);
+        let srv_action = Arc::clone(&action);
+
+        let handle = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let hits = Arc::clone(&srv_hits);
+                let requests = Arc::clone(&srv_requests);
+                let objects = Arc::clone(&srv_objects);
+                let action = Arc::clone(&srv_action);
+                tokio::spawn(async move {
+                    let Ok(Some((req, body))) = read_http_request(&mut stream).await else {
+                        return;
+                    };
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    requests
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .push(req.clone());
+
+                    match action.as_ref() {
+                        StubAction::FixedStatus { status_line, body } => {
+                            let response = format!(
+                                "HTTP/1.1 {status_line}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = stream.write_all(response.as_bytes()).await;
+                        }
+                        StubAction::StallHeaders(delay) => {
+                            tokio::time::sleep(*delay).await;
+                        }
+                        StubAction::StallBody(delay) => {
+                            let headers = concat!(
+                                "HTTP/1.1 200 OK\r\n",
+                                "ETag: \"stub-etag\"\r\n",
+                                "Last-Modified: Thu, 03 Dec 2026 00:00:00 GMT\r\n",
+                                "x-goog-generation: 1\r\n",
+                                "Content-Length: 100\r\n",
+                                "Connection: close\r\n\r\n",
+                                "part"
+                            );
+                            let _ = stream.write_all(headers.as_bytes()).await;
+                            let _ = stream.flush().await;
+                            tokio::time::sleep(*delay).await;
+                        }
+                        StubAction::Memory => {
+                            let response: Vec<u8> = {
+                                let mut store = objects
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                match req.method.as_str() {
+                                    "PUT" => {
+                                        let create_only = req
+                                            .headers
+                                            .get("x-goog-if-generation-match")
+                                            .map(|v| v == "0")
+                                            .unwrap_or(false);
+                                        if create_only && store.contains_key(&req.target) {
+                                            b"HTTP/1.1 412 Precondition Failed\r\nContent-Length: 19\r\nConnection: close\r\n\r\nprecondition failed".to_vec()
+                                        } else {
+                                            store.insert(req.target.clone(), body);
+                                            concat!(
+                                                "HTTP/1.1 200 OK\r\n",
+                                                "ETag: \"stub-etag\"\r\n",
+                                                "x-goog-generation: 1\r\n",
+                                                "Content-Length: 0\r\n",
+                                                "Connection: close\r\n\r\n"
+                                            )
+                                            .as_bytes()
+                                            .to_vec()
+                                        }
+                                    }
+                                    "GET" => {
+                                        if let Some(data) = store.get(&req.target) {
+                                            let mut resp = format!(
+                                                "HTTP/1.1 200 OK\r\nETag: \"stub-etag\"\r\nLast-Modified: Thu, 03 Dec 2026 00:00:00 GMT\r\nx-goog-generation: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                                data.len()
+                                            )
+                                            .into_bytes();
+                                            resp.extend_from_slice(data);
+                                            resp
+                                        } else {
+                                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found".to_vec()
+                                        }
+                                    }
+                                    "HEAD" => {
+                                        if let Some(data) = store.get(&req.target) {
+                                            format!(
+                                                "HTTP/1.1 200 OK\r\nETag: \"stub-etag\"\r\nLast-Modified: Thu, 03 Dec 2026 00:00:00 GMT\r\nx-goog-generation: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                                data.len()
+                                            )
+                                            .into_bytes()
+                                        } else {
+                                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+                                        }
+                                    }
+                                    "DELETE" => {
+                                        if store.remove(&req.target).is_some() {
+                                            b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+                                        } else {
+                                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found".to_vec()
+                                        }
+                                    }
+                                    _ => {
+                                        b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+                                    }
+                                }
+                            };
+                            let _ = stream.write_all(&response).await;
+                        }
+                    }
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+
+        Ok(StubServer {
+            base_url: format!("http://{addr}"),
+            hits,
+            requests,
+            handle,
+        })
     }
 
     #[tokio::test]
@@ -477,39 +766,241 @@ mod tests {
     #[tokio::test]
     async fn gcs_store_retry_inner_retry_disabled_on_503()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let addr = listener.local_addr()?;
-        let hits = Arc::new(AtomicUsize::new(0));
-        let server_hits = Arc::clone(&hits);
+        let stub = spawn_stub(StubAction::FixedStatus {
+            status_line: "503 Service Unavailable",
+            body: "service-unavailable-body-canary",
+        })
+        .await?;
 
-        let server = tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                server_hits.fetch_add(1, Ordering::SeqCst);
-                let mut buf = [0_u8; 4096];
-                let _ = stream.read(&mut buf).await;
-                let response = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 11\r\nConnection: close\r\n\r\nunavailable";
-                let _ = stream.write_all(response.as_bytes()).await;
-                let _ = stream.shutdown().await;
-            }
-        });
-
-        let base_url = format!("http://{addr}");
         let store = GcsStore::new_for_loopback_test(
             "orion2-test-bucket",
-            &base_url,
+            &stub.base_url,
             Duration::from_millis(2_000),
         )?;
         let res = store
             .put_if_absent("environment/e/build/a/log/1.json", b"payload")
             .await;
-        server.abort();
 
-        assert!(res.is_err(), "503 response must return error");
+        let Err(err) = res else {
+            return Err("503 response must return error".into());
+        };
+        assert_eq!(err.code(), ErrorEnvelope::UNAVAILABLE);
+        assert_eq!(err.error.message, "http 503");
         assert_eq!(
-            hits.load(Ordering::SeqCst),
+            stub.hits.load(Ordering::SeqCst),
             1,
             "inner object_store retry must be disabled so 503 issues exactly one request"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gcs_store_read_delete_roundtrip_header_and_404_semantics()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let stub = spawn_stub(StubAction::Memory).await?;
+        let store = GcsStore::new_for_loopback_test(
+            "orion2-test-bucket",
+            &stub.base_url,
+            Duration::from_millis(2_000),
+        )?;
+        let key = "environment/e1/build/a1/log/1.json";
+
+        // Missing object: get/head return NOT_FOUND; delete is idempotent Ok(()).
+        let get_missing = store.get(key).await;
+        assert!(
+            matches!(get_missing, Err(ref err) if err.code() == ErrorEnvelope::NOT_FOUND),
+            "get on missing object must return NOT_FOUND, got {get_missing:?}"
+        );
+        let head_missing = store.head_object(key).await;
+        assert!(
+            matches!(head_missing, Err(ref err) if err.code() == ErrorEnvelope::NOT_FOUND),
+            "head_object on missing object must return NOT_FOUND, got {head_missing:?}"
+        );
+        store.delete(key).await?;
+
+        // First PUT creates object and sends x-goog-if-generation-match: 0.
+        assert_eq!(
+            store.put_if_absent(key, b"original-log-chunk").await?,
+            PutOutcome::Created
+        );
+        // Second PUT hits 412 -> Exists and preserves original body.
+        assert_eq!(
+            store.put_if_absent(key, b"mutated-log-chunk").await?,
+            PutOutcome::Exists
+        );
+
+        let recorded = stub
+            .requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let put_requests: Vec<&RecordedRequest> =
+            recorded.iter().filter(|r| r.method == "PUT").collect();
+        assert_eq!(put_requests.len(), 2);
+        for req in put_requests {
+            assert_eq!(
+                req.headers
+                    .get("x-goog-if-generation-match")
+                    .map(String::as_str),
+                Some("0"),
+                "Create PUT must carry x-goog-if-generation-match: 0"
+            );
+        }
+
+        // get and head_object succeed and return original bytes.
+        store.head_object(key).await?;
+        assert_eq!(store.get(key).await?, b"original-log-chunk");
+
+        // delete removes object; subsequent get/head return NOT_FOUND; second delete is Ok(()).
+        store.delete(key).await?;
+        assert!(matches!(
+            store.get(key).await,
+            Err(ref err) if err.code() == ErrorEnvelope::NOT_FOUND
+        ));
+        assert!(matches!(
+            store.head_object(key).await,
+            Err(ref err) if err.code() == ErrorEnvelope::NOT_FOUND
+        ));
+        store.delete(key).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gcs_store_error_maps_5xx_timeout_401_403_and_redacts_secrets()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let bearer_canary = "secret-bearer-token-canary-987654321";
+        let body_canary = "sensitive-upstream-response-body-canary";
+
+        // 503 -> UNAVAILABLE "http 503", retryable by outer RetryingStore.
+        let stub_503 = spawn_stub(StubAction::FixedStatus {
+            status_line: "503 Service Unavailable",
+            body: body_canary,
+        })
+        .await?;
+        let store_503 = GcsStore::new_for_loopback_test_with_bearer(
+            "orion2-test-bucket",
+            &stub_503.base_url,
+            Duration::from_millis(2_000),
+            bearer_canary,
+        )?;
+        let debug_str = format!("{store_503:?}");
+        assert!(debug_str.contains("orion2-test-bucket"));
+        assert!(!debug_str.contains(bearer_canary));
+
+        let Err(err_503) = store_503.get("k").await else {
+            return Err("expected 503 error".into());
+        };
+        assert_eq!(err_503.code(), ErrorEnvelope::UNAVAILABLE);
+        assert_eq!(err_503.error.message, "http 503");
+        assert_eq!(classify_store_retry(&err_503), StoreRetryClass::Http5xx);
+        let serialized_503 = format!("{err_503:?} {err_503}");
+        assert!(!serialized_503.contains(body_canary));
+        assert!(!serialized_503.contains(bearer_canary));
+
+        // 401 -> UNAVAILABLE "http 401", NOT retried by RetryingStore.
+        let stub_401 = spawn_stub(StubAction::FixedStatus {
+            status_line: "401 Unauthorized",
+            body: body_canary,
+        })
+        .await?;
+        let store_401 = GcsStore::new_for_loopback_test_with_bearer(
+            "orion2-test-bucket",
+            &stub_401.base_url,
+            Duration::from_millis(2_000),
+            bearer_canary,
+        )?;
+        let retrying_401 = RetryingStore::new(store_401);
+        let Err(err_401) = retrying_401.head_object(".readiness/sentinel").await else {
+            return Err("expected 401 error".into());
+        };
+        assert_eq!(err_401.code(), ErrorEnvelope::UNAVAILABLE);
+        assert_eq!(err_401.error.message, "http 401");
+        assert_eq!(classify_store_retry(&err_401), StoreRetryClass::NoRetry);
+        assert_eq!(
+            stub_401.hits.load(Ordering::SeqCst),
+            1,
+            "401 must not be retried"
+        );
+        let serialized_401 = format!("{err_401:?} {err_401}");
+        assert!(!serialized_401.contains(body_canary));
+        assert!(!serialized_401.contains(bearer_canary));
+
+        // 403 -> UNAVAILABLE "http 403", NOT retried by RetryingStore.
+        let stub_403 = spawn_stub(StubAction::FixedStatus {
+            status_line: "403 Forbidden",
+            body: body_canary,
+        })
+        .await?;
+        let store_403 = GcsStore::new_for_loopback_test_with_bearer(
+            "orion2-test-bucket",
+            &stub_403.base_url,
+            Duration::from_millis(2_000),
+            bearer_canary,
+        )?;
+        let retrying_403 = RetryingStore::new(store_403);
+        let Err(err_403) = retrying_403.get("k").await else {
+            return Err("expected 403 error".into());
+        };
+        assert_eq!(err_403.code(), ErrorEnvelope::UNAVAILABLE);
+        assert_eq!(err_403.error.message, "http 403");
+        assert_eq!(classify_store_retry(&err_403), StoreRetryClass::NoRetry);
+        assert_eq!(
+            stub_403.hits.load(Ordering::SeqCst),
+            1,
+            "403 must not be retried"
+        );
+        let serialized_403 = format!("{err_403:?} {err_403}");
+        assert!(!serialized_403.contains(body_canary));
+        assert!(!serialized_403.contains(bearer_canary));
+
+        // Header stall -> UNAVAILABLE STORE_TIMEOUT_MESSAGE, retryable Timeout.
+        let stub_stall = spawn_stub(StubAction::StallHeaders(Duration::from_secs(5))).await?;
+        let store_stall = GcsStore::new_for_loopback_test_with_bearer(
+            "orion2-test-bucket",
+            &stub_stall.base_url,
+            Duration::from_millis(150),
+            bearer_canary,
+        )?;
+        let Err(err_stall) = store_stall.put_if_absent("k", b"payload").await else {
+            return Err("expected timeout error on header stall".into());
+        };
+        assert_eq!(err_stall.code(), ErrorEnvelope::UNAVAILABLE);
+        assert_eq!(err_stall.error.message, STORE_TIMEOUT_MESSAGE);
+        assert_eq!(classify_store_retry(&err_stall), StoreRetryClass::Timeout);
+        assert_eq!(
+            stub_stall.hits.load(Ordering::SeqCst),
+            1,
+            "inner retry must stay disabled on stall"
+        );
+
+        // Body stall on GET -> UNAVAILABLE STORE_TIMEOUT_MESSAGE.
+        let stub_body_stall = spawn_stub(StubAction::StallBody(Duration::from_secs(5))).await?;
+        let store_body_stall = GcsStore::new_for_loopback_test_with_bearer(
+            "orion2-test-bucket",
+            &stub_body_stall.base_url,
+            Duration::from_millis(150),
+            bearer_canary,
+        )?;
+        let Err(err_body_stall) = store_body_stall.get("k").await else {
+            return Err("expected timeout error on body stall".into());
+        };
+        assert_eq!(err_body_stall.code(), ErrorEnvelope::UNAVAILABLE);
+        assert_eq!(err_body_stall.error.message, STORE_TIMEOUT_MESSAGE);
+        assert_eq!(
+            classify_store_retry(&err_body_stall),
+            StoreRetryClass::Timeout
+        );
+
+        // Status parser sanity check.
+        assert_eq!(
+            parse_non_2xx_status("Server returned non-2xx status code: 502 Bad Gateway: oops"),
+            Some(502)
+        );
+        assert_eq!(
+            parse_non_2xx_status("Server returned non-2xx status code: 500"),
+            Some(500)
+        );
+        assert_eq!(parse_non_2xx_status("unrelated error"), None);
         Ok(())
     }
 }

@@ -456,7 +456,7 @@ fi
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `in-progress` / `locally-accepted`
 
 **Description:** 完成 `GcsStore` 的 `get`、`head_object`、`delete` 与错误映射；错误消息必须匹配既有 `RetryingStore` 的 retry 判定（`STORE_TIMEOUT_MESSAGE` 或 `http {5xx}`）。生产 `GcsBackend` 通过遍历 `object_store 0.14.1` 的 source chain 读取 pinned `Server returned non-2xx status code: <code>`，timeout 通过公开 `HttpError::kind` 识别。loopback HTTP stub 测试放在 `crates/orion-logs/src/gcs.rs` 的 `#[cfg(test)]` 内，使用 crate-private 构造入口与 `GoogleCloudStorageBuilder::new().with_base_url(...)` + `ClientOptions::with_allow_http(true)`（仅测试）+ test-only static credential，覆盖真实错误形态、Create header、内层 retry 次数与 timeout 边界。
 
@@ -472,20 +472,20 @@ fi
 
 **Acceptance criteria:**
 
-- [ ] `get` 的 404 映射为 `NOT_FOUND`。
-- [ ] `head_object` 的 404 映射为 `NOT_FOUND`。
-- [ ] `delete` 删除对象。
-- [ ] `delete` 对不存在对象返回 `Ok(())`。
-- [ ] loopback stub 对 503 返回消息 `http 503` 的 `UNAVAILABLE`。
-- [ ] loopback stub 对 stall 返回 `STORE_TIMEOUT_MESSAGE`。
-- [ ] 认证错误 401/403 映射为 `UNAVAILABLE`，消息分别为 `http 401`/`http 403`，且不重试。
-- [ ] loopback stub 断言 Create 请求携带 `x-goog-if-generation-match: 0`。
+- [x] `get` 的 404 映射为 `NOT_FOUND`。
+- [x] `head_object` 的 404 映射为 `NOT_FOUND`。
+- [x] `delete` 删除对象。
+- [x] `delete` 对不存在对象返回 `Ok(())`。
+- [x] loopback stub 对 503 返回消息 `http 503` 的 `UNAVAILABLE`。
+- [x] loopback stub 对 stall 返回 `STORE_TIMEOUT_MESSAGE`。
+- [x] 认证错误 401/403 映射为 `UNAVAILABLE`，消息分别为 `http 401`/`http 403`，且不重试。
+- [x] loopback stub 断言 Create 请求携带 `x-goog-if-generation-match: 0`。
 
 **Verification:**
 
-- [ ] `out="$(cargo test -p orion-logs --lib gcs_store_error 2>&1)"; rc=$?; printf '%s\n' "$out"; [ "$rc" -eq 0 ] || exit "$rc"; printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed'`
-- [ ] `out="$(cargo test -p orion-logs --lib gcs_store_read_delete 2>&1)"; rc=$?; printf '%s\n' "$out"; [ "$rc" -eq 0 ] || exit "$rc"; printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed'`
-- [ ] `cargo test -p orion-logs`
+- [x] `out="$(cargo test -p orion-logs --lib gcs_store_error 2>&1)"; rc=$?; printf '%s\n' "$out"; [ "$rc" -eq 0 ] || exit "$rc"; printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed'`
+- [x] `out="$(cargo test -p orion-logs --lib gcs_store_read_delete 2>&1)"; rc=$?; printf '%s\n' "$out"; [ "$rc" -eq 0 ] || exit "$rc"; printf '%s\n' "$out" | grep -Eq 'test result: ok\. [1-9][0-9]* passed'`
+- [x] `cargo test -p orion-logs`
 
 **Full-suite trigger:** `T-1: 修改共享 crate 的 adapter 错误语义`
 
@@ -1000,6 +1000,7 @@ grep -Eq 'test result: ok\. [1-9][0-9]* passed' /tmp/gcs-contract.log
 |---|---|---|---|---|
 | 2026-12-05 13:39:23 UTC | Phase 0 | `libra status --short --branch`、`cargo test -p orion-logs --lib`、`cargo test -p orion-server --lib`、`python3 scripts/check-ignore-sync.py` | PASS | 基线工作树干净（HEAD `736619b`）；`orion-logs --lib` 4 passed、`orion-server --lib` 52 passed/2 ignored；ignore 同步通过；注：`orion-worker` 仅 Linux 编译，`cargo test -p orion-logs --test bootstrap` 中的全仓构建在 O2-GCS-05 Linux 容器/CI 验证 |
 | 2026-12-05 13:46:13 UTC | O2-GCS-01 | `gcs_store_create` (2 passed)、`gcs_store_retry` (1 passed)、`rg from_env` (exit 1)、`orion-logs --lib` (7 passed)、`bootstrap` (5/5 非 Linux 全仓用例)、`fmt`/`clippy -p orion-logs` | PASS (`locally-accepted`) | `object_store` 精确锁定 `0.14.1`；`ClientOptions` 超时 2s/4s < 5000ms 且 `allow_http=false`；内部 retry=0 经 loopback 503 证明单请求；本地分支 `plan/20261203-gcs-backend` |
+| 2026-12-05 13:51:42 UTC | O2-GCS-02 | `gcs_store_error` (1 passed)、`gcs_store_read_delete` (1 passed)、`orion-logs --lib` (9 passed)、`bootstrap` (5/5)、`rg from_env` (exit 1)、`fmt`/`clippy -p orion-logs` | PASS (`locally-accepted`) | loopback HTTP stub 证明 `x-goog-if-generation-match: 0`、412→Exists、404 get/head→NOT_FOUND、delete 幂等、503→`http 503`、header/body stall→`STORE_TIMEOUT_MESSAGE`、401/403→UNAVAILABLE 不重试且无 secret/body 泄露；同步更新 `docs/operations/server.md` |
 
 ## 完成判据
 

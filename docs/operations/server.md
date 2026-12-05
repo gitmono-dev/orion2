@@ -384,6 +384,23 @@ startup. Memory, S3, and retry adapters preserve `not_found` and `http 403`
 authorization semantics; HeadObject operations have a bounded timeout and do
 not retry deterministic authorization errors.
 
+When using the native GCS backend (`GcsStore`, backed by `object_store` with
+inner retries disabled and bounded `ClientOptions` timeouts strictly below
+`PUT_TIMEOUT_MS`), error mapping and retry semantics are:
+
+- `get` and `head_object` `404` map to `not_found`; `delete` `404` succeeds
+  idempotently.
+- `5xx` responses map to `unavailable` with message `http {status}`, and
+  request/connect/read timeouts map to `unavailable` with
+  `object store operation timed out`; both are retried exclusively by the outer
+  `RetryingStore`.
+- `401` and `403` authentication/authorization failures fail closed as
+  `unavailable` with message `http 401` or `http 403` and are **not** retried.
+  Unlike S3 (which preserves `invalid_request` / `http 403`), GCS intentionally
+  surfaces `401`/`403` as `unavailable` so staging/production alerting catches
+  Workload Identity or IAM failures. Error envelopes and `Debug` output never
+  include credentials, response bodies, or object contents.
+
 After the sentinel succeeds, startup writes one small `.preflight/<boot-id>`
 object with a unique ID for that process, reads it back, and compares the exact
 body. Success deletes the object. Readback mismatch and failed writes also make
