@@ -182,13 +182,30 @@ def main() -> int:
         fail(f"missing {gcs_selector}")
     if not os.access(gcs_selector, os.X_OK):
         fail(f"{gcs_selector} must be executable")
-    if "gcs-target-enabled.sh" not in integration_text:
-        fail("run-integration.sh must gate gcs_contract with scripts/ci/gcs-target-enabled.sh")
+    active_lines = [
+        line.strip()
+        for line in integration_text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    active_script = "\n".join(active_lines)
     for name in ORION_LOGS_OPTIONAL_TARGETS:
-        needle = f"cargo test -p orion-logs --test {name}"
-        helper = f"run_orion_logs_test {name}"
-        if needle not in integration_text and helper not in integration_text:
-            fail(f"run-integration.sh must conditionally wire cargo test -p orion-logs --test {name}")
+        guarded = re.compile(
+            r'(?m)^if\s+"?\$\{ROOT\}/scripts/ci/gcs-target-enabled\.sh"?;\s*then\n'
+            rf'(?:(?!fi\b|else\b|elif\b).*\n)*?(?:run_orion_logs_test\s+{re.escape(name)}|cargo\s+test\s+-p\s+orion-logs\s+--test\s+{re.escape(name)}(?:\s|$))\n'
+            r'(?:(?!fi\b|else\b|elif\b).*\n)*?fi$'
+        )
+        matches = list(guarded.finditer(active_script))
+        if not matches:
+            fail(
+                f"run-integration.sh must guard cargo test -p orion-logs --test {name} "
+                "inside an active if scripts/ci/gcs-target-enabled.sh block"
+            )
+        outside_guard = guarded.sub("", active_script)
+        if re.search(rf"\b{re.escape(name)}\b", outside_guard):
+            fail(
+                f"run-integration.sh must not invoke {name} outside the "
+                "scripts/ci/gcs-target-enabled.sh conditional guard"
+            )
     for name in ORION_SERVER_TARGETS:
         needle = f"cargo test -p orion-server --test {name}"
         helper = f"run_orion_server_test {name}"

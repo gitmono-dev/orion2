@@ -31,21 +31,22 @@ type AppLogService = orion_logs::LogService<SystemClock, RandomIdGenerator, Dyna
 pub fn build_log_store(
     config: &crate::ServerConfig,
 ) -> Result<(DynamicObjectStore, &'static str), ErrorEnvelope> {
+    let label = config.object_store_label();
     match config.object_store() {
-        crate::ObjectStoreConfig::S3 { .. } => {
+        crate::config::ObjectStoreConfig::S3 { .. } => {
             let s3 = orion_logs::AwsS3Store::new_with_bridge_opt_in(
                 config.s3_config(),
                 config.allow_container_bridge(),
             )?;
             let store: Arc<dyn orion_logs::ObjectStore> = Arc::new(s3);
-            Ok((orion_logs::RetryingStore::new(store), "AwsS3"))
+            Ok((orion_logs::RetryingStore::new(store), label))
         }
-        crate::ObjectStoreConfig::Gcs { bucket } => {
+        crate::config::ObjectStoreConfig::Gcs { bucket } => {
             let gcs = orion_logs::GcsStore::new(orion_logs::GcsConfig {
                 bucket: bucket.clone(),
             })?;
             let store: Arc<dyn orion_logs::ObjectStore> = Arc::new(gcs);
-            Ok((orion_logs::RetryingStore::new(store), "Gcs"))
+            Ok((orion_logs::RetryingStore::new(store), label))
         }
     }
 }
@@ -317,7 +318,7 @@ impl AppState {
             db,
             orion_logs::RetryingStore::new(store),
         )));
-        self.object_store_label = Some("AwsS3");
+        self.object_store_label = Some(crate::ObjectStoreKind::S3.label());
         Ok(self)
     }
 

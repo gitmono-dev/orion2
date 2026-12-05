@@ -4194,14 +4194,11 @@ async fn o2_gcs04_from_config_reports_gcs_in_production_snapshot() {
     let session = InfraSession::from_env().expect("test infra");
     let _lock = PROCESS_DB_LOCK.lock().await;
     let mut config = isolated_config(&session).await;
-    for s3_key in [
-        "ORION_S3_ENDPOINT",
-        "ORION_S3_BUCKET",
-        "ORION_S3_ACCESS_KEY_ID",
-        "ORION_S3_SECRET_ACCESS_KEY",
-    ] {
-        config.remove(s3_key);
-    }
+    config.retain(|key, _| {
+        !key.starts_with("ORION_S3_")
+            && !key.starts_with("GOOGLE_")
+            && !key.starts_with("GCE_METADATA_")
+    });
     config.insert("ORION_LISTEN".to_owned(), available_address().to_string());
     config.insert("ORION_OBJECT_STORE".to_owned(), "gcs".to_owned());
     config.insert(

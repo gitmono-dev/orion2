@@ -18,9 +18,11 @@ const REQUIRED_S3: [&str; 4] = [
     "ORION_S3_SECRET_ACCESS_KEY",
 ];
 
-const FORBIDDEN_S3_IN_GCS: [&str; 6] = [
+const FORBIDDEN_S3_IN_GCS: [&str; 8] = [
     "ORION_S3_ENDPOINT",
+    "ORION_S3_ENDPOINT_FILE",
     "ORION_S3_BUCKET",
+    "ORION_S3_BUCKET_FILE",
     "ORION_S3_ACCESS_KEY_ID",
     "ORION_S3_SECRET_ACCESS_KEY",
     "ORION_S3_ACCESS_KEY_ID_FILE",
@@ -49,9 +51,19 @@ pub enum ObjectStoreKind {
     Gcs,
 }
 
-/// Validated object storage backend configuration. Secrets stay out of `Debug`.
+impl ObjectStoreKind {
+    /// Canonical `production_snapshot.object_store` label (single source of truth).
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::S3 => "AwsS3",
+            Self::Gcs => "Gcs",
+        }
+    }
+}
+
+/// Validated object storage backend configuration. Secrets stay crate-private and out of `Debug`.
 #[derive(Clone, PartialEq, Eq)]
-pub enum ObjectStoreConfig {
+pub(crate) enum ObjectStoreConfig {
     S3 {
         endpoint: String,
         bucket: String,
@@ -64,11 +76,15 @@ pub enum ObjectStoreConfig {
 }
 
 impl ObjectStoreConfig {
-    pub fn label(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> ObjectStoreKind {
         match self {
-            Self::S3 { .. } => "AwsS3",
-            Self::Gcs { .. } => "Gcs",
+            Self::S3 { .. } => ObjectStoreKind::S3,
+            Self::Gcs { .. } => ObjectStoreKind::Gcs,
         }
+    }
+
+    pub(crate) fn label(&self) -> &'static str {
+        self.kind().label()
     }
 
     pub fn is_complete(&self) -> bool {
@@ -470,12 +486,23 @@ impl ServerConfig {
         &self.jwt_hmac_secret
     }
 
-    pub fn object_store(&self) -> &ObjectStoreConfig {
+    pub(crate) fn object_store(&self) -> &ObjectStoreConfig {
         &self.object_store
+    }
+
+    pub fn object_store_kind(&self) -> ObjectStoreKind {
+        self.object_store.kind()
     }
 
     pub fn object_store_label(&self) -> &'static str {
         self.object_store.label()
+    }
+
+    pub fn gcs_bucket(&self) -> Option<&str> {
+        match &self.object_store {
+            ObjectStoreConfig::Gcs { bucket } => Some(bucket.as_str()),
+            ObjectStoreConfig::S3 { .. } => None,
+        }
     }
 
     pub(crate) fn s3_config(&self) -> orion_logs::AwsS3Config {
@@ -669,24 +696,9 @@ fn parse_object_store_kind(
 }
 
 fn validate_gcs_bucket_name(bucket: &str) -> Result<(), ConfigError> {
-    let bytes = bucket.as_bytes();
-    if bytes.len() < 3 || bytes.len() > 222 {
-        return Err(ConfigError {
-            message: "ORION_GCS_BUCKET is invalid".to_owned(),
-        });
-    }
-    let valid_edge = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
-    let valid_char = |b: u8| valid_edge(b) || matches!(b, b'-' | b'_' | b'.');
-    if !valid_edge(bytes[0])
-        || !valid_edge(bytes[bytes.len() - 1])
-        || !bytes.iter().copied().all(valid_char)
-        || bucket.contains("..")
-    {
-        return Err(ConfigError {
-            message: "ORION_GCS_BUCKET is invalid".to_owned(),
-        });
-    }
-    Ok(())
+    orion_logs::validate_gcs_bucket(bucket).map_err(|_| ConfigError {
+        message: "ORION_GCS_BUCKET is invalid".to_owned(),
+    })
 }
 
 fn reject_forbidden_for_backend(
@@ -1800,13 +1812,13 @@ mod tests {
             "gcs mode must never read S3 secret files"
         );
 
-        // All 6 S3 variables and all 12 Google/GCE variables must be rejected across all loaders
-        // without reading S3 secret files and without echoing the variable's value.
+        // All 8 S3 variables (including all *_FILE forms) and all 12 Google/GCE variables must be
+        // rejected across all loaders without reading S3 secret files and without echoing values.
         let forbidden_vars: Vec<&str> = super::FORBIDDEN_S3_IN_GCS
             .into_iter()
             .chain(super::FORBIDDEN_GOOGLE_IN_GCS)
             .collect();
-        assert_eq!(forbidden_vars.len(), 18);
+        assert_eq!(forbidden_vars.len(), 20);
 
         for name in forbidden_vars {
             let canary = format!("canary-value-for-{name}-secret");

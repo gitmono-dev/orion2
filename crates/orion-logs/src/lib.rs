@@ -24,7 +24,7 @@ pub use constants::{
     MAX_CHUNKS_PER_ATTEMPT, PUT_TIMEOUT_MS, RETRY_BACKOFF_MS, RETRY_MAX,
 };
 pub use finalize::{FinalizeLogs, FinalizeResult};
-pub use gcs::{GcsConfig, GcsStore};
+pub use gcs::{GcsConfig, GcsStore, validate_gcs_bucket};
 pub use hub::LogHub;
 pub use reader::{LogPage, LogReadQuery};
 pub use retry::{RetryingStore, STORE_TIMEOUT_MESSAGE, StoreRetryClass, classify_store_retry};

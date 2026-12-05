@@ -33,6 +33,14 @@ const _: () = assert!(GCS_REQUEST_TIMEOUT_MS < PUT_TIMEOUT_MS);
 
 /// Pinned `object_store 0.14.1` non-2xx HTTP status diagnostic prefix.
 const NON_2XX_STATUS_PREFIX: &str = "Server returned non-2xx status code: ";
+/// Pinned `object_store 0.14.1` GCP credential-provider error prefixes.
+const CREDENTIAL_ERROR_MARKERS: [&str; 5] = [
+    "Error performing token request:",
+    "Error getting token response body:",
+    "Unable to open service account file",
+    "Unable to decode service account file:",
+    "Error encoding jwt payload:",
+];
 
 /// Connection parameters for [`GcsStore`]. Holds only the bucket name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +73,8 @@ fn no_inner_retry_config(timeout: Duration) -> RetryConfig {
     }
 }
 
-fn validate_bucket(bucket: &str) -> Result<()> {
+/// Validates a GCS bucket name (single source of truth shared across crates).
+pub fn validate_gcs_bucket(bucket: &str) -> Result<()> {
     let bytes = bucket.as_bytes();
     if bytes.len() < 3 || bytes.len() > 222 {
         return Err(ErrorEnvelope::new(
@@ -147,6 +156,7 @@ fn map_gcs_error(err: &object_store::Error) -> ErrorEnvelope {
         _ => {}
     }
 
+    let mut saw_credential_error = false;
     let mut cursor: Option<&(dyn std::error::Error + 'static)> = Some(err);
     while let Some(current) = cursor {
         if let Some(http_err) = current.downcast_ref::<HttpError>()
@@ -154,10 +164,21 @@ fn map_gcs_error(err: &object_store::Error) -> ErrorEnvelope {
         {
             return ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, STORE_TIMEOUT_MESSAGE);
         }
-        if let Some(status) = parse_non_2xx_status(&current.to_string()) {
+        let rendered = current.to_string();
+        if CREDENTIAL_ERROR_MARKERS
+            .iter()
+            .any(|marker| rendered.contains(marker))
+        {
+            saw_credential_error = true;
+        }
+        if !saw_credential_error && let Some(status) = parse_non_2xx_status(&rendered) {
             return map_http_status(status);
         }
         cursor = current.source();
+    }
+
+    if saw_credential_error {
+        return ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "gcs credential request failed");
     }
 
     ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "object store request failed")
@@ -285,7 +306,7 @@ impl fmt::Debug for GcsStore {
 impl GcsStore {
     /// Constructs a production GCS store using `GoogleCloudStorageBuilder::new()`.
     pub fn new(config: GcsConfig) -> Result<Self> {
-        validate_bucket(&config.bucket)?;
+        validate_gcs_bucket(&config.bucket)?;
         let backend = ObjectStoreGcs::new_production(&config.bucket)?;
         Ok(Self {
             bucket: config.bucket,
@@ -300,7 +321,7 @@ impl GcsStore {
     #[cfg(test)]
     fn with_backend(bucket: impl Into<String>, backend: Arc<dyn GcsBackend>) -> Result<Self> {
         let bucket = bucket.into();
-        validate_bucket(&bucket)?;
+        validate_gcs_bucket(&bucket)?;
         Ok(Self { bucket, backend })
     }
 
@@ -326,7 +347,7 @@ impl GcsStore {
         bearer: &str,
     ) -> Result<Self> {
         let bucket = bucket.into();
-        validate_bucket(&bucket)?;
+        validate_gcs_bucket(&bucket)?;
         let backend = ObjectStoreGcs::new_loopback_stub(&bucket, base_url, timeout, bearer)?;
         Ok(Self {
             bucket,
@@ -373,7 +394,7 @@ mod tests {
 
     use super::{
         GCS_CONNECT_TIMEOUT_MS, GCS_REQUEST_TIMEOUT_MS, GcsBackend, GcsConfig, GcsStore,
-        parse_non_2xx_status, parse_object_path, production_client_options, validate_bucket,
+        parse_non_2xx_status, parse_object_path, production_client_options, validate_gcs_bucket,
     };
     use crate::constants::PUT_TIMEOUT_MS;
     use crate::retry::{
@@ -727,7 +748,7 @@ mod tests {
             "bucket?query=1",
         ] {
             assert!(
-                validate_bucket(invalid_bucket).is_err(),
+                validate_gcs_bucket(invalid_bucket).is_err(),
                 "must reject invalid bucket {invalid_bucket:?}"
             );
             let cfg_err = GcsStore::new(GcsConfig {
@@ -1001,6 +1022,32 @@ mod tests {
             Some(500)
         );
         assert_eq!(parse_non_2xx_status("unrelated error"), None);
+
+        // Credential/token-endpoint errors must never be misclassified as object NOT_FOUND
+        // or INVALID_REQUEST even when the metadata/OAuth endpoint returned 404 or 400.
+        #[derive(Debug)]
+        struct SyntheticErr(&'static str);
+        impl std::fmt::Display for SyntheticErr {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.0)
+            }
+        }
+        impl std::error::Error for SyntheticErr {}
+
+        for token_err_text in [
+            "Error performing token request: Server returned non-2xx status code: 404 Not Found: secret-token-canary",
+            "Error getting token response body: Server returned non-2xx status code: 400 Bad Request: secret-token-canary",
+        ] {
+            let synthetic = object_store::Error::Generic {
+                store: "GCS",
+                source: Box::new(SyntheticErr(token_err_text)),
+            };
+            let mapped = super::map_gcs_error(&synthetic);
+            assert_eq!(mapped.code(), ErrorEnvelope::UNAVAILABLE);
+            assert_eq!(mapped.error.message, "gcs credential request failed");
+            assert_eq!(classify_store_retry(&mapped), StoreRetryClass::NoRetry);
+            assert!(!format!("{mapped:?} {mapped}").contains("secret-token-canary"));
+        }
         Ok(())
     }
 }
