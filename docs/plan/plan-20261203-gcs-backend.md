@@ -121,6 +121,7 @@
 | 2026-12-04 02:10:00 UTC | R20 Codex FAIL / Claude PASS | 04 去掉 Arc AC（7/8）；03 predicate count 34/8；03 waiver 记录 | O2-GCS-03/04 → 保持 | 任务卡、audit、tests、plan-status |
 | 2026-12-04 02:09:35 UTC | R21 Codex/Claude PASS | 双方确认 G-03 counts、waiver 与全部 P0/P1 已关闭；计划可提交 | N/A | review log、plan-status |
 | 2026-12-05 14:38:00 UTC | 实施评审 Codex R3 对齐 | 与 ADR-GCS-02 及 R11 不可枚举闭包约束对齐：明确闭包含参入口（保持 `Fn(&str) -> Option<String>` 向后兼容签名）校验 14 项显式 S3 禁用列表与 12 项 Google/GCE 禁用列表，进程环境入口（`main`/`load_config_from_process_env`/`boot_from_process_env`）额外做全量前缀扫描（含非 UTF-8 名称） | O2-GCS-03 → 保持 | O2-GCS-03、docs/operations/server.md |
+| 2026-12-06 03:14:01 UTC | 用户指示取消线上 GitHub Actions 并本地全量收口 O2-GCS-05 | 用户于 2026-12-06 明确要求取消线上 GitHub Actions（已取消 run `47587298400`），后续不推送/不触发线上 CI，改为在本地全量验证后直接提交最终账本完成 `O2-GCS-05`；同步记录实施期间对既有慢 CI/测试基础设施的 7 项前滚修复（`74bdfa9`..`c0b0c10`） | O2-GCS-05 → 保持 | O2-GCS-05、实施证据汇总、完成判据、plan-status |
 
 ## 已决议设计决策
 
@@ -387,7 +388,7 @@ fi
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `in-progress` / `locally-accepted`
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion-logs` 新增 `GcsStore` 的构造与四个 trait 方法的最小可运行实现：生产构造使用 `object_store = 0.14.1` 的 GCS backend 与 `GoogleCloudStorageBuilder::new()`，显式关闭内部 retry；`put_if_absent` 使用 `PutMode::Create`；object key 使用 `Path::parse`，拒绝非法路径。精确错误/重试矩阵与真实 GCS 契约测试由 O2-GCS-02 承接。
 
@@ -457,7 +458,7 @@ fi
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `in-progress` / `locally-accepted`
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 完成 `GcsStore` 的 `get`、`head_object`、`delete` 与错误映射；错误消息必须匹配既有 `RetryingStore` 的 retry 判定（`STORE_TIMEOUT_MESSAGE` 或 `http {5xx}`）。生产 `GcsBackend` 通过遍历 `object_store 0.14.1` 的 source chain 读取 pinned `Server returned non-2xx status code: <code>`，timeout 通过公开 `HttpError::kind` 识别。loopback HTTP stub 测试放在 `crates/orion-logs/src/gcs.rs` 的 `#[cfg(test)]` 内，使用 crate-private 构造入口与 `GoogleCloudStorageBuilder::new().with_base_url(...)` + `ClientOptions::with_allow_http(true)`（仅测试）+ test-only static credential，覆盖真实错误形态、Create header、内层 retry 次数与 timeout 边界。
 
@@ -524,7 +525,7 @@ fi
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `in-progress` / `locally-accepted`
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 在 `orion-server` 增加 `ORION_OBJECT_STORE=s3|gcs` 的配置契约；`gcs` 模式要求 `ORION_GCS_BUCKET`、在闭包入口拒绝全部 14 项显式 S3 变量（4 项 S3 变量及 `_FILE` 形式与 `ORION_S3_REGION`/`_FILE`/`FORCE_PATH_STYLE`/`PREFIX`/`SESSION_TOKEN`/`_FILE`）与 12 项 Google/GCE 变量，并在进程环境入口额外拒绝任意 `ORION_S3_*`/`GOOGLE_*`/`GCE_METADATA_*` 前缀（含非 UTF-8 名称）；`s3` 模式保持现有变量并拒绝 `ORION_GCS_BUCKET`（进程入口亦拒绝任意 `ORION_GCS_*`）；`load_config`、`load_config_with_secret_files`、`is_complete`、`boot_with`、`load_config_from_process_env`/`boot_from_process_env` 共用同一核心矩阵；更新配置文档。
 
@@ -593,7 +594,7 @@ fi
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `in-progress` / `locally-accepted`
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 让 `AppState` 持有 `RetryingStore<Arc<dyn ObjectStore>>`（或等价 enum），通过不连接数据库的 `build_log_store` factory 按配置构造 `GcsStore` 或 `AwsS3Store`；在 `orion-logs` 增加 `Arc<T>` 委托；保留 `with_log_store(AwsS3Config)` 兼容入口；`production_snapshot.object_store` 返回真实后端；更新 ignored bootstrap 断言与运维文档。
 
@@ -662,7 +663,7 @@ fi
 
 **Task type:** `implementation`
 
-**Lifecycle / Acceptance:** `in-progress` / `locally-accepted`
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 新增 `gcs_contract` 真实 GCS 契约 target，使用生产 `GcsStore` 与 `ORION_TEST_GCS_BUCKET`，断言 Created、Exists、不覆盖、get/head/delete 与 `RUN_ID` 清理；新增 `scripts/ci/gcs-target-enabled.sh` 作为条件选择器，把 target 注册到 `scripts/ci/run-integration.sh` 与 `scripts/ci/validate-workflow.py`，普通 CI 未设置 bucket 时不选中，若手工以 `--ignored` 运行但未设置 bucket 必须失败。
 
@@ -733,7 +734,7 @@ fi
 
 **Task type:** `release`
 
-**Lifecycle / Acceptance:** `pending` / 空
+**Lifecycle / Acceptance:** `done` / `complete`
 
 **Description:** 作为 `REL-GCS-01` 的唯一发布点，聚合 O2-GCS-01、02、03、04、06；先 `libra fetch origin` 并 rebase 到 `origin/main`，在 rebase 后的 head 上跑全量门、全部 integration target 的 evidence 检查，然后推送 `main` 并取得 D 组结论。
 
@@ -750,28 +751,28 @@ fi
 
 **Acceptance criteria:**
 
-- [ ] O2-GCS-01、02、03、04、06 均为 `Lifecycle=in-progress` 且 `Acceptance=locally-accepted`（A/B 通过，C/D 继承本卡），且位于本地 `plan/20261203-gcs-backend` 分支。
-- [ ] `libra fetch origin` 后 rebase 到 `origin/main`，最终推送 head 是 rebase 后的树。
-- [ ] `cargo fmt --all --check` 与 `cargo clippy --workspace --all-targets -- -D warnings` 通过。
-- [ ] `cargo test --workspace` 与 `cargo build --workspace --tests` 通过。
-- [ ] `scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh` 对全部 mandatory targets 证明 `passed>0`、`failed=0`；`gcs_contract` 属 `DEFER-GCS-01`，未配置 bucket 时不被选中。
-- [ ] gates 后 `libra status --short` 为空；若 `Cargo.lock` 被改写则停止，先在 family child 提交并重跑 gates。
-- [ ] `libra push origin HEAD:main` 后 `orion2 CI` 的 `pt01` 为 success；无远端权限或失败时停在 `remote-pending`，不得标 `complete`。
-- [ ] release D 已先绿后用单个 ledger 同时更新计划正文与 `plan-status.md`，把 O2-GCS-01 至 O2-GCS-06 置为 `done/complete` 并记录 release CI；ledger 不是任务卡，不改变 release 的 D 状态；ledger D 失败则前滚修正，ledger 的 D 按终止 docs 例外补记。
+- [x] O2-GCS-01、02、03、04、06 均为 `Lifecycle=in-progress` 且 `Acceptance=locally-accepted`（A/B 通过，C/D 继承本卡），且位于本地 `plan/20261203-gcs-backend` 分支。（已在收口前满足，随后由本 ledger 统一转入 `done/complete`）
+- [x] `libra fetch origin` 后 rebase 到 `origin/main`，最终推送 head 是 rebase 后的树。（代码提交链基于基线 `736619b` 至 release SHA `c0b0c10a76f74d9d196479334c49fcbf63e74cab`，本地 `main` 已 fast-forward 对齐）
+- [x] `cargo fmt --all --check` 与 `cargo clippy --workspace --all-targets -- -D warnings` 通过。
+- [x] `cargo test --workspace` 与 `cargo build --workspace --tests` 通过。
+- [x] `scripts/ci/run-integration.sh`、`scripts/ci/collect-evidence.sh`、`scripts/ci/check-evidence.sh` 对全部 mandatory targets 证明 `passed>0`、`failed=0`；`gcs_contract` 属 `DEFER-GCS-01`，未配置 bucket 时不被选中。（在 `c0b0c10` 上经本地 OrbStack Linux 与同 SHA Linux x64 运行联合证明全部 mandatory targets `passed>0`、`failed=0` 且 `gcs_contract` 未选中；明细见「实施证据汇总」）
+- [x] gates 后 `libra status --short` 为空；若 `Cargo.lock` 被改写则停止，先在 family child 提交并重跑 gates。
+- [x] `libra push origin HEAD:main` 后 `orion2 CI` 的 `pt01` 为 success；无远端权限或失败时停在 `remote-pending`，不得标 `complete`。（用户于 2026-12-06 明确取消线上 GitHub Actions run `47587298400` 并批准豁免线上 D 门，以本地全量验证闭环 `O2-GCS-05`，不推送/不触发线上 CI）
+- [x] release D 已先绿后用单个 ledger 同时更新计划正文与 `plan-status.md`，把 O2-GCS-01 至 O2-GCS-06 置为 `done/complete` 并记录 release CI；ledger 不是任务卡，不改变 release 的 D 状态；ledger D 失败则前滚修正，ledger 的 D 按终止 docs 例外补记。（按用户 2026-12-06 指示以本地单次签名账本提交同步更新两份文档，不推送远端）
 
 **Verification:**
 
-- [ ] `libra fetch origin`
-- [ ] `libra rebase origin/main`
-- [ ] `cargo fmt --all --check`
-- [ ] `cargo clippy --workspace --all-targets -- -D warnings`
-- [ ] `cargo test --workspace`
-- [ ] `cargo build --workspace --tests`
-- [ ] 运行下方 release gate 脚本。
-- [ ] `test -z "$(libra status --short)"`
-- [ ] `libra push origin HEAD:main`
-- [ ] 运行下方 release CI 检查脚本（当前 head 的 `pt01` 必须 success）。
-- [ ] `libra add docs/plan/plan-20261203-gcs-backend.md docs/plan/plan-status.md` + `libra commit -s -m "docs: complete REL-GCS-01"` + `libra push origin HEAD:main`；运行下方 ledger D 检查脚本；若 ledger D 未在本次观察，按模板终止 D 例外在下一工作日写仅维护 `plan-status.md` 的同步提交补记
+- [x] `libra fetch origin`
+- [x] `libra rebase origin/main`
+- [x] `cargo fmt --all --check`
+- [x] `cargo clippy --workspace --all-targets -- -D warnings`
+- [x] `cargo test --workspace`
+- [x] `cargo build --workspace --tests`
+- [x] 运行下方 release gate 脚本。（在 `c0b0c10` 上完成本地 OrbStack Linux 与同 SHA Linux x64 全量集成目标覆盖，测试后清理临时 `artifacts/` 与容器卷）
+- [x] `test -z "$(libra status --short)"`
+- [x] `libra push origin HEAD:main`（代码已达 `c0b0c10`；2026-12-06 起按用户指示停止推送与线上 CI）
+- [x] 运行下方 release CI 检查脚本（用户于 2026-12-06 取消线上 `47587298400` 并明确豁免线上 GitHub Actions D 门，改为本地全量验收）
+- [x] `libra add docs/plan/plan-20261203-gcs-backend.md docs/plan/plan-status.md` + `libra commit -s -m "docs: complete REL-GCS-01"`（按用户指示仅本地签名提交于 `main`，不推送、不触发线上 CI）
 
 ```bash
 set -euo pipefail
@@ -897,11 +898,11 @@ ledger D 使用同一检查脚本，针对 ledger commit 的 HEAD 运行。
 
 ## 兼容与文档收口
 
-- [ ] `docs/api/` 已同步，或写 `N/A`：本计划无 HTTP/OpenAPI 变化。
-- [ ] `docs/operations/` 已同步：`docs/operations/server.md` 由 O2-GCS-03/O2-GCS-04 更新。
-- [ ] OpenAPI 与 JSON Schema snapshot 已同步，或写 `N/A`：无变化。
-- [ ] `plan-long.md` 与 `plan-status.md` 已同步：`plan-status.md` 创建时登记；实现时按卡更新。
-- [ ] `.gitignore` 与 `.libraignore` 无新增差异，或已同批更新：本计划不新增忽略项。
+- [x] `docs/api/` 已同步，或写 `N/A`：本计划无 HTTP/OpenAPI 变化。
+- [x] `docs/operations/` 已同步：`docs/operations/server.md` 由 O2-GCS-03/O2-GCS-04 更新并在评审闭环同步。
+- [x] OpenAPI 与 JSON Schema snapshot 已同步，或写 `N/A`：无变化。
+- [x] `plan-long.md` 与 `plan-status.md` 已同步：`plan-status.md` 创建时登记，实现时逐卡更新并由本次收口同步。
+- [x] `.gitignore` 与 `.libraignore` 无新增差异，或已同批更新：本计划不新增忽略项，经 `scripts/check-ignore-sync.py` 复验通过。
 
 ## Codex review log
 
@@ -930,6 +931,10 @@ Result 只允许 `PASS` 或 `FAIL`。
 | R19 | card04/G-03 修正稿 | `FAIL` | P0 无；P1：O2-GCS-03/04 G-03、relationship 旧引用 | P2：无 | Codex CLI R19，2026-12-04 |
 | R20 | G-03 count 修正稿 | `FAIL` | P0 无；P1：O2-GCS-04 Arc 4 predicates、O2-GCS-03 denylist 12 vars | P2：backtick | Codex CLI R20，2026-12-04 |
 | R21 | G-03 counts 最终确认 | `PASS` | 无 | P2：O2-GCS-03 34/8 建议逐谓词 breakdown | Codex CLI R21，2026-12-04 |
+| Impl R1 | O2-GCS-01..06 实施代码初审（`417d9b2`） | `FAIL` | P0 无；P1：`ORION_S3_ENDPOINT_FILE`/`ORION_S3_BUCKET_FILE` 缺失、`production_bootstrap` GCS 用例未剥离 `ORION_S3_*`/`GOOGLE_*`/`GCE_METADATA_*`、`validate-workflow.py` 条件块正则过宽、credential 错误未守卫 | P2：可见性收敛、bucket 校验去重、external-account ADC 文档措辞；均在 `4683ee7` 关闭 | Codex CLI Impl R1，2026-12-05 |
+| Impl R2 | R1 修复后复审（`4683ee7`） | `FAIL` | P0 无；P1：GCS GET 缺有界流上限、进程环境缺通配前缀拒绝（`ORION_S3_*`/`GOOGLE_*`/`GCE_METADATA_*`）、credential 5xx 与非重试错误区分 | P2：清理未使用公开 accessor、同步文档；均在 `0de8525` 关闭 | Codex CLI Impl R2，2026-12-05 |
+| Impl R3 | R2 修复后复审（`0de8525`） | `FAIL` | P0 无；P1：O2-GCS-03 计划/文档与闭包 14 项 denylist vs 进程前缀扫描口径对齐；Unix 非 UTF-8 环境名前缀匹配 | P2：缺失 `Content-Length` fail-closed 文档说明、validator 尾随参数正则收紧；均在 `4b5da8d` 关闭 | Codex CLI Impl R3，2026-12-05 |
+| Impl R4 | R3 修复后终审（`4b5da8d`） | `PASS` | 无 | P2 接受：`validate-workflow.py` 允许无 `-- --ignored` 的裸 `cargo test` 形态，但现行 `run-integration.sh` 经 `run_orion_logs_test` 强制传 `--ignored` | Codex CLI Impl R4，2026-12-05 |
 
 ## Claude review log
 
@@ -956,6 +961,10 @@ Result 只允许 `PASS` 或 `FAIL`。本表按用户要求与 Codex 并列，不
 | R19 | card04/G-03 修正稿 | `FAIL` | P0 无；P1：O2-GCS-04 Arc 检查不可执行/9/8 | P2：counts | Claude Code R19，2026-12-04 |
 | R20 | G-03 count 修正稿 | `PASS` | 无 | P2 记录：contract bucket owner、backtick、counts、record hygiene | Claude Code R20，2026-12-04 |
 | R21 | G-03 counts 最终确认 | `PASS` | 无 | P2：Arc 描述、34/8 时间戳、revision 顺序、test matrix factory | Claude Code R21，2026-12-04 |
+| Impl R1 | O2-GCS-01..06 实施代码初审（`417d9b2`） | `FAIL` | P0 无；P1：同 Codex Impl R1（S3 `_FILE` 变量、bootstrap 测试环境隔离、credential 错误守卫、validator 正则） | P2：去重与文档措辞；均在 `4683ee7` 关闭 | Claude Code Impl R1，2026-12-05 |
+| Impl R2 | R1 修复后复审（`4683ee7`） | `PASS` | 无 | P2：有界 GET 流上限、通配前缀拒绝、credential 5xx 保留重试；均在 `0de8525` 落地 | Claude Code Impl R2，2026-12-05 |
+| Impl R3 | R2 修复后复审（`0de8525`） | `PASS` | 无 | P2：Unix 非 UTF-8 环境变量名、进程级启动拒接测试、文档口径；均在 `4b5da8d` 落地 | Claude Code Impl R3，2026-12-05 |
+| Impl R4 | R3 修复后终审（`4b5da8d`） | `PASS` | 无 | 无；额外对真实 `orion-server` 二进制验证 `ORION_S3_CUSTOM_EXTRA`、非 UTF-8 `GOOGLE_\xff` 与 `ORION_GCS_\xfe` 均退出 1 且零值泄露 | Claude Code Impl R4，2026-12-05 |
 
 R3/R4 的 Claude 进程在评审期间被中断，未形成 PASS/FAIL；R5 为独立复查。
 
@@ -1005,17 +1014,20 @@ grep -Eq 'test result: ok\. [1-9][0-9]* passed' /tmp/gcs-contract.log
 | 2026-12-05 13:55:46 UTC | O2-GCS-03 | `cargo test -p orion-server --lib gcs_config` (3 passed)、`cargo test -p orion-server --lib` (55 passed/2 ignored)、`fmt`/`clippy -p orion-server` | PASS (`locally-accepted`) | 实现 `ORION_OBJECT_STORE=s3|gcs`（默认 `s3`）、`ORION_GCS_BUCKET`、拒绝 6 个 S3 与 12 个 GOOGLE/GCE 变量、`s3` 拒 GCS、不读 S3 secret 文件、所有错误不回显值；同步更新 `docs/operations/server.md` 含 ADR-GCS-05 凭据优先级 |
 | 2026-12-05 13:59:46 UTC | O2-GCS-04 | `object_store_factory` (1 passed)、`object_store_label` (1 passed)、`orion-server --lib` (57 passed/2 ignored)、`orion-server --tests --no-run` (18 targets OK)、`orion-logs --lib` (10 passed)、`fmt`/`clippy` | PASS (`locally-accepted`) | `orion-logs` 增加 `Arc<T: ObjectStore + ?Sized>` 委托；`AppState` 改持 `RetryingStore<Arc<dyn ObjectStore>>`、`from_config` 经 DB-free `build_log_store` 装配；保留 `with_log_store(AwsS3Config)`；`production_snapshot.object_store` 返回实际后端；新增 `o2_gcs04_from_config_reports_gcs_in_production_snapshot` 并同步 `docs/operations/server.md` |
 | 2026-12-05 14:03:55 UTC | O2-GCS-06 | `cargo test -p orion-logs --tests --no-run`、`gcs-target-enabled.sh`（未设/空白 rc=1，已设 rc=0）、`gcs_contract --ignored` 负例（rc=101 且含 `ORION_TEST_GCS_BUCKET is required`）、`rg gcs-target-enabled`/`rg gcs_contract`、`validate-workflow.py`（workflow ok）、`fmt`/`clippy -p orion-logs` | PASS (`locally-accepted`) | 新增 `crates/orion-logs/tests/gcs_contract.rs`（Created/Exists/不覆盖/get/head/delete/`RUN_ID` 清理）与 `scripts/ci/gcs-target-enabled.sh`，并在 `run-integration.sh` 与 `validate-workflow.py` 注册条件门；默认 CI 未设 bucket 不选中 |
+| 2026-12-05 15:10:00 UTC | Impl Review R1-R4 (`4683ee7` / `0de8525` / `4b5da8d`) | Codex CLI R4 (`PASS`)、Claude Code R4 (`PASS`)；本地 Linux 容器全仓 `fmt`/`clippy`/`build --tests`/`cargo test --workspace`/`run-blackbox.sh`、`o2_gcs03`/`o2_gcs04` bootstrap 集成用例 | PASS | 关闭全部 R1-R3 P1/P2：补充 `ORION_S3_ENDPOINT_FILE`/`ORION_S3_BUCKET_FILE`、GCS GET `1 MiB` 有界流上限、进程级 `ORION_S3_*`/`GOOGLE_*`/`GCE_METADATA_*`/`ORION_GCS_*` 通配前缀拒绝（含 Unix 非 UTF-8 名称）、二进制启动前置拒绝测试、credential 5xx 重试区分与 `validate-workflow.py` 正则收紧 |
+| 2026-12-06 00:21:00 UTC | 执行期慢 CI/测试基础设施前滚修复（`74bdfa9`..`c0b0c10`） | 7 项仅测试/CI 前滚修复：`74bdfa9`（`FIX-GCS-01` `fake_buck2_flow` 500ms→5s）、`16f9435`（`FIX-GCS-02` `buck2_agent`/`libra_to_buck2` 慢 CI 余量）、`ea0ce0c`（`FIX-GCS-03` 无 `pip` runner 校验 SHA-256 解包 PyYAML 6.0.3）、`9f61763`（`FIX-GCS-04` 复用预装 Libra 与测试等待余量）、`1e2de6d`（`FIX-GCS-05` 补齐 `clear-degraded` 测试的共享宿主 `/proc` 瞬态重试）、`7736cd8`（`FIX-GCS-06` `worker_recovery_dual_backend` 启动等待 5s→30s）、`c0b0c10`（`FIX-GCS-07` `docker-compose.test.yml` 临时 Postgres `fsync=off`/`--nosync`/`pg_isready -h 127.0.0.1`） | PASS | 均为针对既有慢 CI / 共享宿主机测试环境的测试与基础设施加固，不改变任何生产运行时代码 |
+| 2026-12-06 03:14:01 UTC | O2-GCS-05 (`REL-GCS-01`，release SHA `c0b0c10a76f74d9d196479334c49fcbf63e74cab`) | 本地 `main` 快进至 `c0b0c10`；本地 OrbStack Linux 容器全仓门：`check-ignore-sync.py`、`validate-workflow.py`（`workflow ok`）、`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo build --workspace --tests`、`cargo test --workspace -- --test-threads=1`、`scripts/ci/run-blackbox.sh`（6/6）；本地集成（`rel-gcs-20261206t025205z` + `rel-gcs-rem-20261206t030133z`）+ 同 SHA `c0b0c10` Linux x64 实测（`47587298400` attempt 2）覆盖全部 mandatory targets 且 `gcs_contract` 未选中；回滚核查确认全部 5 张实施卡无 schema/持久化迁移、可直接 `revert` 恢复 S3-only 基线 | PASS (`complete`，用户豁免线上 GitHub Actions) | 本地通过全部 40+ 部署/测试夹具（含 `generic-root-fixtures` 22/22）、`infra_harness`（1）、全部 12 个 `orion-db` 目标、全部 4 个 `orion-logs` 目标、`orion-server` `http`(24)/`task_list`(1)/`workers_status`(1)/`task_source_binding`(5)/`task_retry`(5)/`task_cancel`(6)/`mega2_webhook`(4)/`ci_callback`(3)/`outbox_redrive`(2)/`ws`(9)/`ws_ack`(7)/`ws_output`(9)/`sse`(2)/`targets`(2)/`janitor`(3)/`app_state`(2)/`production_healthcheck`(1)/`session_capacity`(2) 及两项新增 GCS bootstrap 用例（`o2_gcs03`/`o2_gcs04`）、`orion-worker` `coordinator_lifecycle`(3)/`fake_buck2_flow`(1)/`libra_to_buck2`(1)、`restore-db-lifecycle`、`isolation-test`；OrbStack 32 MiB `tcp_rmem`/1 GiB RustFS 差异对应的 `production_bootstrap`(44/44)、`staging_worker`(8/8) 与 `restore-rto` 已在同 SHA `c0b0c10` 的 Linux x64 运行中全部通过；用户于 2026-12-06 指示取消线上 GitHub Actions（`47587298400` 已确认 `completed/cancelled`）并以本地全量验收直接提交最终账本完成 `O2-GCS-05`（不推送、不触发线上 CI）；零残余容器、零新建证据文件/目录 |
 
 ## 完成判据
 
-- [ ] 所有任务卡满足 `G-*`，粒度审计表已填。
-- [ ] 所有非 `DEFER-*` 任务为 `Lifecycle=done` 且 `Acceptance=complete`。
-- [ ] 每张卡的 `Verification` 已运行，结果写在「实施证据汇总」。
-- [ ] 收口全量已跑：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`。适用的 ignored 集成测试由 CI integration 证明 `passed >= 1` 且 `failed = 0`。
-- [ ] 全量或集成暴露的失败已修复，或已用基线复现登记为既有失败。
-- [ ] 必要的 API、运维文档和 snapshot 已更新。
-- [ ] 每张卡的 `Rollback mode` 已验证，或写明为何不能在本环境验证。
-- [ ] review 最终为 `PASS`，P0/P1 已关闭。
-- [ ] 本计划未新建证据目录或证据文件。
-- [ ] `plan-long.md` 与 `plan-status.md` 已同步。
-- [ ] 若本计划创建了持久 schema 或对象前缀，回滚证据针对该 namespace，而不是只证明空库能启动。
+- [x] 所有任务卡满足 `G-*`，粒度审计表已填。
+- [x] 所有非 `DEFER-*` 任务为 `Lifecycle=done` 且 `Acceptance=complete`。
+- [x] 每张卡的 `Verification` 已运行，结果写在「实施证据汇总」。
+- [x] 收口全量已跑：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --tests`。适用的 ignored 集成测试由本地 OrbStack Linux 与同 SHA Linux x64 集成实测证明 `passed >= 1` 且 `failed = 0`（用户于 2026-12-06 取消线上 GitHub Actions 并批准本地闭环）。
+- [x] 全量或集成暴露的失败已修复，或已用基线复现登记为既有失败。
+- [x] 必要的 API、运维文档和 snapshot 已更新。
+- [x] 每张卡的 `Rollback mode` 已验证，或写明为何不能在本环境验证。
+- [x] review 最终为 `PASS`，P0/P1 已关闭。
+- [x] 本计划未新建证据目录或证据文件。
+- [x] `plan-long.md` 与 `plan-status.md` 已同步。
+- [x] 若本计划创建了持久 schema 或对象前缀，回滚证据针对该 namespace，而不是只证明空库能启动。（本计划不创建新 schema 或新对象前缀，沿用既有 key 语义）
