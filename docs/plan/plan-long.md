@@ -14,7 +14,7 @@
 4. `orion2` 擁有 image catalog、object metadata 和 presigned URL；瀏覽器不能提交任意 image URL/path。
 5. scheduler 只接受私網流量和有效短效 service JWT；mTLS 可作為更高安全部署模式。
 6. 使用獨立 PostgreSQL；不遷移、不回填、不雙寫、不雙讀。
-7. build logs 僅使用 S3-compatible object storage，採 chunk + immutable manifest；即時 SSE 與 cursor resume 都由 object storage 語義支撐。
+7. build logs 僅使用 object storage（含 S3-compatible 與 GCS `GcsStore`，見 `REL-GCS-01`），採 chunk + immutable manifest；即時 SSE 與 cursor resume 都由 object storage 語義支撐。
 
 ## 來源基線
 
@@ -30,6 +30,9 @@
 | Mega Mono | image catalog/presign 的行為參照 | `mega/mono/src/api/router/orion_image_router.rs`（歷史參考倉庫） |
 | Mega Mono runner proxy | BFF 行為參照 | `mega/mono/src/api/router/orion_runner_router.rs`（歷史參考倉庫） |
 | MegaUI | BFF、前端、E2E 工程規範 | 同層倉庫 `../megaui/` |
+| Mega2 | HMAC V2 CL Webhook、CI 回調 `PUT /checks/ci` 與 Cedar `ci-authz` | 同層倉庫 `../mega2/` |
+| ScorpioFS | 容器/Worker Snapshot 工作區掛載契約（`scorpiofs` 後端） | 同層倉庫 `../scorpiofs/` |
+| Libra | Worker Git/Libra Repo Fetch 契約（`libra` 後端） | 同層倉庫 `../libra/` |
 
 ## 長期能力總覽
 
@@ -117,6 +120,7 @@ schema 變更不可透過歷史資料回填恢復，採 `forward-only` migration
 - SSE 可即時收到 chunk；斷線後用 cursor 補讀且不重複、不遺漏。
 - timeout、5xx、部分 chunk 和 manifest failure 有明確狀態與 bounded retry。
 - sequence assignment、idempotent PUT、committed chunk acknowledgement、broadcast ordering、final manifest 與 build completion ordering 已凍結；storage outage 有 backpressure/上限和可觀測 failure。
+- `RetryingStore`（`orion-logs`）必須識別 object storage HTTP `429` 限流並遵循有界 `Retry-After`（含秒數與 HTTP 日期並設上限截斷）退避，不得僅以固定短睡眠耗盡重試預算（`dolthub/dolt@7d8b1ec5f0`，E4）。
 
 ### 實現記錄
 
@@ -174,6 +178,7 @@ schema 變更不可透過歷史資料回填恢復，採 `forward-only` migration
 - object key 只能由 catalog service 產生，防止 traversal 和任意 bucket 讀取。
 - BFF 可用 admin scope 取得 catalog，非 admin 受拒。
 - PT-06 擁有 image build/publish/register 流程；clean host 可只靠 immutable image/runner artifacts 完成部署。
+- presigned 下載端點僅允許 GET（拒絕 HEAD/fallback）、強制單次傳輸上限並拒絕在已認證控制面中廣告明文或無認證下遊端點；簽發/兌換審計日誌只記錄 `token_hash` 與路徑而不落明文 token 或 query string（`EpicGames/lore@128e8be`、`@a7e0f6ddf2`、`@f0ddb65b`，E3）。
 
 ## PT-07：scheduler 控制面與安全邊界
 
