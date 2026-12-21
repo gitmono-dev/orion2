@@ -231,6 +231,27 @@ async fn wait_for_live_worker_registered(address: SocketAddr, read_token: &str, 
     );
 }
 
+/// Waits until the server has finished the dispatch it makes when a worker connects.
+///
+/// `run_connection` answers a Ping only after that dispatch. A dispatch made by the test before
+/// then can overlap it, and both send the same active lease.
+async fn sync_worker_connection(
+    worker: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+) {
+    worker
+        .send(Message::Ping(b"clb05-sync".to_vec().into()))
+        .await
+        .expect("send sync ping");
+    let sync_pong = tokio::time::timeout(Duration::from_secs(5), worker.next())
+        .await
+        .expect("sync pong timeout")
+        .expect("ws stream open")
+        .expect("sync pong frame");
+    assert_eq!(sync_pong, Message::Pong(b"clb05-sync".to_vec().into()));
+}
+
 async fn fail_task_and_latest_attempt(pool: &sqlx::PgPool, task_id: &str, attempt_id: &str) {
     sqlx::query("UPDATE build_attempts SET status = 'failed' WHERE attempt_id = $1")
         .bind(attempt_id)
@@ -544,6 +565,7 @@ async fn clb05_replay_does_not_dispatch_or_insert_lifecycle_with_connected_worke
 
     // Wait until the worker is live in both DB and in-memory WorkerRegistry (fail if deadline expires).
     wait_for_live_worker_registered(address, &read_token, &worker_id).await;
+    sync_worker_connection(&mut ws_stream).await;
 
     // 3. First retry with Idempotency-Key creates att-2 and dispatches it to the connected worker.
     let retry_key = unique("ws-retry-key");
@@ -616,18 +638,7 @@ async fn clb05_replay_does_not_dispatch_or_insert_lifecycle_with_connected_worke
         .expect("send idle register");
     // Wait until worker_idle is live in both DB and in-memory WorkerRegistry (fail if deadline expires).
     wait_for_live_worker_registered(address, &read_token, &idle_worker_id).await;
-    // Synchronize on a Ping/Pong round-trip: `run_connection` only reads `incoming.next()`
-    // AFTER its initial connection-time `try_dispatch` has finished and it entered the loop.
-    idle_ws_stream
-        .send(Message::Ping(b"clb05-sync".to_vec().into()))
-        .await
-        .expect("send idle sync ping");
-    let sync_pong = tokio::time::timeout(Duration::from_secs(5), idle_ws_stream.next())
-        .await
-        .expect("idle worker sync pong timeout")
-        .expect("idle ws stream open")
-        .expect("idle sync pong frame");
-    assert_eq!(sync_pong, Message::Pong(b"clb05-sync".to_vec().into()));
+    sync_worker_connection(&mut idle_ws_stream).await;
     let idle_active_leases: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM dispatch_leases
          WHERE environment_id = $1 AND worker_id = $2 AND status IN ('claimed', 'acked')",
