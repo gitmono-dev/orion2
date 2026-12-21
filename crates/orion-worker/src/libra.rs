@@ -670,7 +670,7 @@ impl LibraFetcher {
             .await?;
         }
 
-        // 4. Stage 1: shallow fetch (`fetch origin <refspec> --depth 1`), then `rev-parse --verify`.
+        // 4. Stage 1: shallow fetch (`fetch origin <refspec> --depth 1`), then check for the commit.
         let shallow_ref = fetch_refspec
             .as_deref()
             .unwrap_or(source.commit_sha.as_str());
@@ -893,6 +893,10 @@ impl LibraFetcher {
         })
     }
 
+    /// Whether `commit_sha` is present in the attempt's repository.
+    ///
+    /// The `^{commit}` is essential: like Git, `rev-parse --verify` accepts a bare full-length
+    /// ID without checking that the object exists.
     async fn verify_commit_object(
         &self,
         src_dir: &Path,
@@ -907,7 +911,7 @@ impl LibraFetcher {
                 "rev_parse_verify",
                 src_dir,
                 auth_env,
-                &["rev-parse", "--verify", commit_sha],
+                &["rev-parse", "--verify", &format!("{commit_sha}^{{commit}}")],
                 None,
                 secret,
                 deadline,

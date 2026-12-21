@@ -72,8 +72,10 @@ case "$cmd" in
       fi
       exit 128
     fi
-    if [ -f .libra_mock/commits ] && grep -Fxq "$spec" .libra_mock/commits; then
-      printf '%s\n' "$spec"
+    # As in Libra and Git, only `<id>^{{commit}}` requires the object; a bare ID is echoed back.
+    commit="${{spec%'^{{commit}}'}}"
+    if [ "$commit" = "$spec" ] || {{ [ -f .libra_mock/commits ] && grep -Fxq "$commit" .libra_mock/commits; }}; then
+      printf '%s\n' "$commit"
       exit 0
     fi
     exit 128
