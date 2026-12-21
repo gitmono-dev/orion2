@@ -56,6 +56,29 @@ class LocalStagingSseTests(unittest.TestCase):
         self.assertEqual(sse.chunks(received), [1, 2])
         self.assertEqual(reader.buffer, b"")
 
+    def test_read_chunk_and_event_boundaries_are_independent(self) -> None:
+        payload = frame(1) + frame(2) + frame(2, "log.complete")
+        for chunk in (7, len(frame(1)), len(payload)):
+            encoded = (
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                b"Transfer-Encoding: chunked\r\n\r\n"
+            )
+            for start in range(0, len(payload), chunk):
+                part = payload[start:start + chunk]
+                encoded += f"{len(part):x}\r\n".encode() + part + b"\r\n"
+            encoded += b"0\r\n\r\n"
+            for read in (1, 50, len(encoded)):
+                with self.subTest(chunk=chunk, read=read):
+                    reader = sse.SseReader()
+                    received = []
+                    for start in range(0, len(encoded), read):
+                        received.extend(reader.feed(encoded[start:start + read]))
+                    self.assertEqual(
+                        [(event["_event"], event["sequence"]) for event in received],
+                        [("log.chunk", 1), ("log.chunk", 2), ("log.complete", 2)],
+                    )
+                    self.assertEqual((reader.wire, reader.buffer), (b"", b""))
+
     def test_crlf_events_and_keepalive_are_accepted(self) -> None:
         reader = self.ready()
         events = reader.feed(b": keepalive\r\n\r\n" + frame(1).replace(b"\n", b"\r\n"))

@@ -39,16 +39,19 @@ class SseReader:
     """Bounded incremental SSE parser; no complete HTTP response is retained."""
 
     def __init__(self) -> None:
+        # A read may end inside a chunk and a chunk inside an event, so undecoded chunked
+        # bytes wait in `wire`; `buffer` holds only the headers and then decoded events.
+        self.wire = bytearray()
         self.buffer = bytearray()
         self.headers = True
         self.chunked = False
         self.bytes_read = 0
 
     def feed(self, data: bytes) -> list[dict[str, object]]:
-        if not data or len(self.buffer) + len(data) > MAX_BUFFER:
+        if not data or len(self.wire) + len(self.buffer) + len(data) > MAX_BUFFER:
             raise SseError("stream-buffer")
         self.bytes_read += len(data)
-        self.buffer.extend(data)
+        (self.wire if self.chunked else self.buffer).extend(data)
         if self.headers:
             if (separator := self._next_separator()) is not None:
                 start, size = separator
@@ -99,34 +102,31 @@ class SseReader:
                     raise SseError("http-headers")
                 self.chunked = headers.get("transfer-encoding", "").lower() == "chunked"
                 self.headers = False
-        if not self.headers and self.chunked:
-            content = bytearray()
+                if self.chunked:
+                    self.wire, self.buffer = self.buffer, self.wire
+        if self.chunked:
             while True:
-                if self.buffer.startswith(b"\r\n"):
-                    del self.buffer[:2]
-                line_end = self.buffer.find(b"\r\n")
+                if self.wire.startswith(b"\r\n"):
+                    del self.wire[:2]
+                line_end = self.wire.find(b"\r\n")
                 if line_end < 0:
                     break
                 try:
-                    size = int(self.buffer[:line_end].split(b";", 1)[0], 16)
+                    size = int(self.wire[:line_end].split(b";", 1)[0], 16)
                 except ValueError as error:
                     raise SseError("chunk-size") from error
-                if size > MAX_FRAME or size == 0:
-                    if size != 0:
-                        raise SseError("chunk-size")
-                    self.buffer.clear()
-                    content.clear()
+                if size > MAX_FRAME:
+                    raise SseError("chunk-size")
+                if size == 0:
+                    self.wire.clear()
                     break
                 end = line_end + 2 + size
-                if len(self.buffer) < end + 2:
+                if len(self.wire) < end + 2:
                     break
-                if self.buffer[end:end + 2] != b"\r\n":
+                if self.wire[end:end + 2] != b"\r\n":
                     raise SseError("chunk-terminator")
-                content.extend(self.buffer[line_end + 2:end])
-                del self.buffer[:end + 2]
-            self.buffer.extend(content)
-            if len(self.buffer) > MAX_BUFFER:
-                raise SseError("stream-buffer")
+                self.buffer.extend(self.wire[line_end + 2:end])
+                del self.wire[:end + 2]
         if self.bytes_read > MAX_STREAM_BYTES:
             raise SseError("stream-size")
         events = [] if self.headers else self._feed_events()
