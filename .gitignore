@@ -2,6 +2,9 @@
 # Uses gitignore-compatible patterns.
 # Add generated files and local-only paths below.
 
+# macOS Finder metadata
+.DS_Store
+
 # Rust build output
 target/
 
