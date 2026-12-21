@@ -23,7 +23,10 @@ endpoints, the derived DB name (`.` and `-` folded to `_`), bucket, and
 `run/<RUN_ID>` prefix. The in-compose RustFS alias `http://rustfs:9000` is
 used by `rustfs-init` and is not written to the manifest.
 `RUSTFS_UNSAFE_BYPASS_DISK_CHECK=true` is set because this profile is a
-single-volume test topology. `setup.sh` / `check-ready.sh` share a
+single-volume test topology. Both services skip `fsync` (`fsync=off` for
+PostgreSQL, `RUSTFS_DURABILITY_MODE=none` for RustFS): the data is disposable, and
+per-write flushes can take longer than the timeouts under test on a slow disk.
+`setup.sh` / `check-ready.sh` share a
 hard-capped 120-second deadline that covers `compose up` and health waits.
 
 ## Commands

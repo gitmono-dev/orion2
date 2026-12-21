@@ -728,6 +728,25 @@ async fn open_worker(
     open_worker_with_id(session, address, environment_id, "worker01").await
 }
 
+/// Services an idle worker connection as a real worker does, until the server closes it.
+///
+/// The server sends a protocol Ping every five seconds. If nothing reads the socket, those
+/// Pings queue up ahead of the close, so the next frame depends on how long the fixture
+/// setup took. Any business frame here is unexpected and fails the returned task.
+fn service_idle_worker(
+    mut worker: WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Some(Ok(frame)) = worker.next().await {
+            match frame {
+                Message::Ping(_) | Message::Pong(_) => {}
+                Message::Close(_) => return,
+                frame => panic!("unexpected frame for an idle worker: {frame:?}"),
+            }
+        }
+    })
+}
+
 async fn open_sse(
     session: &InfraSession,
     address: SocketAddr,
@@ -769,7 +788,8 @@ async fn open_sse_after(
     let mut response = Vec::new();
     let mut buffer = [0_u8; 1024];
     while !response.windows(4).any(|window| window == b"\r\n\r\n") {
-        let read = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut buffer))
+        // The first history page is up to 100 object reads, made before the headers are sent.
+        let read = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut buffer))
             .await
             .expect("SSE headers timeout")
             .expect("SSE headers");
@@ -941,8 +961,9 @@ async fn prd21_shared_cancellation_closes_all_runtime_resources() {
             .expect("server did not become healthy")
             .starts_with("HTTP/1.1 200")
     );
-    let (mut worker, task_id, attempt_id, lease_id) =
+    let (worker, task_id, attempt_id, lease_id) =
         open_worker(&session, address, &environment_id).await;
+    let worker = service_idle_worker(worker);
     assert_eq!(task_id, task.task_id);
     assert_eq!(attempt_id, task.attempt_id);
     let logs = orion_logs::LogService::new(
@@ -986,17 +1007,19 @@ async fn prd21_shared_cancellation_closes_all_runtime_resources() {
     assert!(sse_paused.load(std::sync::atomic::Ordering::SeqCst));
     assert!(history_paused.load(std::sync::atomic::Ordering::SeqCst));
     eprintln!("prd21 fixture: live and history-only streams are pending");
+    assert!(!worker.is_finished(), "worker closed before cancellation");
+
+    let cancel_started = tokio::time::Instant::now();
+    shutdown.cancel();
+    shutdown.cancel();
+    // Expiring the lease any earlier would let a regular janitor tick process it first.
     sqlx::query(
         "UPDATE dispatch_leases SET expires_at = now() - interval '1 second' WHERE lease_id = $1",
     )
     .bind(&lease_id)
     .execute(&pool)
     .await
-    .expect("expire lease before cancellation");
-
-    let cancel_started = tokio::time::Instant::now();
-    shutdown.cancel();
-    shutdown.cancel();
+    .expect("expire lease after cancellation");
     let _ = sse_resume.send(true);
     let _ = history_resume.send(true);
     tokio::time::timeout(Duration::from_secs(2), server)
@@ -1006,13 +1029,10 @@ async fn prd21_shared_cancellation_closes_all_runtime_resources() {
         .expect("serve result");
     assert!(cancel_started.elapsed() <= Duration::from_millis(1500));
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
-    let worker_end = tokio::time::timeout(Duration::from_secs(2), worker.next())
+    tokio::time::timeout(Duration::from_secs(2), worker)
         .await
-        .expect("worker did not close");
-    assert!(matches!(
-        worker_end,
-        Some(Ok(Message::Close(_))) | Some(Err(_)) | None
-    ));
+        .expect("worker did not close")
+        .expect("idle worker");
     let mut remaining = Vec::new();
     tokio::time::timeout(Duration::from_secs(2), sse.read_to_end(&mut remaining))
         .await
@@ -3389,8 +3409,9 @@ async fn prd05_sigterm_closes_ws_sse_watchdog_and_database() {
     .execute(&pool)
     .await
     .expect("log cursor");
-    let (mut worker, task_id, attempt_id, lease_id) =
+    let (worker, task_id, attempt_id, lease_id) =
         open_worker(&session, address, &environment_id).await;
+    let worker = service_idle_worker(worker);
     assert_eq!(task_id, task.task_id);
     assert_eq!(attempt_id, task.attempt_id);
     let logs = orion_logs::LogService::new(
@@ -3433,6 +3454,7 @@ async fn prd05_sigterm_closes_ws_sse_watchdog_and_database() {
         open_gated_sse(&session, address, &environment_id, &attempt_id).await;
     assert!(sse_paused.load(std::sync::atomic::Ordering::SeqCst));
     assert!(history_paused.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(!worker.is_finished(), "worker closed before SIGTERM");
 
     let started = tokio::time::Instant::now();
     send_signal(&process, "-TERM");
@@ -3442,13 +3464,10 @@ async fn prd05_sigterm_closes_ws_sse_watchdog_and_database() {
     assert!(output.status.success());
     assert!(started.elapsed() <= Duration::from_secs(2));
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
-    let worker_end = tokio::time::timeout(Duration::from_secs(2), worker.next())
+    tokio::time::timeout(Duration::from_secs(2), worker)
         .await
-        .expect("worker close timeout");
-    assert!(matches!(
-        worker_end,
-        Some(Ok(Message::Close(_))) | Some(Err(_)) | None
-    ));
+        .expect("worker close timeout")
+        .expect("idle worker");
     let mut sse_body = Vec::new();
     tokio::time::timeout(Duration::from_secs(2), sse.read_to_end(&mut sse_body))
         .await

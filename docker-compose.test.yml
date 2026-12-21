@@ -41,6 +41,8 @@ services:
       RUSTFS_CONSOLE_ENABLE: "false"
       RUSTFS_VOLUMES: /data
       RUSTFS_UNSAFE_BYPASS_DISK_CHECK: "true"
+      # Disposable test data: skip per-object fsync, as postgres does above.
+      RUSTFS_DURABILITY_MODE: none
     healthcheck:
       test: ["CMD", "curl", "-s", "-o", "/dev/null", "--max-time", "2", "http://127.0.0.1:9000/"]
       interval: 3s
