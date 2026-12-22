@@ -137,10 +137,6 @@ check_dep_wk_04() {
     echo "BLOCKED: DEP-WK-04 (missing sibling ../scorpiofs/Dockerfile)" >&2
     exit 2
   fi
-  if [[ ! -f "${REPO_ROOT}/../libra/Cargo.toml" ]]; then
-    echo "BLOCKED: DEP-WK-04 (missing sibling ../libra/Cargo.toml)" >&2
-    exit 2
-  fi
 
   local check_parent="${store_dir}"
   while [[ ! -e "${check_parent}" ]]; do

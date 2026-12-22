@@ -19,13 +19,28 @@ used by `orion2`'s isolated test deployments.
 
 All three `orion2` container build definitions use multi-stage
 `rust:1.98-slim-bookworm` -> `debian:bookworm-slim` builds with locked
-dependencies (`--locked`) and contain zero embedded secrets or private paths:
+dependencies (`--locked`) and contain zero embedded secrets or private paths.
+Each builds from this repository alone, for `linux/amd64` and `linux/arm64`:
 
 | Dockerfile | Installed Binaries | Role |
 |---|---|---|
 | `deploy/Dockerfile.server` | `/usr/local/bin/orion-server` | Control-plane API/WS/SSE server; built-in `HEALTHCHECK` runs `orion-server health-check --ready` |
-| `deploy/Dockerfile.worker` | `/usr/local/bin/orion-worker`, `/usr/local/bin/orion-mst2-fixture`, `/usr/local/bin/libra` (from named build context `libra=../libra`) | Connects to `orion-server` `/v1/workers`, manages `scorpiofs` / `libra` attempt workspaces, drives `buck2-agent`, and provides the offline canonical MST/2 fixture binary |
+| `deploy/Dockerfile.worker` | `/usr/local/bin/orion-worker`, `/usr/local/bin/orion-mst2-fixture`, `/usr/local/bin/libra` (built headless from the public Libra commit pinned as `LIBRA_COMMIT`) | Connects to `orion-server` `/v1/workers`, manages `scorpiofs` / `libra` attempt workspaces, drives `buck2-agent`, and provides the offline canonical MST/2 fixture binary |
 | `deploy/Dockerfile.buck2` | `/usr/local/bin/orion-worker`, `/usr/local/bin/buck2` (pinned `2026-10-31`, SHA-256 verified) | Resident `orion-worker buck2-agent --listen 0.0.0.0:2730 --state-root /var/lib/orion-buck2-state` executor with `HEALTHCHECK` probing `http://127.0.0.1:2730/health` (returns HTTP `503` when degraded) |
+
+The Libra client is compiled rather than downloaded because
+`download.libra.tools` keeps only its newest few releases, and their Linux
+binaries need a newer glibc than `bookworm` provides. To update it, change
+`LIBRA_VERSION` and `LIBRA_COMMIT` together; the build fails if they disagree.
+CI tests with the runner's own Libra, so first put the new version on `PATH` and
+run `cargo test -p orion-worker --test libra_to_buck2 -- --ignored`.
+
+All three images run as UID/GID `10001` (`orion`) and own their state
+directories, so empty named volumes mounted there are writable. Mounted secret
+files must be readable by that user, and `buck2` must be able to write to the
+workspace it builds. The two test stacks below override the user with `0:0`:
+they mount `0600` secrets that belong to the invoking user, and `scorpiofs`
+workspaces that belong to root.
 
 ## Environment Variables (`deploy/orion-worker.env.example`)
 
@@ -110,7 +125,7 @@ Required secret files under `${ORION_SECRET_DIR}` (mounted read-only at `/run/se
 | `mst2-fixture` | `deploy/Dockerfile.worker` (`orion-mst2-fixture`) | Serves the offline `minimal_buck2` canonical MST/2 snapshot on `:8090` (`GET /health`) |
 | `scorpiofs` | `build.context: ../../scorpiofs` (`scorpiofs v0.4.1`) | Dedicated 1:1 CoW FUSE overlay daemon (`/dev/fuse`, `SYS_ADMIN`, `DAC_READ_SEARCH`, `apparmor:unconfined`, `stop_grace_period: 45s`) exporting `${SCORPIO_HOST_STORE_DIR}` with `rshared` propagation |
 | `buck2` | `deploy/Dockerfile.buck2` (`orion-worker buck2-agent`) | Resident Buck2 `2026-10-31` executor on `:2730` mounting `${SCORPIO_HOST_STORE_DIR}` (`rslave`), persistent `orion-buck2-state:/var/lib/orion-buck2-state` (retaining `.agent_degraded.json`, `.reconcile_owner.json`, `.inflight_execs`), and shared `orion-worker-attempts:/var/lib/orion-worker/attempts` |
-| `orion-worker` | `deploy/Dockerfile.worker` (`additional_contexts: { libra: ../../libra }`) | Connects to `ws://orion-server:8080/v1/workers`, mounts `${SCORPIO_HOST_STORE_DIR}` (`rslave`), shared `orion-worker-attempts:/var/lib/orion-worker/attempts`, private persistent `orion-worker-auth:/var/lib/orion-worker/auth` (`.boot_epoch`, `.worker_dirty_workspaces.json`, per-attempt `0700` auth dirs), and `orion-worker-cache:/var/cache/orion-worker` |
+| `orion-worker` | `deploy/Dockerfile.worker` | Connects to `ws://orion-server:8080/v1/workers`, mounts `${SCORPIO_HOST_STORE_DIR}` (`rslave`), shared `orion-worker-attempts:/var/lib/orion-worker/attempts`, private persistent `orion-worker-auth:/var/lib/orion-worker/auth` (`.boot_epoch`, `.worker_dirty_workspaces.json`, per-attempt `0700` auth dirs), and `orion-worker-cache:/var/cache/orion-worker` |
 
 #### Host FUSE Prerequisite (`rshared` / `rslave`) and Shared Volume Cleanup
 
@@ -145,9 +160,9 @@ build pipeline on an isolated Docker Compose bridge network (`orion2-${RUN_ID}`)
 ### Prerequisites (`DEP-02` & `DEP-WK-04`)
 
 1. Docker Engine and `docker compose` v2 are reachable (`DEP-02`).
-2. `/dev/fuse` is present and accessible to the invoking user, sibling checkouts
-   `../scorpiofs/Dockerfile` and `../libra/Cargo.toml` exist, and the parent
-   mount point of `${SCORPIO_HOST_STORE_DIR}` (defaulting to
+2. `/dev/fuse` is present and accessible to the invoking user, the sibling
+   checkout `../scorpiofs/Dockerfile` exists, and the parent mount point of
+   `${SCORPIO_HOST_STORE_DIR}` (defaulting to
    `.tmp/test-infra/worker-smoke/${RUN_ID}/scorpio-store`) reports `shared`
    propagation via `findmnt -no PROPAGATION -T ...` and does not reside under
    `/var/lib/docker/volumes` (`DEP-WK-04`).
@@ -368,8 +383,7 @@ only to `127.0.0.1`.
   and shares `orion-worker-attempts:/var/lib/orion-worker/attempts` with
   `orion-worker` (internal-only `http://buck2:2730/health`, not published to the
   host).
-- **`orion-worker`** (built from `deploy/Dockerfile.worker` with named context
-  `libra: ../../libra`): mounts `${SCORPIO_HOST_STORE_DIR:?}` (`rslave`),
+- **`orion-worker`** (built from `deploy/Dockerfile.worker`): mounts `${SCORPIO_HOST_STORE_DIR:?}` (`rslave`),
   shared `orion-worker-attempts:/var/lib/orion-worker/attempts`, and private
   persistent volume `orion-worker-auth:/var/lib/orion-worker/auth` (storing
   `.boot_epoch` and `.worker_dirty_workspaces.json`, never mounted in `buck2`).

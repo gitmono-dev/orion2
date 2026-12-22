@@ -144,7 +144,6 @@ check_deps() {
   fi
   local required_files=(
     "${REPO_ROOT}/../scorpiofs/Dockerfile"
-    "${REPO_ROOT}/../libra/Cargo.toml"
     "${REPO_ROOT}/../mega2/Dockerfile"
     "${REPO_ROOT}/../megaui/apps/web/Dockerfile"
     "${REPO_ROOT}/../megaui/apps/collab-server/Dockerfile"

@@ -309,7 +309,7 @@ end-to-end by `scripts/deploy/cl-e2e-smoke.sh`.
 
 1. Docker Engine + `docker compose` v2 reachable (`DEP-02`).
 2. Local `libra` CLI on `PATH`, `/dev/fuse` accessible, and sibling checkouts
-   `../mega2`, `../megaui`, `../scorpiofs`, and `../libra` present (`DEP-CLB-03`).
+   `../mega2`, `../megaui` and `../scorpiofs` present (`DEP-CLB-03`).
 3. Parent mount point of `${SCORPIO_HOST_STORE_DIR}` (defaulting under
    `.tmp/test-infra/cl-e2e/${RUN_ID}/scorpio-store`) has `shared` mount
    propagation (`findmnt -no PROPAGATION -T ...`).

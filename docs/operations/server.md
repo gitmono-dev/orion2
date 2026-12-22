@@ -36,6 +36,11 @@ required and must be the approved private listen address for the target host;
 there is no unapproved public default. Secret files are mounted read-only from
 `ORION_SECRET_DIR` and are never rendered by the validation script.
 
+The `orion-server` image runs as UID/GID `10001`. The server's own secret files
+must be readable by that user, for example owned by `root:10001` with mode
+`0640`, and `ORION_SECRET_DIR` must be traversable by it. The server reports a
+file it cannot read as a missing `*_FILE` variable.
+
 The proxy allowlist contains only `/v1/health`, `/v1/tasks` and its task
 subpaths, attempt `logs` and `targets`, and the `/v1/workers` WebSocket.
 `/v1/ready` and every other path return 404 without proxying. Access logs are

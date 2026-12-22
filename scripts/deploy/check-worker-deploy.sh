@@ -501,6 +501,34 @@ def has_final_stage_copy_to(instructions: list[tuple[str, str]], dest_path: str)
     return False
 
 
+def validate_standalone_non_root(path: Path, instructions: list[tuple[str, str]]) -> None:
+    """The image must build from this repository alone and run as UID/GID 10001 with OCI labels."""
+    stages: list[str] = []
+    final_stage: list[tuple[str, str]] = []
+    for op, arg in instructions:
+        if op == "FROM":
+            toks = [t for t in arg.split() if not t.startswith("--")]
+            stages.append(toks[2] if len(toks) == 3 and toks[1].upper() == "AS" else "")
+            final_stage = []
+        final_stage.append((op, arg))
+        # Any `from` that is not an earlier stage needs a caller-supplied context or another image.
+        for source in re.findall(r"(?:--from=|--mount=\S*\bfrom=)([^\s,]+)", arg if op in ("COPY", "RUN") else ""):
+            if source not in stages[:-1]:
+                errors.append(f"{path}: `{op} ... from={source}` must name an earlier stage of this Dockerfile")
+
+    users = [arg for op, arg in final_stage if op == "USER"]
+    if users != ["10001:10001"]:
+        errors.append(f"{path}: final stage must set exactly `USER 10001:10001` (got {users})")
+
+    labels: dict[str, str] = {}
+    for op, arg in final_stage:
+        if op == "LABEL":
+            labels.update(tok.split("=", 1) for tok in shlex.split(arg, posix=True) if "=" in tok)
+    for name in ("title", "description", "source", "licenses", "version", "revision"):
+        if not labels.get(f"org.opencontainers.image.{name}"):
+            errors.append(f"{path}: final stage must set LABEL org.opencontainers.image.{name}")
+
+
 def parse_exec_healthcheck(path: Path, instructions: list[tuple[str, str]]) -> list[str] | None:
     """Return the final stage's JSON exec-form HEALTHCHECK CMD argv, or None on error."""
     stages: list[list[tuple[str, str]]] = []
@@ -644,12 +672,8 @@ def validate_dockerfile_worker(path: Path) -> None:
     from_count = sum(1 for op, _ in ins if op == "FROM")
     if from_count < 2:
         errors.append(f"{path}: must be a multi-stage Dockerfile")
-    has_libra_ctx = any(
-        op == "COPY" and any(t == "--from=libra" for t in shlex.split(arg, posix=True))
-        for op, arg in ins
-    )
-    if not has_libra_ctx:
-        errors.append(f"{path}: must use named build context `COPY --from=libra`")
+    if not any(op == "ARG" and re.fullmatch(r"LIBRA_COMMIT=[0-9a-f]{40}", arg) for op, arg in ins):
+        errors.append(f"{path}: must pin the Libra source with `ARG LIBRA_COMMIT=<40 lowercase hex>`")
     for bin_name, pkg in [("orion-worker", "orion-worker"), ("orion-mst2-fixture", "orion-worker"), ("libra", None)]:
         if not has_cargo_build_bin(ins, bin_name, pkg=pkg):
             errors.append(f"{path}: missing `cargo build --release --locked` for bin `{bin_name}`")
@@ -863,6 +887,9 @@ def validate_worker_compose_semantics() -> None:
 validate_dockerfile_server(root / "deploy" / "Dockerfile.server")
 validate_dockerfile_worker(root / "deploy" / "Dockerfile.worker")
 validate_dockerfile_buck2(root / "deploy" / "Dockerfile.buck2")
+for dockerfile in ("Dockerfile.server", "Dockerfile.worker", "Dockerfile.buck2"):
+    if (root / "deploy" / dockerfile).is_file():
+        validate_standalone_non_root(root / "deploy" / dockerfile, parse_dockerfile(root / "deploy" / dockerfile))
 validate_scorpio_toml_example(root / "deploy" / "worker-scorpio.toml.example")
 validate_worker_env_example(root / "deploy" / "orion-worker.env.example")
 validate_worker_compose_semantics()
@@ -1911,6 +1938,25 @@ PY
   mv "${fake_repo}/deploy/Dockerfile.buck2.tmp" "${fake_repo}/deploy/Dockerfile.buck2"
   assert_fail "default mode Dockerfile.buck2 curl -o -f spoof" run_cli_default "$fake_repo"
   cp "${REPO_ROOT}/deploy/Dockerfile.buck2" "${fake_repo}/deploy/"
+
+  # Negative: each standalone / non-root / OCI label invariant, on every image
+  local df
+  for df in Dockerfile.server Dockerfile.worker Dockerfile.buck2; do
+    sed '/^USER 10001:10001$/d' "${REPO_ROOT}/deploy/${df}" >"${fake_repo}/deploy/${df}"
+    assert_fail "default mode ${df} missing USER" run_cli_default "$fake_repo"
+    sed 's/^USER 10001:10001$/USER root/' "${REPO_ROOT}/deploy/${df}" >"${fake_repo}/deploy/${df}"
+    assert_fail "default mode ${df} root USER" run_cli_default "$fake_repo"
+    sed 's/org\.opencontainers\.image\.revision=/org.example.revision=/' "${REPO_ROOT}/deploy/${df}" >"${fake_repo}/deploy/${df}"
+    assert_fail "default mode ${df} missing revision label" run_cli_default "$fake_repo"
+    { cat "${REPO_ROOT}/deploy/${df}"; printf 'COPY --from=libra Cargo.toml /tmp/\n'; } >"${fake_repo}/deploy/${df}"
+    assert_fail "default mode ${df} external named build context" run_cli_default "$fake_repo"
+    cp "${REPO_ROOT}/deploy/${df}" "${fake_repo}/deploy/"
+  done
+
+  # Negative: Libra source pinned to a tag instead of a commit
+  sed 's/^ARG LIBRA_COMMIT=.*/ARG LIBRA_COMMIT=v0.30.810/' "${REPO_ROOT}/deploy/Dockerfile.worker" >"${fake_repo}/deploy/Dockerfile.worker"
+  assert_fail "default mode Dockerfile.worker unpinned Libra source" run_cli_default "$fake_repo"
+  cp "${REPO_ROOT}/deploy/Dockerfile.worker" "${fake_repo}/deploy/"
 
   # Negative: worker-scorpio.toml.example non-empty auth_token
   sed 's/auth_token = ""/auth_token = "leaked-token"/' "${fake_repo}/deploy/worker-scorpio.toml.example" >"${fake_repo}/deploy/worker-scorpio.toml.example.tmp"

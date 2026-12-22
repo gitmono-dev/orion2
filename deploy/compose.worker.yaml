@@ -74,6 +74,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.server
+    # Root, not the image's 10001: ORION_SECRET_DIR holds 0600 files of the invoking user.
+    user: "0:0"
     networks:
       - orion-worker-net
     depends_on:
@@ -112,8 +114,6 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.worker
-      additional_contexts:
-        libra: ../../libra
     networks:
       - orion-worker-net
     entrypoint: ["/usr/local/bin/orion-mst2-fixture"]
@@ -171,6 +171,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.buck2
+    # Root, not the image's 10001: scorpiofs workspaces on the shared store belong to root.
+    user: "0:0"
     networks:
       - orion-worker-net
     depends_on:
@@ -196,8 +198,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.worker
-      additional_contexts:
-        libra: ../../libra
+    # Root, not the image's 10001: scorpiofs workspaces on the shared store belong to root.
+    user: "0:0"
     networks:
       - orion-worker-net
     depends_on:

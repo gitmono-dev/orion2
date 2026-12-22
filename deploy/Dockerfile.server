@@ -16,6 +16,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 
 ARG TARGETARCH
+# Optional: limits the cargo build below, for example on a shared machine.
+ARG CARGO_BUILD_JOBS
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=orion2-cargo-registry-${TARGETARCH},sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,id=orion2-cargo-git-${TARGETARCH},sharing=locked \
     --mount=type=cache,target=/src/target,id=orion2-server-target-${TARGETARCH},sharing=locked \
@@ -30,10 +32,22 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         libssl3 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 orion \
+    && useradd --uid 10001 --gid orion --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin orion
 
 COPY --from=build /out/orion-server /usr/local/bin/orion-server
 
+ARG IMAGE_VERSION=dev
+ARG IMAGE_REVISION=unknown
+LABEL org.opencontainers.image.title="orion-server" \
+      org.opencontainers.image.description="Orion2 control-plane HTTP, WebSocket and SSE server" \
+      org.opencontainers.image.source="https://github.com/gitmono-dev/orion2" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${IMAGE_VERSION}" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}"
+
+USER 10001:10001
 EXPOSE 8080
 
 HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=3 \

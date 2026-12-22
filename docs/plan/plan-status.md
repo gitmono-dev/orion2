@@ -464,7 +464,7 @@ PRD-50 已完成，本计划 107/108 张卡 done/complete。使用 PRD-97 本地
 | DEP-INT-02 | 执行时检查 | `megaui` 倉庫 `pnpm --dir ../megaui turbo run typecheck` 可過且工作樹乾淨，由 `INT-04`/`INT-14`～`INT-20`/`INT-31`/`INT-32`/`INT-47`/`INT-34` 協同修改 |
 | DEP-INT-03 | 执行时检查 | `plan-20261120-worker-runner.md` `WK-19` 已交付 `ORION_ALLOW_CONTAINER_BRIDGE=1` 容器橋接 opt-in（供 `INT-21`/`INT-33`/`INT-22`/`INT-46`/`INT-49`/`INT-45`/`INT-34` 三倉隔離橋接聯調使用；未落地時誠實標記 `blocked`） |
 | DEP-WK-01 | 执行时检查 | `plan-20261119-mega-integration.md` Phase 1 精確 6 卡集合（`INT-05`、`INT-25`、`INT-06`、`INT-27`、`INT-07`、`INT-08`）均於 `plan-status.md` 達 `done / complete` 且 `cargo test -p orion-contracts --test wire_fixtures --test schema_snapshot` 驗證 `TaskSourceRef` 與 `WsMessage::Cancel` 通過，供 `WK-04`/`WK-06`/`WK-07` 消費 |
-| DEP-WK-04 | 执行时检查 | `../scorpiofs/Dockerfile`（`v0.4.1`）、`../libra/Cargo.toml`（`0.30.147`）、宿主 `/dev/fuse` ＋ `${SCORPIO_HOST_STORE_DIR}` 父掛載點 `findmnt -no PROPAGATION` 含 `shared` 且規範化路徑不位於 `/var/lib/docker/volumes` 之下（用於 `WK-12`/`WK-30`/`WK-24` 四容器 Compose Smoke 與 `WK-27`/`WK-25`/`WK-26`/`WK-35`/`WK-37` 全鏈路調試 Compose；欠缺時標記 `blocked`） |
+| DEP-WK-04 | 执行时检查 | `../scorpiofs/Dockerfile`（`v0.4.1`）、宿主 `/dev/fuse` ＋ `${SCORPIO_HOST_STORE_DIR}` 父掛載點 `findmnt -no PROPAGATION` 含 `shared` 且規範化路徑不位於 `/var/lib/docker/volumes` 之下（用於 `WK-12`/`WK-30`/`WK-24` 四容器 Compose Smoke 與 `WK-27`/`WK-25`/`WK-26`/`WK-35`/`WK-37` 全鏈路調試 Compose；欠缺時標記 `blocked`） |
 | DEP-WK-05 | 执行时检查 | 同層倉庫 `../mega2/Dockerfile`、`../megaui/apps/web/Dockerfile` 與 `../megaui/apps/collab-server/Dockerfile`（用於 `WK-27`/`WK-25`/`WK-26`/`WK-35`/`WK-37` 全鏈路調試 Compose 建置與 Smoke；欠缺時標記 `blocked`） |
 | DEP-01 | 可用 | PT-01 至 PT-04 的库和控制面已在仓库中 |
 | DEP-02 | 执行时检查 | PostgreSQL 与 RustFS 由 `scripts/test-infra` 提供 |

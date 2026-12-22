@@ -79,10 +79,6 @@ if [[ ! -f "${REPO_ROOT}/../scorpiofs/Dockerfile" ]]; then
   echo "BLOCKED: DEP-WK-04 (missing sibling ../scorpiofs/Dockerfile)" >&2
   exit 2
 fi
-if [[ ! -f "${REPO_ROOT}/../libra/Cargo.toml" ]]; then
-  echo "BLOCKED: DEP-WK-04 (missing sibling ../libra/Cargo.toml)" >&2
-  exit 2
-fi
 
 PROJECT_NAME="orion2-${RUN_ID}"
 LOCK_NET="${PROJECT_NAME}__smoke_lock"
@@ -1308,7 +1304,8 @@ PERL
     local proxy_mode="$1"
     compose stop orion-worker >&2
     docker rm -f "${PROXY_WORKER_NAME}" "${PROXY_NAME}" >/dev/null 2>&1 || true
-    docker run -d --name "${PROXY_NAME}" \
+    # Root: drop_block_cancel appends to a file in a root-owned scorpiofs workspace.
+    docker run -d --name "${PROXY_NAME}" --user 0:0 \
       --network "${WORKER_NET}" \
       -e "PROXY_MODE=${proxy_mode}" \
       -v "${WK37_PROXY_PL}:/tmp/wk37_proxy.pl:ro" \
