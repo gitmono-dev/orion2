@@ -7,7 +7,7 @@
 本版对齐 Libra [`docs/development/plan/plan-template.md`](../../../libra/docs/development/plan/plan-template.md) `v2.14`（2026-10-08）。治理结构、任务卡字段、`G-*` / `ER-*` / `GC-*` 编号、UTC 时钟时间、`plan-status.md` 单视图，以及「新计划不得另建证据目录」采用该版。orion2 不是 Libra CLI，下列专有项不照搬，并在对应条款写成 orion2 口径：
 
 - 全量测试不用 `cargo nextest`，也不加载 `.env.live-test`。静态门是 `cargo fmt --all --check` 与 `cargo clippy --workspace --all-targets -- -D warnings`。全量测试门是 `cargo test --workspace` 与 `cargo build --workspace --tests`。需要 PostgreSQL 或 RustFS 的用例保持 `#[ignore = "requires test infrastructure"]`，由 `scripts/ci/run-integration.sh` 在 CI 里跑，不得把 skip 当成通过。
-- 没有 `install.sh` / `compat_version_surface_sync` / Cloudflare `release.yml`。workspace `publish = false`。在出现容器或 host bundle 发布计划之前，会推送的卡默认 `Version increment = N/A`，不每卡 `patch + 1`。`Cargo.lock` 只在依赖变化时由 Cargo 刷新，禁止手改。推送 `main` 触发 `.github/workflows/ci.yml`（显示名 `orion2 CI`），该结果是 D 组。
+- 没有 `install.sh` / `compat_version_surface_sync` / Cloudflare `release.yml`。workspace `publish = false`。容器镜像只由稳定 tag `v<major>.<minor>.<patch>` 触发的 `.github/workflows/release.yml` 发布，与 mega2、megaui 同版本，见 ER-08。会推送的实现卡默认 `Version increment = N/A`，不每卡 `patch + 1`。`Cargo.lock` 只在依赖变化时由 Cargo 刷新，禁止手改。推送 `main` 触发 `.github/workflows/ci.yml`（显示名 `orion2 CI`），该结果是 D 组。
 - 没有 `LBR-*`、`docs/commands/`、`COMPATIBILITY.md` 或 `../libra-backend`。公开契约的事实源是 `crates/orion-contracts`。用户可见说明在 `docs/api/` 与 `docs/operations/`。
 - 数据库是 orion2 自有 PostgreSQL，forward-only。不迁移 Mega 历史库，不把 down migration 当作默认恢复。GC-13 按此改写，不使用 Libra 的 `GlobalConfig` / `SystemConfig`。
 - 版本管理是 Libra。`.gitignore` 与 `.libraignore` 必须同步，见 GC-14。
@@ -241,12 +241,12 @@
    6. `libra add <本卡路径>`，`libra commit -s -m "..."`，然后 `libra push` 到计划指定分支。
    7. 推送后核对远端 ref。`orion2 CI` 的结论归 D 组。
 
-   **D 组：** `.github/workflows/ci.yml` 在该提交的 `push` 到 `main` 或对应 PR 上的 `pt01` job。用 `gh run list --repo gitmono-dev/orion2` 与 `gh run view` 取 URL、`conclusion` 和 `headSha`。D 失败前滚修复，不改写已推送提交。没有远端权限时停在 `remote-pending`，不得标 `complete`。
+   **D 组：** `.github/workflows/ci.yml` 在该提交的 `push` 到 `main` 或对应 PR 上的 `pt01` job。用 `gh run list --repo gitmono-dev/orion2` 与 `gh run view` 取 URL、`conclusion` 和 `headSha`。D 失败前滚修复，不改写已推送提交。没有远端权限时停在 `remote-pending`，不得标 `complete`。推送发布 tag 的 `release` 卡，D 组另含 `release.yml` 在该 tag 上的 `release-gate`、`build` 与 `publish`。
 
 5. **ER-05 review：** 本地验收后 review。P0/P1 必须关闭并重跑受影响的门。只有明确 `PASS` 才能继续推送。P2 可由具名的人书面接受。
 6. **ER-06 文档与兼容：** 公开行为同卡更新 `docs/api/`、`docs/operations/`、OpenAPI snapshot 与 fixture。不要求 Libra 命令文档或网站仓库。每张卡的 `Docs and compatibility impact` 要么列出文件，要么写 `N/A` 和理由。这些同卡文档门不计入 G-03 上限。
 7. **ER-07 Libra 提交：** `libra add <路径>`，然后 `libra commit -s -m`。先读 `libra config get commit.gpgSign`。值为 `true` 时必须检查 `gpgsig`，即使 `vault.signing=false`。值为 `false` 时不检查 `gpgsig`，即使 `vault.signing=true`。未设置时再读 `vault.signing`，只有它开启才检查 `gpgsig`。没有 `EX-*` 豁免 `ER-07 签名要求` 时，无论是否检查 `gpgsig`，都必须有 `Signed-off-by`。禁止 `commit -a`。
-8. **ER-08 版本与发布：** 权威版本是根 `Cargo.toml` 的 `workspace.package.version`。当前产品尚未发布容器或 host bundle，会推送的实现卡使用 `Version increment = N/A`，`Release write set` 只在 `Cargo.lock` 实际变化时包含该文件。不得为了对齐 Libra 而每卡 `patch + 1` 或调用 `gh release create`。将来的镜像 digest 或 scheduler bundle 必须是 `Task type = release` 的卡，并写明 checksum、tag 与回滚。`family child` 与 `no-release` 的 `Release write set` 为 `N/A`。`no-release` 的「不推送」指不触发发布面 tag 或 artifact；文档提交仍可进入 `main`，除非卡内写明不推送。
+8. **ER-08 版本与发布：** 权威版本是根 `Cargo.toml` 的 `workspace.package.version`。会推送的实现卡使用 `Version increment = N/A`，`Release write set` 只在 `Cargo.lock` 实际变化时包含该文件。不得为了对齐 Libra 而每卡 `patch + 1` 或调用 `gh release create`。容器镜像经三仓同版本发布：mega2、megaui 与 orion2 在各自最新质量门为绿的 `main` HEAD 上推送同名标注 tag `v<major>.<minor>.<patch>`，由 `release.yml` 的 `release-gate` 核对后构建。orion2 是私有仓库，另两仓的门禁看不到它，发布者必须在推送任何 tag 前自行确认 `orion2 CI` 为绿。步骤见 [`docs/operations/release.md`](../operations/release.md)。镜像或 scheduler bundle 的发布必须是 `Task type = release` 的卡，由它把 `workspace.package.version` 改为发布版本，并写明 manifest digest 或 checksum、tag，以及用新版本前滚的恢复方式。`family child` 与 `no-release` 的 `Release write set` 为 `N/A`。`no-release` 的「不推送」指不触发发布面 tag 或 artifact；文档提交仍可进入 `main`，除非卡内写明不推送。
 9. **ER-09 push 失败：** 非 fast-forward 先合并再重新验收。认证或网络失败不盲目重试。
 10. **ER-10 有界重试：** 确定性错误不重试。修复若超出本卡行为轴，新建 `FIX-*` 并把当前卡设为 `blocked`。暂时性错误默认最多 5 次、合计不超过 30 分钟。超预算后 `blocked`。
 11. **ER-11 证据卫生：** 不保存 secret、JWT、presigned URL、未脱敏 payload 或私有绝对路径。

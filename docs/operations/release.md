@@ -1,5 +1,51 @@
 # Local image build record
 
+## Coordinated OCI release (`release.yml`)
+
+`gitmono-dev/mega2`, `gitmono-dev/megaui` and this repository release together
+under one stable `v<major>.<minor>.<patch>` tag. Pushing that tag here runs
+`.github/workflows/release.yml`:
+
+1. `release-gate` rejects any other tag form, then runs
+   `.github/scripts/release-gate.mjs`. It passes only when, in all three
+   repositories, the tag points at the `main` HEAD, the latest `main` push run
+   of the quality gate (`ci.yml` here and in `megaui`, `repository-gates.yml` in
+   `mega2`) succeeded for that HEAD, and `main` did not move during the check. It
+   waits up to 120 seconds per partner for a tag that is not there yet.
+2. `build` builds `orion-server`, `orion-worker` and `orion-buck2` natively for
+   `linux/amd64` and `linux/arm64` and pushes them to GHCR by digest.
+3. `publish` creates the two-platform manifests
+   `ghcr.io/gitmono-dev/orion-{server,worker,buck2}` tagged `v<version>` and
+   `<version>`, verifies them, and uploads their digests as
+   `orion2-manifest-digests-attempt-<n>`. It then moves `<major>.<minor>` and
+   `latest`, but only when this is the newest release they cover. If the
+   repository has both the `DOCKER_USER` variable and the `DOCKER_PAT` secret,
+   the same manifests also go to `<DOCKER_USER>/orion-*` on Docker Hub, with
+   identical digests.
+
+The check runs in one direction only. This repository is private, so the `mega2`
+and `megaui` gates cannot see it and pass without it. To release:
+
+1. Confirm that the latest quality gate on `main` is green in all three
+   repositories, including `orion2 CI`.
+2. Set `workspace.package.version` in `Cargo.toml` to the release version, and
+   push it before tagging so that CI runs on the commit that will be tagged.
+3. Create the annotated tag on each `main` HEAD, check that each one
+   dereferences to that HEAD, then push the three tags one after another.
+4. If a gate gave up before a partner tag arrived, push the missing tag and
+   re-run the failed job. Fix any other failure forward with a new version in
+   all three repositories; do not move a published tag.
+
+Deploy by the digests in the artifact, for example as `ORION_SERVER_IMAGE`. The
+packages are private like the repository, so pulling them needs a GHCR login with
+`read:packages`. The images run as UID/GID `10001`; see
+[server.md](server.md#host-network-deployment-topology) and
+[worker.md](worker.md#container-image-roles) for the file ownership this needs.
+
+`release-gate.mjs` and `release-gate.test.mjs` are byte-identical in the three
+repositories; change them together. Check them with
+`node --test .github/scripts/release-gate.test.mjs`.
+
 ## Local build bundle
 
 The Mega2 build flow can package the verified `orion-server` binary as a
@@ -234,7 +280,9 @@ python3 scripts/test-infra/test_local_operations_target_parity.py
 
 The material below documents tooling created by the superseded production
 rollout plan. It is retained as history and must not be used by the current
-local/test-only Orion2–Mega2 build-system work.
+local/test-only Orion2–Mega2 build-system work. The `release.yml` it dispatches
+with a `candidate_sha` was never the tag-triggered workflow described above,
+which has no manual trigger.
 
 ## Release identity
 

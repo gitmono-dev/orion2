@@ -1,0 +1,209 @@
+name: release
+
+# Coordinated three-way release: the same v<major>.<minor>.<patch> tag is pushed to
+# gitmono-dev/mega2, gitmono-dev/megaui and this repository. See docs/operations/release.md.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  GHCR_NAMESPACE: ghcr.io/gitmono-dev
+
+jobs:
+  release-gate:
+    if: ${{ github.repository == 'gitmono-dev/orion2' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # This repository is private, so listing its own ci.yml runs needs an explicit scope.
+      actions: read
+    steps:
+      - name: Validate stable release tag
+        shell: bash
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "A release requires a stable v<major>.<minor>.<patch> tag, got $REF_NAME" >&2
+            exit 1
+          fi
+
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require matching release tags and green main CI in all three repositories
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+          SELF_REPOSITORY: ${{ github.repository }}
+          SELF_CI_WORKFLOW: ci.yml
+          PARTNERS_JSON: >-
+            [{"repository": "gitmono-dev/mega2", "ciWorkflow": "repository-gates.yml"},
+             {"repository": "gitmono-dev/megaui", "ciWorkflow": "ci.yml"}]
+        run: node .github/scripts/release-gate.mjs
+
+  build:
+    needs: release-gate
+    strategy:
+      fail-fast: true
+      matrix:
+        image: [orion-server, orion-worker, orion-buck2]
+        platform: [linux/amd64, linux/arm64]
+        include:
+          - { image: orion-server, dockerfile: deploy/Dockerfile.server }
+          - { image: orion-worker, dockerfile: deploy/Dockerfile.worker }
+          - { image: orion-buck2, dockerfile: deploy/Dockerfile.buck2 }
+          - { platform: linux/amd64, runner: ubuntu-24.04, arch: X64, slug: amd64 }
+          - { platform: linux/arm64, runner: ubuntu-24.04-arm, arch: ARM64, slug: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Check native runner architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: test "$RUNNER_ARCH" = "$EXPECTED_ARCH"
+
+      - name: Free space for the Rust build
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/powershell
+          df -h /
+
+      # Compiling Libra peaks at about 8 GB, all the memory a private-repository runner has.
+      - name: Add swap for the Libra build
+        if: ${{ matrix.image == 'orion-worker' }}
+        run: |
+          sudo fallocate -l 8G /swapfile.release
+          sudo chmod 0600 /swapfile.release
+          sudo mkswap /swapfile.release
+          sudo swapon /swapfile.release
+          free -h
+
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Derive the image version
+        id: version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: echo "version=${REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            IMAGE_VERSION=${{ steps.version.outputs.version }}
+            IMAGE_REVISION=${{ github.sha }}
+          outputs: type=image,name=${{ env.GHCR_NAMESPACE }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          provenance: true
+
+      - name: Export digest
+        shell: bash
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${IMAGE}_${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: digests-${{ matrix.image }}-${{ matrix.slug }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: orion2-image-publish
+      queue: max
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      # Secrets cannot be used in `if`, so the decision is made once here.
+      DOCKERHUB_NAMESPACE: ${{ vars.DOCKER_USER != '' && secrets.DOCKER_PAT != '' && format('docker.io/{0}', vars.DOCKER_USER) || '' }}
+    steps:
+      - name: Check out all release tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download digests
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Log in to Docker Hub
+        if: ${{ env.DOCKERHUB_NAMESPACE != '' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKER_USER }}
+          password: ${{ secrets.DOCKER_PAT }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Publish and verify immutable version tags
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: .github/scripts/publish-images.sh versions "$RUNNER_TEMP/digests"
+
+      - name: Upload verified manifest digests for this attempt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: orion2-manifest-digests-attempt-${{ github.run_attempt }}
+          path: |
+            orion2-manifest-digests.txt
+            orion2-manifest-metadata.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Move mutable channels to the verified manifests
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: .github/scripts/publish-images.sh channels
