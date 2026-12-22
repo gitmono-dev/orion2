@@ -14,7 +14,7 @@ edition = "2024"
 license = "MIT"
 publish = false
 rust-version = "1.98.0"
-version = "0.1.0"
+version = "0.45.14"
 
 [workspace.dependencies]
 orion-contracts = { path = "crates/orion-contracts" }

@@ -1971,7 +1971,7 @@ checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
 
 [[package]]
 name = "orion-contracts"
-version = "0.1.0"
+version = "0.45.14"
 dependencies = [
  "schemars",
  "serde",
@@ -1981,7 +1981,7 @@ dependencies = [
 
 [[package]]
 name = "orion-db"
-version = "0.1.0"
+version = "0.45.14"
 dependencies = [
  "chrono",
  "getrandom 0.2.17",
@@ -1994,7 +1994,7 @@ dependencies = [
 
 [[package]]
 name = "orion-logs"
-version = "0.1.0"
+version = "0.45.14"
 dependencies = [
  "async-trait",
  "aws-credential-types",
@@ -2012,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "orion-server"
-version = "0.1.0"
+version = "0.45.14"
 dependencies = [
  "axum",
  "chrono",
@@ -2039,7 +2039,7 @@ dependencies = [
 
 [[package]]
 name = "orion-test-support"
-version = "0.1.0"
+version = "0.45.14"
 dependencies = [
  "futures-util",
  "jsonwebtoken",
@@ -2057,7 +2057,7 @@ dependencies = [
 
 [[package]]
 name = "orion-worker"
-version = "0.1.0"
+version = "0.45.14"
 dependencies = [
  "async-trait",
  "axum",
