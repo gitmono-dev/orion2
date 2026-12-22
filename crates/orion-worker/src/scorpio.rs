@@ -330,6 +330,8 @@ impl ScorpioWorkspaceProvider {
         // mutating retries).
         let client = reqwest::Client::builder()
             .redirect(Policy::none())
+            // A proxy would answer 502 for a dropped connection, hiding an ambiguous create.
+            .no_proxy()
             .retry(reqwest::retry::never())
             .timeout(http_timeout)
             .build()
