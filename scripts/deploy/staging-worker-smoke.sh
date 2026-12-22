@@ -214,26 +214,43 @@ timeout 30 docker run --detach --name "${CONTAINER}" --network host \
   "${NGINX_IMAGE}" >/dev/null
 proxy_ready=""
 for _ in $(seq 1 60); do
-  if python3 - "${WORK}/ca/ca.crt" "${LISTEN_IP}" "${LISTEN_PORT}" >/dev/null 2>&1 <<'PY'
+  if python3 - "${WORK}/ca/ca.crt" "${LISTEN_IP}" "${LISTEN_PORT}" "${WORK}/proxy-probe.err" >/dev/null 2>&1 <<'PY'
 import socket
 import ssl
 import sys
 
-context = ssl.create_default_context(cafile=sys.argv[1])
-with socket.create_connection((sys.argv[2], int(sys.argv[3])), timeout=2) as connection:
-    with context.wrap_socket(connection, server_hostname="orion2.internal") as client:
-        client.sendall(b"GET /v1/health HTTP/1.1\r\nHost: orion2.internal\r\nConnection: close\r\n\r\n")
-        response = client.recv(128)
-if not response.startswith(b"HTTP/1.1 200 "):
+err_path = sys.argv[4]
+try:
+    context = ssl.create_default_context(cafile=sys.argv[1])
+    with socket.create_connection((sys.argv[2], int(sys.argv[3])), timeout=2) as connection:
+        with context.wrap_socket(connection, server_hostname="orion2.internal") as client:
+            client.sendall(b"GET /v1/health HTTP/1.1\r\nHost: orion2.internal\r\nConnection: close\r\n\r\n")
+            response = client.recv(128)
+    if not response.startswith(b"HTTP/1.1 200 "):
+        status = response.split(b"\r\n", 1)[0].decode("ascii", errors="replace")
+        with open(err_path, "w", encoding="utf-8") as fh:
+            fh.write(f"unexpected HTTP status: {status!r}\n")
+        raise SystemExit(1)
+except Exception as err:
+    with open(err_path, "w", encoding="utf-8") as fh:
+        fh.write(f"{type(err).__name__}: {err}\n")
     raise SystemExit(1)
 PY
   then
+    rm -f -- "${WORK}/proxy-probe.err"
     proxy_ready=1
     break
   fi
   sleep 1
 done
-[[ "${proxy_ready}" == "1" ]] || fail "staging TLS proxy did not become ready"
+if [[ "${proxy_ready}" != "1" ]]; then
+  printf 'staging proxy inspect: %s\n' "$(docker inspect --format '{{.State.Status}} exit={{.State.ExitCode}} err={{.State.Error}} net={{.HostConfig.NetworkMode}}' "${CONTAINER}" 2>&1 || true)" >&2
+  printf 'staging proxy docker info: %s\n' "$(docker info --format 'security={{.SecurityOptions}} cgroup={{.CgroupDriver}}' 2>&1 || true)" >&2
+  printf 'staging proxy probe error: %s\n' "$(cat "${WORK}/proxy-probe.err" 2>/dev/null || printf 'unavailable')" >&2
+  printf 'staging proxy logs:\n' >&2
+  docker logs --tail 25 "${CONTAINER}" >&2 || true
+  fail "staging TLS proxy did not become ready"
+fi
 
 WORKER_ID="worker-${RUN_ID}"
 HOSTNAME="staging-${RUN_ID}"

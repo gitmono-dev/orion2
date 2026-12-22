@@ -77,7 +77,8 @@ else
     -subj "/CN=orion2 RUN_ID test CA" \
     -addext "basicConstraints=critical,CA:TRUE" \
     -addext "keyUsage=critical,keyCertSign,cRLSign" \
-    -addext "subjectKeyIdentifier=hash"
+    -addext "subjectKeyIdentifier=hash" \
+    -addext "authorityKeyIdentifier=keyid:always"
 fi
 chmod 0600 "${CA_DIR}/ca.key"
 chmod 0644 "${CA_DIR}/ca.crt"
@@ -94,6 +95,13 @@ subjectAltName = @alt_names
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature,keyEncipherment
 extendedKeyUsage = serverAuth
+[x509_ext]
+subjectAltName = @alt_names
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid,issuer
 [alt_names]
 DNS.1 = ${NAME}
 IP.1 = ${IP}
@@ -105,7 +113,7 @@ timeout 30 openssl req -new -newkey rsa:2048 -sha256 -nodes \
 timeout 30 openssl x509 -req -sha256 -in "${OUTPUT}/server.csr" \
   -CA "${CA_DIR}/ca.crt" -CAkey "${CA_DIR}/ca.key" -CAcreateserial \
   -out "${OUTPUT}/server.crt" -days "${DAYS}" \
-  -extensions req_ext -extfile "${OUTPUT}/openssl.cnf"
+  -extensions x509_ext -extfile "${OUTPUT}/openssl.cnf"
 chmod 0600 "${OUTPUT}/server.key"
 chmod 0644 "${OUTPUT}/server.crt"
 printf 'test certificate ready: %s\n' "${OUTPUT}"
