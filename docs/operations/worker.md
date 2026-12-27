@@ -1,5 +1,11 @@
 # orion-worker Containerized Test Deployment
 
+For an existing Linux MegaUI review stack, use the companion Mega2 checkout's
+`docs/orion-compose.md`. It builds `deploy/Dockerfile.worker` at the
+`scorpio-runtime` target for the ScorpioFS backend. The default final
+`runtime` stage still includes Libra. Keep `compose.fullstack-debug.yaml`
+for the standalone debug topology.
+
 This document describes the containerized build-worker images, runtime
 configuration, `scorpiofs` / optional `libra` workspace integration,
 full-stack debug Compose topology, and restart/stream-break recovery runbooks
