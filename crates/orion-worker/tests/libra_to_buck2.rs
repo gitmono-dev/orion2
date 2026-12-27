@@ -405,6 +405,7 @@ async fn libra_checkout_to_shared_attempts_and_buck2_agent_two_stage_non_overlap
     // Execute through RemoteBuck2Executor -> Buck2Agent on the shared src_dir
     let (event_tx, mut event_rx) = mpsc::channel(64);
     let req = ExecutionRequest {
+        compile_scope: None,
         attempt_id: attempt_id.to_owned(),
         attempt_iso: attempt_ws.attempt_iso.clone(),
         workdir: attempt_ws.src_dir.clone(),
@@ -1255,6 +1256,7 @@ async fn real_libra_fetches_unmerged_refs_cl_commits_and_runs_buck2() {
         );
 
         let exec_req = ExecutionRequest {
+            compile_scope: None,
             attempt_id: (*attempt_id).to_owned(),
             attempt_iso: ws.attempt_iso.clone(),
             workdir: ws.src_dir.clone(),

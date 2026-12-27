@@ -510,6 +510,7 @@ async fn target_parsing_executor_preserves_output_and_emits_valid_target_status(
     let outcome = executor
         .execute(
             ExecutionRequest {
+                compile_scope: None,
                 attempt_id: "att-parse-1".to_owned(),
                 attempt_iso: "iso-parse-1".to_owned(),
                 workdir: PathBuf::from("/tmp"),
@@ -618,6 +619,7 @@ wait "${{cpid}}"
         remote_bg
             .execute(
                 ExecutionRequest {
+                    compile_scope: None,
                     attempt_id: "att-sigterm-agent".to_owned(),
                     attempt_iso: "iso-sigterm-agent".to_owned(),
                     workdir: workdir_bg,
@@ -1042,6 +1044,7 @@ async fn target_parsing_executor_retains_output_under_backpressure_during_cancel
         executor
             .execute(
                 ExecutionRequest {
+                    compile_scope: None,
                     attempt_id: "att-bp-cancel".to_owned(),
                     attempt_iso: "iso-bp-cancel".to_owned(),
                     workdir: PathBuf::from("/tmp"),
@@ -1219,6 +1222,7 @@ sleep 60
 
     let mut rx = agent
         .start_exec(AgentExecRequest {
+            compile_scope: None,
             exec_id: "exec-unsettled-1".to_owned(),
             attempt_iso: "iso-unsettled-1".to_owned(),
             cwd: workdir,

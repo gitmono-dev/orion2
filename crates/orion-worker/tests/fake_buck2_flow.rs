@@ -231,6 +231,7 @@ async fn fake_executor_emits_deterministic_targets_and_non_empty_chunks_for_succ
     let outcome = executor
         .execute(
             ExecutionRequest {
+                compile_scope: None,
                 attempt_id: "att-ok".to_owned(),
                 attempt_iso: "att-ok".to_owned(),
                 workdir: PathBuf::from("/tmp/ws"),
@@ -279,6 +280,7 @@ async fn fake_executor_emits_deterministic_targets_and_non_empty_chunks_for_succ
     let fail_outcome = executor
         .execute(
             ExecutionRequest {
+                compile_scope: None,
                 attempt_id: "att-fail".to_owned(),
                 attempt_iso: "att-fail".to_owned(),
                 workdir: PathBuf::from("/tmp/ws"),
@@ -331,6 +333,7 @@ async fn fake_executor_stops_within_50ms_on_cancel_and_timeout_with_cancelled_tr
         exec_clone
             .execute(
                 ExecutionRequest {
+                    compile_scope: None,
                     attempt_id: "att-cancel".to_owned(),
                     attempt_iso: "att-cancel".to_owned(),
                     workdir: PathBuf::from("/tmp/ws"),
@@ -372,6 +375,7 @@ async fn fake_executor_stops_within_50ms_on_cancel_and_timeout_with_cancelled_tr
     let timeout_outcome = executor
         .execute(
             ExecutionRequest {
+                compile_scope: None,
                 attempt_id: "att-timeout".to_owned(),
                 attempt_iso: "att-timeout".to_owned(),
                 workdir: PathBuf::from("/tmp/ws"),
