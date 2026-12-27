@@ -477,7 +477,7 @@ SH
 }
 
 generic_root_fixtures() {
-  local root work checker owner wrong_owner expected other_sha rc
+  local root work checker owner wrong_owner expected cloned_branch other_sha rc
   root="$(cd "${SCRIPT_DIR}/../.." && pwd)"
   work="$(mktemp -d "${root}/target/tmp/prd103-generic-root.XXXXXX")"
   work="$(cd "${work}" && pwd)"
@@ -494,6 +494,9 @@ set -euo pipefail
 SH
   chmod 0755 "${work}/verifier.sh"
   libra clone "${root}" "${work}/valid"
+  # PR checkouts use ci-head. Reattach to the branch the clone actually selected.
+  cloned_branch="$(cd "${work}/valid" && libra symbolic-ref --short HEAD)"
+  [[ -n "${cloned_branch}" && "${cloned_branch}" != -* ]] || fail
   expected="$(cd "${work}/valid" && libra rev-parse HEAD)"
   [[ "${other_sha}" != "${expected}" ]] || other_sha=fedcba9876543210fedcba9876543210fedcba98
   (cd "${work}/valid" && libra switch --detach "${expected}")
@@ -563,7 +566,7 @@ SH
   printf 'dirty\n' >> "${work}/valid/scripts/deploy/release-root.sh"
   reject_generic_root "${work}/valid" "${expected}" "${owner}"
   mv "${work}/original-root.sh" "${work}/valid/scripts/deploy/release-root.sh"
-  (cd "${work}/valid" && libra switch main && [[ "$(libra rev-parse HEAD)" == "${expected}" ]])
+  (cd "${work}/valid" && libra switch "${cloned_branch}" && [[ "$(libra rev-parse HEAD)" == "${expected}" ]])
   reject_generic_root "${work}/valid" "${expected}" "${owner}"
   reject_registered_root "${work}/valid" "${expected}"
   (cd "${work}/valid" && libra switch --detach "${expected}")
