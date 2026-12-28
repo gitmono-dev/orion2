@@ -1608,6 +1608,7 @@ impl Buck2Agent {
             &request.targets,
             request.operation,
             compile_scope,
+            std::env::var("ORION_BUCK2_TEST_TIMEOUT").ok().as_deref(),
         )
         .map_err(|err| {
             (
@@ -2750,6 +2751,7 @@ fn build_buck2_argv(
     targets: &[String],
     operation: orion_contracts::TaskOperation,
     compile_scope: Option<[u8; 32]>,
+    timeout_policy: Option<&str>,
 ) -> Result<Vec<CString>, Buck2AgentError> {
     let mut args = Vec::with_capacity(7 + targets.len());
     args.push(path_to_cstring(resolved_bin, "buck2_bin")?);
@@ -2771,6 +2773,26 @@ fn build_buck2_argv(
     for t in targets {
         validate_worker_target(t)?;
         args.push(str_to_cstring(t, "target")?);
+    }
+    // The bundled executor defaults to 600s regardless of the worker's outer
+    // deadline. Only an operator can extend a single, exact target. Never
+    // accept executor arguments or timeouts in a task or from its checkout.
+    if !operation.is_build()
+        && let Some(policy) = timeout_policy
+    {
+        let invalid = || Buck2AgentError::InvalidRequest {
+            reason: "ORION_BUCK2_TEST_TIMEOUT must be target=positive_seconds (max 65535)".into(),
+        };
+        let (target, seconds) = policy.split_once('=').ok_or_else(invalid)?;
+        validate_worker_target(target)?;
+        let seconds = seconds
+            .parse::<std::num::NonZeroU16>()
+            .map_err(|_| invalid())?;
+        if matches!(targets, [only] if only == target) {
+            for arg in ["--", "--timeout", &seconds.to_string()] {
+                args.push(str_to_cstring(arg, "arg")?);
+            }
+        }
     }
     Ok(args)
 }
@@ -5543,6 +5565,45 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
+    fn executor_timeout_is_exact_single_target_and_operator_only() {
+        let argv = |targets: &[&str], policy: &str| {
+            build_buck2_argv(
+                Path::new("buck2"),
+                "attempt_one",
+                &targets.iter().map(|t| t.to_string()).collect::<Vec<_>>(),
+                orion_contracts::TaskOperation::Test,
+                None,
+                Some(policy),
+            )
+            .map(|argv| {
+                argv.into_iter()
+                    .skip(6)
+                    .map(|a| a.into_string().unwrap())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let policy = "//:all=14100";
+        assert_eq!(
+            argv(&["//:all"], policy).unwrap(),
+            ["//:all", "--", "--timeout", "14100"]
+        );
+        assert_eq!(argv(&["//:one"], policy).unwrap(), ["//:one"]);
+        assert_eq!(
+            argv(&["//:all", "//:one"], policy).unwrap(),
+            ["//:all", "//:one"]
+        );
+        for bad in [
+            "//:all=0",
+            "//:all=65536",
+            "//:all=5 --env",
+            "--env=30",
+            "999",
+        ] {
+            assert!(argv(&["//:all"], bad).is_err());
+        }
+    }
+
+    #[test]
     fn compile_scope_is_optional_and_does_not_replace_attempt_isolation() {
         let targets = vec!["//:demo".to_owned()];
         let argv = |scope| {
@@ -5552,6 +5613,7 @@ mod tests {
                 &targets,
                 orion_contracts::TaskOperation::Build,
                 scope,
+                Some("//:demo=14100"),
             )
             .unwrap()
             .into_iter()
@@ -5585,6 +5647,7 @@ mod tests {
             &targets,
             test_request.operation,
             Some([0xab; 32]),
+            None,
         )
         .unwrap();
         let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap()).collect();
@@ -5621,7 +5684,8 @@ mod tests {
                     "attempt_one",
                     &[arg.to_owned()],
                     test_request.operation,
-                    None
+                    None,
+                    None,
                 )
                 .is_err()
             );

@@ -2592,12 +2592,8 @@ async fn real_server_auth_expired_reconnects_cleans_up_and_accepts_next_task() {
         .expect("started task id");
     assert_eq!(started_id, first.task_id);
 
-    // Atomically rotate token file to a fresh 120s JWT before AuthExpired triggers reconnect.
-    let fresh_token = issue_jwt(&server.jwt_secret, &worker_id, &env, "runner.connect", 120);
-    let tmp_tok = tok_dir.path().join("worker.jwt.tmp");
-    std::fs::write(&tmp_tok, format!("{fresh_token}\n")).expect("write fresh token");
-    std::fs::rename(&tmp_tok, &tok_file).expect("atomic rename token");
-
+    // Keep the expired credential in place until cleanup is observed. A
+    // replacement before the deadline renews the active session in place.
     // Wait for AuthExpired to abort task-1 and clean up.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while tokio::time::Instant::now() < deadline {
@@ -2619,6 +2615,12 @@ async fn real_server_auth_expired_reconnects_cleans_up_and_accepts_next_task() {
         1,
         "aborted task-1 lease must NOT be re-executed after reconnect"
     );
+
+    // Only a new connection may now pick up the replacement credential.
+    let fresh_token = issue_jwt(&server.jwt_secret, &worker_id, &env, "runner.connect", 120);
+    let tmp_tok = tok_dir.path().join("worker.jwt.tmp");
+    std::fs::write(&tmp_tok, format!("{fresh_token}\n")).expect("write fresh token");
+    std::fs::rename(&tmp_tok, &tok_file).expect("atomic rename token");
 
     // Cancel task-1 via HTTP API to release its discarded lease on the server, then submit a
     // brand-new task-2 with a fresh lease and prove the reconnected worker completes it cleanly!

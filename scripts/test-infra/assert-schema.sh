@@ -63,8 +63,14 @@ if [[ "${object_key_check}" != *"substr(digest, 8)"* ]]; then
 fi
 
 migrations="$(psql_at "SELECT version FROM _sqlx_migrations ORDER BY version;")"
-if [[ "${migrations}" != $'1\n2\n3\n4\n5' ]]; then
-  echo "expected sqlx migration versions 1, 2, 3, 4, and 5, got: ${migrations}" >&2
+if [[ "${migrations}" != $'1\n2\n3\n4\n5\n6' ]]; then
+  echo "expected sqlx migration versions 1, 2, 3, 4, 5, and 6, got: ${migrations}" >&2
+  exit 1
+fi
+
+operation="$(psql_at "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'tasks' AND column_name = 'operation' AND data_type = 'text' AND is_nullable = 'NO' AND column_default = quote_literal('build') || '::text';")"
+if [[ "${operation}" != "1" ]]; then
+  echo "missing non-null tasks.operation with build default" >&2
   exit 1
 fi
 
