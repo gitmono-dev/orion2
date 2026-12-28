@@ -303,7 +303,13 @@ pub struct ClearDegradedResponse {
 
 /// HTTP `POST /v1/exec` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentExecRequest {
+    #[serde(
+        default,
+        skip_serializing_if = "orion_contracts::TaskOperation::is_build"
+    )]
+    pub operation: orion_contracts::TaskOperation,
     /// Unavailable from legacy workers and unscoped tasks. Never accept paths here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compile_scope: Option<[u8; 32]>,
@@ -1600,6 +1606,7 @@ impl Buck2Agent {
             &resolved_bin,
             &request.attempt_iso,
             &request.targets,
+            request.operation,
             compile_scope,
         )
         .map_err(|err| {
@@ -2741,13 +2748,14 @@ fn build_buck2_argv(
     resolved_bin: &Path,
     attempt_iso: &str,
     targets: &[String],
+    operation: orion_contracts::TaskOperation,
     compile_scope: Option<[u8; 32]>,
 ) -> Result<Vec<CString>, Buck2AgentError> {
     let mut args = Vec::with_capacity(7 + targets.len());
     args.push(path_to_cstring(resolved_bin, "buck2_bin")?);
     args.push(str_to_cstring("--isolation-dir", "arg")?);
     args.push(str_to_cstring(attempt_iso, "attempt_iso")?);
-    args.push(str_to_cstring("build", "arg")?);
+    args.push(str_to_cstring(operation.as_str(), "arg")?);
     args.push(str_to_cstring("--no-buckd", "arg")?);
     args.push(str_to_cstring("--console=simple", "arg")?);
     if let Some(scope) = compile_scope {
@@ -2756,8 +2764,12 @@ fn build_buck2_argv(
             "compile_scope",
         )?);
     }
-    args.push(str_to_cstring("--", "arg")?);
+    // For test, "--" introduces test executor arguments, not target patterns.
+    if operation.is_build() {
+        args.push(str_to_cstring("--", "arg")?);
+    }
     for t in targets {
+        validate_worker_target(t)?;
         args.push(str_to_cstring(t, "target")?);
     }
     Ok(args)
@@ -5534,11 +5546,17 @@ mod tests {
     fn compile_scope_is_optional_and_does_not_replace_attempt_isolation() {
         let targets = vec!["//:demo".to_owned()];
         let argv = |scope| {
-            build_buck2_argv(Path::new("buck2"), "attempt_one", &targets, scope)
-                .unwrap()
-                .into_iter()
-                .map(|s| s.into_string().unwrap())
-                .collect::<Vec<_>>()
+            build_buck2_argv(
+                Path::new("buck2"),
+                "attempt_one",
+                &targets,
+                orion_contracts::TaskOperation::Build,
+                scope,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|s| s.into_string().unwrap())
+            .collect::<Vec<_>>()
         };
         let plain = argv(None);
         let mut scoped = argv(Some([0xab; 32]));
@@ -5557,6 +5575,57 @@ mod tests {
         });
         let legacy: AgentExecRequest = serde_json::from_value(req.clone()).unwrap();
         assert!(legacy.compile_scope.is_none());
+        assert!(legacy.operation.is_build());
+        let mut test_request = req.clone();
+        test_request["operation"] = serde_json::json!("test");
+        let test_request: AgentExecRequest = serde_json::from_value(test_request).unwrap();
+        let args = build_buck2_argv(
+            Path::new("buck2"),
+            "attempt_one",
+            &targets,
+            test_request.operation,
+            Some([0xab; 32]),
+        )
+        .unwrap();
+        let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(
+            &args[1..6],
+            [
+                "--isolation-dir",
+                "attempt_one",
+                "test",
+                "--no-buckd",
+                "--console=simple"
+            ]
+        );
+        assert_eq!(
+            args[6],
+            format!("--config=orion.compile_scope={}", "ab".repeat(32))
+        );
+        assert_eq!(&args[7..], ["//:demo"]);
+        assert_eq!(plain[3], "build");
+        assert_eq!(&plain[6..], ["--", "//:demo"]);
+        let mut invalid = req.clone();
+        invalid["operation"] = serde_json::json!("run");
+        assert!(serde_json::from_value::<AgentExecRequest>(invalid).is_err());
+        for arg in [
+            "--",
+            "--config=foo",
+            "//:x\n--bad",
+            "//:x --foo",
+            "//../pkg:x",
+        ] {
+            assert!(
+                build_buck2_argv(
+                    Path::new("buck2"),
+                    "attempt_one",
+                    &[arg.to_owned()],
+                    test_request.operation,
+                    None
+                )
+                .is_err()
+            );
+        }
         assert!(
             serde_json::to_value(legacy)
                 .unwrap()
@@ -5674,6 +5743,7 @@ mod tests {
         rec: &ReconcileResponse,
     ) -> AgentExecRequest {
         AgentExecRequest {
+            operation: Default::default(),
             compile_scope: None,
             exec_id: exec_id.to_owned(),
             attempt_iso: attempt_iso.to_owned(),
@@ -8039,6 +8109,7 @@ sleep 30
         let (s_unrec, _, raw_unrec) = http_exec_ndjson(
             &router,
             &AgentExecRequest {
+                operation: Default::default(),
                 compile_scope: None,
                 exec_id: "exec-unrec".to_owned(),
                 attempt_iso: "iso-unrec".to_owned(),
@@ -8129,6 +8200,7 @@ sleep 30
         let (s_bad_sess, _, raw_bad_sess) = http_exec_ndjson(
             &router,
             &AgentExecRequest {
+                operation: Default::default(),
                 compile_scope: None,
                 exec_id: "exec-bad-sess".to_owned(),
                 attempt_iso: "iso-bad-sess".to_owned(),

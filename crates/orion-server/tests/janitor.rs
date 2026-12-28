@@ -42,6 +42,7 @@ async fn fixture() -> Fixture {
 async fn create_lease(db: &Db, environment_id: &str) -> ClaimResult {
     let seeded = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.to_owned(),
             idempotency_key: unique("idem-janitor"),
             targets: vec!["//app:server".to_owned()],

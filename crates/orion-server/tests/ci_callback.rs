@@ -193,6 +193,7 @@ async fn seed_cl_task(
 ) -> (String, String) {
     let submitted = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_id.to_owned(),
             idempotency_key: unique("idem-cb"),
             targets: vec!["//app:server".to_owned()],
@@ -677,6 +678,7 @@ async fn clb07_notify_wakeup_and_graceful_shutdown() {
     let cl_link = unique("cl-notify");
     let token = http_token(session.jwt_hmac_secret(), &env_id, "task.write");
     let req_body = serde_json::to_string(&TaskCreateRequest {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         environment_id: env_id.clone(),
@@ -741,6 +743,7 @@ async fn clb07_notify_wakeup_and_graceful_shutdown() {
         )],
     );
     let inflight_body = serde_json::to_string(&TaskCreateRequest {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         environment_id: env_id.clone(),

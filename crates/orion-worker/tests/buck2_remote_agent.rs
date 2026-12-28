@@ -101,6 +101,7 @@ fn make_exec_request(
     timeout: Duration,
 ) -> ExecutionRequest {
     ExecutionRequest {
+        operation: Default::default(),
         compile_scope: None,
         attempt_id: attempt_id.to_owned(),
         attempt_iso: attempt_iso.to_owned(),
@@ -1504,6 +1505,7 @@ exit 0
     );
 
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-coord-1".to_owned(),
         environment_id: "env-coord-1".to_owned(),
         attempt_id: "att-coord-cleanup-fail".to_owned(),

@@ -84,6 +84,7 @@ async fn seed_running_task(db: &OrionDb<FrozenClock, RandomIdGenerator>) -> Runn
     let worker_id = unique("worker");
     let submitted = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:lib".to_owned()],
@@ -199,6 +200,7 @@ async fn cancel_task_basic_not_found_cross_env_and_terminal_conflict() {
     let env_accepted = unique("env");
     let accepted = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_accepted.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:lib".to_owned()],

@@ -158,6 +158,7 @@ fn decode_all_six_plaintext_error_codes_and_json_frames() {
     }
 
     let task = WsMessage::Task {
+        operation: Default::default(),
         namespace: ORION_V1_NAMESPACE.to_owned(),
         version: ORION_V1_SCHEMA_VERSION,
         worker_id: "worker-01".to_owned(),
@@ -245,6 +246,7 @@ async fn ws_plaintext_error_codes_and_register_conflict() {
                     .send(Message::Text("stale_lease".to_owned().into()))
                     .await;
                 let task = WsMessage::Task {
+                    operation: Default::default(),
                     namespace: ORION_V1_NAMESPACE.to_owned(),
                     version: ORION_V1_SCHEMA_VERSION,
                     worker_id: "worker-01".to_owned(),
@@ -561,6 +563,7 @@ async fn ws_full_managed_queue_reconnects_on_server_error_and_exposes_new_handle
             if idx == 0 {
                 let make_task = |i: usize| {
                     serde_json::to_string(&WsMessage::Task {
+                        operation: Default::default(),
                         namespace: ORION_V1_NAMESPACE.to_owned(),
                         version: ORION_V1_SCHEMA_VERSION,
                         worker_id: "worker-01".to_owned(),
@@ -1101,4 +1104,59 @@ fn custom_ca_loader_fails_closed_on_missing_empty_or_malformed_pem() {
     let bad = dir.path().join("bad.pem");
     fs::write(&bad, "not a pem certificate").expect("write bad");
     assert!(orion_worker::build_client_tls_config(Some(&bad)).is_err());
+}
+
+#[tokio::test]
+#[allow(clippy::result_large_err)]
+async fn negotiated_refresh_requires_matching_ack_to_extend_same_session() {
+    for acknowledge in [true, false] {
+        let dir = TempDir::new().unwrap();
+        let jwt = dir.path().join("session.jwt");
+        let now = now_unix();
+        let first = sign_runner_jwt("worker-01", "env01", now - 1, now + 5, "short");
+        let next = sign_runner_jwt("worker-01", "env01", now, now + 120, "fresh");
+        fs::write(&jwt, first).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = make_client_with_jwt_file(listener.local_addr().unwrap(), &jwt)
+            .with_renewal_margin_secs(1);
+        let expected = next.clone();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = accept_hdr_async(stream, |_: &Request, mut res: Response| {
+                res.headers_mut()
+                    .insert("x-orion-session-refresh", "1".parse().unwrap());
+                Ok(res)
+            })
+            .await
+            .unwrap();
+            let _register = socket.next().await.unwrap().unwrap();
+            let text = socket.next().await.unwrap().unwrap().into_text().unwrap();
+            let frame: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(frame["type"], "credential_refresh");
+            assert!(frame["token"].as_str() == Some(expected.as_str()));
+            if acknowledge {
+                let reply = serde_json::json!({"type":"credential_refreshed","exp":now+120});
+                socket
+                    .send(Message::Text(reply.to_string().into()))
+                    .await
+                    .unwrap();
+            }
+            while let Some(Ok(frame)) = socket.next().await {
+                if frame.is_close() {
+                    break;
+                }
+            }
+        });
+        let mut session = client.connect_once().await.unwrap();
+        fs::write(&jwt, next).unwrap();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(session.is_auth_expired(), !acknowledge);
+        assert_eq!(session.outbound.is_fenced(), !acknowledge);
+        session.close();
+        session.wait_closed().await;
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
 }

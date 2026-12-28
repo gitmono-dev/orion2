@@ -20,9 +20,12 @@ fn rewrite_task_source_refs(value: &mut Value) {
     match value {
         Value::Object(map) => {
             if let Some(Value::String(reference)) = map.get_mut("$ref")
-                && reference == "#/definitions/TaskSourceRef"
+                && matches!(
+                    reference.as_str(),
+                    "#/definitions/TaskSourceRef" | "#/definitions/TaskOperation"
+                )
             {
-                *reference = "#/components/schemas/TaskSourceRef".to_owned();
+                *reference = reference.replacen("#/definitions/", "#/components/schemas/", 1);
             }
             for child in map.values_mut() {
                 rewrite_task_source_refs(child);
@@ -42,6 +45,7 @@ fn schema_with_task_source_ref<T: schemars::JsonSchema>() -> Value {
     rewrite_task_source_refs(&mut schema);
     if let Some(defs) = schema.get_mut("definitions").and_then(Value::as_object_mut) {
         defs.remove("TaskSourceRef");
+        defs.remove("TaskOperation");
         if defs.is_empty()
             && let Some(root) = schema.as_object_mut()
         {
@@ -397,6 +401,7 @@ pub fn openapi_v1() -> Value {
             },
             "schemas": {
                 "TaskSourceRef": schema_for::<TaskSourceRef>(),
+                "TaskOperation": schema_for::<crate::TaskOperation>(),
                 "TaskCreateRequest": schema_with_task_source_ref::<TaskCreateRequest>(),
                 "TaskCreateResponse": schema_for::<TaskCreateResponse>(),
                 "HealthResponse": schema_for::<HealthResponse>(),

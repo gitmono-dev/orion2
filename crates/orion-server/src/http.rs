@@ -527,6 +527,7 @@ fn task_summary_item(row: TaskSummaryRecord) -> TaskSummaryItem {
         attempt_id: row.attempt_id,
         matched_attempt_id: row.matched_attempt_id,
         status: row.status,
+        operation: row.operation,
         targets: row.request_targets,
         source: row.source,
         created_at: row.created_at.to_rfc3339(),
@@ -636,6 +637,7 @@ async fn get_task(
         task_id: task.task_id,
         attempt_id: attempt.attempt_id,
         status: attempt.status,
+        operation: task.operation,
         targets: task.request_targets,
         source: task.source,
         created_at: task.created_at.to_rfc3339(),
@@ -779,6 +781,7 @@ async fn create_task(
                 .submit_cl_task_with_watermark(SubmitClTask {
                     environment_id: request.environment_id,
                     idempotency_key: idempotency_key.to_owned(),
+                    operation: request.operation,
                     targets: request.targets,
                     source,
                     head_revision,
@@ -798,6 +801,7 @@ async fn create_task(
                 .submit_task(SubmitTask {
                     environment_id: request.environment_id,
                     idempotency_key: idempotency_key.to_owned(),
+                    operation: request.operation,
                     targets: request.targets,
                     source,
                     request_id: request_id.clone(),

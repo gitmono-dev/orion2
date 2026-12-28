@@ -510,6 +510,7 @@ async fn target_parsing_executor_preserves_output_and_emits_valid_target_status(
     let outcome = executor
         .execute(
             ExecutionRequest {
+                operation: Default::default(),
                 compile_scope: None,
                 attempt_id: "att-parse-1".to_owned(),
                 attempt_iso: "iso-parse-1".to_owned(),
@@ -619,6 +620,7 @@ wait "${{cpid}}"
         remote_bg
             .execute(
                 ExecutionRequest {
+                    operation: Default::default(),
                     compile_scope: None,
                     attempt_id: "att-sigterm-agent".to_owned(),
                     attempt_iso: "iso-sigterm-agent".to_owned(),
@@ -739,6 +741,7 @@ sleep 60
         assert!(matches!(parsed, WsMessage::Register { .. }));
 
         let task_msg = WsMessage::Task {
+            operation: Default::default(),
             namespace: ORION_V1_NAMESPACE.to_owned(),
             version: ORION_V1_SCHEMA_VERSION,
             worker_id: "worker-sigterm-1".to_owned(),
@@ -891,6 +894,7 @@ async fn cli_run_subcommand_degrades_on_unconfirmed_agent_and_preserves_orphan_w
         let _ = reg_tx.send(());
 
         let task_msg = WsMessage::Task {
+            operation: Default::default(),
             namespace: ORION_V1_NAMESPACE.to_owned(),
             version: ORION_V1_SCHEMA_VERSION,
             worker_id: "worker-deg-cli-1".to_owned(),
@@ -1044,6 +1048,7 @@ async fn target_parsing_executor_retains_output_under_backpressure_during_cancel
         executor
             .execute(
                 ExecutionRequest {
+                    operation: Default::default(),
                     compile_scope: None,
                     attempt_id: "att-bp-cancel".to_owned(),
                     attempt_iso: "iso-bp-cancel".to_owned(),
@@ -1222,6 +1227,7 @@ sleep 60
 
     let mut rx = agent
         .start_exec(AgentExecRequest {
+            operation: Default::default(),
             compile_scope: None,
             exec_id: "exec-unsettled-1".to_owned(),
             attempt_iso: "iso-unsettled-1".to_owned(),

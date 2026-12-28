@@ -73,6 +73,7 @@ async fn submitted_task(
     environment_id: &str,
 ) -> orion_db::SubmitTaskResult {
     db.submit_task(SubmitTask {
+        operation: Default::default(),
         environment_id: environment_id.to_owned(),
         idempotency_key: unique("idem"),
         targets: vec!["//app:lib".to_owned()],
@@ -147,6 +148,7 @@ async fn rollback_submit_leaves_no_new_rows() {
         .submit_task_in_txn(
             &mut txn,
             SubmitTask {
+                operation: Default::default(),
                 environment_id: environment_id.clone(),
                 idempotency_key: unique("idem"),
                 targets: vec!["//app:lib".to_owned()],

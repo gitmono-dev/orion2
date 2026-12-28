@@ -93,6 +93,7 @@ fn valid_claims(suffix: &str, environment_id: &str, scope: &str) -> JwtClaims {
 fn create_request(suffix: &str, environment_id: &str) -> (TaskCreateRequest, String, String) {
     (
         TaskCreateRequest {
+            operation: Default::default(),
             namespace: "orion.v1".to_owned(),
             version: 1,
             environment_id: environment_id.to_owned(),
@@ -194,6 +195,7 @@ async fn seed_failed_task(
     );
     let created = db
         .submit_task(orion_db::SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.to_owned(),
             idempotency_key: format!("idem-{suffix}"),
             targets: vec!["//app:server".to_owned()],
@@ -247,6 +249,7 @@ async fn fill_pending_cap(pool: &sqlx::PgPool, environment_id: &str, suffix: &st
     );
     for index in 0..100 {
         db.submit_task(orion_db::SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.to_owned(),
             idempotency_key: format!("seed-{suffix}-{index}"),
             targets: vec!["//seed:target".to_owned()],
@@ -410,6 +413,7 @@ async fn create_inserts_task_attempt_and_audit() {
     };
     let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
     let create = TaskCreateRequest {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         environment_id: environment_id.clone(),
@@ -490,6 +494,7 @@ async fn create_rejects_oversized_body_without_inserting_task() {
     };
     let token = encode_test_jwt(session.jwt_hmac_secret(), &claims).expect("jwt");
     let create = TaskCreateRequest {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         environment_id,
@@ -1089,6 +1094,7 @@ async fn get_task_rejects_wrong_scope_environment_and_request_id() {
     let other_environment_id = format!("env-other-{suffix}");
     let created = db
         .submit_task(orion_db::SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: format!("idem-{suffix}"),
             targets: vec!["//app:server".to_owned()],
@@ -1173,6 +1179,7 @@ async fn retry_enforces_failed_status_and_creates_audited_attempt() {
     let environment_id = format!("env-{suffix}");
     let created = db
         .submit_task(orion_db::SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: format!("idem-{suffix}"),
             targets: vec!["//app:server".to_owned()],
@@ -1312,6 +1319,7 @@ async fn create_and_retry_validate_dto_before_writing() {
     let environment_id = format!("env-{suffix}");
     let created = db
         .submit_task(orion_db::SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: format!("idem-{suffix}"),
             targets: vec!["//app:server".to_owned()],

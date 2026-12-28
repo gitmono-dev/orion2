@@ -20,8 +20,8 @@ pub use error::{ErrorBody, ErrorEnvelope, Result};
 pub use http::{
     HealthResponse, ReadyResponse, RetryRequest, RetryResponse, TargetStatusItem,
     TargetStatusListResponse, TaskCancelResponse, TaskCreateRequest, TaskCreateResponse,
-    TaskGetResponse, TaskListResponse, TaskSourceRef, TaskSummaryItem, WorkerSessionItem,
-    WorkerSessionListResponse,
+    TaskGetResponse, TaskListResponse, TaskOperation, TaskSourceRef, TaskSummaryItem,
+    WorkerSessionItem, WorkerSessionListResponse,
 };
 pub use inventory::{INVENTORY, InventoryItem, fixture_path, snapshot_path};
 pub use jwt::{

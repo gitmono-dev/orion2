@@ -293,6 +293,7 @@ async fn clb05_non_cl_retry_compat_and_invalid_idempotency_key_rejection() {
         &unique("req"),
         &unique("idem"),
         &TaskCreateRequest {
+            operation: Default::default(),
             namespace: "orion.v1".to_owned(),
             version: 1,
             environment_id: env_id.clone(),
@@ -372,6 +373,7 @@ async fn clb05_retry_idempotency_key_replays_attempt_without_extra_rows() {
         &unique("req"),
         &unique("idem"),
         &TaskCreateRequest {
+            operation: Default::default(),
             namespace: "orion.v1".to_owned(),
             version: 1,
             environment_id: env_id.clone(),
@@ -520,6 +522,7 @@ async fn clb05_replay_does_not_dispatch_or_insert_lifecycle_with_connected_worke
     let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
     let task_a = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem-a"),
             targets: vec!["//app:server".to_owned()],
@@ -652,6 +655,7 @@ async fn clb05_replay_does_not_dispatch_or_insert_lifecycle_with_connected_worke
 
     let task_b = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem-b"),
             targets: vec!["//app:other".to_owned()],
@@ -763,6 +767,7 @@ async fn clb05_retry_stale_cancelled_and_failed_cl_tasks_rejected_with_409_stale
         &unique("req"),
         &unique("idem"),
         &TaskCreateRequest {
+            operation: Default::default(),
             namespace: "orion.v1".to_owned(),
             version: 1,
             environment_id: env_id.clone(),
@@ -786,6 +791,7 @@ async fn clb05_retry_stale_cancelled_and_failed_cl_tasks_rejected_with_409_stale
         &unique("req"),
         &unique("idem"),
         &TaskCreateRequest {
+            operation: Default::default(),
             namespace: "orion.v1".to_owned(),
             version: 1,
             environment_id: env_id.clone(),
@@ -826,6 +832,7 @@ async fn clb05_retry_stale_cancelled_and_failed_cl_tasks_rejected_with_409_stale
         &unique("req"),
         &unique("idem"),
         &TaskCreateRequest {
+            operation: Default::default(),
             namespace: "orion.v1".to_owned(),
             version: 1,
             environment_id: env_id.clone(),
@@ -905,6 +912,7 @@ async fn clb05_concurrent_retry_vs_head_advance_race() {
             &unique("req"),
             &unique("idem"),
             &TaskCreateRequest {
+                operation: Default::default(),
                 namespace: "orion.v1".to_owned(),
                 version: 1,
                 environment_id: env_id.clone(),
@@ -925,6 +933,7 @@ async fn clb05_concurrent_retry_vs_head_advance_race() {
 
         let barrier = Arc::new(Barrier::new(2));
         let rev2_payload = TaskCreateRequest {
+            operation: Default::default(),
             namespace: "orion.v1".to_owned(),
             version: 1,
             environment_id: env_id.clone(),

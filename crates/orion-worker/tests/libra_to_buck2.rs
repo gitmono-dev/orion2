@@ -405,6 +405,7 @@ async fn libra_checkout_to_shared_attempts_and_buck2_agent_two_stage_non_overlap
     // Execute through RemoteBuck2Executor -> Buck2Agent on the shared src_dir
     let (event_tx, mut event_rx) = mpsc::channel(64);
     let req = ExecutionRequest {
+        operation: Default::default(),
         compile_scope: None,
         attempt_id: attempt_id.to_owned(),
         attempt_iso: attempt_ws.attempt_iso.clone(),
@@ -560,6 +561,7 @@ async fn libra_to_buck2_via_executor_task_runner_end_to_end_cleans_all_three_roo
     );
 
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-wk35-runner".to_owned(),
         environment_id: "env-wk35-1".to_owned(),
         task_id: "task-wk35-1".to_owned(),
@@ -683,6 +685,7 @@ async fn libra_to_buck2_cleanup_failure_degrades_and_preserves_shared_attempt_di
     );
 
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-wk35-degrade".to_owned(),
         environment_id: "env-wk35-1".to_owned(),
         task_id: "task-wk35-degrade".to_owned(),
@@ -818,6 +821,7 @@ async fn libra_to_buck2_checkout_failure_cleans_auth_and_attempt_without_invokin
     );
 
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-wk35-fail".to_owned(),
         environment_id: "env-wk35-1".to_owned(),
         task_id: "task-wk35-missing".to_owned(),
@@ -938,6 +942,7 @@ async fn libra_to_buck2_derives_refs_cl_when_ref_name_omitted() {
     );
 
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-clb09-derived".to_owned(),
         environment_id: "env-clb09-1".to_owned(),
         task_id: "task-clb09-derived".to_owned(),
@@ -1256,6 +1261,7 @@ async fn real_libra_fetches_unmerged_refs_cl_commits_and_runs_buck2() {
         );
 
         let exec_req = ExecutionRequest {
+            operation: Default::default(),
             compile_scope: None,
             attempt_id: (*attempt_id).to_owned(),
             attempt_iso: ws.attempt_iso.clone(),

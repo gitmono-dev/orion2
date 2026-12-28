@@ -235,6 +235,7 @@ async fn create_get_and_ws_dispatch_roundtrip_with_and_without_source() {
         head_revision: Some(1),
     };
     let req_with = TaskCreateRequest {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         environment_id: env_with.clone(),
@@ -287,6 +288,7 @@ async fn create_get_and_ws_dispatch_roundtrip_with_and_without_source() {
     let r_token_none = runner_token(&session, &worker_none, &env_without);
 
     let req_without = TaskCreateRequest {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         environment_id: env_without.clone(),
@@ -457,6 +459,7 @@ async fn create_task_idempotency_conflict_on_mismatched_source_returns_409() {
         head_revision: Some(1),
     };
     let req_a = TaskCreateRequest {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         environment_id: env.clone(),
@@ -595,6 +598,7 @@ async fn clb04_post_tasks_head_revision_validation_watermark_cancel_and_outbox()
         },
     ] {
         let req = TaskCreateRequest {
+            operation: Default::default(),
             namespace: "orion.v1".to_owned(),
             version: 1,
             environment_id: env.clone(),
@@ -629,6 +633,7 @@ async fn clb04_post_tasks_head_revision_validation_watermark_cancel_and_outbox()
         head_revision: Some(1),
     };
     let rev1_req = TaskCreateRequest {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         environment_id: env.clone(),
@@ -720,6 +725,7 @@ async fn clb04_post_tasks_head_revision_validation_watermark_cancel_and_outbox()
         head_revision: Some(2),
     };
     let rev2_req = TaskCreateRequest {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         environment_id: env.clone(),
@@ -955,6 +961,7 @@ async fn clb04_concurrent_stale_manual_trigger_race_and_upgraded_v3_dispatch() {
         let barrier = Arc::new(Barrier::new(2));
 
         let req_rev1 = TaskCreateRequest {
+            operation: Default::default(),
             namespace: "orion.v1".to_owned(),
             version: 1,
             environment_id: env_race.clone(),
@@ -968,6 +975,7 @@ async fn clb04_concurrent_stale_manual_trigger_race_and_upgraded_v3_dispatch() {
             }),
         };
         let req_rev2 = TaskCreateRequest {
+            operation: Default::default(),
             namespace: "orion.v1".to_owned(),
             version: 1,
             environment_id: env_race.clone(),

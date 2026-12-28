@@ -43,6 +43,7 @@ impl<C: Clock, G: IdGenerator> OrionDb<C, G> {
 /// Caller-provided submit input. Generated PKs are allocated inside the transaction.
 #[derive(Debug, Clone)]
 pub struct SubmitTask {
+    pub operation: orion_contracts::TaskOperation,
     pub environment_id: String,
     pub idempotency_key: String,
     pub targets: Vec<String>,
@@ -119,6 +120,7 @@ pub struct AttemptRecord {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRecord {
+    pub operation: orion_contracts::TaskOperation,
     pub task_id: String,
     pub environment_id: String,
     pub status: String,
@@ -142,6 +144,7 @@ pub struct TaskListQuery {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskSummaryRecord {
+    pub operation: orion_contracts::TaskOperation,
     pub task_id: String,
     pub environment_id: String,
     pub attempt_id: String,
@@ -350,6 +353,7 @@ pub const STALE_HEAD_REVISION_CODE: &str = orion_contracts::ErrorEnvelope::STALE
 /// Caller-provided CL task submit input with monotonic `head_revision` watermark serialization.
 #[derive(Debug, Clone)]
 pub struct SubmitClTask {
+    pub operation: orion_contracts::TaskOperation,
     pub environment_id: String,
     pub idempotency_key: String,
     pub targets: Vec<String>,

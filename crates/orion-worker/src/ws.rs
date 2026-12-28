@@ -919,7 +919,7 @@ impl WsClient {
         ws_config.max_message_size = Some(MAX_WS_MESSAGE_BYTES);
         ws_config.max_frame_size = Some(MAX_WS_FRAME_BYTES);
 
-        let (mut socket, _resp) = tokio::time::timeout_at(
+        let (mut socket, response) = tokio::time::timeout_at(
             deadline_instant,
             client_async_tls_with_config(req, tcp, Some(ws_config), self.tls_connector.clone()),
         )
@@ -988,13 +988,35 @@ impl WsClient {
         // even if the I/O loop is inside a slow write or channel operation.
         let wd_fenced = Arc::clone(&fenced);
         let mut wd_shutdown = shutdown_rx.clone();
+        let mut can_refresh = response
+            .headers()
+            .get("x-orion-session-refresh")
+            .is_some_and(|v| v == "1");
+        let credentials = self.credentials.clone();
+        let margin = self.renewal_margin_secs;
+        let (refresh_tx, refresh_rx) = mpsc::channel::<RefreshRequest>(1);
         tokio::spawn(async move {
-            tokio::select! {
-                biased;
-                _ = wd_shutdown.changed() => {}
-                _ = tokio::time::sleep_until(deadline_instant) => {
-                    wd_fenced.store(true, Ordering::Release);
-                    deadline_tx.send_replace(true);
+            let mut deadline = deadline_instant;
+            let mut exp = cred.exp;
+            loop {
+                // Never move the fence until the server confirms this particular
+                // replacement. File reads, blocked writes and a lost ACK are bounded.
+                tokio::select! {
+                    biased;
+                    _ = wd_shutdown.changed() => break,
+                    _ = tokio::time::sleep_until(deadline) => {
+                        wd_fenced.store(true, Ordering::Release);
+                        deadline_tx.send_replace(true);
+                        break;
+                    }
+                    result = refresh_session(&credentials, &refresh_tx, deadline, exp, margin), if can_refresh => {
+                        if let Some((next_exp, next_deadline)) = result {
+                            exp = next_exp;
+                            deadline = next_deadline;
+                        } else {
+                            can_refresh = false;
+                        }
+                    }
                 }
             }
         });
@@ -1014,6 +1036,7 @@ impl WsClient {
                 lease_fence_rx,
                 deadline_rx,
                 outbound_rx,
+                refresh_rx,
                 event_tx,
                 auth_expired_permit,
                 fatal_error_tx,
@@ -1153,6 +1176,37 @@ async fn send_socket_for_lease_cancellable(
     }
 }
 
+type RefreshRequest = (ActiveCredential, oneshot::Sender<i64>);
+
+async fn refresh_session(
+    credentials: &CredentialProvider,
+    sender: &mpsc::Sender<RefreshRequest>,
+    deadline: tokio::time::Instant,
+    exp: i64,
+    margin: u64,
+) -> Option<(i64, tokio::time::Instant)> {
+    let lead = (deadline.saturating_duration_since(tokio::time::Instant::now()) / 2)
+        .min(Duration::from_secs(30));
+    tokio::time::sleep_until(deadline - lead).await;
+    let credentials = credentials.clone();
+    let credential = tokio::task::spawn_blocking(move || credentials.load_credential())
+        .await
+        .ok()?
+        .ok()?;
+    let next_exp = credential.exp;
+    if next_exp <= exp {
+        return None;
+    }
+    let renew = credential.renewal_deadline(margin);
+    let (ack, reply) = oneshot::channel();
+    sender.send((credential, ack)).await.ok()?;
+    if reply.await.ok()? != next_exp {
+        return None;
+    }
+    let next = tokio::time::Instant::now() + duration_until_unix_secs_exact(renew);
+    (next > deadline).then_some((next_exp, next))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_ws_io_loop(
     mut socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
@@ -1163,6 +1217,7 @@ async fn run_ws_io_loop(
     mut lease_fence_rx: watch::Receiver<u64>,
     mut deadline_rx: watch::Receiver<bool>,
     mut outbound_rx: mpsc::Receiver<OutboundCommand>,
+    mut refresh_rx: mpsc::Receiver<RefreshRequest>,
     event_tx: mpsc::Sender<WsSessionEvent>,
     auth_expired_permit: mpsc::OwnedPermit<WsSessionEvent>,
     fatal_error_tx: watch::Sender<Option<ServerErrorCode>>,
@@ -1173,6 +1228,7 @@ async fn run_ws_io_loop(
     hb_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     hb_ticker.tick().await;
     let mut outbound_closed = false;
+    let mut refresh_reply: Option<oneshot::Sender<i64>> = None;
     let mut pending_event: Option<WsSessionEvent> = None;
 
     let close_for_auth_expired =
@@ -1215,6 +1271,24 @@ async fn run_ws_io_loop(
                 drop(socket);
                 emit_disconnect("local_shutdown");
                 return;
+            }
+            Some((credential, ack)) = refresh_rx.recv(), if refresh_reply.is_none() => {
+                let request = serde_json::json!({"type":"credential_refresh","token":credential.token()}).to_string();
+                if request.len() > MAX_WS_MESSAGE_BYTES {
+                    continue;
+                }
+                match send_socket_cancellable(&mut socket, Message::Text(request.into()), &mut deadline_rx, &mut shutdown_rx).await {
+                    SendOutcome::Sent => refresh_reply = Some(ack),
+                    SendOutcome::AuthExpired => {
+                        close_for_auth_expired(socket, fenced, auth_expired_permit).await;
+                        return;
+                    }
+                    _ => {
+                        fenced.store(true, Ordering::Release);
+                        emit_disconnect("refresh_send_failed");
+                        return;
+                    }
+                }
             }
             permit_res = event_tx.reserve(), if pending_event.is_some() => {
                 match permit_res {
@@ -1344,6 +1418,15 @@ async fn run_ws_io_loop(
                         if text.len() > MAX_WS_MESSAGE_BYTES {
                             emit_disconnect("inbound_frame_too_large");
                             return;
+                        }
+                        if refresh_reply.is_some()
+                            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+                            && value.get("type").and_then(|v| v.as_str()) == Some("credential_refreshed")
+                            && let Some(exp) = value.get("exp").and_then(|v| v.as_i64())
+                            && let Some(reply) = refresh_reply.take()
+                        {
+                            let _ = reply.send(exp);
+                            continue;
                         }
                         match decode_server_text_frame(&text) {
                             Ok(IncomingFrame::ServerError(code)) if code.should_reconnect_with_backoff() => {

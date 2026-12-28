@@ -54,6 +54,7 @@ async fn store() -> OrionDb<FrozenClock, RandomIdGenerator> {
 
 fn submit(environment_id: &str, idempotency_key: &str, targets: &[&str]) -> SubmitTask {
     SubmitTask {
+        operation: Default::default(),
         environment_id: environment_id.to_owned(),
         idempotency_key: idempotency_key.to_owned(),
         targets: targets.iter().map(|target| (*target).to_owned()).collect(),
@@ -146,10 +147,10 @@ async fn submit_is_atomic_and_creates_environment() {
 async fn submit_is_visible_on_a_new_pool() {
     let first = store().await;
     let environment_id = unique("env");
-    let submitted = first
-        .submit_task(submit(&environment_id, &unique("idem"), &["//app:lib"]))
-        .await
-        .expect("submit");
+    let key = unique("idem");
+    let mut request = submit(&environment_id, &key, &["//app:lib"]);
+    request.operation = orion_contracts::TaskOperation::Test;
+    let submitted = first.submit_task(request).await.expect("submit");
     let session = InfraSession::from_env().expect("test infra must be ready");
     let other = db(open_pool(&session).await);
     let task = other
@@ -158,6 +159,12 @@ async fn submit_is_visible_on_a_new_pool() {
         .expect("reconnect");
     assert_eq!(task.task_id, submitted.task_id);
     assert_eq!(task.status, "accepted");
+    assert_eq!(task.operation, orion_contracts::TaskOperation::Test);
+    let conflict = other
+        .submit_task(submit(&environment_id, &key, &["//app:lib"]))
+        .await
+        .expect_err("a build must not replay a test");
+    assert_eq!(conflict.code(), orion_contracts::ErrorEnvelope::CONFLICT);
 }
 
 #[tokio::test]
@@ -265,10 +272,9 @@ async fn same_key_different_canonical_order_conflicts() {
 async fn retry_from_failed_creates_new_attempt_and_updates_task() {
     let db = store().await;
     let environment_id = unique("env");
-    let submitted = db
-        .submit_task(submit(&environment_id, &unique("idem"), &["//app:lib"]))
-        .await
-        .expect("submit");
+    let mut request = submit(&environment_id, &unique("idem"), &["//app:lib"]);
+    request.operation = orion_contracts::TaskOperation::Test;
+    let submitted = db.submit_task(request).await.expect("submit");
     sqlx::query(
         "UPDATE build_attempts SET status = 'failed', updated_at = created_at
          WHERE attempt_id = $1",
@@ -318,6 +324,8 @@ async fn retry_from_failed_creates_new_attempt_and_updates_task() {
         .expect("after retry");
     assert_eq!(after.status, "accepted");
     assert!(after.updated_at > before.updated_at);
+    assert_eq!(before.operation, orion_contracts::TaskOperation::Test);
+    assert_eq!(after.operation, before.operation);
 }
 
 #[tokio::test]
@@ -419,6 +427,7 @@ async fn more_than_max_unique_targets_is_invalid_request() {
     let targets: Vec<String> = (0..257).map(|i| format!("//pkg:t{i}")).collect();
     let err = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: unique("env"),
             idempotency_key: unique("idem"),
             targets,

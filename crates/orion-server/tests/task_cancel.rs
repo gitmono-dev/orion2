@@ -151,6 +151,7 @@ fn response_body(response: &str) -> &str {
 
 async fn post_task(address: SocketAddr, token: &str, env: &str) -> TaskCreateResponse {
     let req = TaskCreateRequest {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         environment_id: env.to_owned(),
@@ -824,6 +825,7 @@ async fn cancel_with_backpressured_slow_worker_returns_200_within_bound() {
         .map(|i| format!("//pkg/subpkg/module_{i:04}:target_name_padding_abcdef_{i:04}"))
         .collect();
     let req = TaskCreateRequest {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         environment_id: env.clone(),

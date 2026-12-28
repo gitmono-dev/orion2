@@ -97,6 +97,7 @@ fn sample_task(
     lease_id: &str,
 ) -> WsMessage {
     WsMessage::Task {
+        operation: Default::default(),
         namespace: ORION_V1_NAMESPACE.to_owned(),
         version: ORION_V1_SCHEMA_VERSION,
         worker_id: worker_id.to_owned(),
@@ -485,6 +486,7 @@ async fn task_admission_checks_identity_busy_and_degraded() {
 async fn emitter_enforces_monotonic_sequence_non_empty_chunk_and_lease_binding() {
     let sink = MockSink::new(None);
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-01".to_owned(),
         environment_id: "env-01".to_owned(),
         task_id: "task-01".to_owned(),
@@ -1057,6 +1059,7 @@ async fn blocked_outbound_send_is_fenced_immediately_on_abort() {
         sent: Mutex::new(Vec::new()),
     });
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-01".to_owned(),
         environment_id: "env-01".to_owned(),
         task_id: "task-blk".to_owned(),
@@ -2222,6 +2225,7 @@ async fn create_task_http(
     source: Option<TaskSourceRef>,
 ) -> TaskCreateResponse {
     let req = TaskCreateRequest {
+        operation: Default::default(),
         namespace: ORION_V1_NAMESPACE.to_owned(),
         version: ORION_V1_SCHEMA_VERSION,
         environment_id: env.to_owned(),

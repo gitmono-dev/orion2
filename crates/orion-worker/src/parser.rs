@@ -25,6 +25,7 @@ pub const MAX_PARSER_LINE_BYTES: usize = 16 * 1024;
 /// (`GC-11`); callers preserve raw output verbatim in the log stream.
 #[derive(Debug, Clone)]
 pub struct TargetStatusParser {
+    operation: orion_contracts::TaskOperation,
     initial_targets: Vec<String>,
     target_states: HashMap<String, String>,
     line_buf: String,
@@ -44,6 +45,7 @@ impl TargetStatusParser {
             }
         }
         Self {
+            operation: orion_contracts::TaskOperation::Build,
             initial_targets: deduped,
             target_states: HashMap::new(),
             line_buf: String::new(),
@@ -57,7 +59,12 @@ impl TargetStatusParser {
         for target in &self.initial_targets {
             self.target_states
                 .insert(target.clone(), "running".to_owned());
-            out.push(build_target_update(target, "running", "buck2", "build"));
+            out.push(build_target_update(
+                target,
+                "running",
+                "buck2",
+                self.operation.as_str(),
+            ));
         }
         out
     }
@@ -127,6 +134,11 @@ impl TargetStatusParser {
 
         // 2. Buck2 build/action progress lines containing a valid `//...` target label.
         let (status, action) = classify_buck2_line_status(line)?;
+        let action = if action == "build" {
+            self.operation.as_str()
+        } else {
+            action
+        };
         let target_path = extract_first_target_path(line)?;
 
         if self.target_states.get(&target_path).map(String::as_str) == Some(status) {
@@ -168,7 +180,7 @@ impl TargetStatusParser {
                     target,
                     terminal_status,
                     "buck2",
-                    "build",
+                    self.operation.as_str(),
                 ));
             }
         }
@@ -179,7 +191,7 @@ impl TargetStatusParser {
         let mut target: Option<String> = None;
         let mut status: Option<&str> = None;
         let mut category = "buck2";
-        let mut action = "build";
+        let mut action = self.operation.as_str();
 
         for token in rest.split_whitespace() {
             if let Some(val) = token.strip_prefix("target=") {
@@ -263,6 +275,15 @@ impl BuildExecutor for TargetParsingExecutor {
         cancel: CancellationToken,
     ) -> Result<ExecutionOutcome, ExecError> {
         let mut parser = TargetStatusParser::new(request.targets.clone());
+        parser.operation = request.operation;
+        if !request.operation.is_build() {
+            let _ = event_tx
+                .send(ExecutionEvent::OutputChunk(format!(
+                    "buck2 test {}\n",
+                    request.targets.join(" ")
+                )))
+                .await;
+        }
         for update in parser.initial_updates() {
             if event_tx
                 .send(ExecutionEvent::TargetProgress(update))
@@ -535,6 +556,18 @@ mod tests {
         assert_eq!(u3.status, "pending");
         assert_eq!(u3.action, "compile");
         to_ws_target_status(&u3, "w1", "t1", "a1", "l1").expect("valid ws msg");
+    }
+
+    #[test]
+    fn failed_test_overrides_a_partial_pass_without_becoming_a_build() {
+        let mut parser = TargetStatusParser::new(vec!["//:suite".to_owned()]);
+        parser.operation = orion_contracts::TaskOperation::Test;
+        assert_eq!(parser.initial_updates()[0].action, "test");
+        let parsed = parser.parse_chunk("PASS //:suite\n");
+        assert_eq!(parsed[0].action, "test");
+        let final_update = parser.finalize(false);
+        assert_eq!(final_update[0].action, "test");
+        assert_eq!(final_update[0].status, "failed");
     }
 
     #[test]

@@ -71,6 +71,7 @@ async fn dispatched_worker() -> Worker {
     let environment_id = format!("env-output-{}", unique());
     let seeded = cursor_db(&pool)
         .submit_task(orion_db::SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: format!("idem-output-{}", unique()),
             targets: vec!["//app:server".to_owned()],

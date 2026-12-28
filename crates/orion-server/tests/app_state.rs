@@ -247,6 +247,7 @@ async fn restart_replays_only_unexpired_lease_without_creating_another() {
     wait_healthy(first_address).await;
     let first = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique("idem-active"),
             targets: vec!["//app:active".to_owned()],
@@ -263,6 +264,7 @@ async fn restart_replays_only_unexpired_lease_without_creating_another() {
     assert_eq!(active.attempt_id, first.attempt_id);
     let second = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique("idem-expired"),
             targets: vec!["//app:expired".to_owned()],

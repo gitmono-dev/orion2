@@ -162,6 +162,7 @@ async fn seed_task(
         orion_db::RandomIdGenerator,
     );
     db.submit_task(orion_db::SubmitTask {
+        operation: Default::default(),
         environment_id: environment_id.to_owned(),
         idempotency_key: format!("idem-{suffix}"),
         targets: vec!["//app:server".to_owned()],
@@ -695,6 +696,7 @@ async fn create_and_retry_dispatch_to_connected_worker() {
 
     let service_token = service_token(&session, &suffix, &environment_id);
     let create = TaskCreateRequest {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         environment_id: environment_id.clone(),

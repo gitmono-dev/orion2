@@ -87,6 +87,28 @@ impl TaskSourceRef {
     }
 }
 
+/// An absent operation is the original build protocol. Omit it on legacy build frames.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskOperation {
+    #[default]
+    Build,
+    Test,
+}
+
+impl TaskOperation {
+    pub fn is_build(&self) -> bool {
+        matches!(self, Self::Build)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Build => "build",
+            Self::Test => "test",
+        }
+    }
+}
+
 /// `POST /v1/tasks` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -96,6 +118,8 @@ pub struct TaskCreateRequest {
     pub environment_id: String,
     #[schemars(length(min = 1))]
     pub targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "TaskOperation::is_build")]
+    pub operation: TaskOperation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<TaskSourceRef>,
 }
@@ -106,6 +130,7 @@ impl TaskCreateRequest {
             namespace: ORION_V1_NAMESPACE.to_owned(),
             version: ORION_V1_SCHEMA_VERSION,
             environment_id: "env01".to_owned(),
+            operation: TaskOperation::Build,
             targets: vec!["//app:server".to_owned()],
             source: None,
         }
@@ -270,6 +295,8 @@ pub struct TaskGetResponse {
     pub attempt_id: String,
     pub status: String,
     pub targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "TaskOperation::is_build")]
+    pub operation: TaskOperation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<TaskSourceRef>,
     pub created_at: String,
@@ -317,6 +344,8 @@ pub struct TaskSummaryItem {
     pub matched_attempt_id: Option<String>,
     pub status: String,
     pub targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "TaskOperation::is_build")]
+    pub operation: TaskOperation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<TaskSourceRef>,
     pub created_at: String,

@@ -2,6 +2,14 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
+    "TaskOperation": {
+      "description": "An absent operation is the original build protocol. Omit it on legacy build frames.",
+      "enum": [
+        "build",
+        "test"
+      ],
+      "type": "string"
+    },
     "TaskSourceRef": {
       "additionalProperties": false,
       "description": "Frozen source coordinate bound to a task (`orion.v1`).\n\nRuntime `validate()` additionally enforces UTF-8 byte length `<= 256` on `ref_name`, forbids `..` traversal in `repo_path`/`cl_link`/`ref_name`, and forbids whitespace, control characters, `\\\\`, or a leading `-` in `ref_name`.",
@@ -60,6 +68,9 @@
     },
     "namespace": {
       "type": "string"
+    },
+    "operation": {
+      "$ref": "#/definitions/TaskOperation"
     },
     "source": {
       "anyOf": [
