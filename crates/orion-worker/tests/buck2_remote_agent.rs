@@ -101,6 +101,7 @@ fn make_exec_request(
     timeout: Duration,
 ) -> ExecutionRequest {
     ExecutionRequest {
+        compile_scope: None,
         attempt_id: attempt_id.to_owned(),
         attempt_iso: attempt_iso.to_owned(),
         workdir,

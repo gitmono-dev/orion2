@@ -304,6 +304,9 @@ pub struct ClearDegradedResponse {
 /// HTTP `POST /v1/exec` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentExecRequest {
+    /// Unavailable from legacy workers and unscoped tasks. Never accept paths here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compile_scope: Option<[u8; 32]>,
     pub exec_id: String,
     pub attempt_iso: String,
     pub cwd: PathBuf,
@@ -1587,16 +1590,27 @@ impl Buck2Agent {
         let state_home = self.config.state_root.join(&request.attempt_iso);
         let buck_out_iso = request.cwd.join("buck-out").join(&request.attempt_iso);
 
-        let argv_cstrs = build_buck2_argv(&resolved_bin, &request.attempt_iso, &request.targets)
-            .map_err(|err| {
-                (
-                    StatusCode::BAD_REQUEST,
-                    AgentErrorResponse {
-                        code: "INVALID_REQUEST".to_owned(),
-                        message: err.to_string(),
-                    },
-                )
-            })?;
+        let compile_scope = super::compile_scope::for_agent(
+            std::env::var("ORION_BUCK2_COMPILE_NAMESPACE")
+                .ok()
+                .as_deref(),
+            request.compile_scope,
+        );
+        let argv_cstrs = build_buck2_argv(
+            &resolved_bin,
+            &request.attempt_iso,
+            &request.targets,
+            compile_scope,
+        )
+        .map_err(|err| {
+            (
+                StatusCode::BAD_REQUEST,
+                AgentErrorResponse {
+                    code: "INVALID_REQUEST".to_owned(),
+                    message: err.to_string(),
+                },
+            )
+        })?;
         let envp_cstrs = build_buck2_env(
             &state_home,
             &request.exec_id,
@@ -2727,6 +2741,7 @@ fn build_buck2_argv(
     resolved_bin: &Path,
     attempt_iso: &str,
     targets: &[String],
+    compile_scope: Option<[u8; 32]>,
 ) -> Result<Vec<CString>, Buck2AgentError> {
     let mut args = Vec::with_capacity(7 + targets.len());
     args.push(path_to_cstring(resolved_bin, "buck2_bin")?);
@@ -2735,6 +2750,12 @@ fn build_buck2_argv(
     args.push(str_to_cstring("build", "arg")?);
     args.push(str_to_cstring("--no-buckd", "arg")?);
     args.push(str_to_cstring("--console=simple", "arg")?);
+    if let Some(scope) = compile_scope {
+        args.push(str_to_cstring(
+            &format!("--config=orion.compile_scope={}", hex::encode(scope)),
+            "compile_scope",
+        )?);
+    }
     args.push(str_to_cstring("--", "arg")?);
     for t in targets {
         args.push(str_to_cstring(t, "target")?);
@@ -5509,6 +5530,43 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    #[test]
+    fn compile_scope_is_optional_and_does_not_replace_attempt_isolation() {
+        let targets = vec!["//:demo".to_owned()];
+        let argv = |scope| {
+            build_buck2_argv(Path::new("buck2"), "attempt_one", &targets, scope)
+                .unwrap()
+                .into_iter()
+                .map(|s| s.into_string().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let plain = argv(None);
+        let mut scoped = argv(Some([0xab; 32]));
+        let index = scoped.iter().position(|arg| arg == "--").unwrap();
+        assert_eq!(
+            scoped.remove(index - 1),
+            format!("--config=orion.compile_scope={}", "ab".repeat(32))
+        );
+        assert_eq!(plain, scoped);
+        assert_eq!(plain[1..3], ["--isolation-dir", "attempt_one"]);
+        assert!(plain.iter().any(|s| s == "--no-buckd"));
+
+        let mut req = serde_json::json!({
+            "exec_id":"task", "attempt_iso":"attempt_one", "cwd":"/repo",
+            "targets":["//:demo"]
+        });
+        let legacy: AgentExecRequest = serde_json::from_value(req.clone()).unwrap();
+        assert!(legacy.compile_scope.is_none());
+        assert!(
+            serde_json::to_value(legacy)
+                .unwrap()
+                .get("compile_scope")
+                .is_none()
+        );
+        req["compile_scope"] = serde_json::json!([1, 2, 3]);
+        assert!(serde_json::from_value::<AgentExecRequest>(req).is_err());
+    }
+
     fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
         let path = dir.join(name);
         fs::write(&path, body).expect("write script");
@@ -5616,6 +5674,7 @@ mod tests {
         rec: &ReconcileResponse,
     ) -> AgentExecRequest {
         AgentExecRequest {
+            compile_scope: None,
             exec_id: exec_id.to_owned(),
             attempt_iso: attempt_iso.to_owned(),
             cwd,
@@ -7980,6 +8039,7 @@ sleep 30
         let (s_unrec, _, raw_unrec) = http_exec_ndjson(
             &router,
             &AgentExecRequest {
+                compile_scope: None,
                 exec_id: "exec-unrec".to_owned(),
                 attempt_iso: "iso-unrec".to_owned(),
                 cwd: work_dir.clone(),
@@ -8069,6 +8129,7 @@ sleep 30
         let (s_bad_sess, _, raw_bad_sess) = http_exec_ndjson(
             &router,
             &AgentExecRequest {
+                compile_scope: None,
                 exec_id: "exec-bad-sess".to_owned(),
                 attempt_iso: "iso-bad-sess".to_owned(),
                 cwd: work_dir,

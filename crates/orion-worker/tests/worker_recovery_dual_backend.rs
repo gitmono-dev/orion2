@@ -695,6 +695,7 @@ sleep 60
             let _ = remote_1
                 .execute(
                     ExecutionRequest {
+                        compile_scope: None,
                         attempt_id: "att-wk37-scp-restart".to_owned(),
                         attempt_iso: "att-wk37-scp-restart".to_owned(),
                         workdir,
@@ -1791,6 +1792,7 @@ exit 0
     let stale_exec = client
         .post(format!("{}v1/exec", agent_srv.base_url))
         .json(&AgentExecRequest {
+            compile_scope: None,
             exec_id: "exec-old-stale-scp".to_owned(),
             attempt_iso: "att-old-stale-scp".to_owned(),
             cwd: tmp.path().to_path_buf(),
@@ -1905,6 +1907,7 @@ sleep 60
             let _ = remote_direct_1
                 .execute(
                     ExecutionRequest {
+                        compile_scope: None,
                         attempt_id: "att-wk37-libra-orphan".to_owned(),
                         attempt_iso: "att-wk37-libra-orphan".to_owned(),
                         workdir,
@@ -2783,6 +2786,7 @@ exit 0
     let stale_exec = client
         .post(format!("{}v1/exec", agent_srv.base_url))
         .json(&AgentExecRequest {
+            compile_scope: None,
             exec_id: "exec-old-stale-libra".to_owned(),
             attempt_iso: "att-old-stale-libra".to_owned(),
             cwd: tmp.path().to_path_buf(),

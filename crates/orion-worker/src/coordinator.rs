@@ -2377,6 +2377,10 @@ impl TaskRunner for ExecutorTaskRunner {
         };
 
         let req = ExecutionRequest {
+            compile_scope: crate::executor::compile_scope::for_assignment(
+                &assignment.environment_id,
+                assignment.source.as_ref(),
+            ),
             attempt_id: assignment.attempt_id.clone(),
             attempt_iso,
             workdir,

@@ -61,7 +61,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=orion2-cargo-registry
     && install -D -m0755 /src/orion2/target/release/orion-mst2-fixture /out/orion-mst2-fixture
 
 # ---- runtime stage -----------------------------------------------------------
-FROM debian:bookworm-slim AS runtime
+# The ScorpioFS-only Compose stack never invokes Libra. Keeping this stage
+# independent lets BuildKit skip the separate Libra checkout and build.
+FROM debian:bookworm-slim AS scorpio-runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -75,7 +77,6 @@ RUN apt-get update \
 
 COPY --from=build /out/orion-worker /usr/local/bin/orion-worker
 COPY --from=build /out/orion-mst2-fixture /usr/local/bin/orion-mst2-fixture
-COPY --from=libra-build /out/libra /usr/local/bin/libra
 
 # An empty named volume takes its ownership from the image directory it is mounted
 # on, so every mount point has to exist here with the runtime owner.
@@ -89,7 +90,7 @@ RUN install -d -o orion -g orion -m0755 \
 ARG IMAGE_VERSION=dev
 ARG IMAGE_REVISION=unknown
 LABEL org.opencontainers.image.title="orion-worker" \
-      org.opencontainers.image.description="Orion2 build worker with the libra client" \
+      org.opencontainers.image.description="Orion2 build worker for ScorpioFS" \
       org.opencontainers.image.source="https://github.com/gitmono-dev/orion2" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
@@ -99,3 +100,8 @@ USER 10001:10001
 
 ENTRYPOINT ["/usr/local/bin/orion-worker"]
 CMD ["run"]
+
+# Preserve the default image and its existing checkout backends.
+FROM scorpio-runtime AS runtime
+COPY --from=libra-build /out/libra /usr/local/bin/libra
+LABEL org.opencontainers.image.description="Orion2 build worker with the libra client"

@@ -76,8 +76,14 @@ if [ "$#" -eq 2 ] && [ "$1" = restart ] && [ "$2" = "orion2-staging-proxy-${RUN_
   [ -f "$ORION_PRD48_LOG" ] || exit 1
   pattern='^staging reconnect attempt=[1-5] stage=(connect_or_upgrade|register_send|assignment|assignment_mismatch|attempt_timeout)$'
   before=$(grep -Ec "$pattern" "$ORION_PRD48_LOG" || true)
+  sample() {
+    failures=$(grep -Ec "$pattern" "$ORION_PRD48_LOG" || true)
+    python3 -c 'import sys,time; print(time.monotonic_ns() // 1000000, int(sys.argv[1]))' "$failures" >> "$ORION_PRD48_MARKER.timing"
+  }
+  sample
   "$ORION_PRD48_DOCKER" stop --time 1 "$2" >/dev/null
   stopped_at=$(python3 -c 'import time; print(time.monotonic_ns())')
+  sample
   found=0
   i=0
   while [ "$i" -lt 150 ]; do
@@ -102,7 +108,9 @@ PY
   printf 'outage-complete\n' >> "$ORION_PRD48_MARKER"
   sleep 3
   printf 'startup-delayed\n' >> "$ORION_PRD48_MARKER"
+  sample
   "$ORION_PRD48_DOCKER" start "$2" >/dev/null
+  sample
   printf 'started\n' >> "$ORION_PRD48_MARKER"
   printf 'staging reconnect attempt=1 stage=connect_or_upgrade UNTRUSTED_DIAGNOSTIC_SENTINEL\n' >> "$ORION_PRD48_LOG"
   exit 0
@@ -549,7 +557,7 @@ fn prd48_direct_start_failure_hides_server_log() {
 #[test]
 #[ignore = "requires test infrastructure"]
 fn prd48_business_heartbeat_and_bounded_reconnect() {
-    let _guard = SMOKE_LOCK.lock().expect("staging smoke lock");
+    let guard = SMOKE_LOCK.lock().expect("staging smoke lock");
     let session = InfraSession::from_env().expect("test infra");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -571,13 +579,22 @@ fn prd48_business_heartbeat_and_bounded_reconnect() {
         .env("ORION_PRD48_MARKER", &outage.marker)
         .output()
         .expect("run staging-worker reconnect smoke");
+    // The smoke has exited and cleaned up its shared ports. Keep a failed
+    // assertion from poisoning the lock for the independent smoke tests.
+    drop(guard);
+    let timings = std::fs::read_to_string(outage.marker.with_extension("timing"))
+        .unwrap_or_default()
+        .split_ascii_whitespace()
+        .take(8)
+        .filter_map(|value| value.parse::<u64>().ok())
+        .collect::<Vec<_>>();
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     let diagnostics = reconnect_diagnostics(&text);
     let causes = safe_smoke_failures(&text);
     assert!(
         output.status.success(),
-        "staging-worker reconnect smoke failed; exit: {:?}; causes: {causes:?}; retry diagnostics: {diagnostics:?}",
+        "staging-worker reconnect smoke failed; exit: {:?}; causes: {causes:?}; retry diagnostics: {diagnostics:?}; stop/start samples (monotonic ms, failed attempts): {timings:?}",
         output.status.code()
     );
     assert_eq!(

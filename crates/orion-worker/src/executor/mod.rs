@@ -1,6 +1,7 @@
 pub mod buck2_agent;
 pub mod buck2_remote;
 pub mod chunker;
+pub(crate) mod compile_scope;
 pub mod fake;
 
 use std::path::PathBuf;
@@ -42,6 +43,8 @@ pub const DEFAULT_EXEC_EVENT_CHANNEL_CAPACITY: usize = 64;
 /// Inputs passed to [`BuildExecutor::execute`] for a single attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionRequest {
+    /// Opaque derived CL identity. Never a filesystem path or an authorization grant.
+    pub compile_scope: Option<[u8; 32]>,
     pub attempt_id: String,
     pub attempt_iso: String,
     pub workdir: PathBuf,

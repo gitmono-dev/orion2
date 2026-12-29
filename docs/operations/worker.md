@@ -1,5 +1,11 @@
 # orion-worker Containerized Test Deployment
 
+For an existing Linux MegaUI review stack, use the companion Mega2 checkout's
+`docs/orion-compose.md`. It builds `deploy/Dockerfile.worker` at the
+`scorpio-runtime` target for the ScorpioFS backend. The default final
+`runtime` stage still includes Libra. Keep `compose.fullstack-debug.yaml`
+for the standalone debug topology.
+
 This document describes the containerized build-worker images, runtime
 configuration, `scorpiofs` / optional `libra` workspace integration,
 full-stack debug Compose topology, and restart/stream-break recovery runbooks
@@ -547,3 +553,20 @@ RUN_ID="wk37-libra" bash scripts/deploy/fullstack-debug.sh smoke --backend libra
      - `scorpiofs`: `orion-worker clear-dirty-state --verify-clean --buck2-agent-url http://buck2:2730 --work-root /var/lib/orion-worker --cache-root /var/cache/orion-worker --workspace-backend scorpiofs --scorpio-endpoint http://scorpiofs:2725 --scorpio-store-root /var/lib/scorpiofs/store`
      - `libra`: `orion-worker clear-dirty-state --verify-clean --buck2-agent-url http://buck2:2730 --work-root /var/lib/orion-worker --cache-root /var/cache/orion-worker --workspace-backend libra`
   4. Start `orion-worker`; it reconciles clean and resumes accepting tasks.
+
+### Optional private compilation scope
+
+When a task carries a valid, revisioned CL, the worker sends an optional
+32-byte `compile_scope` on the internal agent request. It fingerprints the
+environment, repo path and CL link. The agent passes a deployment-bound
+digest to Buck2 as `orion.compile_scope` only if the operator has configured
+`ORION_BUCK2_COMPILE_NAMESPACE` on the agent. Use an independent namespace
+and cache volume per trusted deployment. Missing source, a historical
+unversioned CL, a legacy worker or a blank namespace leaves the normal
+command line intact.
+
+The digest is a routing hint. It grants no authority and makes no assertion
+about artifact correctness. Build rules must check toolchain compatibility,
+isolate writable state and handle concurrent use and crashes. Attempt
+isolation, cancellation and both cleanup directories are unchanged. This
+local option has no effect on server dispatch priority.
