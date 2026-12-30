@@ -68,6 +68,7 @@ impl Generator {
         let correlation_id = self.correlation_id(run_id);
         let environment_id = self.token(run_id, "env");
         let task_request = TaskCreateRequest {
+            operation: Default::default(),
             namespace: ORION_V1_NAMESPACE.to_owned(),
             version: ORION_V1_SCHEMA_VERSION,
             environment_id: environment_id.clone(),

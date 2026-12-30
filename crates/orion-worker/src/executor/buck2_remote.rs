@@ -444,6 +444,7 @@ impl BuildExecutor for RemoteBuck2Executor {
         let exec_id = request.attempt_id.clone();
         let exec_url = self.endpoint_url("v1/exec")?;
         let agent_req = AgentExecRequest {
+            operation: request.operation,
             compile_scope: request.compile_scope,
             exec_id: exec_id.clone(),
             attempt_iso: request.attempt_iso.clone(),

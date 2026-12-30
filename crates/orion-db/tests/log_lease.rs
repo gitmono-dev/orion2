@@ -114,6 +114,7 @@ async fn seed_claimed(db: &OrionDb<FrozenClock, RandomIdGenerator>) -> Claimed {
     let worker_id = unique("worker");
     let submitted = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:lib".to_owned()],

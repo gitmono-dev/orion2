@@ -207,7 +207,7 @@ async fn migrate_applies_to_empty_public_schema() {
             .fetch_all(&pool)
             .await
             .expect("sqlx migration versions");
-    assert_eq!(versions, vec![1, 2, 3, 4, 5]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6]);
 }
 
 #[tokio::test]

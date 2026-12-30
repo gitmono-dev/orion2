@@ -113,6 +113,7 @@ async fn list_tasks_filters_paginates_resolves_historical_attempt_and_isolates_e
     // Task 1 in env_a: CL task that will fail attempt 1 and retry with attempt 2.
     let t1 = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_a.clone(),
             idempotency_key: unique("idem-t1"),
             targets: vec!["//app:one".to_owned()],
@@ -181,6 +182,7 @@ async fn list_tasks_filters_paginates_resolves_historical_attempt_and_isolates_e
     // Task 2 in env_a: different CL & repo_path.
     let t2 = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_a.clone(),
             idempotency_key: unique("idem-t2"),
             targets: vec!["//app:two".to_owned()],
@@ -202,6 +204,7 @@ async fn list_tasks_filters_paginates_resolves_historical_attempt_and_isolates_e
     // Task 3 in env_a: non-CL task.
     let t3 = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_a.clone(),
             idempotency_key: unique("idem-t3"),
             targets: vec!["//app:three".to_owned()],
@@ -215,6 +218,7 @@ async fn list_tasks_filters_paginates_resolves_historical_attempt_and_isolates_e
     // Task in env_b: must never leak into env_a queries.
     let tb = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_b.clone(),
             idempotency_key: unique("idem-tb"),
             targets: vec!["//app:other".to_owned()],

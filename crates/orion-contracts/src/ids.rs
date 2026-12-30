@@ -52,6 +52,16 @@ pub fn validate_target(target: &str) -> Result<()> {
             "target must not contain traversal or NUL",
         ));
     }
+    if target.len() == 2
+        || target
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '\u{feff}')
+    {
+        return Err(ErrorEnvelope::new(
+            ErrorEnvelope::INVALID_REQUEST,
+            "target must name a path or label without whitespace or control characters",
+        ));
+    }
     if target.len() > 256 {
         return Err(ErrorEnvelope::new(
             ErrorEnvelope::INVALID_REQUEST,

@@ -304,7 +304,12 @@ pub(crate) async fn workers(
         "runner.connect",
         state.runner_jwt_policy(),
     )?;
-    Ok(upgrade.on_upgrade(move |socket| run_session(state, claims, socket)))
+    let mut response = upgrade.on_upgrade(move |socket| run_session(state, claims, socket));
+    response.headers_mut().insert(
+        "x-orion-session-refresh",
+        axum::http::HeaderValue::from_static("1"),
+    );
+    Ok(response)
 }
 
 async fn run_session(state: AppState, claims: JwtClaims, socket: WebSocket) {
@@ -364,7 +369,15 @@ async fn run_session_inner(state: AppState, claims: JwtClaims, mut socket: WebSo
         }
     };
 
-    run_connection(&state, &environment_id, &worker_id, socket, &mut tasks).await;
+    run_connection(
+        &state,
+        &environment_id,
+        &worker_id,
+        socket,
+        &mut tasks,
+        claims.exp,
+    )
+    .await;
     drop(tasks);
     if state
         .workers()
@@ -541,12 +554,36 @@ async fn disconnect_session(
         .map_err(|_| ErrorEnvelope::new(ErrorEnvelope::UNAVAILABLE, "persistence operation failed"))
 }
 
+// Session control frames are never forwarded to event storage or task logs.
+// Use exactly the upgrade policy (including key rotation, audience and scope).
+fn refresh_expiry(
+    state: &AppState,
+    value: &serde_json::Value,
+    worker_id: &str,
+    environment_id: &str,
+    current: i64,
+) -> Option<i64> {
+    let token = value.get("token")?.as_str()?;
+    let mut headers = HeaderMap::new();
+    headers.insert("x-request-id", next_request_id().parse().ok()?);
+    headers.insert("authorization", format!("Bearer {token}").parse().ok()?);
+    let (claims, _) =
+        authorize_with_policy(state, &headers, "runner.connect", state.runner_jwt_policy()).ok()?;
+    let now = orion_db::Clock::now(&orion_db::SystemClock).timestamp();
+    (claims.sub == worker_id
+        && claims.environment_id == environment_id
+        && current > now
+        && claims.exp > current)
+        .then_some(claims.exp)
+}
+
 async fn run_connection(
     state: &AppState,
     environment_id: &str,
     worker_id: &str,
     socket: WebSocket,
     tasks: &mut WorkerReceiver,
+    mut expires: i64,
 ) {
     let Ok(mut current_claim) = try_dispatch(state, environment_id, worker_id).await else {
         return;
@@ -559,8 +596,13 @@ async fn run_connection(
     let pong_timeout = tokio::time::sleep(WS_PROTOCOL_PONG_TIMEOUT);
     tokio::pin!(pong_timeout);
     loop {
+        let now = orion_db::Clock::now(&orion_db::SystemClock).timestamp();
+        if now >= expires {
+            break;
+        }
         let event = tokio::select! {
             _ = tasks.closed.changed() => break,
+            _ = tokio::time::sleep(Duration::from_secs((expires - now) as u64)) => break,
             _ = ping_interval.tick(), if !awaiting_pong => {
                 if outgoing.send(Message::Ping(Vec::new().into())).await.is_err() {
                     break;
@@ -577,9 +619,27 @@ async fn run_connection(
         match event {
             Either::Left((frame, _)) => match frame {
                 Some(Ok(Message::Text(text))) => {
-                    let Ok(value) = serde_json::from_str(&text) else {
+                    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
                         continue;
                     };
+                    if value.get("type").and_then(|v| v.as_str()) == Some("credential_refresh") {
+                        let Some(next) =
+                            refresh_expiry(state, &value, worker_id, environment_id, expires)
+                        else {
+                            let _ = send_code(&mut outgoing, "invalid_jwt").await;
+                            break;
+                        };
+                        expires = next;
+                        let ack = serde_json::json!({"type":"credential_refreshed","exp":expires});
+                        if outgoing
+                            .send(Message::Text(ack.to_string().into()))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
                     let Ok(message) = decode_ws_message(&value) else {
                         continue;
                     };
@@ -1046,6 +1106,7 @@ pub(crate) async fn try_dispatch(
         task_id: claim.task_id.clone(),
         attempt_id: claim.attempt_id.clone(),
         lease_id: claim.lease_id.clone(),
+        operation: task.operation,
         targets: task.request_targets,
         source: task.source,
     };

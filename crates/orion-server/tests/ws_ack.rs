@@ -51,6 +51,7 @@ async fn dispatched_worker() -> (
     );
     let seeded = db
         .submit_task(orion_db::SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: format!("idem-ack-{}", unique()),
             targets: vec!["//app:server".to_owned()],

@@ -695,6 +695,7 @@ sleep 60
             let _ = remote_1
                 .execute(
                     ExecutionRequest {
+                        operation: Default::default(),
                         compile_scope: None,
                         attempt_id: "att-wk37-scp-restart".to_owned(),
                         attempt_iso: "att-wk37-scp-restart".to_owned(),
@@ -817,6 +818,7 @@ sleep 20
 
     let runner = ExecutorTaskRunner::new(remote, backend, Duration::from_secs(30));
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-wk37-break-ok".to_owned(),
         environment_id: "env-wk37".to_owned(),
         attempt_id: "att-wk37-scp-break-ok".to_owned(),
@@ -896,6 +898,7 @@ sleep 15
 
     let runner = ExecutorTaskRunner::new(remote, backend, Duration::from_secs(30));
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-wk37-scp-unconf".to_owned(),
         environment_id: "env-wk37".to_owned(),
         attempt_id: "att-wk37-scp-unconf".to_owned(),
@@ -1290,6 +1293,7 @@ exit 0
     let runner = ExecutorTaskRunner::new(remote, backend, Duration::from_secs(30));
     let attempt_id = "att-wk37-scp-cleanup-fail";
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-wk37-scp-cleanup".to_owned(),
         environment_id: "env-wk37".to_owned(),
         attempt_id: attempt_id.to_owned(),
@@ -1489,6 +1493,7 @@ async fn scorpiofs_spawning_crash_persists_across_dual_restart_and_recovers_via_
         Duration::from_secs(30),
     ));
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-wk37-spawn-scp".to_owned(),
         environment_id: "env-wk37".to_owned(),
         attempt_id: "att-spawn-scp".to_owned(),
@@ -1747,6 +1752,7 @@ exit 0
 
     let runner_new = ExecutorTaskRunner::new(remote_new, backend_new, Duration::from_secs(60));
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-new-scp".to_owned(),
         environment_id: "env-wk37".to_owned(),
         attempt_id: "att-wk37-new-scp".to_owned(),
@@ -1792,6 +1798,7 @@ exit 0
     let stale_exec = client
         .post(format!("{}v1/exec", agent_srv.base_url))
         .json(&AgentExecRequest {
+            operation: Default::default(),
             compile_scope: None,
             exec_id: "exec-old-stale-scp".to_owned(),
             attempt_iso: "att-old-stale-scp".to_owned(),
@@ -1864,6 +1871,7 @@ sleep 60
         Duration::from_secs(30),
     );
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-wk37-libra-ok".to_owned(),
         environment_id: "env-wk37".to_owned(),
         attempt_id: "att-wk37-libra-break-ok".to_owned(),
@@ -1907,6 +1915,7 @@ sleep 60
             let _ = remote_direct_1
                 .execute(
                     ExecutionRequest {
+                        operation: Default::default(),
                         compile_scope: None,
                         attempt_id: "att-wk37-libra-orphan".to_owned(),
                         attempt_iso: "att-wk37-libra-orphan".to_owned(),
@@ -1997,6 +2006,7 @@ sleep 15
     );
     let attempt_id = "att-wk37-libra-unconf";
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-wk37-libra-unconf".to_owned(),
         environment_id: "env-wk37".to_owned(),
         attempt_id: attempt_id.to_owned(),
@@ -2328,6 +2338,7 @@ exit 0
     );
     let attempt_id = "att-wk37-libra-cleanup-fail";
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-wk37-libra-deg".to_owned(),
         environment_id: "env-wk37".to_owned(),
         attempt_id: attempt_id.to_owned(),
@@ -2498,6 +2509,7 @@ async fn libra_spawning_crash_persists_across_dual_restart_and_recovers_in_order
     ));
     let attempt_id = "att-spawn-libra";
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-wk37-spawn-libra".to_owned(),
         environment_id: "env-wk37".to_owned(),
         attempt_id: attempt_id.to_owned(),
@@ -2735,6 +2747,7 @@ exit 0
         Duration::from_secs(60),
     );
     let assignment = TaskAssignment {
+        operation: Default::default(),
         worker_id: "worker-new-libra".to_owned(),
         environment_id: "env-wk37".to_owned(),
         attempt_id: "att-wk37-new-libra".to_owned(),
@@ -2786,6 +2799,7 @@ exit 0
     let stale_exec = client
         .post(format!("{}v1/exec", agent_srv.base_url))
         .json(&AgentExecRequest {
+            operation: Default::default(),
             compile_scope: None,
             exec_id: "exec-old-stale-libra".to_owned(),
             attempt_iso: "att-old-stale-libra".to_owned(),

@@ -267,6 +267,7 @@ async fn submit_and_get_task_roundtrips_with_and_without_source() {
     // 1. source = None keeps legacy behavior intact.
     let res_none = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:legacy".to_owned()],
@@ -292,6 +293,7 @@ async fn submit_and_get_task_roundtrips_with_and_without_source() {
     };
     let res_full = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
@@ -317,6 +319,7 @@ async fn submit_and_get_task_roundtrips_with_and_without_source() {
     };
     let res_sha64 = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:worker".to_owned()],
@@ -350,6 +353,7 @@ async fn submit_task_idempotency_replays_identical_source_and_conflicts_on_misma
 
     let first = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: idem_key.clone(),
             targets: vec!["//app:server".to_owned()],
@@ -363,6 +367,7 @@ async fn submit_task_idempotency_replays_identical_source_and_conflicts_on_misma
     // Exact replay returns same task_id and attempt_id.
     let replay = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: idem_key.clone(),
             targets: vec!["//app:server".to_owned()],
@@ -381,6 +386,7 @@ async fn submit_task_idempotency_replays_identical_source_and_conflicts_on_misma
     };
     let err = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: idem_key.clone(),
             targets: vec!["//app:server".to_owned()],
@@ -399,6 +405,7 @@ async fn submit_task_idempotency_replays_identical_source_and_conflicts_on_misma
     };
     let err = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: idem_key.clone(),
             targets: vec!["//app:server".to_owned()],
@@ -413,6 +420,7 @@ async fn submit_task_idempotency_replays_identical_source_and_conflicts_on_misma
     // Omitting source when originally bound -> Conflict.
     let err = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: idem_key.clone(),
             targets: vec!["//app:server".to_owned()],
@@ -447,6 +455,7 @@ async fn submit_task_rejects_invalid_source_without_writing_rows() {
     };
     let err = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],

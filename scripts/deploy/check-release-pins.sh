@@ -249,7 +249,7 @@ exit 99
 SH
   printf 'fixture pread\n' > "${work}/pin/scripts/deploy/pread-token.py"
   chmod 0755 "${work}/pin/scripts/deploy/"*.sh
-  (cd "${work}/pin" && libra config user.name "Orion Fixture" && libra config user.email "orion-fixture@localhost" && libra add scripts/deploy && libra commit -m "fixture pin checkout" && libra switch --detach HEAD)
+  (cd "${work}/pin" && libra config user.name "Orion Fixture" && libra config user.email "orion-fixture@localhost" && libra add scripts/deploy && { [[ ! -f .libraignore ]] || libra add .libraignore; } && libra commit -m "fixture pin checkout" && libra switch --detach HEAD)
   expected="$(cd "${work}/pin" && libra rev-parse HEAD)"
   other_sha=0123456789abcdef0123456789abcdef01234567
   [[ "${other_sha}" != "${expected}" ]] || other_sha=fedcba9876543210fedcba9876543210fedcba98
@@ -409,7 +409,7 @@ exit 99
 SH
   printf 'fixture pread\n' > "${work}/pin/scripts/deploy/pread-token.py"
   chmod 0755 "${work}/pin/scripts/deploy/"*.sh
-  (cd "${work}/pin" && libra config user.name "Orion Fixture" && libra config user.email "orion-fixture@localhost" && libra add scripts/deploy && libra commit -m "fixture pin impersonation" && libra switch --detach HEAD)
+  (cd "${work}/pin" && libra config user.name "Orion Fixture" && libra config user.email "orion-fixture@localhost" && libra add scripts/deploy && { [[ ! -f .libraignore ]] || libra add .libraignore; } && libra commit -m "fixture pin impersonation" && libra switch --detach HEAD)
   expected="$(cd "${work}/pin" && libra rev-parse HEAD)"
   other_sha=0123456789abcdef0123456789abcdef01234567
   [[ "${other_sha}" != "${expected}" ]] || other_sha=fedcba9876543210fedcba9876543210fedcba98
@@ -768,7 +768,7 @@ SH
   cp "${work}/canary.sh" "${new_dir}/check-release-pins.sh"
   chmod 0755 "${old_dir}/"*.sh "${new_dir}/"*.sh
   for tool in "${old_root}" "${new_root}"; do
-    (cd "${tool}" && libra config user.name "Orion Fixture" && libra config user.email "orion-fixture@localhost" && libra add scripts/deploy && libra commit -m "fixture rotation root" && libra switch --detach HEAD) >/dev/null
+    (cd "${tool}" && libra config user.name "Orion Fixture" && libra config user.email "orion-fixture@localhost" && libra add scripts/deploy && { [[ ! -f .libraignore ]] || libra add .libraignore; } && libra commit -m "fixture rotation root" && libra switch --detach HEAD) >/dev/null
   done
   old_sha="$(cd "${old_root}" && libra rev-parse HEAD)"
   new_sha="$(cd "${new_root}" && libra rev-parse HEAD)"

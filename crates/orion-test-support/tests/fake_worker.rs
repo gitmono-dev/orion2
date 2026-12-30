@@ -217,6 +217,7 @@ fn run_seeded_session(seed: u64) -> Vec<FakeWorkerEvent> {
         )
         .unwrap();
     let task = WsMessage::Task {
+        operation: Default::default(),
         namespace: ORION_V1_NAMESPACE.to_owned(),
         version: ORION_V1_SCHEMA_VERSION,
         worker_id: worker_id.clone(),

@@ -178,6 +178,7 @@ fn task_source_ref_roundtrips_and_omits_source_key_when_none() {
     );
 
     let get_none = TaskGetResponse {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         task_id: "task01".to_owned(),
@@ -261,6 +262,7 @@ fn task_source_ref_roundtrips_and_omits_source_key_when_none() {
         .validate_read()
         .expect("read/dispatch validate allows upgraded v3 CL row");
     let legacy_get = TaskGetResponse {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         task_id: "task01".to_owned(),
@@ -275,6 +277,7 @@ fn task_source_ref_roundtrips_and_omits_source_key_when_none() {
         .validate()
         .expect("TaskGetResponse accepts upgraded v3 CL source");
     let legacy_ws_val = serde_json::to_value(WsMessage::Task {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         worker_id: "worker01".to_owned(),
@@ -330,6 +333,7 @@ fn task_cancel_response_and_ws_cancel_fixtures_roundtrip() {
 #[test]
 fn task_list_response_roundtrips_and_validates() {
     let item = TaskSummaryItem {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         task_id: "task01".to_owned(),
@@ -360,6 +364,7 @@ fn task_list_response_roundtrips_and_validates() {
     assert_eq!(decoded, response);
 
     let item_without_optional = TaskSummaryItem {
+        operation: Default::default(),
         namespace: "orion.v1".to_owned(),
         version: 1,
         task_id: "task02".to_owned(),
@@ -413,4 +418,36 @@ fn worker_session_list_response_roundtrips_and_validates() {
     let mut bad_cursor = decoded;
     bad_cursor.next_cursor = Some(String::new());
     assert!(bad_cursor.validate().is_err());
+}
+
+#[test]
+fn task_operation_is_explicit_only_for_tests_and_rejects_unknown_verbs() {
+    use orion_contracts::{TaskCreateRequest, TaskOperation};
+    let mut body = serde_json::to_value(TaskCreateRequest::example()).unwrap();
+    assert!(body.get("operation").is_none());
+    assert_eq!(
+        serde_json::from_value::<TaskCreateRequest>(body.clone())
+            .unwrap()
+            .operation,
+        TaskOperation::Build
+    );
+    for (verb, expected) in [
+        ("build", TaskOperation::Build),
+        ("test", TaskOperation::Test),
+    ] {
+        body["operation"] = serde_json::json!(verb);
+        let request: TaskCreateRequest = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(request.operation, expected);
+        request.validate().unwrap();
+    }
+    for bad in ["run", "--help", "", "Test"] {
+        body["operation"] = serde_json::json!(bad);
+        assert!(serde_json::from_value::<TaskCreateRequest>(body.clone()).is_err());
+    }
+    body["operation"] = serde_json::json!("test");
+    for bad in ["--", "@args", "//", "//:t --flag", "//:t\n"] {
+        body["targets"] = serde_json::json!([bad]);
+        let request: TaskCreateRequest = serde_json::from_value(body.clone()).unwrap();
+        assert!(request.validate().is_err());
+    }
 }

@@ -73,6 +73,7 @@ async fn dispatched_worker() -> Worker {
     let environment_id = format!("env-sse-{}", unique());
     let seeded = cursor_db(&pool)
         .submit_task(orion_db::SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: format!("idem-sse-{}", unique()),
             targets: vec!["//app:server".to_owned()],
@@ -405,6 +406,7 @@ async fn logs_reject_wrong_environment_cursor_mismatch_and_scope() {
     let worker = dispatched_worker().await;
     let other_attempt = cursor_db(&worker.pool)
         .submit_task(orion_db::SubmitTask {
+            operation: Default::default(),
             environment_id: format!("env-other-{}", unique()),
             idempotency_key: format!("idem-other-{}", unique()),
             targets: vec!["//app:other".to_owned()],

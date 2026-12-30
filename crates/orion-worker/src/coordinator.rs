@@ -43,6 +43,7 @@ pub enum CoordinatorError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskAssignment {
+    pub operation: orion_contracts::TaskOperation,
     pub worker_id: String,
     pub environment_id: String,
     pub task_id: String,
@@ -1230,6 +1231,7 @@ impl TaskCoordinator {
                         attempt_id,
                         lease_id,
                         targets,
+                        operation,
                         source: task_source,
                         ..
                     } => {
@@ -1240,6 +1242,7 @@ impl TaskCoordinator {
                             attempt_id,
                             lease_id,
                             targets,
+                            operation,
                             source: task_source,
                         };
                         self.handle_task_assignment(assignment, source).await;
@@ -2384,6 +2387,7 @@ impl TaskRunner for ExecutorTaskRunner {
             attempt_id: assignment.attempt_id.clone(),
             attempt_iso,
             workdir,
+            operation: assignment.operation,
             targets: assignment.targets.clone(),
             timeout: self.build_timeout,
         };

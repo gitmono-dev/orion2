@@ -45,6 +45,7 @@ fn sample_task(
     source: Option<TaskSourceRef>,
 ) -> WsMessage {
     WsMessage::Task {
+        operation: Default::default(),
         namespace: ORION_V1_NAMESPACE.to_owned(),
         version: ORION_V1_SCHEMA_VERSION,
         worker_id: worker_id.to_owned(),
@@ -231,6 +232,7 @@ async fn fake_executor_emits_deterministic_targets_and_non_empty_chunks_for_succ
     let outcome = executor
         .execute(
             ExecutionRequest {
+                operation: Default::default(),
                 compile_scope: None,
                 attempt_id: "att-ok".to_owned(),
                 attempt_iso: "att-ok".to_owned(),
@@ -280,6 +282,7 @@ async fn fake_executor_emits_deterministic_targets_and_non_empty_chunks_for_succ
     let fail_outcome = executor
         .execute(
             ExecutionRequest {
+                operation: Default::default(),
                 compile_scope: None,
                 attempt_id: "att-fail".to_owned(),
                 attempt_iso: "att-fail".to_owned(),
@@ -333,6 +336,7 @@ async fn fake_executor_stops_within_50ms_on_cancel_and_timeout_with_cancelled_tr
         exec_clone
             .execute(
                 ExecutionRequest {
+                    operation: Default::default(),
                     compile_scope: None,
                     attempt_id: "att-cancel".to_owned(),
                     attempt_iso: "att-cancel".to_owned(),
@@ -375,6 +379,7 @@ async fn fake_executor_stops_within_50ms_on_cancel_and_timeout_with_cancelled_tr
     let timeout_outcome = executor
         .execute(
             ExecutionRequest {
+                operation: Default::default(),
                 compile_scope: None,
                 attempt_id: "att-timeout".to_owned(),
                 attempt_iso: "att-timeout".to_owned(),
@@ -1726,6 +1731,7 @@ async fn fake_buck2_real_server_sse_replay() {
 
     // Submit a 2-target task -> 2 * 3 = 6 deterministic log chunks + TargetStatus updates.
     let create_req = TaskCreateRequest {
+        operation: Default::default(),
         namespace: ORION_V1_NAMESPACE.to_owned(),
         version: ORION_V1_SCHEMA_VERSION,
         environment_id: env.clone(),

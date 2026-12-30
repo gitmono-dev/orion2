@@ -378,6 +378,9 @@ async fn spawn_at(config: &HashMap<String, String>) -> (TestProcess, SocketAddr)
     (spawn_server(&config), address)
 }
 
+// Keep the expected schema independent of the migrator under test.
+const CURRENT_SCHEMA_VERSION: i64 = 6;
+
 async fn schema_version(config: &HashMap<String, String>) -> i64 {
     let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
         .await
@@ -401,7 +404,7 @@ async fn wait_for_migration(config: &HashMap<String, String>) -> bool {
                 .await
                 .ok()
                 .flatten();
-        if version == Some(5) {
+        if version == Some(CURRENT_SCHEMA_VERSION) {
             pool.close().await;
             return true;
         }
@@ -454,7 +457,7 @@ async fn prd02_empty_database_migrates_before_accepting_health() {
     let (mut process, address) = spawn_at(&config).await;
     let response = wait_healthy(&mut process.0, address);
     assert!(response.starts_with("HTTP/1.1 200"));
-    assert_eq!(schema_version(&config).await, 5);
+    assert_eq!(schema_version(&config).await, CURRENT_SCHEMA_VERSION);
     let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
         .await
         .expect("database identity pool");
@@ -513,7 +516,7 @@ async fn prd02_existing_schema_upgrades_before_accepting_health() {
     let (mut process, address) = spawn_at(&config).await;
     let response = wait_healthy(&mut process.0, address);
     assert!(response.starts_with("HTTP/1.1 200"));
-    assert_eq!(schema_version(&config).await, 5);
+    assert_eq!(schema_version(&config).await, CURRENT_SCHEMA_VERSION);
     let pool = orion_db::connect(&config["ORION_DATABASE_URL"])
         .await
         .expect("protocol inspection pool");
@@ -920,6 +923,7 @@ async fn prd21_shared_cancellation_closes_all_runtime_resources() {
     let environment_id = unique_id("env-prd21");
     let task = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd21"),
             targets: vec!["//app:prd21".to_owned()],
@@ -1083,6 +1087,7 @@ async fn prd25_history_pages_and_resume() {
     let environment_id = unique_id("env-prd25");
     let task = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd25"),
             targets: vec!["//app:prd25".to_owned()],
@@ -1211,6 +1216,7 @@ async fn prd08_live_keepalive() {
     let environment_id = unique_id("env-prd08");
     let task = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd08"),
             targets: vec!["//app:prd08".to_owned()],
@@ -1277,6 +1283,7 @@ async fn prd55_disconnect_recovery() {
     let environment_id = unique_id("env-prd55");
     let task = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd55"),
             targets: vec!["//app:prd55".to_owned()],
@@ -1348,6 +1355,7 @@ async fn prd22_slow_client_disconnects_at_bounded_saturation() {
     let environment_id = unique_id("env-prd22");
     let task = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd22"),
             targets: vec!["//app:prd22-active".to_owned()],
@@ -1358,6 +1366,7 @@ async fn prd22_slow_client_disconnects_at_bounded_saturation() {
         .await
         .expect("active task");
     db.submit_task(SubmitTask {
+        operation: Default::default(),
         environment_id: environment_id.clone(),
         idempotency_key: unique_id("idem-prd22"),
         targets: vec!["//app:prd22-pending".to_owned()],
@@ -1525,6 +1534,7 @@ async fn prd09_readiness_probes_fail_closed() {
         .expect("fixture pool");
     let db = OrionDb::new(pool.clone(), SystemClock, RandomIdGenerator);
     db.submit_task(SubmitTask {
+        operation: Default::default(),
         environment_id: unique_id("env-prd09"),
         idempotency_key: unique_id("idem-prd09"),
         targets: vec!["//app:prd09".to_owned()],
@@ -1697,6 +1707,7 @@ async fn prd56_reconnect_after_session_cleanup_database_failure() {
     let environment_id = unique_id("env-prd56-cleanup");
     let task = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd56-cleanup"),
             targets: vec!["//app:cleanup".to_owned()],
@@ -1913,6 +1924,7 @@ async fn prd56_reconnect_after_timed_out_registration_commit() {
     let environment_id = unique_id("env-prd56-commit");
     let task = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd56-commit"),
             targets: vec!["//app:commit".to_owned()],
@@ -2077,6 +2089,7 @@ async fn prd56_protocol_heartbeat_and_timeout() {
     let environment_id = unique_id("env-prd56");
     let task = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd56"),
             targets: vec!["//app:prd56".to_owned()],
@@ -2163,6 +2176,7 @@ async fn prd56_protocol_heartbeat_and_timeout() {
     let timeout_environment = unique_id("env-prd56-timeout");
     let timeout_task = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: timeout_environment.clone(),
             idempotency_key: unique_id("idem-prd56"),
             targets: vec!["//app:prd56-timeout".to_owned()],
@@ -3246,7 +3260,7 @@ export HOME="${home}"
     );
     assert!(diagnostics.contains("http 403"), "{diagnostics}");
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
-    assert_eq!(schema_version(&config).await, 5);
+    assert_eq!(schema_version(&config).await, CURRENT_SCHEMA_VERSION);
     bootstrap_storage(&session, &server_id, &server_secret);
 }
 
@@ -3390,6 +3404,7 @@ async fn prd05_sigterm_closes_ws_sse_watchdog_and_database() {
     let environment_id = unique_id("env-prd05");
     let task = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd05"),
             targets: vec!["//app:prd05".to_owned()],
@@ -3532,6 +3547,7 @@ async fn prd46_stop_releases_lock_and_replays_only_unexpired_leases() {
     let environment_id = unique_id("env-prd46");
     let first_task = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd46-active"),
             targets: vec!["//app:active".to_owned()],
@@ -3543,6 +3559,7 @@ async fn prd46_stop_releases_lock_and_replays_only_unexpired_leases() {
         .expect("active task");
     let second_task = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd46-expired"),
             targets: vec!["//app:expired".to_owned()],
@@ -3679,6 +3696,7 @@ async fn prd74_ttl_stop_reconnects_without_completing_expired_attempt() {
     let environment_id = unique_id("env-prd74");
     let submitted = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique_id("idem-prd74"),
             targets: vec!["//app:ttl".to_owned()],

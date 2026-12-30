@@ -126,6 +126,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
     let idem1 = unique("idem");
     let first = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: idem1.clone(),
             targets: vec!["//app:server".to_owned()],
@@ -150,6 +151,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
     // 2. Idempotent replay with identical key/payload returns original task with zero extra outbox row.
     let replay = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: idem1.clone(),
             targets: vec!["//app:server".to_owned()],
@@ -167,6 +169,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
     // 3. Same idempotency key with different commit returns conflict.
     let key_conflict = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: idem1,
             targets: vec!["//app:server".to_owned()],
@@ -182,6 +185,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
     // 4. Same head_revision with different commit_sha returns conflict.
     let sha_conflict = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
@@ -236,6 +240,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
     //     multiple active tasks in strict global table-lock order (tasks < build_attempts < dispatch_leases).
     let first_b = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
@@ -251,6 +256,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
     //    enqueues rev 1 'cancelled' and rev 2 'pending'.
     let second = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
@@ -314,6 +320,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
     // 7. Stale head_revision (1 < 2) rejected with stale_head_revision; rev 2 untouched.
     let stale = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
@@ -404,6 +411,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
     // Advance watermark to rev 3; retrying failed rev 2 must fail with stale_head_revision.
     let _third = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
@@ -451,6 +459,7 @@ async fn submit_cl_task_watermark_init_advance_stale_conflict_and_lifecycle_outb
     // 9. Plain non-CL task produces zero CI callback outbox rows across submit and cancel.
     let plain = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:plain".to_owned()],
@@ -773,6 +782,7 @@ async fn outbox_claim_lease_epoch_fencing_and_bounded_redrive() {
     // Seed two tasks in env_a (one fresh, one will be aged beyond max_age) and one in env_b.
     let task_fresh = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_a.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:fresh".to_owned()],
@@ -785,6 +795,7 @@ async fn outbox_claim_lease_epoch_fencing_and_bounded_redrive() {
         .expect("fresh task");
     let task_expired = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_a.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:old".to_owned()],
@@ -797,6 +808,7 @@ async fn outbox_claim_lease_epoch_fencing_and_bounded_redrive() {
         .expect("expired task");
     let task_other_env = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_b.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:other".to_owned()],
@@ -1037,6 +1049,7 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
     // First watermark via submit_cl_task_with_watermark must cancel the legacy active CL task and return its lease.
     let first_manual = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_id.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],
@@ -1156,6 +1169,7 @@ async fn legacy_unversioned_cl_tasks_cancelled_on_first_watermark_and_blocked_fr
     // Initialize watermark for cl_retry and confirm retry still fails closed.
     let _wm_task = db
         .submit_cl_task_with_watermark(SubmitClTask {
+            operation: Default::default(),
             environment_id: env_retry.clone(),
             idempotency_key: unique("idem"),
             targets: vec!["//app:server".to_owned()],

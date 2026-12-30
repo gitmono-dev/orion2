@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ErrorEnvelope, Result};
-use crate::http::TaskSourceRef;
+use crate::http::{TaskOperation, TaskSourceRef};
 use crate::ids::validate_id;
 use crate::schema::{SchemaVersion, validate_schema_version};
 use crate::sse::validate_sequence;
@@ -32,6 +32,8 @@ pub enum WsMessage {
         attempt_id: String,
         lease_id: String,
         targets: Vec<String>,
+        #[serde(default, skip_serializing_if = "TaskOperation::is_build")]
+        operation: TaskOperation,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<TaskSourceRef>,
     },

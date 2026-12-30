@@ -101,7 +101,7 @@ printf '%s|%s\n' "${BASH_SOURCE[0]}" "$*" >> "${FIXTURE_CALLS}"
 SH
   printf 'fixture pread\n' > "${work}/pin/scripts/deploy/pread-token.py"
   chmod 0755 "${work}/pin/scripts/deploy/"*.sh
-  (cd "${work}/pin" && libra config user.name "Orion Fixture" && libra config user.email "orion-fixture@localhost" && libra add scripts/deploy && libra commit -m "fixture pin wrapper" && libra switch --detach HEAD)
+  (cd "${work}/pin" && libra config user.name "Orion Fixture" && libra config user.email "orion-fixture@localhost" && libra add scripts/deploy && { [[ ! -f .libraignore ]] || libra add .libraignore; } && libra commit -m "fixture pin wrapper" && libra switch --detach HEAD)
   expected="$(cd "${work}/pin" && libra rev-parse HEAD)"
   : > "${work}/calls"
   caller="$(cd "${work}/caller" && pwd)"

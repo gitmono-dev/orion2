@@ -212,6 +212,7 @@ async fn seed_cl_task(
     cl_link: &str,
 ) -> String {
     db.submit_cl_task_with_watermark(SubmitClTask {
+        operation: Default::default(),
         environment_id: env_id.to_owned(),
         idempotency_key: unique("idem-rd"),
         targets: vec!["//app:server".to_owned()],

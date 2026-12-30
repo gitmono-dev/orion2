@@ -44,6 +44,7 @@ async fn fixture() -> Fixture {
     let environment_id = unique("env-targets");
     let seeded = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: environment_id.clone(),
             idempotency_key: unique("idem-targets"),
             targets: vec!["//app:one".to_owned(), "//app:two".to_owned()],
@@ -125,6 +126,7 @@ async fn fixture() -> Fixture {
     assert_eq!(expected.len(), 2);
     let other_attempt_id = db
         .submit_task(SubmitTask {
+            operation: Default::default(),
             environment_id: unique("env-other"),
             idempotency_key: unique("idem-other"),
             targets: vec!["//app:other".to_owned()],

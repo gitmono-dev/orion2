@@ -43,6 +43,7 @@ pub const DEFAULT_EXEC_EVENT_CHANNEL_CAPACITY: usize = 64;
 /// Inputs passed to [`BuildExecutor::execute`] for a single attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionRequest {
+    pub operation: orion_contracts::TaskOperation,
     /// Opaque derived CL identity. Never a filesystem path or an authorization grant.
     pub compile_scope: Option<[u8; 32]>,
     pub attempt_id: String,
